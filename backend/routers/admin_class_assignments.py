@@ -23,6 +23,7 @@ import logging
 import random
 import hashlib
 import json
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Literal, Optional
 from uuid import UUID
@@ -2954,19 +2955,35 @@ def _prepare_listening_drill(test: dict, content_id: str, required: bool) -> dic
     }
 
 
-@router.post("/{cohort_id}/assignments", status_code=status.HTTP_201_CREATED)
-async def create_assignment(
-    cohort_id: str,
-    body: AssignmentCreate,
-    authorization: str | None = Header(default=None),
-):
-    """Give one task to every student on the roster.
+_give_locks: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, weakref.WeakValueDictionary[str, asyncio.Lock]
+] = weakref.WeakKeyDictionary()
+_inflight_give_tasks: set[asyncio.Task] = set()
 
-    Returns `student_count` and `unactivated_count`. The UI must surface the
-    second one: those students have no account, so nothing is ever shown to them
-    and they will read as simply not having done the work.
+
+def _cohort_give_lock(cohort_id: str) -> asyncio.Lock:
+    """Serialize assignment creation per cohort in-process (CLASS-GIVE-OFFLOOP-1).
+
+    Before moving create_assignment off the event loop, the duplicate check and
+    the insert had no await between them. Holding this lock from preflight
+    through create_class_assignment preserves that exclusion for speaking
+    topics, speaking lesson sets, and course banks without give_request_id.
     """
-    admin = await require_admin(authorization)
+    try:
+        key = str(UUID(str(cohort_id)))
+    except (ValueError, AttributeError, TypeError):
+        key = str(cohort_id).lower()
+    loop = asyncio.get_running_loop()
+    per_cohort = _give_locks.get(loop)
+    if per_cohort is None:
+        per_cohort = _give_locks[loop] = weakref.WeakValueDictionary()
+    lock = per_cohort.get(key)
+    if lock is None:
+        lock = per_cohort[key] = asyncio.Lock()
+    return lock
+
+
+def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[str, Any]) -> dict[str, Any]:
     cohort = _require_cohort(cohort_id)
 
     course_give = body.skill == "course" and body.kind == "daily"
@@ -2981,8 +2998,7 @@ async def create_assignment(
             _require_course_five(cohort_id)
             fingerprint = _grammar_give_fingerprint(body)
         if not body.grammar_lesson_id:
-            replay = await asyncio.to_thread(
-                _existing_grammar_give, cohort_id, give_id, fingerprint, body.skill)
+            replay = _existing_grammar_give(cohort_id, give_id, fingerprint, body.skill)
         else:
             replay = _existing_grammar_give(cohort_id, give_id, fingerprint)
         if replay:
@@ -3122,12 +3138,15 @@ async def create_assignment(
         content_config.update({"give_request_id": give_id, "give_fingerprint": fingerprint})
 
     if body.listening_skill_drill:
-        content_config["skill_drill"] = await run_in_threadpool(
-            _prepare_listening_drill, rows[0], content_id, body.dictation_required)
+        content_config["skill_drill"] = _prepare_listening_drill(
+            rows[0], content_id, body.dictation_required)
+        # The attempt trigger requires class-linked admission even for a
+        # public paper. This setting only scopes the give, not the paper.
+        content_config["delivery_mode"] = "assigned_practice"
 
     if assigned_dictation and body.dictation_mode != "none":
-        content_config["skill_drill"] = await run_in_threadpool(
-            _prepare_assigned_listening_dictation, content_id, body.dictation_mode == "required")
+        content_config["skill_drill"] = _prepare_assigned_listening_dictation(
+            content_id, body.dictation_mode == "required")
 
     try:
         result = create_class_assignment(
@@ -3166,8 +3185,7 @@ async def create_assignment(
         if give_id and course_give and "uq_course_give_request" in str(exc):
             # Migration 509: the same course give was still in flight when this
             # one inserted. The winner has committed; answer with its receipt.
-            replay = await asyncio.to_thread(
-                _existing_grammar_give, cohort_id, give_id, fingerprint, "course")
+            replay = _existing_grammar_give(cohort_id, give_id, fingerprint, "course")
             if replay:
                 return replay
         # Migration 337 guard: the class was archived after the check above.
@@ -3178,26 +3196,40 @@ async def create_assignment(
     return result
 
 
+@router.post("/{cohort_id}/assignments", status_code=status.HTTP_201_CREATED)
+async def create_assignment(
+    cohort_id: str,
+    body: AssignmentCreate,
+    authorization: str | None = Header(default=None),
+):
+    """Give one task to every student on the roster.
+
+    Returns `student_count` and `unactivated_count`. The UI must surface the
+    second one: those students have no account, so nothing is ever shown to them
+    and they will read as simply not having done the work.
+    """
+    admin = await require_admin(authorization)
+    lock = _cohort_give_lock(cohort_id)
+
+    async def _run_locked() -> dict[str, Any]:
+        async with lock:
+            return await asyncio.to_thread(_create_assignment_sync, cohort_id, body, admin)
+
+    # Keep the lock held until the worker thread actually finishes even if the
+    # HTTP request is cancelled mid-flight (prevents a retry from overlapping the
+    # in-flight duplicate-check + insert sequence).
+    task = asyncio.ensure_future(_run_locked())
+    _inflight_give_tasks.add(task)
+    task.add_done_callback(_inflight_give_tasks.discard)
+    return await asyncio.shield(task)
+
+
 class BackfillBody(BaseModel):
     """Bỏ trống = mọi em đang trong lớp mà chưa có dòng."""
     student_ids: Optional[list[str]] = None
 
 
-@router.post("/{cohort_id}/assignments/{assignment_id}/backfill")
-async def backfill_assignment(
-    cohort_id: str,
-    assignment_id: str,
-    body: BackfillBody,
-    authorization: str | None = Header(default=None),
-):
-    """Thêm người nhận còn thiếu vào một bài ĐÃ GIAO.
-
-    Em vào lớp sau ngày giao vốn không có dòng nào trong `class_assignment_items`
-    nên bài ấy vô hình với em, còn bảng của giáo viên đếm em vào mẫu số mà không
-    bao giờ thấy bài nộp. Chỉ THÊM, không bao giờ xoá — bài đã nộp là chuyện đã
-    xảy ra. Gọi lại bao nhiêu lần cũng vô hại.
-    """
-    await require_admin(authorization)
+def _backfill_assignment_sync(cohort_id: str, assignment_id: str, body: BackfillBody) -> dict[str, Any]:
     _require_active_cohort(_require_cohort(cohort_id))
     # Bài giao phải THUỘC lớp trên đường dẫn: thiếu chốt này thì một admin của
     # lớp A bù được người nhận cho bài của lớp B chỉ bằng cách đoán id.
@@ -3221,6 +3253,24 @@ async def backfill_assignment(
         class_archive_service.raise_if_cohort_archived(exc)
         logger.error("[class] backfill assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi bù người nhận. Vui lòng thử lại.") from None
+
+
+@router.post("/{cohort_id}/assignments/{assignment_id}/backfill")
+async def backfill_assignment(
+    cohort_id: str,
+    assignment_id: str,
+    body: BackfillBody,
+    authorization: str | None = Header(default=None),
+):
+    """Thêm người nhận còn thiếu vào một bài ĐÃ GIAO.
+
+    Em vào lớp sau ngày giao vốn không có dòng nào trong `class_assignment_items`
+    nên bài ấy vô hình với em, còn bảng của giáo viên đếm em vào mẫu số mà không
+    bao giờ thấy bài nộp. Chỉ THÊM, không bao giờ xoá — bài đã nộp là chuyện đã
+    xảy ra. Gọi lại bao nhiêu lần cũng vô hại.
+    """
+    await require_admin(authorization)
+    return await asyncio.to_thread(_backfill_assignment_sync, cohort_id, assignment_id, body)
 
 
 class AssignmentPatch(BaseModel):
