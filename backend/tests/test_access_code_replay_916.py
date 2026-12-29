@@ -641,6 +641,34 @@ def test_replay_after_removed_from_class_does_not_re_add(monkeypatch):
     assert db.tables["student_cohort_memberships"][0]["is_active"] is False
 
 
+@pytest.mark.parametrize("still_in_class", [True, False])
+def test_replay_gives_the_open_class_work_again_only_to_a_current_member(monkeypatch, still_in_class):
+    """The first send joined the class, then its class work failed and the reply was lost."""
+    db = _setup(monkeypatch)
+    calls: list[tuple[str, list[str]]] = []
+
+    async def _backfill(_db, cohort_id, student_ids):
+        calls.append((cohort_id, list(student_ids)))
+        failed = len(calls) == 1
+        return {"backfilled": 0 if failed else 2, "backfill_failed": failed, "backfill_partial": False}
+
+    monkeypatch.setattr(aca, "safe_backfill_late_joiner", _backfill)
+    body = aca.GenerateAndAssignRequest(
+        user_id="u-1", code_type="direct", cohort_id="coh-1", client_request_id=str(uuid.uuid4()),
+    )
+    first = _run(aca.generate_and_assign_code(body, authorization="Bearer x"))
+    assert (first["cohort_joined"], first["backfill_failed"]) == (True, True)
+    db.tables["student_cohort_memberships"][0]["is_active"] = still_in_class
+
+    replay = _run(aca.generate_and_assign_code(body, authorization="Bearer x"))
+    assert replay["replayed"] is True
+    assert replay["code_id"] == first["code_id"]
+    assert replay["cohort_joined"] is still_in_class
+    assert calls == [("coh-1", ["st-1"])] * (2 if still_in_class else 1)
+    assert replay["backfilled"] == (2 if still_in_class else 0)
+    assert len(db.tables["student_cohort_memberships"]) == 1
+
+
 # ── Resume after stopping at each write step + revoked code ──────────────────
 
 

@@ -1363,10 +1363,13 @@ async def generate_and_assign_code(
                                 "[admin] cohort bridge failed for user=%s code=%s reason=%s err=%s",
                                 body.user_id, new_code.get("id"), cohort_join_reason, exc.__class__.__name__,
                             )
-                        if cohort_joined:
-                            backfill = await safe_backfill_late_joiner(
-                                supabase_admin, body.cohort_id, [bridge_student_id],
-                            )
+                    # Also for a learner already in the class: the first send may have
+                    # stopped, or failed, right after the join. Giving again skips
+                    # what the learner already has.
+                    if cohort_joined:
+                        backfill = await safe_backfill_late_joiner(
+                            supabase_admin, body.cohort_id, [bridge_student_id],
+                        )
     else:
         await asyncio.to_thread(lambda: _activate_with_issued_code(body.user_id, new_code))
 
