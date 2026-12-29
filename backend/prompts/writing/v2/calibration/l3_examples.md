@@ -21,7 +21,7 @@ the next idea. No counterargument.
     "paragraph": 2,
     "originalIdea": "Technology helps students learn faster",
     "issue": "Lập luận surface-level — không giải thích cơ chế",
-    "explanation": "{{FORM_OF_ADDRESS}} khẳng định tech giúp học nhanh hơn nhưng không trả lời 'NHƯ THẾ NÀO'. Band 7 cần extended idea, không chỉ stated idea.",
+    "explanation": "{{FORM_OF_ADDRESS}} khẳng định tech giúp học nhanh hơn nhưng không trả lời câu hỏi như thế nào. Band 7 cần extended idea, không chỉ stated idea.",
     "suggestion": {
       "instruction": "Đưa 1 ví dụ cụ thể với cơ chế rõ ràng",
       "example": "For instance, language-learning apps like Duolingo use spaced repetition algorithms, allowing students to retain vocabulary 30% longer than traditional flashcards — a concrete mechanism, not just a vague benefit."
@@ -48,12 +48,12 @@ the next idea. No counterargument.
     {
       "original": "Technology is useful. Many students use it every day.",
       "rewritten": "Technology has become indispensable to modern study, with many students relying on it daily to organise their workload.",
-      "explanation": "Gộp 2 câu SVO đơn thành 1 câu phức với mệnh đề 'with + -ing' — đa dạng cấu trúc đặc trưng Band 7+."
+      "explanation": "Gộp 2 câu SVO đơn thành 1 câu phức với mệnh đề with + -ing — đa dạng cấu trúc đặc trưng Band 7+."
     },
     {
       "original": "Online learning is effective. It saves time.",
       "rewritten": "Because online learning eliminates commuting, it is not only effective but also markedly time-efficient.",
-      "explanation": "Thêm mệnh đề nguyên nhân ('Because...') và cặp 'not only... but also' — thể hiện structural range."
+      "explanation": "Thêm mệnh đề nguyên nhân (Because...) và cặp not only... but also — thể hiện structural range."
     }
   ]
 }

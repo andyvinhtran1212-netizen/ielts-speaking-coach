@@ -3,6 +3,14 @@
 
 .warn { font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); color: var(--av2-mark); }
 
+/* 44 px tall for a finger; the margin takes back a little of the row height. */
+.resultLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  margin-block: calc(var(--av2-space-1) * -1);
+}
+
 .score { flex: none; max-width: 45%; text-align: right; font-variant-numeric: tabular-nums; }
 
 .badge {
@@ -21,6 +29,18 @@
 .badge[data-state='closed_missed'] { border-color: var(--av2-rule); background: var(--av2-off); }
 
 .badge[data-state='released'] { border-color: var(--av2-ok); color: var(--av2-ok); }
+
+/* Beside the exam's name; outlined, so it is not read as one of the states below it. */
+.retake {
+  display: inline-block;
+  margin-left: var(--av2-space-2);
+  padding: 0 var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  white-space: nowrap;
+}
 
 .unfinished {
   display: grid;

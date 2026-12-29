@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 
+import { getAdminAiFailures1h, getAdminAiUsage1h } from '@/lib/admin-ai-api';
 import { getAdminErrorLogStats } from '@/lib/admin-error-logs-api';
 import {
   getAdminContentOverview,
@@ -29,6 +30,7 @@ import {
   safeActivityLink,
 } from '@/lib/admin-overview-model.mjs';
 
+import { AiGrader1hCard } from './ai-grader-1h-card';
 import { Backend5xxCard } from './backend-5xx-card';
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -293,6 +295,8 @@ export function AdminOverview() {
   const [trends, setTrends] = useState<any>(null);
   const [overview, setOverview] = useState<any>(null);
   const [backend5xx, setBackend5xx] = useState<any>(null);
+  const [aiHealthFailures, setAiHealthFailures] = useState<unknown>(undefined);
+  const [aiHealthUsage, setAiHealthUsage] = useState<unknown>(null);
   const [opsError, setOpsError] = useState<string | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [loadingScope, setLoadingScope] = useState<LoadingScope>('all');
@@ -356,6 +360,20 @@ export function AdminOverview() {
           setBackend5xx(normalizeBackend5xx24h(null));
         }
       });
+    void getAdminAiFailures1h()
+      .then((value) => {
+        if (requestId === contentSequence.current) setAiHealthFailures(value);
+      })
+      .catch(() => {
+        if (requestId === contentSequence.current) setAiHealthFailures(null);
+      });
+    void getAdminAiUsage1h()
+      .then((value) => {
+        if (requestId === contentSequence.current) setAiHealthUsage(value);
+      })
+      .catch(() => {
+        if (requestId === contentSequence.current) setAiHealthUsage(null);
+      });
     try {
       const value = await getAdminContentOverview();
       if (requestId !== contentSequence.current) return;
@@ -382,6 +400,8 @@ export function AdminOverview() {
     setTrends(null);
     setOverview(null);
     setBackend5xx(null);
+    setAiHealthFailures(undefined);
+    setAiHealthUsage(null);
     lastContentAt.current = 0;
     void Promise.all([
       loadOps(selectedWindow.current, 'all'),
@@ -493,6 +513,7 @@ export function AdminOverview() {
               <span className="db-attn-card__sub">Hàng chờ giáo viên</span>
             </span>
           </Link>
+          <AiGrader1hCard failures={aiHealthFailures} usage={aiHealthUsage} />
         </div>
       </section>
 

@@ -57,6 +57,10 @@ class _Q:
         self.filters.append(ok)
         return self
 
+    def gte(self, f, v):
+        self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) >= st._parse_ts(v))
+        return self
+
     def is_(self, f, _v):
         self.db.is_filters.append((self.table, f, _v))
         self.filters.append(lambda r: r.get(f) is None)
@@ -200,10 +204,10 @@ def _base_tables():
             {"id": "R1", "status": "published", "is_public": True, "test_type": "full"},
             {"id": "R2", "status": "published", "is_public": True, "test_type": "full"},
         ],
-        "listening_tests": [{"id": "L1", "title": "Cam 18 Test 1", "test_type": "full"},
-                            {"id": "L2", "title": "Mini 1", "test_type": "mini"}],
-        "reading_tests": [{"id": "R1", "test_id": "cam18-1", "title": "Cam 18 R1", "test_type": "full"},
-                          {"id": "R2", "test_id": "cam18-2", "title": "Cam 18 R2", "test_type": "full"}],
+        "listening_tests": [{"id": "L1", "title": "Cam 18 Test 1", "test_type": "full", "status": "published"},
+                            {"id": "L2", "title": "Mini 1", "test_type": "mini", "status": "published"}],
+        "reading_tests": [{"id": "R1", "test_id": "cam18-1", "title": "Cam 18 R1", "test_type": "full", "status": "published"},
+                          {"id": "R2", "test_id": "cam18-2", "title": "Cam 18 R2", "test_type": "full", "status": "published"}],
     }
 
 
@@ -353,14 +357,14 @@ def test_resume_excludes_mock_sitting_attempts_by_skill(wire, skill, table, prac
     assert (table, "sitting_id", "null") in db.is_filters
 
 
-@pytest.mark.parametrize("section_num,test_id,title", [
-    (None, "L1", "Chép chính tả · Cam 18 Test 1"),
-    (0, "L1", "Chép chính tả · Cam 18 Test 1"),
-    (3, "L-gone", "Chép chính tả Section 3"),
-    (None, "L-gone", "Chép chính tả"),
+@pytest.mark.parametrize("section_num,test_id,expected", [
+    (None, "L1", [("dictation", "Chép chính tả · Cam 18 Test 1")]),
+    (0, "L1", [("dictation", "Chép chính tả · Cam 18 Test 1")]),
+    (3, "L-gone", []),
+    (None, "L-gone", []),
 ])
-def test_dictation_resume_title_drops_missing_section_or_test_name(wire, section_num, test_id, title):
-    """D-433: no section → no "Section"; no test title row → no " · name"."""
+def test_dictation_resume_title_drops_missing_section_or_test_name(wire, section_num, test_id, expected):
+    """D-433: no section → no "Section"; Mục 710: missing test row → no "Làm tiếp" card."""
     tables = _base_tables()
     tables["dictation_attempts"] = [{
         "id": "d1", "user_id": UID, "status": "in_progress", "test_id": test_id,
@@ -368,7 +372,7 @@ def test_dictation_resume_title_drops_missing_section_or_test_name(wire, section
         "resume_expires_at": (NOW + timedelta(days=1)).isoformat(),
     }]
     out = _run(_DB(tables), "listening")
-    assert [(r["kind"], r["title"]) for r in out["resume"]] == [("dictation", title)]
+    assert [(r["kind"], r["title"]) for r in out["resume"]] == expected
 
 
 def test_writing_resume_is_the_newest_unsubmitted_draft(wire):
@@ -435,6 +439,17 @@ def test_speaking_starter_carries_session_params(wire):
         "title": "Hometown", "meta": "Speaking Part 2", "uses_credit": True,
         "href": "/speaking?view=all",
         "session_params": {"mode": "practice", "part": 2, "topic": "Hometown"}}
+
+
+def test_history_and_catalog_links_of_each_skill(wire):
+    links = {skill: _run(_DB(_base_tables()), skill) for skill in ("speaking", "writing", "listening", "reading")}
+    assert {skill: out["history_href"] for skill, out in links.items()} == {
+        "speaking": "/speaking?tab=history#history",
+        "writing": "/writing/dashboard?view=all",
+        "listening": "/listening/analytics",
+        "reading": "/reading/test",
+    }
+    assert links["speaking"]["catalog_href"] == "/speaking?view=all"
 
 
 def test_speaking_starter_hidden_when_topic_inactive(wire):
@@ -646,6 +661,19 @@ def test_speaking_full_test_with_a_part_still_grading_is_pending(wire):
     assert history[0]["result"]["band"] is None
 
 
+def test_speaking_part_with_its_own_attempt_id_keeps_its_band_and_link(wire):
+    t = _base_tables()
+    t["sessions"] = [
+        {"id": f"old{p}", "user_id": UID, "status": "completed", "part": p, "mode": "test_full",
+         "full_test_attempt_id": f"solo-{p}", "overall_band": 6.0, "completed_at": _ts(minutes=10 - p)}
+        for p in (1, 2, 3)
+    ]
+    history = _run(_DB(t), "speaking")["history"]
+    assert [h["title"] for h in history] == [f"Speaking Full Test Part {p}" for p in (3, 2, 1)]
+    assert all(h["result"]["band"] == 6.0 and h["result"]["pending"] is False for h in history)
+    assert [h["href"] for h in history] == [f"/result?id=old{p}" for p in (3, 2, 1)]
+
+
 def test_speaking_history_shows_vietnamese_label_for_custom_topic(wire):
     """D-340 (item 317): /speaking history reads the learner label, the stored topic is untouched."""
     t = _base_tables()
@@ -710,7 +738,7 @@ def test_history_five_newest_with_source_and_valid_result(wire):
     assert len(out["history"]) == 5
     first, second = out["history"][0], out["history"][1]
     assert first["source"] == "auto" and first["kind"] == "Mini test"
-    assert first["result"] == {"band": None, "correct": 6, "total": 10, "pending": False}
+    assert first["result"] == {"band": None, "correct": 6, "total": 10, "pending": False, "state": None}
     assert second["result"]["band"] == 7.0
     assert first["href"] == "/listening/review?attempt_id=la0&from=mini"
     assert second["href"] == "/listening/review?attempt_id=la1&from=full"

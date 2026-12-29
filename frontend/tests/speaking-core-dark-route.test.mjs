@@ -74,7 +74,7 @@ describe('/practice/session stable Next implementation route', () => {
       'sheetListen', 'sheetToggleRecording', 'sheetRetrySubmission',
       'sheetReview', 'submitSheet',
     ]);
-    const nativeOnlyActions = new Set([...nativeSheetActions, 'trackGrammarResource', 'retryResumeCompletion', 'reRecordRejectedAnswer']);
+    const nativeOnlyActions = new Set([...nativeSheetActions, 'trackGrammarResource', 'retryResumeCompletion', 'retryNextPart', 'reRecordRejectedAnswer']);
     assert.deepEqual(nativeActions.filter((action) => !nativeOnlyActions.has(action)), legacyActions);
     assert.deepEqual(nativeActions.filter((action) => nativeSheetActions.has(action)), [
       'sheetListen', 'sheetToggleRecording', 'sheetRetrySubmission',

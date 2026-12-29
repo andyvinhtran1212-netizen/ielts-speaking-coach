@@ -16,15 +16,18 @@ import { Fragment, type ReactNode } from 'react';
 import { ListenButton } from '@/components/library/listen-button';
 import { ReadingBlock, ReadingLayout, type ReadingTocItem } from '@/components/library/reading-layout';
 import { SaveWordButton } from '@/components/library/save-word-button';
+import { stripBoldMarks } from '@/lib/bold-marks.mjs';
 import type { VocabularyArticle } from '@/lib/vocabulary-types';
 
 import { EntryFlag, EntryViewBeacon } from './vocabulary-entry-client';
 import styles from './vocabulary.module.css';
 
 function HighlightedExample({ example, headword }: { example: string; headword: string }) {
-  if (!headword) return <>{example}</>;
+  // The headword gets its own mark, so the bold marks around it are dropped.
+  const plain = stripBoldMarks(example);
+  if (!headword) return <>{plain}</>;
   const escaped = headword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pieces = example.split(new RegExp(`(${escaped})`, 'ig'));
+  const pieces = plain.split(new RegExp(`(${escaped})`, 'ig'));
   return <>{pieces.map((piece, index) => (piece.toLowerCase() === headword.toLowerCase()
     ? <mark className={styles.headwordMark} key={index}>{piece}</mark>
     : <Fragment key={index}>{piece}</Fragment>))}</>;
@@ -130,7 +133,7 @@ export function VocabularyEntry({ article }: { article: VocabularyArticle }) {
           slug: article.slug,
           headword: article.headword,
           definitionVi: article.definitionVi.trim() || article.glossVi,
-          example: article.example,
+          example: stripBoldMarks(article.example),
         }} />
         <EntryFlag category={article.category} slug={article.slug} />
       </div>
