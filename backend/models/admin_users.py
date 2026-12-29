@@ -27,6 +27,7 @@ class AdminUserCodeSummaryOut(_StrictOut):
     code_type: str | None = None
     permissions: list[str]
     has_active_code: bool
+    lookup_failed: bool = False
 
 
 class AdminUserDirectoryRowOut(_StrictOut):
