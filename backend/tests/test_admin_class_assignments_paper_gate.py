@@ -367,12 +367,23 @@ async def test_delete_partial_advanced_vocab_evidence_returns_conflict():
 
 
 class _CaptureTable:
-    def __init__(self, store):
+    def __init__(self, store, name="class_assignments"):
         self._store = store
+        self._name = name
+        self._op = "update"
 
-    def update(self, patch): self._store.append(dict(patch)); return self
+    def select(self, *_a): self._op = "select"; return self
+    def update(self, patch): self._op = "update"; self._store.append(dict(patch)); return self
     def eq(self, *_a): return self
-    def execute(self): return _Resp([{"id": "asg-1"}])
+    def limit(self, *_a): return self
+    def order(self, *_a, **_kw): return self
+    def range(self, *_a): return self
+    def execute(self):
+        if self._op == "select":
+            if self._name == "class_assignment_items":
+                return _Resp([])
+            return _Resp([{"id": "asg-1", "cohort_id": "c1", "status": "published", "skill": "course", "due_at": None}])
+        return _Resp([{"id": "asg-1"}])
 
 
 async def _patch_status(new_status):
@@ -380,7 +391,7 @@ async def _patch_status(new_status):
 
     seen: list[dict] = []
     db = type("DB", (), {})()
-    db.table = lambda _n: _CaptureTable(seen)
+    db.table = lambda n: _CaptureTable(seen, n)
     with patch.object(m, "require_admin", AsyncMock(return_value={"id": "adm"})), \
          patch.object(m, "supabase_admin", db):
         await m.update_assignment("c1", "asg-1",

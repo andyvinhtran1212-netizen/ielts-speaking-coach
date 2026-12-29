@@ -15,8 +15,11 @@ export type ExamRoomSaveStatus =
   | { state: 'saving'; lastSavedAt?: Date }
   | { state: 'saved'; lastSavedAt: Date }
   | { state: 'retrying'; lastSavedAt?: Date; unsaved: number }
-  /** `stopped`: nothing is being re-sent right now, so the text must not say it is. */
-  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; stopped?: boolean; onRetry(): void };
+  /**
+   * `stopped: false`: the room is still re-sending by itself, and the text says so.
+   * Without `onRetry` the bar shows no button: the surface has its own next to what failed.
+   */
+  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; stopped?: boolean; onRetry?(): void };
 
 export type ExamRoomSubmitOutcome =
   | 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual' | 'closed_unconfirmed'

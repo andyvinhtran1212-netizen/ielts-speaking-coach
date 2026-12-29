@@ -263,6 +263,7 @@ def test_d_auth_profile_stats_unavailable_vs_real_zero(monkeypatch):
         raise RuntimeError("sessions down")
 
     monkeypatch.setattr(auth_router, "fetch_all", _boom_fetch)
+    monkeypatch.setattr("services.speaking_session_links.learner_speaking_summary", _boom_fetch)
     res_fail = asyncio.run(auth_router.get_profile(Response(), authorization="Bearer t"))
     assert res_fail["stats"]["total_sessions"] is None
     assert res_fail["stats"]["avg_band"] is None

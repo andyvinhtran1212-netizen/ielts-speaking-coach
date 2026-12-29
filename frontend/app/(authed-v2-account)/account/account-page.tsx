@@ -404,7 +404,7 @@ function AccountContent({ email }: { email: string | null }) {
       <header className={styles.header}>
         <p className={styles.eyebrow}>Tài khoản</p>
         <h1 className={styles.title}>Khoá học và lượt chấm</h1>
-        <p className={styles.lead}>Khoá bạn đang có, số lượt chấm AI còn lại và lịch sử dùng lượt.</p>
+        <p className={styles.lead}>Khoá bạn đang có và lịch sử dùng lượt chấm.</p>
       </header>
 
       {phase.kind === 'loading' ? <PageState kind="loading" title="Đang tải tài khoản…" /> : null}
