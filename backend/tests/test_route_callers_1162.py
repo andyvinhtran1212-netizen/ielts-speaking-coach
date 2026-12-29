@@ -78,7 +78,8 @@ def test_route_callers_40_active_seeded_unused_seeded_dynamic_and_determinism(tm
 
     sample_40 = [
         ("GET", "/auth/me"),
-        ("GET", "/api/public-stats"),
+        # /api/public-stats was retired from landing UI (pilot-landing.test.mjs).
+        ("GET", "/api/student/tests"),
         ("GET", "/topics"),
         ("GET", "/api/student/today"),
         ("GET", "/api/student/skill-hub"),
