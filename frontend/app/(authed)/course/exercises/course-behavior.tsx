@@ -663,6 +663,19 @@ export function CourseBehavior() {
         const accuracy = res.graded ? Math.round((res.right / res.graded) * 100) : 0;
         const sessionName = runner.mode === 'retake'
           ? `Revision · lần ${runner.retakeNo}` : `Chặng ${runner.stage + 1}`;
+        // Không có danh sách trục mà vẫn thiếu câu đúng: mở lại trên máy khác,
+        // câu sai không gắn trục, hoặc chưa nhận đủ kết quả chấm. Chỉ nói số câu
+        // sai khi số ấy đã chốt.
+        const [focusTitle, focusNote] = res.axes.length
+          ? ['Trục cần xem lại trong session này', '']
+          : res.right >= res.graded
+            ? ['Session này không có trục sai', 'Bạn đã trả lời đúng toàn bộ câu trong session.']
+            : res.persisted && !res.ungraded
+              ? ['Session này còn câu cần xem lại',
+                `Bạn chưa đúng ${res.graded - res.right} câu. Trang này chưa hiện được các câu đó thuộc trục nào.`]
+              : ['Chưa có đủ kết quả chấm',
+                res.persisted || deadlineClosed ? ''
+                  : 'Bạn gửi lại kết quả chặng để xem câu nào cần xem lại.'];
         $('cx-done')!.innerHTML = res.sealed
           ? '<section class="cx-session-summary is-sealed">'
             + '<header class="cx-session-summary__head"><div>'
@@ -678,8 +691,8 @@ export function CourseBehavior() {
               ? '<div class="cx-next cx-next--inline">'
                 + `<button class="av-button av-button-primary" id="cx-more" type="button">Làm chặng ${runner.stage + 2}</button></div>`
               : '<div id="cx-verdict"></div>')
-          :
-          '<section class="cx-session-summary">'
+          : res.scoreUnknown ? '<div id="cx-verdict"></div>'
+          : '<section class="cx-session-summary">'
           + '<header class="cx-session-summary__head"><div>'
           + '<p class="cx-eyebrow">Tổng kết session</p>'
           + `<h2>${esc(sessionName)} đã hoàn thành</h2>`
@@ -691,13 +704,13 @@ export function CourseBehavior() {
           + `<li><span>Trạng thái</span><b>${res.persisted ? 'Đã lưu' : 'Chờ gửi lại'}</b></li>`
           + '</ul>'
           + '<div class="cx-session-focus"><h3>'
-          + (res.axes.length ? 'Trục cần xem lại trong session này' : 'Session này không có trục sai')
+          + focusTitle
           + '</h3>'
           + (res.axes.length
             ? '<ul class="cx-axes">' + res.axes.map((a: any) =>
                 `<li class="cx-axis"><span>${esc(a.axis)}</span>`
                 + `<span class="cx-axis__n">${a.n} câu</span></li>`).join('') + '</ul>'
-            : '<p class="cx-verdict__sub">Bạn đã trả lời đúng toàn bộ câu trong session.</p>')
+            : focusNote ? `<p class="cx-verdict__sub">${focusNote}</p>` : '')
           + '</div></section>'
           // Chặng chưa tới máy chủ thì KHÔNG cho đi tiếp: đi tiếp là mang theo
           // một lỗ không vá được và verdict phủ-đủ-đề sẽ bác cả lượt ở phút
