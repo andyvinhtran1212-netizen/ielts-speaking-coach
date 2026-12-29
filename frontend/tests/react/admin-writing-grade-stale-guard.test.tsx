@@ -314,7 +314,7 @@ describe('WRITING-SAVE-STALE-GUARD-1 (D-241)', () => {
 
     fireEvent.click(within(document.getElementById('instructor-panel') as HTMLElement).getByRole('button', { name: '✓ Trả bài cho học viên' }));
     const confirmDialog = await screen.findByRole('alertdialog');
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Deliver bài' }));
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Trả bài cho học viên' }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0][0]).toBe('/admin/instructor/reviews/rev-claimed-1/deliver');
   });
