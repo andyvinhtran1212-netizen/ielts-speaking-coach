@@ -16345,6 +16345,14 @@ export interface components {
             total_questions?: number | null;
             /** Is Public */
             is_public?: boolean | null;
+            /** Part */
+            part?: number | null;
+            /** Active Question Count */
+            active_question_count?: number | null;
+            /** Required Question Count */
+            required_question_count?: number | null;
+            /** Eligible */
+            eligible?: boolean | null;
         };
         /** AdminFeedbackGroupOut */
         AdminFeedbackGroupOut: {
@@ -16383,6 +16391,8 @@ export interface components {
             count: number | null;
             /** Groups */
             groups: components["schemas"]["AdminFeedbackGroupOut"][];
+            /** Names */
+            names?: components["schemas"]["AdminFeedbackNameOut"][];
             /** Truncated */
             truncated: boolean;
             /** Malformed Count */
@@ -16428,6 +16438,33 @@ export interface components {
             identity_kind: "user" | "anonymous" | "unknown";
             /** Created At */
             created_at?: string | null;
+        };
+        /** AdminFeedbackNameOut */
+        AdminFeedbackNameOut: {
+            /**
+             * Skill
+             * @enum {string}
+             */
+            skill: "reading" | "listening" | "vocabulary";
+            /** Test Id */
+            test_id: string;
+            /** Title */
+            title?: string | null;
+            /** Content Id */
+            content_id?: string | null;
+            /** Content Status */
+            content_status?: ("draft" | "published" | "archived") | null;
+            /**
+             * Content Linkable
+             * @default false
+             */
+            content_linkable: boolean;
+            /** Exam Id */
+            exam_id?: string | null;
+            /** Exam Title */
+            exam_title?: string | null;
+            /** Exam Status */
+            exam_status?: ("draft" | "published" | "archived") | null;
         };
         /** AdminFeedbackStatusOut */
         AdminFeedbackStatusOut: {
@@ -17221,6 +17258,11 @@ export interface components {
             permissions: string[];
             /** Has Active Code */
             has_active_code: boolean;
+            /**
+             * Lookup Failed
+             * @default false
+             */
+            lookup_failed: boolean;
         };
         /** AdminUserCodeSummaryRowOut */
         AdminUserCodeSummaryRowOut: {
@@ -17261,7 +17303,7 @@ export interface components {
             /** Role */
             role?: ("user" | "student" | "instructor" | "admin") | null;
             /** Sessions Today */
-            sessions_today: number;
+            sessions_today?: number | null;
             /** Cohort Name */
             cohort_name?: string | null;
             /** Cohort Names */
@@ -17862,6 +17904,13 @@ export interface components {
              * @default false
              */
             has_sitting_in_progress: boolean;
+            /**
+             * Is Retake
+             * @default false
+             */
+            is_retake: boolean;
+            /** Result Wait Days */
+            result_wait_days?: number | null;
             /** Href */
             href: string;
         };
@@ -26147,6 +26196,62 @@ export interface components {
             /** Accuracy */
             accuracy?: number | null;
         };
+        /** ReadingTestListItem */
+        ReadingTestListItem: {
+            /** Id */
+            id: string;
+            /** Test Id */
+            test_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Module */
+            module?: string | null;
+            /** Time Limit Minutes */
+            time_limit_minutes?: number | null;
+            /** Passage Count */
+            passage_count?: number | null;
+            /** Total Questions */
+            total_questions?: number | null;
+            /** Band Target */
+            band_target?: unknown | null;
+            /** Created At */
+            created_at?: string | null;
+            /** User Best Score */
+            user_best_score?: number | null;
+            /**
+             * User Attempt Count
+             * @default 0
+             */
+            user_attempt_count: number;
+            /**
+             * User Submitted Attempt Count
+             * @default 0
+             */
+            user_submitted_attempt_count: number;
+            /**
+             * User Has Resumable Attempt
+             * @default false
+             */
+            user_has_resumable_attempt: boolean;
+            /** User Latest Attempt Id */
+            user_latest_attempt_id?: string | null;
+        };
+        /** ReadingTestListResponse */
+        ReadingTestListResponse: {
+            /** Items */
+            items: components["schemas"]["ReadingTestListItem"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /**
+             * Attempts Lookup Failed
+             * @default false
+             */
+            attempts_lookup_failed: boolean;
+        };
         /** ReadingTimeStatsOut */
         ReadingTimeStatsOut: {
             /** Avg Minutes */
@@ -26639,6 +26744,8 @@ export interface components {
              * @default
              */
             task2_text: string;
+            /** Base Saved At */
+            base_saved_at?: string | null;
         };
         /** SecurityAuditOut */
         SecurityAuditOut: {
@@ -29761,6 +29868,8 @@ export interface components {
              * @default
              */
             task2_text: string;
+            /** Base Saved At */
+            base_saved_at?: string | null;
         };
         /** WritingEntryResponse */
         WritingEntryResponse: {
@@ -53198,7 +53307,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ReadingTestListResponse"];
                 };
             };
             /** @description Validation Error */
@@ -55759,7 +55868,7 @@ export interface operations {
     exam_picker_page_admin_mock_exams_picker_get: {
         parameters: {
             query: {
-                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2";
+                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2" | "speaking-part1" | "speaking-part2" | "speaking-part3";
                 q?: string;
                 limit?: number;
                 offset?: number;

@@ -22,7 +22,7 @@ import base64
 import binascii
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
@@ -135,6 +135,10 @@ def _int(value: Any) -> Optional[int]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return int(value)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _band(value: Any) -> Optional[float]:
@@ -400,6 +404,28 @@ def build_results(sb, user_id: str, before) -> Dict[str, Any]:
 # ── assigned mock exams (FR-081) ──────────────────────────────────────────────
 
 
+def _exam_days(sb, user_id: str, sitting_ids: List[str]) -> Dict[str, date]:
+    """The Vietnam day each sitting was handed in (its last part)."""
+    if not sitting_ids:
+        return {}
+    rows = (sb.table("mock_exam_sittings")
+            .select("id, created_at, listening_submitted_at, reading_submitted_at, "
+                    "writing_submitted_at, speaking_completed_at")
+            .eq("user_id", user_id).in_("id", sitting_ids).execute().data or [])
+    stamps = {str(r["id"]): _sitting_submitted_at(r) for r in rows}
+    return {sid: ts.astimezone(student_today.VN_TZ).date() for sid, ts in stamps.items() if ts is not None}
+
+
+def _result_wait_days(sla: Any, exam_day: Optional[date]) -> Optional[int]:
+    """The exam's own "results in about N days", until N days after the exam day.
+    Past that the page says nothing: a promise already missed helps nobody."""
+    days = _int(sla)
+    if exam_day is None or days is None or days <= 0:
+        return None
+    waited = (_now().astimezone(student_today.VN_TZ).date() - exam_day).days
+    return days if waited <= days else None
+
+
 def _timed_minutes(ms, exam: Dict[str, Any], skills: List[str]) -> Optional[int]:
     """Minutes of the timed parts THIS learner sits; the exam total covers every skill."""
     seconds = sum(ms.section_duration_seconds(exam, s) or 0 for s in skills)
@@ -466,9 +492,12 @@ def build_assigned_exams(sb, user_id: str, *, open_only: bool = False) -> List[D
         else {str(e["id"]) for e in [*open_rows, *waiting]} | set(done)
     )
     # `starts_at` comes with migration 445, as the list does: never named with the flag off.
-    cols = "id, cohort_id, total_minutes, exam_mode" + (
+    cols = "id, cohort_id, total_minutes, exam_mode, review_sla_days" + (
         ", starts_at, listening_test_id, reading_minutes, writing_minutes" if audience_enabled else "")
     meta = _tests_by_id(sb, "mock_exams", cols, exam_ids)
+
+    exam_days = _exam_days(sb, user_id, [str(s["sitting_id"]) for s in done.values()
+                                         if s.get("status") != "released"])
 
     def _open_skills(exam_id: str, exam_row: Dict[str, Any], in_audience: bool) -> Optional[List[str]]:
         if in_audience:
@@ -525,19 +554,25 @@ def build_assigned_exams(sb, user_id: str, *, open_only: bool = False) -> List[D
                {"mode": None, "opens_at": None, "closes_at": None,
                 "total_minutes": _int(e.get("total_minutes"))}),
             "has_sitting_in_progress": bool(mine),
+            "is_retake": ms.is_retake(meta.get(exam_id) or e),
+            "result_wait_days": None,
             "href": href,
         })
     if open_only:
         return [r for r in out if r["state"] == "open"]
     for exam_id, s in done.items():
         released = s.get("status") == "released"
+        exam = meta.get(exam_id) or {}
         out.append({
             "exam_id": exam_id, "title": s.get("title") or "Mock test", "mode": None,
             "state": "released" if released else "submitted",
             "opens_at": None, "closes_at": None,
             "skills": ms.sitting_skills(s),
-            "total_minutes": _int((meta.get(exam_id) or {}).get("total_minutes")),
+            "total_minutes": _int(exam.get("total_minutes")),
             "has_sitting_in_progress": False,
+            "is_retake": ms.is_retake(exam),
+            "result_wait_days": None if released else _result_wait_days(
+                exam.get("review_sla_days"), exam_days.get(str(s["sitting_id"]))),
             "href": f"/mock/result?{urlencode({'sitting': str(s['sitting_id'])})}",
         })
     now = datetime.now(timezone.utc)
