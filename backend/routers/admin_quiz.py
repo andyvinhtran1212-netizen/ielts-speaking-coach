@@ -28,6 +28,7 @@ from starlette.concurrency import run_in_threadpool
 from database import supabase_admin
 from routers.admin import require_admin
 from services.async_pg_engine import create_asyncpg_engine
+from services.content_import_service import decode_utf8_upload
 from services.quiz_import import PublishState, import_quiz_file
 from services.topic_service import run_content_write
 from models.grammar_quiz_revisions import (
@@ -154,7 +155,7 @@ async def import_bank(
     authorization: str | None = Header(None),
 ):
     await require_admin(authorization)
-    text = (await file.read()).decode("utf-8", errors="replace")
+    text = decode_utf8_upload(await file.read())
     return await asyncio.to_thread(
         run_content_write, import_quiz_file,
         text, topic_id=topic_id, dry_run=dry_run,

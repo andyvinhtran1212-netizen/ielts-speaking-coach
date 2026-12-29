@@ -1,7 +1,7 @@
 // The review desk must show the server's refusal where the reviewer is looking:
 // inside the release dialog, not at the top of a page the dialog covers.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-mrr-1', email: 'admin@test.local', role: 'admin' }),
@@ -30,6 +30,12 @@ let rosterFails: boolean;
 let get: ReturnType<typeof vi.fn>;
 const detailReads = () => get.mock.calls.filter(([path]) => String(path).startsWith('/admin/mock-reviews/')).map(([path]) => path);
 
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
 beforeEach(() => {
   rosterFails = false;
   get = vi.fn(async (path: string) => {
@@ -43,6 +49,8 @@ beforeEach(() => {
     if (path === '/admin/mock-reviews/rev-minh') return detail('rev-minh', MINH, 'Minh');
     throw new Error(`unexpected GET ${path}`);
   });
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); };
   Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn() } });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as { api?: unknown }).api; });
