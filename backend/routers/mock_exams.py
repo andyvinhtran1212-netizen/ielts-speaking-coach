@@ -62,10 +62,10 @@ def _student_write_lock(user_id) -> asyncio.Lock:
     return lock
 
 
-async def _student_write(user_id, fn, *args):
-    """Run the sync write ``fn(*args)`` in a worker thread under the student's lock."""
+async def _student_write(user_id, fn, *args, **kwargs):
+    """Run the sync write ``fn(*args, **kwargs)`` in a worker thread under the student's lock."""
     async with _student_write_lock(user_id):
-        work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+        work = asyncio.ensure_future(asyncio.to_thread(fn, *args, **kwargs))
         try:
             return await asyncio.shield(work)
         except asyncio.CancelledError:
@@ -94,6 +94,8 @@ def _raise_for(e: Exception):
         raise HTTPException(404, str(e))
     if isinstance(e, (svc.WindowClosedError, svc.NotEligibleError, PermissionError)):
         raise HTTPException(403, str(e))
+    if isinstance(e, svc.WritingDraftMovedError):
+        raise HTTPException(409, e.to_detail())
     if isinstance(e, svc.SittingConflictError):
         raise HTTPException(409, str(e))
     if isinstance(e, (svc.MockExamError, HTTPException)):
@@ -116,11 +118,13 @@ class SpeakingBody(BaseModel):
 class WritingBody(BaseModel):
     task1_text: str = ""
     task2_text: str = ""
+    base_saved_at: str | None = None
 
 
 class SectionSubmitBody(BaseModel):
     task1_text: str = ""
     task2_text: str = ""
+    base_saved_at: str | None = None
 
 
 class IntegrityBody(BaseModel):
@@ -233,6 +237,20 @@ def _sitting_state_sync(sitting_id: str, user_id) -> dict:
     content = svc.get_exam_content_for_sitting(sitting)
     # Owner checked above; Task 1 chart refs become short-lived signed URLs.
     attach_signed_image_urls([content.get("writing_task1"), content.get("writing_task2")])
+    speaking_resume = None
+    if content.get("has_speaking") and not sitting.get("speaking_completed_at"):
+        try:
+            speaking_resume = svc.sitting_speaking_resume_summary(sitting_id, user_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[mock-exams] speaking_resume lookup failed sitting=%s: %s", sitting_id, exc)
+        if (speaking_resume or {}).get("already_submitted"):
+            # The summary just recorded the submitted Speaking on this sitting.
+            # Return the row as it is now, not the copy read above, or the room
+            # keeps offering Start Speaking.
+            try:
+                sitting = svc.get_sitting(sitting_id) or sitting
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[mock-exams] sitting re-read failed sitting=%s: %s", sitting_id, exc)
     return {
         "sitting": sitting,
         "exam": content,
@@ -259,6 +277,7 @@ def _sitting_state_sync(sitting_id: str, user_id) -> dict:
         # FR-014: per-section state of a back-to-back self-paced sitting
         # (null for every other sitting, and always while the flag is off).
         "self_paced": self_paced,
+        "speaking_resume": speaking_resume,
     }
 
 
@@ -318,8 +337,10 @@ async def submit_writing(
 ):
     user = await get_supabase_user(authorization)
     try:
+        kwargs = {"base_saved_at": body.base_saved_at} if "base_saved_at" in body.model_fields_set else {}
         return await _student_write(
-            user["id"], svc.submit_writing, sitting_id, user["id"], body.task1_text, body.task2_text)
+            user["id"], svc.submit_writing, sitting_id, user["id"], body.task1_text, body.task2_text,
+            **kwargs)
     except Exception as e:  # noqa: BLE001
         _raise_for(e)
 
@@ -378,8 +399,10 @@ def _submit_section_sync(sitting_id: str, user_id, section: str,
     soon as the claim returns, so a cancelled request still sees them (PC-J468).
     Same order of writes as before."""
     try:
+        kwargs = {"base_saved_at": body.base_saved_at} if "base_saved_at" in body.model_fields_set else {}
         result = svc.submit_section(
             sitting_id, user_id, section, body.task1_text, body.task2_text,
+            **kwargs,
         )
     except Exception as e:  # noqa: BLE001
         _raise_for(e)

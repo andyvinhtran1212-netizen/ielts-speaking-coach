@@ -6,6 +6,10 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('client-only', () => ({}));
+// The switches preload these chunks while they wait; a real import can still be
+// loading when the last test ends, and vitest then fails the run.
+vi.mock('@/app/(authed-home)/home/today-v2', () => ({ default: () => null }));
+vi.mock('@/app/(authed-my-class)/course/assigned/assigned-v2', () => ({ default: () => null }));
 vi.mock('next/font/google', () => ({
   Source_Sans_3: () => ({ variable: '--font-sans', className: 'font-sans' }),
   Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),

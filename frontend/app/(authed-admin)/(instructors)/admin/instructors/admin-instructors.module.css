@@ -1,0 +1,166 @@
+/*
+ * V2 content styles for /admin/instructors (mục 674 · D-820).
+ * Uses ONLY --av2-* tokens. Classes are doubled to outrank `.av2-root` element
+ * rules and legacy `admin-surface.css`.
+ */
+
+.search.search {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-2);
+  flex: 0 1 320px;
+  min-width: 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+}
+
+.search.search input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--av2-control-md);
+  margin: 0;
+  padding: 0 var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: var(--av2-fw-regular) var(--av2-fs-15) / var(--av2-lh-body) var(--av2-font-sans);
+}
+
+.search.search input::placeholder {
+  color: var(--av2-muted);
+}
+
+.search.search input:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.results.results {
+  margin: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  font-variant-numeric: tabular-nums;
+}
+
+.list.list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-6);
+}
+
+.card.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-6);
+  min-width: 0;
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+}
+
+.cardHead.cardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--av2-space-5);
+  flex-wrap: wrap;
+}
+
+.identity.identity {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--av2-space-5);
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.identity.identity > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-1);
+  min-width: 0;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-14);
+  overflow-wrap: anywhere;
+}
+
+.identity.identity code {
+  color: var(--av2-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--av2-fs-12);
+}
+
+.avatar.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+  color: var(--av2-ink);
+  font-weight: var(--av2-fw-strong);
+}
+
+.name.name {
+  margin: 0;
+  color: var(--av2-ink);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-18);
+  font-weight: var(--av2-fw-strong);
+  line-height: 1.3;
+}
+
+.metrics.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--av2-space-5) var(--av2-space-6);
+  margin: 0;
+  padding-top: var(--av2-space-5);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.metric.metric {
+  min-width: 0;
+}
+
+.metric.metric dt,
+.metric.metric small {
+  display: block;
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-12);
+  line-height: 1.4;
+}
+
+.metric.metric dd {
+  margin: var(--av2-space-1) 0;
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-18);
+  font-weight: var(--av2-fw-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1100px) {
+  .list.list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .search.search {
+    flex-basis: 100%;
+  }
+
+  .card.card {
+    padding: var(--av2-space-5);
+  }
+
+  .metrics.metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
