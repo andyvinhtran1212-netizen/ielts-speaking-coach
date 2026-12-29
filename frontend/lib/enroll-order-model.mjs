@@ -56,6 +56,7 @@ export function normalizeOrder(raw) {
     cancelReason: o.cancel_reason === 'learner' || o.cancel_reason === 'admin' ? o.cancel_reason : null,
     cancelNote: str(o.cancel_note),
     cancelledAt: iso(o.cancelled_at),
+    entitlementStartsAt: iso(o.entitlement_starts_at),
     entitlementExpiresAt: iso(o.entitlement_expires_at),
     creditsGranted: nonNeg(o.credits_granted),
     transfer: normalizeTransfer(o.transfer),
@@ -124,13 +125,38 @@ export function shortfall(order) {
 }
 
 /**
- * FR-055: the carried credits of this course from `GET /api/me/courses`
- * (`items[].product_slug`, `credits.carry_balance`, `carry_expires_at`).
- * Null when there is nothing carried or the course is not in the list.
+ * True when an order was confirmed for a term that starts strictly after
+ * `confirmed_at` (server clocks) and has not started yet on the learner's clock
+ * (RENEW-ORDER-START-DATE-1 / Bản 1.1). Missing fields fall back to normal copy.
  */
-export function carryFor(rawCourses, slug) {
-  if (!slug || !rawCourses || typeof rawCourses !== 'object' || !Array.isArray(rawCourses.items)) return null;
-  const row = rawCourses.items.find((item) => item && typeof item === 'object' && item.product_slug === slug);
+export function isEarlyRenewal(order, nowMs = Date.now()) {
+  if (!order?.entitlementStartsAt || !order?.confirmedAt) return false;
+  const startMs = Date.parse(order.entitlementStartsAt);
+  const confirmMs = Date.parse(order.confirmedAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(confirmMs)) return false;
+  return startMs > confirmMs && startMs > nowMs;
+}
+
+/**
+ * FR-055 & RENEW-ORDER-START-DATE-1: the carried credits of this order's
+ * entitlement from `GET /api/me/courses`. Matches all three:
+ *   1. `product_slug === slug`
+ *   2. `expires_at` equals `orderExpiresAt` as an instant
+ *   3. `source === 'enrollment_order'` (never an admin grant with the same expiry)
+ * Null when nothing matches or nothing was carried.
+ */
+export function carryFor(rawCourses, slug, orderExpiresAt = null) {
+  if (!slug || !iso(orderExpiresAt) || !rawCourses || typeof rawCourses !== 'object' || !Array.isArray(rawCourses.items)) {
+    return null;
+  }
+  const targetMs = Date.parse(orderExpiresAt);
+  const row = rawCourses.items.find((item) => {
+    if (!item || typeof item !== 'object') return false;
+    if (item.product_slug !== slug) return false;
+    if (item.source !== 'enrollment_order') return false;
+    if (!iso(item.expires_at)) return false;
+    return Date.parse(item.expires_at) === targetMs;
+  });
   const credits = row?.credits && typeof row.credits === 'object' ? row.credits : null;
   const balance = nonNeg(credits?.carry_balance);
   if (!balance) return null;

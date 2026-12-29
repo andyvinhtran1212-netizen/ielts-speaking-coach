@@ -12,6 +12,7 @@ export type SpeakingDailyCell = {
   state: SpeakingDailyCellState;
   score: number | null;
   session_id: string | null;
+  reason?: 'left' | 'no-account' | null;
 };
 
 export type SpeakingDailyStudentRow = {
@@ -62,6 +63,7 @@ export type SpeakingPerformancePayload = {
   items: SpeakingPerformanceRow[];
   assignment_count: number;
   kinds: string[];
+  stale: boolean;
 };
 
 export type SpeakingDayGroup = {
