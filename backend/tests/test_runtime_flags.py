@@ -184,3 +184,310 @@ async def test_admin_router_flips_flag(monkeypatch):
     )
     assert out["flag"]["enabled"] is False
     assert runtime_flags.is_enabled("writing_submit") is False
+
+
+# ── FLAG-LAST-KNOWN-1 (1306, D-1728) ─────────────────────────────────────────
+
+
+class _CountingSupabase(_FakeSupabase):
+    def __init__(self, fail=False):
+        super().__init__(fail=fail)
+        self.read_calls = 0
+
+    def table(self, name):
+        parent = self
+
+        class _CountingQuery(_Query):
+            def execute(self):
+                if not hasattr(self, "_upsert_row"):
+                    parent.read_calls += 1
+                return super().execute()
+
+        return _CountingQuery(self.rows, name, fail=self.fail)
+
+
+def _make_arun(fake):
+    async def _run(build):
+        return build(fake).execute()
+
+    return _run
+
+
+@pytest.mark.parametrize("mode", ("sync", "async"))
+@pytest.mark.parametrize(
+    "seed,advance,default,on_error,expected",
+    [
+        (True, 30.0, False, False, True),     # previously on -> stays on
+        (False, 30.0, True, True, False),     # previously off -> stays off
+        ("skip", 0.0, True, False, False),    # never read -> on_error fallback
+        (True, 601.0, False, False, False),   # past 600s -> on_error fallback
+        (None, 30.0, True, False, True),      # missing row remembered as no-row
+    ],
+)
+def test_last_known_matrix_sync_and_async(monkeypatch, caplog, mode, seed, advance, default, on_error, expected):
+    import asyncio
+
+    t = [1000.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    fake = _CountingSupabase()
+    if seed is True or seed is False:
+        fake.rows["k"] = {"key": "k", "enabled": seed}
+    monkeypatch.setattr(runtime_flags, "supabase_admin", fake)
+    arun = _make_arun(fake)
+
+    def _call():
+        if mode == "sync":
+            return runtime_flags.is_enabled("k", default=default, on_error=on_error, last_known_for=600.0)
+        return asyncio.run(
+            runtime_flags.ais_enabled("k", default=default, run=arun, on_error=on_error, last_known_for=600.0)
+        )
+
+    if seed != "skip":
+        first = _call()
+        assert first is (default if seed is None else seed)
+
+    fake.fail = True
+    t[0] += advance
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="services.runtime_flags"):
+        got = _call()
+    assert got is expected
+    assert any("lookup failed" in rec.message for rec in caplog.records)
+
+    if seed == "skip":
+        # Never store the fallback (on_error=False) as last-known.
+        assert "k" not in runtime_flags._last_known
+
+
+@pytest.mark.parametrize("mode", ("sync", "async"))
+def test_outage_backoff_reads_once_across_20_requests_in_5s(monkeypatch, mode):
+    import asyncio
+
+    t = [2000.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    fake = _CountingSupabase()
+    fake.rows["k"] = {"key": "k", "enabled": True}
+    monkeypatch.setattr(runtime_flags, "supabase_admin", fake)
+    arun = _make_arun(fake)
+
+    def _call():
+        if mode == "sync":
+            return runtime_flags.is_enabled("k", default=False, on_error=False, last_known_for=600.0)
+        return asyncio.run(
+            runtime_flags.ais_enabled("k", default=False, run=arun, on_error=False, last_known_for=600.0)
+        )
+
+    assert _call() is True
+    assert fake.read_calls == 1
+
+    # Advance past 15s TTL and trigger outage.
+    fake.fail = True
+    t[0] += 20.0
+    results = []
+    for i in range(20):
+        t[0] += 0.2  # total 4.0s < 5.0s backoff
+        results.append(_call())
+    assert results == [True] * 20
+    assert fake.read_calls == 2  # 1 initial healthy + 1 failed read inside 5s
+
+    # Past 5s backoff, next request retries the store once.
+    t[0] += 2.0
+    assert _call() is True
+    assert fake.read_calls == 3
+
+
+def test_healthy_db_flip_off_still_takes_effect_after_15s(monkeypatch):
+    t = [3000.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    fake = _CountingSupabase()
+    fake.rows["k"] = {"key": "k", "enabled": True}
+    monkeypatch.setattr(runtime_flags, "supabase_admin", fake)
+
+    assert runtime_flags.is_enabled("k", default=False, on_error=False, last_known_for=600.0) is True
+    fake.rows["k"]["enabled"] = False
+    t[0] += runtime_flags._TTL_SECONDS + 0.1
+    assert runtime_flags.is_enabled("k", default=False, on_error=False, last_known_for=600.0) is False
+
+
+def test_stale_sync_read_finishing_after_set_flag_does_not_overwrite_last_known(monkeypatch):
+    import threading
+
+    t = [4000.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    fake = _CountingSupabase()
+    fake.rows["k"] = {"key": "k", "enabled": True}
+    monkeypatch.setattr(runtime_flags, "supabase_admin", fake)
+
+    entered = threading.Event()
+    release = threading.Event()
+    real_query = runtime_flags._flag_query
+
+    def _blocking_query(key):
+        def _build(db):
+            q = real_query(key)(db)
+            real_exec = q.execute
+
+            def _exec():
+                res = real_exec()  # snapshot True before set_flag mutates the store
+                entered.set()
+                release.wait(timeout=5)
+                return res
+
+            q.execute = _exec
+            return q
+
+        return _build
+
+    monkeypatch.setattr(runtime_flags, "_flag_query", _blocking_query)
+    out = []
+    worker = threading.Thread(
+        target=lambda: out.append(
+            runtime_flags.is_enabled("k", default=False, on_error=False, last_known_for=600.0)
+        )
+    )
+    worker.start()
+    assert entered.wait(timeout=5)
+
+    # Write flips flag to False while the read is still in flight.
+    runtime_flags.set_flag("k", False)
+    release.set()
+    worker.join(timeout=5)
+    assert out == [True]
+    # Neither _cache nor _last_known was poisoned by the stale True read.
+    assert "k" not in runtime_flags._cache
+    assert runtime_flags._last_known["k"][0] is False
+
+    # Even if DB now goes down, the written False value survives.
+    fake.fail = True
+    monkeypatch.setattr(runtime_flags, "_flag_query", real_query)
+    assert runtime_flags.is_enabled("k", default=True, on_error=True, last_known_for=600.0) is False
+
+
+def test_stale_async_read_finishing_after_set_flag_does_not_overwrite_last_known(monkeypatch):
+    import asyncio
+
+    t = [4500.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    fake = _CountingSupabase()
+    fake.rows["k"] = {"key": "k", "enabled": True}
+    monkeypatch.setattr(runtime_flags, "supabase_admin", fake)
+
+    async def _scenario():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _slow_run(build):
+            res = build(fake).execute()  # reads True before set_flag
+            entered.set()
+            await release.wait()
+            return res
+
+        task = asyncio.create_task(
+            runtime_flags.ais_enabled("k", default=False, run=_slow_run, on_error=False, last_known_for=600.0)
+        )
+        await entered.wait()
+        runtime_flags.set_flag("k", False)
+        release.set()
+        got = await task
+        assert got is True
+        assert "k" not in runtime_flags._cache
+        assert runtime_flags._last_known["k"][0] is False
+
+    asyncio.run(_scenario())
+
+
+def test_stale_read_error_after_set_flag_does_not_install_backoff(monkeypatch):
+    import asyncio
+
+    t = [4800.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    fake = _CountingSupabase()
+    fake.rows["k"] = {"key": "k", "enabled": False}
+    monkeypatch.setattr(runtime_flags, "supabase_admin", fake)
+
+    async def _scenario():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _failing_run(_build):
+            entered.set()
+            await release.wait()
+            raise RuntimeError("late timeout")
+
+        task = asyncio.create_task(
+            runtime_flags.ais_enabled("k", default=False, run=_failing_run, on_error=False, last_known_for=600.0)
+        )
+        await entered.wait()
+        runtime_flags.set_flag("k", True)
+        release.set()
+        await task
+        assert "k" not in runtime_flags._error_until
+        assert runtime_flags._last_known["k"][0] is True
+
+    asyncio.run(_scenario())
+
+
+def test_set_flag_failure_does_not_update_last_known(monkeypatch):
+    fake = _CountingSupabase()
+    fake.rows["k"] = {"key": "k", "enabled": True}
+    monkeypatch.setattr(runtime_flags, "supabase_admin", fake)
+
+    assert runtime_flags.is_enabled("k", default=False, on_error=False, last_known_for=600.0) is True
+    fake.fail = True
+    with pytest.raises(RuntimeError, match="boom"):
+        runtime_flags.set_flag("k", False)
+    assert runtime_flags._last_known["k"][0] is True
+
+
+def test_callers_without_last_known_for_and_strict_are_unchanged(monkeypatch):
+    t = [5000.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    fake = _CountingSupabase()
+    fake.rows["k"] = {"key": "k", "enabled": True}
+    monkeypatch.setattr(runtime_flags, "supabase_admin", fake)
+
+    assert runtime_flags.is_enabled("k", default=False, on_error=False, last_known_for=600.0) is True
+    t[0] += 20.0
+    fake.fail = True
+
+    # Caller with last_known_for gets last-known True and installs 5s backoff.
+    assert runtime_flags.is_enabled("k", default=False, on_error=False, last_known_for=600.0) is True
+    assert fake.read_calls == 2
+    assert runtime_flags._cache["k"][1] == 5015.0  # expired entry untouched
+    assert "k" in runtime_flags._last_known
+    assert "k" in runtime_flags._error_until
+
+    # Caller WITHOUT last_known_for ignores both _last_known and _error_until.
+    assert runtime_flags.is_enabled("k", default=False, on_error=False) is False
+    assert fake.read_calls == 3
+
+    # is_enabled_strict ignores both _last_known and _error_until and still raises.
+    with pytest.raises(runtime_flags.FlagLookupError):
+        runtime_flags.is_enabled_strict("k", default=False)
+    assert fake.read_calls == 4
+
+    # clear_cache clears all three dicts.
+    runtime_flags.clear_cache()
+    assert runtime_flags._cache == {}
+    assert runtime_flags._last_known == {}
+    assert runtime_flags._error_until == {}
+
+
+def test_maintenance_guard_holds_last_known_for_600s(monkeypatch):
+    from services import maintenance_guard
+
+    t = [6000.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    fake = _CountingSupabase()
+    fake.rows[maintenance_guard.MAINTENANCE_FLAG] = {
+        "key": maintenance_guard.MAINTENANCE_FLAG,
+        "enabled": True,
+    }
+    monkeypatch.setattr(runtime_flags, "supabase_admin", fake)
+
+    assert maintenance_guard.in_maintenance() is True
+    fake.fail = True
+    t[0] += 120.0
+    assert maintenance_guard.in_maintenance() is True
+    t[0] += 500.0  # age = 620s > 600s
+    assert maintenance_guard.in_maintenance() is False

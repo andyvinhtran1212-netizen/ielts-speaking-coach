@@ -9,11 +9,15 @@ within one cache window.
 
 Semantics:
   * missing row  -> the caller's ``default`` (normally True = enabled)
-  * lookup error -> the caller's ``on_error`` when given, else its ``default``,
-    logged (fail-open by default: the switch must never become its own outage;
-    if the DB is down the guarded mutation is failing anyway). A flag that
-    gates a paid AI call passes ``on_error=False`` so an outage disables it
-    (AIBUDGET-0033 FR-006); callers that omit ``on_error`` are unchanged.
+  * lookup error -> if ``last_known_for`` is given and a prior lookup succeeded
+    within that many seconds, returns that last-known value (logged) and skips
+    further lookups for ``_ERROR_BACKOFF_SECONDS`` (5 s). Otherwise returns the
+    caller's ``on_error`` when given, else its ``default``, logged (fail-open
+    by default: the switch must never become its own outage; if the DB is down
+    the guarded mutation is failing anyway). A flag that gates a paid AI call
+    passes ``on_error=False`` without ``last_known_for`` so an outage disables
+    it (AIBUDGET-0033 FR-006); callers that omit ``on_error`` and
+    ``last_known_for`` are unchanged.
   * flag row     -> its ``enabled`` value, cached for ``_TTL_SECONDS``
 
 Worst-case flip latency = one TTL window (15 s) — measured against the plan's
@@ -24,6 +28,7 @@ documented in docs/adr/ADR-010-mutation-kill-switch.md as the fallback.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 from fastapi import HTTPException
@@ -33,16 +38,33 @@ from database import supabase_admin
 logger = logging.getLogger(__name__)
 
 _TTL_SECONDS = 15.0
+_ERROR_BACKOFF_SECONDS = 5.0
+
+# Guard only the in-memory dicts below; never hold across I/O.
+_lock = threading.Lock()
 
 # key -> (stored_value_or_None, expires_at_monotonic). None = "no row" — the
 # absence itself is cached and each caller's ``default`` is resolved at read
 # time, so two call sites with different defaults never poison each other.
 _cache: dict[str, tuple[bool | None, float]] = {}
 
+# Separate from ``_cache`` so ``is_enabled_strict`` keeps its exact contract
+# (FLAG-LAST-KNOWN-1, D-1728):
+#   _last_known: key -> (stored_value_or_None, recorded_at_monotonic)
+#   _error_until: key -> monotonic timestamp until which retries are skipped
+#   _write_seq: key -> monotonic counter bumped after set_flag() succeeds so an
+#               in-flight read started before the write cannot overwrite state
+_last_known: dict[str, tuple[bool | None, float]] = {}
+_error_until: dict[str, float] = {}
+_write_seq: dict[str, int] = {}
+
 
 def clear_cache() -> None:
     """Test hook + post-write invalidation."""
-    _cache.clear()
+    with _lock:
+        _cache.clear()
+        _last_known.clear()
+        _error_until.clear()
 
 
 def _flag_query(key: str):
@@ -59,23 +81,105 @@ def _on_lookup_error(key: str, exc: Exception, default: bool, on_error: bool | N
     return default if on_error is None else on_error
 
 
-def is_enabled(key: str, default: bool = True, *, on_error: bool | None = None) -> bool:
+def _resolve_last_known(
+    key: str,
+    now: float,
+    last_known_for: float,
+    default: bool,
+) -> tuple[bool, float] | None:
+    """Return ``(value, age_seconds)`` if a fresh last-known value exists."""
+    with _lock:
+        entry = _last_known.get(key)
+    if entry is None:
+        return None
+    stored, recorded_at = entry
+    age = now - recorded_at
+    if age <= last_known_for:
+        return (default if stored is None else stored, age)
+    return None
+
+
+def _read_preflight(
+    key: str,
+    now: float,
+    default: bool,
+    on_error: bool | None,
+    last_known_for: float | None,
+) -> tuple[bool | None, int]:
+    """Return ``(cached_or_backoff_value, write_seq)`` before issuing a DB read."""
+    use_last_known = last_known_for is not None and last_known_for > 0
+    with _lock:
+        hit = _cache.get(key)
+        if hit is not None and hit[1] > now:
+            return (default if hit[0] is None else hit[0], 0)
+        gen = _write_seq.get(key, 0)
+        retry_at = _error_until.get(key) if use_last_known else None
+    if retry_at is not None and retry_at > now:
+        lk = _resolve_last_known(key, now, last_known_for, default)  # type: ignore[arg-type]
+        if lk is not None:
+            return (lk[0], gen)
+        return (default if on_error is None else on_error, gen)
+    return (None, gen)
+
+
+def _record_success(key: str, gen: int, stored: bool | None, done_at: float) -> None:
+    with _lock:
+        if _write_seq.get(key, 0) != gen:
+            return
+        _cache[key] = (stored, done_at + _TTL_SECONDS)
+        _last_known[key] = (stored, done_at)
+        _error_until.pop(key, None)
+
+
+def _handle_error(
+    key: str,
+    gen: int,
+    exc: Exception,
+    default: bool,
+    on_error: bool | None,
+    last_known_for: float | None,
+) -> bool:
+    if last_known_for is not None and last_known_for > 0:
+        done_at = time.monotonic()
+        with _lock:
+            if _write_seq.get(key, 0) == gen:
+                _error_until[key] = done_at + _ERROR_BACKOFF_SECONDS
+        lk = _resolve_last_known(key, done_at, last_known_for, default)
+        if lk is not None:
+            value, age = lk
+            logger.warning(
+                "[runtime_flags] lookup failed for %r; using last-known value %s (age=%.1fs): %s",
+                key, value, age, exc,
+            )
+            return value
+    return _on_lookup_error(key, exc, default, on_error)
+
+
+def is_enabled(
+    key: str,
+    default: bool = True,
+    *,
+    on_error: bool | None = None,
+    last_known_for: float | None = None,
+) -> bool:
     """Return the flag state, reading through the in-process cache.
 
     ``on_error`` is returned when the lookup fails (not cached); ``None`` keeps
-    the fail-open ``default``.
+    the fail-open ``default``. When ``last_known_for`` (seconds) is given, a
+    lookup error falls back to the most recent successful read if it is within
+    that window and backs off retries for ``_ERROR_BACKOFF_SECONDS`` (5 s).
     """
     now = time.monotonic()
-    hit = _cache.get(key)
-    if hit is not None and hit[1] > now:
-        return default if hit[0] is None else hit[0]
+    preflight, gen = _read_preflight(key, now, default, on_error, last_known_for)
+    if preflight is not None:
+        return preflight
 
     try:
         stored = _stored(_flag_query(key)(supabase_admin).execute())
     except Exception as exc:  # see module docstring
-        return _on_lookup_error(key, exc, default, on_error)
+        return _handle_error(key, gen, exc, default, on_error, last_known_for)
 
-    _cache[key] = (stored, now + _TTL_SECONDS)
+    _record_success(key, gen, stored, time.monotonic())
     return default if stored is None else stored
 
 
@@ -101,32 +205,38 @@ def is_enabled_strict(key: str, default: bool = False) -> bool:
     return default if stored is None else stored
 
 
-async def ais_enabled(key: str, default: bool = True, *, run,
-                     on_error: bool | None = None) -> bool:
-    """:func:`is_enabled` (same cache, TTL and ``on_error``) with a cache miss
-    awaited through ``run(build)``.
+async def ais_enabled(
+    key: str,
+    default: bool = True,
+    *,
+    run,
+    on_error: bool | None = None,
+    last_known_for: float | None = None,
+) -> bool:
+    """:func:`is_enabled` (same cache, TTL, ``on_error`` and ``last_known_for``)
+    with a cache miss awaited through ``run(build)``.
 
     PC-J05: ``run`` is the async-DB facade's ``aexecute``, handed in by /auth/me
     when ``USE_ASYNC_DB`` is on. This module never picks the client itself, so
     the facade allowlist (ASYNCAUTH-0036 FR-005) stays the routers that call it.
     """
     now = time.monotonic()
-    hit = _cache.get(key)
-    if hit is not None and hit[1] > now:
-        return default if hit[0] is None else hit[0]
+    preflight, gen = _read_preflight(key, now, default, on_error, last_known_for)
+    if preflight is not None:
+        return preflight
 
     try:
         stored = _stored(await run(_flag_query(key)))
     except Exception as exc:  # see module docstring
-        return _on_lookup_error(key, exc, default, on_error)
+        return _handle_error(key, gen, exc, default, on_error, last_known_for)
 
-    _cache[key] = (stored, now + _TTL_SECONDS)
+    _record_success(key, gen, stored, time.monotonic())
     return default if stored is None else stored
 
 
 def set_flag(key: str, enabled: bool, note: str | None = None,
              updated_by: str | None = None) -> dict:
-    """Upsert a flag and invalidate its cache entry. Returns the stored row."""
+    """Upsert a flag, invalidate cache, and update last-known after write succeeds."""
     row = {
         "key": key,
         "enabled": enabled,
@@ -134,8 +244,13 @@ def set_flag(key: str, enabled: bool, note: str | None = None,
         "updated_by": updated_by,
     }
     res = supabase_admin.table("runtime_flags").upsert(row).execute()
-    _cache.pop(key, None)
     stored = (res.data or [row])[0]
+    written_at = time.monotonic()
+    with _lock:
+        _cache.pop(key, None)
+        _error_until.pop(key, None)
+        _write_seq[key] = _write_seq.get(key, 0) + 1
+        _last_known[key] = (bool(stored["enabled"]), written_at)
     return stored
 
 
