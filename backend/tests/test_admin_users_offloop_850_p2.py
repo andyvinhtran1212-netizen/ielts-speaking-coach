@@ -15,6 +15,7 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -23,6 +24,20 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi import HTTPException
+
+
+@pytest.fixture(autouse=True)
+def _no_gc_pause():
+    """A full (gen 2) collection can pause the loop ~0.4 s late in a long run. It is
+    not sync I/O, so keep the collector out of the /health timing."""
+    was_enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
 
 ADMIN_ID = "00000000-0000-0000-0000-000000000001"
 TARGET_ID = "00000000-0000-0000-0000-000000000002"
