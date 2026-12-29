@@ -1851,3 +1851,12 @@ The admin Reading preview reads its rows off the event loop (items 819 and 820),
 | Retired source check | Replacement |
 |---|---|
 | `frontend/tests/admin-mock-reviews-next-behavior.test.mjs`: the component text contains `row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing)` | `frontend/tests/react/admin-mock-reviews-short-exam-1241.test.tsx`: renders the roster with `writing_not_applicable: true` and checks that "Không áp dụng" shows and the word counts do not |
+
+## Class assignment due-extend and reopen missing-student notice — 2026-12-25 (CLASS-DUE-EXTEND-BACKFILL-1 / D-1183)
+
+Changing a due date or reopening an assignment now combines the audit-log warning and the missing-student backfill notice in the single `StatusBanner` via `applyWriteBanner`. Per `TESTPOLICY-0057`, the two source regexes that pinned the old inline calls were retired (not loosened) and replaced by executed React Vitest tests:
+
+| Retired source check | Replacement (`frontend/tests/react/admin-class-due-extend-backfill-911.test.tsx`, renders `AdminClassHomework`) |
+|---|---|
+| `frontend/tests/admin-action-log.test.mjs` (`admin-class-homework.tsx` `audit_logged === false` banner regex) | "keeps both audit-log warning and missing-student notice in the single banner when both occur" |
+| `frontend/tests/admin-due-date-edit.test.mjs` (`saveDue` `setDueEditor(null); await canonicalMutation(...)` regex) | "closes dialog, reloads list, shows missing count, and opens backfill dialog to submit POST /backfill" & "shows normal success copy when missing_students is 0" |

@@ -58,9 +58,8 @@ describe('gửi lệnh đổi hạn', () => {
     assert.match(SAVE, /due_date: date, due_time: time, expected_due_at: dueEditor\.assignment\.due_at/);
     assert.match(SAVE, /const date = dueEditor\.dueDate \|\| null;\s*const time = date \? dueEditor\.dueTime \|\| '19:00' : null;/);
   });
-  test('đổi được thì đóng hộp và ĐỌC LẠI bảng', () => {
-    assert.match(SAVE, /setDueEditor\(null\);\s*await canonicalMutation\(result\?\.due_at \? 'Đã đổi hạn theo giờ Việt Nam\.' : 'Đã bỏ hạn nộp\.'\)/);
-  });
+  // Hành vi đóng hộp, đọc lại bảng và hiện cảnh báo sau khi đổi hạn đã chuyển sang
+  // frontend/tests/react/admin-class-due-extend-backfill-911.test.tsx (TESTPOLICY-0057).
 });
 
 describe('máy chủ đếm được bao nhiêu hồ sơ bị viết lại thì phải NÓI RA', () => {
