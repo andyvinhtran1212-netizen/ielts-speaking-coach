@@ -81,6 +81,15 @@ it('D-1187 full tests: shows score, submitted count, review CTA, retry CTA, and 
   expect(within(todoRow).getByRole('link', { name: 'Làm bài: Unstarted Test' })).toBeTruthy();
 });
 
+it('full tests: a score higher than the current number of questions is shown without that number', async () => {
+  const reply = replies['/api/reading/test'] as { items: Array<Record<string, unknown>> };
+  reply.items[0].total_questions = 20;
+  render(<ReadingFullTestsV2 accountId="learner-915" />);
+  const row = (await screen.findByRole('link', { name: 'Done With Review' })).closest('[role="row"]') as HTMLElement;
+  expect(row.textContent).toContain('34 câu');
+  expect(row.textContent).not.toContain('34/20');
+});
+
 it('D-1187 full tests: dual failure shows ONE notice ("Chưa đọc được lịch sử làm bài") and hides "Chưa làm"', async () => {
   replies['/api/student/skill-hub'] = new Error('skill-hub 500');
   replies['/api/reading/test'] = {

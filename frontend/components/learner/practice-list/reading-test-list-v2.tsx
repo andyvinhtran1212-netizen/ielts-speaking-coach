@@ -52,7 +52,8 @@ const count = (value: number | null, unit: string) => (value === null ? null : `
 
 function scoreTextOf(test: Test): string | null {
   if (test.bestScore === null) return null;
-  if (test.totalQuestions !== null && test.totalQuestions > 0) {
+  // A re-imported test can have fewer questions than the one the learner sat.
+  if (test.totalQuestions !== null && test.totalQuestions > 0 && test.bestScore <= test.totalQuestions) {
     return `${test.bestScore}/${test.totalQuestions} câu`;
   }
   return `${test.bestScore} câu`;
