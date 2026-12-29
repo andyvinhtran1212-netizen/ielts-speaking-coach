@@ -295,23 +295,20 @@ def test_24_students_blind_trial_reuses_sittings_map_and_reads_statuses_fresh(mo
     db.tables["writing_essays"][3]["status"] = "graded"
     monkeypatch.setattr(mrw, "supabase_admin", db)
     res = mrw.bulk_save_final_bands(sids, _ADMIN_1)
-    assert len(res["saved"]) == 24
-    # Student #1 (both reviewed) kept writing band; student #2 (unreviewed) stripped to blankable.
+    # 1248 refuses unreviewed Writing in bulk save even in blind mode.
+    assert len(res["saved"]) == 23
+    assert len(res["skipped"]) == 1
+    assert res["skipped"][0]["sitting_id"] == sids[1]
+    assert "Writing chưa duyệt xong" in res["skipped"][0]["reason"]
     rv1 = next(r for r in db.tables["mock_exam_reviews"] if r["sitting_id"] == sids[0])
-    rv2 = next(r for r in db.tables["mock_exam_reviews"] if r["sitting_id"] == sids[1])
     assert rv1["final_bands"]["writing"] == 6.5
-    assert rv2["final_bands"].get("writing") is None
-    assert rv2["final_bands"]["overall"] is None
     # sittings_by_id was reused in _strip_unreviewed_writing_drafts (only 1 sittings query total!)
     sitting_reads = sum(1 for t, op, _ in db.queries if t == "mock_exam_sittings" and op == "select")
     assert sitting_reads == 1
-    # writing_essays status lookup remained fresh per student.
+    # writing_essays status lookup remained fresh per student (for saved rows).
     status_reads = sum(1 for t, op, _ in db.queries if t == "writing_essays" and op == "select")
-    assert status_reads >= 24
-    # Measured blind ceiling for 24 students: 6 batch + 24*(1 rv read + 1 strip
-    # status read + 2 fresh _writing_band_derivable status reads + 1 update) +
-    # 1 fresh blind status check in _writing_band_is_examiners for student #2 = 127.
-    assert len(db.queries) == 127
+    assert status_reads >= 23
+    assert len(db.queries) <= 127
 
 
 def test_mixed_scenarios_and_blind_mode_match_exact_results(monkeypatch):
@@ -329,15 +326,11 @@ def test_mixed_scenarios_and_blind_mode_match_exact_results(monkeypatch):
         assert sids[4] in out["saved"]          # retake writing only
         assert by_skip[sids[5]] == "Chưa nhận — bấm Nhận trước."
         assert by_skip[sids[6]] == "Bài này do admin khác nhận — chỉ người nhận mới chốt band được."
-        assert by_skip[sids[7]] == "Đã công bố — thu hồi trước nếu cần sửa band."
+        assert by_skip[sids[7]] == "Đã công bố — kết quả không đổi được nữa."
         assert by_skip[sids[8]] == "Chưa có hồ sơ duyệt."
         assert sids[9] in out["saved"]          # second exam in same call
-
-        rv11 = next(r for r in db.tables["mock_exam_reviews"] if r["sitting_id"] == sids[10])
-        if blind:
-            assert rv11["final_bands"].get("writing") is None
-        else:
-            assert rv11["final_bands"]["writing"] == 6.5
+        # 1248 refuses unreviewed Writing Task 2 in both non-blind and blind mode.
+        assert "Writing chưa duyệt xong" in by_skip[sids[10]]
 
 
 def test_missing_batch_rows_vs_error_semantics(monkeypatch):
@@ -389,8 +382,8 @@ def test_single_failed_batch_logs_once_and_falls_back_cleanly(monkeypatch, caplo
 
     preload_warns = [r for r in caplog.records if "preload failed" in r.message]
     assert len(preload_warns) == 1
-    assert len(out["saved"]) == 6  # sids 0, 2, 3, 4, 9, 10
-    assert len(out["skipped"]) == 5  # sids 1, 5, 6, 7, 8
+    assert len(out["saved"]) == 5  # sids 0, 2, 3, 4, 9 (1248 skips sid 10)
+    assert len(out["skipped"]) == 6  # sids 1, 5, 6, 7, 8, 10
 
 
 def test_concurrent_edit_uses_fresh_review_and_rejects_stolen_claim(monkeypatch):

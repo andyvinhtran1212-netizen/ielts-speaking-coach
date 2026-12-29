@@ -20,11 +20,15 @@ export default async function AdminErrorLogsPage({ searchParams }: {
   const level = rawLevel === 'error' || rawLevel === 'warning' || rawLevel === 'info'
     ? rawLevel
     : undefined;
-  redirectUnderAdminFrameV2('/admin/error-logs', { origin, level });
+  const rawView = params.view;
+  const measureOnly = typeof rawView === 'string'
+    ? rawView.trim() === 'do'
+    : Array.isArray(rawView) && rawView.some((v) => v.trim() === 'do');
+  if (!measureOnly) redirectUnderAdminFrameV2('/admin/error-logs', { origin, level });
   return (
     <aver-admin-chrome active="error-logs">
       <AdminAccessGate>
-        <AdminErrorLogs />
+        <AdminErrorLogs measureOnly={measureOnly} />
       </AdminAccessGate>
     </aver-admin-chrome>
   );

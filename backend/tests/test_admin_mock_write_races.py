@@ -85,6 +85,7 @@ def write_db(monkeypatch):
     db = FakeSupabase()
     db.tables["mock_exams"] = [{
         "id": "exam-1", "exam_mode": "retake", "reading_test_id": "paper-1",
+        "writing_task1_prompt_id": "prompt-1",
     }]
     db.tables["mock_exam_assignments"] = [{
         "id": "assignment-1", "exam_id": "exam-1", "user_id": "learner-1",
