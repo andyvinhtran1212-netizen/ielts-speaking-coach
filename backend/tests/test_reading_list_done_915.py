@@ -69,6 +69,7 @@ class _FakeQuery:
         if self._range is not None:
             s, e = self._range
             rows = rows[s:e + 1]
+        rows = rows[:1000]  # PostgREST returns at most 1,000 rows per read.
         return SimpleNamespace(data=rows, count=total)
 
 
@@ -276,3 +277,23 @@ def test_review_link_skips_attempt_pending_confidence_capture(monkeypatch):
     assert by_id["t-all-blocked"]["user_best_score"] == 33
     assert by_id["t-all-blocked"]["user_submitted_attempt_count"] == 1
     assert by_id["t-all-blocked"]["user_latest_attempt_id"] is None
+
+
+def test_review_link_stays_off_for_every_pending_test_past_the_row_cap(monkeypatch):
+    ids = [f"t-{i:02d}" for i in range(28)]
+    tables = {
+        "reading_public_practice_catalog": [_seed_test(tid, f"RT-{tid}") for tid in ids],
+        "web_explanation_objects": [
+            {"id": f"{tid}-{q:02d}", "reading_test_id": tid, "is_current": True}
+            for tid in ids for q in range(1, 41)
+        ],
+        "reading_tests": [{"id": tid, "web_explanation_mode": "required"} for tid in ids],
+        "reading_test_attempts": [
+            {"id": f"a-{tid}", "test_id": tid, "user_id": "u-1", "status": "submitted", "score": 30,
+             "created_at": "2026-12-01T00:00:00Z", "submitted_at": "2026-12-01T00:30:00Z"}
+            for tid in ids
+        ],
+    }
+    out, _ = _call_list(monkeypatch, tables)
+    assert len(out["items"]) == 28
+    assert [it["id"] for it in out["items"] if it["user_latest_attempt_id"]] == []
