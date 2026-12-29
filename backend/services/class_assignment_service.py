@@ -780,42 +780,6 @@ def _flips(submitted: List[str], old_due, new_due) -> Dict[str, int]:
     return {"to_ontime": to_ontime, "to_late": to_late}
 
 
-def _filter_left_opened_unsubmitted(
-    db,
-    cohort_id: str,
-    opened_unsubmitted_sids: List[Optional[str]],
-) -> int:
-    """Count opened-but-unsubmitted items excluding learners who left the cohort.
-
-    If reading left memberships fails, keeps the raw count (D-1172 / Mục 900 & 918).
-    """
-    if not opened_unsubmitted_sids:
-        return 0
-    from services.class_membership_service import left_memberships_for_cohort
-    sids = {sid for sid in opened_unsubmitted_sids if sid}
-    left_map: Dict[str, str] = {}
-    if sids:
-        try:
-            left_map = left_memberships_for_cohort(db, cohort_id, sids)
-        except Exception as exc:
-            logger.warning("[class] left membership lookup failed cohort=%s: %s", cohort_id, exc)
-            left_map = {}
-    return sum(1 for sid in opened_unsubmitted_sids if not sid or sid not in left_map)
-
-
-def count_opened_unsubmitted(db, cohort_id: str, assignment_id: str) -> int:
-    """Shared opened-unsubmitted counter used by due-earlier (900) and close (918)."""
-    opened_sids: List[Optional[str]] = []
-    for row in _paged(
-        db, "class_assignment_items", "id, student_id, submitted_at, opened_at",
-        lambda q: q.eq("assignment_id", assignment_id),
-    ):
-        if row.get("opened_at") and not row.get("submitted_at"):
-            sid = row.get("student_id")
-            opened_sids.append(str(sid) if sid else None)
-    return _filter_left_opened_unsubmitted(db, cohort_id, opened_sids)
-
-
 def change_assignment_due_at(
     db,
     *,
@@ -825,8 +789,6 @@ def change_assignment_due_at(
     expected_due_at: Optional[str],
     confirm_rewrites: bool = False,
     confirmed_flips: Optional[Dict[str, Any]] = None,
-    confirmed_opened_unsubmitted: Optional[int] = None,
-    now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Đổi hạn nộp của một bài giao. Ném `DueChangeRefused`.
 
@@ -874,16 +836,12 @@ def change_assignment_due_at(
 
     submitted: List[str] = []
     opened_count = 0
-    opened_unsubmitted_sids: List[Optional[str]] = []
-    for chunk in _paged(db, "class_assignment_items", "id, student_id, submitted_at, opened_at",
+    for chunk in _paged(db, "class_assignment_items", "id, submitted_at, opened_at",
                         lambda q: q.eq("assignment_id", assignment_id)):
         if chunk.get("submitted_at"):
             submitted.append(chunk["submitted_at"])
         if chunk.get("opened_at"):
             opened_count += 1
-            if not chunk.get("submitted_at"):
-                sid = chunk.get("student_id")
-                opened_unsubmitted_sids.append(str(sid) if sid else None)
 
     cfg = asg.get("content_config") or {}
     timed_course = bool(
@@ -900,67 +858,29 @@ def change_assignment_due_at(
         )
 
     flips = _flips(submitted, old_due, new_due)
-    now_dt = now or datetime.now(timezone.utc)
-    old_still_active = old_due is None or old_due > now_dt
-    moved_earlier = new_due is not None and (old_due is None or new_due < old_due)
-    opened_unsubmitted = 0
-    if moved_earlier and old_still_active and opened_unsubmitted_sids:
-        opened_unsubmitted = _filter_left_opened_unsubmitted(db, cohort_id, opened_unsubmitted_sids)
-
-    need_flips = bool(flips["to_ontime"] or flips["to_late"])
-    need_opened = opened_unsubmitted > 0
-    if need_flips or need_opened:
+    if flips["to_ontime"] or flips["to_late"]:
         # XÁC NHẬN LÀ XÁC NHẬN CHO MỘT CON SỐ CỤ THỂ, không phải một cái cờ.
         #
-        # Giữa lần bị từ chối và lần bấm lại, danh sách lượt nộp/mở có thể đã
-        # khác. `flips` đổi theo bất kỳ chiều nào đều hỏi lại (codex #1005);
-        # riêng `opened_unsubmitted` chỉ hỏi lại khi số TĂNG (số giảm do có em
-        # nộp hoặc rời lớp thì cho qua — D-1172).
-        flips_missing = need_flips and (not confirm_rewrites or confirmed_flips is None)
-        opened_missing = need_opened and (not confirm_rewrites or confirmed_opened_unsubmitted is None)
-        if flips_missing or opened_missing:
-            if need_flips and need_opened:
-                msg = (
-                    "Đổi hạn này viết lại hồ sơ đúng-hạn của những em đã nộp và "
-                    f"ảnh hưởng tới {opened_unsubmitted} em đã mở bài mà chưa nộp."
-                )
-            elif need_flips:
-                msg = "Đổi hạn này viết lại hồ sơ đúng-hạn của những em đã nộp."
-            else:
-                msg = f"{opened_unsubmitted} em đã mở bài mà chưa nộp. Bài nộp sau hạn mới sẽ không được tính."
+        # Giữa lần bị từ chối và lần bấm lại, danh sách lượt nộp có thể đã khác:
+        # một em nộp xen vào đúng lúc giáo viên đang dời hạn về trước. Khi ấy
+        # `flips` tính lại ra con số KHÁC, mà chốt so-sánh-rồi-đổi ở trên chỉ
+        # canh `class_assignments.due_at` nên nó không thấy gì — giáo viên xác
+        # nhận hai hồ sơ và hệ thống viết lại ba (codex #1005).
+        #
+        # Nên đòi người gọi nêu lại CHÍNH con số họ vừa nhìn thấy. Lệch, hoặc
+        # không nêu, thì đó không phải một lời xác nhận: từ chối lần nữa, kèm
+        # con số MỚI, để họ đọc lại rồi quyết lại.
+        if not confirm_rewrites or confirmed_flips is None:
             raise DueChangeRefused(
-                msg,
-                {
-                    "needs_confirm": True,
-                    "flips": flips,
-                    "opened_unsubmitted": opened_unsubmitted,
-                    "current_due_at": old_raw,
-                },
-            )
-        seen = (
-            {k: int(confirmed_flips.get(k) or 0) for k in ("to_ontime", "to_late")}
-            if confirmed_flips is not None
-            else {"to_ontime": 0, "to_late": 0}
-        )
-        seen_opened = int(confirmed_opened_unsubmitted or 0)
-        flips_stale = need_flips and seen != flips
-        opened_stale = need_opened and opened_unsubmitted > seen_opened
-        if flips_stale or opened_stale:
-            payload: Dict[str, Any] = {
-                "needs_confirm": True,
-                "flips": flips,
-                "opened_unsubmitted": opened_unsubmitted,
-                "confirmed_flips": seen,
-                "stale_confirmation": True,
-                "current_due_at": old_raw,
-            }
-            if confirmed_opened_unsubmitted is not None:
-                payload["confirmed_opened_unsubmitted"] = seen_opened
+                "Đổi hạn này viết lại hồ sơ đúng-hạn của những em đã nộp.",
+                {"needs_confirm": True, "flips": flips, "current_due_at": old_raw})
+        seen = {k: int(confirmed_flips.get(k) or 0) for k in ("to_ontime", "to_late")}
+        if seen != flips:
             raise DueChangeRefused(
-                "Số lượt bị ảnh hưởng vừa đổi (có em nộp hoặc mở xen vào). Đọc lại con "
+                "Số lượt bị ảnh hưởng vừa đổi (có em nộp xen vào). Đọc lại con "
                 "số mới rồi quyết lại.",
-                payload,
-            )
+                {"needs_confirm": True, "flips": flips, "confirmed_flips": seen,
+                 "stale_confirmation": True, "current_due_at": old_raw})
 
     changed_at = datetime.now(timezone.utc).isoformat()
     patch = {"due_at": new_due_at, "updated_at": changed_at}
@@ -987,11 +907,10 @@ def change_assignment_due_at(
             "Hạn vừa đổi ở nơi khác. Tải lại bảng rồi thử lại.",
             {"conflict": True})
 
-    logger.info("[class] đổi hạn bài giao=%s lớp=%s %s → %s (lật %s, mở chưa nộp %d)",
-                assignment_id, cohort_id, old_raw, new_due_at, flips, opened_unsubmitted)
+    logger.info("[class] đổi hạn bài giao=%s lớp=%s %s → %s (lật %s)",
+                assignment_id, cohort_id, old_raw, new_due_at, flips)
     return {"assignment_id": assignment_id, "due_at": new_due_at,
             "previous_due_at": old_raw, "flips": flips,
-            "opened_unsubmitted": opened_unsubmitted,
             # Tên đọc sẵn ở đầu hàm — trả kèm để nơi gọi chép vào nhật ký mà
             # không phải đọc lại bảng lần nữa.
             "assignment_title": asg.get("title"),
@@ -1159,10 +1078,10 @@ def return_item_to_student(
     *,
     item_id: str,
     clear_score: bool,
+    assignment: Optional[Dict[str, Any]] = None,
     expected_artifact_kind: Optional[str] = None,
     expected_artifact_id: Optional[str] = None,
     expected_submitted_at: Optional[str] = None,
-    assignment: Optional[Dict[str, Any]] = None,
     now: Optional[datetime] = None,
 ) -> dict:
     """Trả một mục bài giao tự luận về cho học viên làm tiếp ở lượt N+1.
@@ -1268,7 +1187,7 @@ def return_item_to_student(
     if clear_score or assignment is not None:
         patch["score"] = None
 
-    # ── BƯỚC 3: SO SÁNH RỒI ĐỔI CẢ `submitted_at`, `updated_at` VÀ `artifact` ─
+    # ── BƯỚC 3: SO SÁNH RỒI ĐỔI CẢ `submitted_at`, `updated_at` VÀ ARTIFACT ─
     q = (db.table("class_assignment_items").update(patch)
          .eq("id", item_id).eq("submitted_at", was_submitted_at))
     q = (q.is_("updated_at", "null") if was_updated_at is None

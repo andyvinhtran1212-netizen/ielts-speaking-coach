@@ -41,6 +41,10 @@ const summary = {
 const api = { getWith: vi.fn(), post: vi.fn(), postWith: vi.fn(), upload: vi.fn() };
 
 beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (needed by AdminV2Dialog).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   nav.search = '';
   nav.notifyLive = false;
   nav.push.mockReset();
