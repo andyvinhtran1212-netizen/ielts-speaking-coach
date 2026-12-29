@@ -36,6 +36,7 @@ from routers.admin import require_admin
 from services.content_import_service import (
     FrontmatterError,
     build_db_payload,
+    decode_utf8_upload,
     parse_markdown_with_frontmatter,
     slugify,
     validate_content,
@@ -256,7 +257,7 @@ async def import_content(
     admin = await require_admin(authorization)
 
     raw = await file.read()
-    text = raw.decode("utf-8", errors="replace")
+    text = decode_utf8_upload(raw)
 
     try:
         parsed = parse_markdown_with_frontmatter(text)
