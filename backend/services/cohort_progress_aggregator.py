@@ -412,7 +412,7 @@ def cohort_progress(db, cohort_id: str) -> Dict[str, Any]:
     try:
         try:
             essays = _fetch_by_ids(
-                db, "writing_essays", "id, student_id, created_at, status, is_self_practice",
+                db, "writing_essays", "id, student_id, created_at, status, is_self_practice, sitting_id",
                 "student_id", student_ids,
                 extra=lambda q: q.is_("deleted_at", "null"),
             )
@@ -421,15 +421,37 @@ def cohort_progress(db, cohort_id: str) -> Dict[str, Any]:
             if not is_missing_column_error(exc, "is_self_practice"):
                 raise
             essays = _fetch_by_ids(
-                db, "writing_essays", "id, student_id, created_at, status",
+                db, "writing_essays", "id, student_id, created_at, status, sitting_id",
                 "student_id", student_ids,
                 extra=lambda q: q.is_("deleted_at", "null"),
             )
         # Writing tự luyện được lọc bỏ có chủ ý để khớp admin_writing_cohorts.py.
         essays = [e for e in essays if not e.get("is_self_practice")]
+        # Mục 1348 · D-1794: reuse 1340's mock blind-trial check so graded mock
+        # essays never leak machine bands into last_band / recent_bands. Only
+        # check the flag when at least one graded mock essay exists, once per
+        # request, and fail closed (hide band) if the flag check raises.
+        has_unreviewed_mock = any(
+            e.get("sitting_id") is not None and e.get("status") == "graded"
+            for e in essays
+        )
+        if has_unreviewed_mock:
+            from services.essay_service import is_mock_blind_trial_active
+            try:
+                hide_unreviewed_mock_band = bool(is_mock_blind_trial_active())
+            except Exception as exc:  # noqa: BLE001 — fail closed: hide band, keep table
+                logger.warning("[cohort-progress] blind-trial check failed: %s", exc.__class__.__name__)
+                hide_unreviewed_mock_band = True
+        else:
+            hide_unreviewed_mock_band = False
         bands = _writing_bands(db, [e["id"] for e in essays])
         for e in essays:
-            e["_band"] = bands.get(e["id"])
+            is_blind_row = (
+                hide_unreviewed_mock_band
+                and e.get("sitting_id") is not None
+                and e.get("status") == "graded"
+            )
+            e["_band"] = None if is_blind_row else bands.get(e["id"])
         folded["writing"] = _fold(essays, "student_id", "created_at", "_band")
     except Exception as exc:
         logger.warning("[cohort-progress] writing failed: %s", exc)
