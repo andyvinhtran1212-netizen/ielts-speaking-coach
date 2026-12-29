@@ -11,6 +11,7 @@ inline, matching routers/admin.py.
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Optional
 from uuid import UUID
 
@@ -54,6 +55,13 @@ class UpdateStudentRequest(BaseModel):
     current_band_estimate: Optional[float] = Field(default=None, ge=0, le=9)
 
 
+# In-process lock only: serializes student creation and CSV imports within a
+# single worker process so concurrent duplicate user_id pre-checks cannot race
+# (same single-process caveat as Mục 827). Cross-worker uniqueness on
+# student_code is enforced by the database UNIQUE constraint.
+_STUDENT_WRITE_LOCK = threading.Lock()
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -64,7 +72,12 @@ async def create_student(
     """Create student profile. Returns the inserted row."""
     admin = await require_admin(authorization)
     data = body.model_dump(exclude_none=True)
-    return student_service.create_student(data=data, admin_id=admin["id"])
+
+    def _create():
+        with _STUDENT_WRITE_LOCK:
+            return student_service.create_student(data=data, admin_id=admin["id"])
+
+    return await asyncio.to_thread(_create)
 
 
 @router.post("/import")
@@ -82,11 +95,14 @@ async def import_students_csv(
         raise HTTPException(
             400, "Tệp chưa đúng bảng mã. Trong Excel chọn Lưu thành, kiểu CSV UTF-8.")
 
-    return await asyncio.to_thread(
-        student_service.bulk_import_students,
-        csv_content=csv_content,
-        admin_id=admin["id"],
-    )
+    def _import():
+        with _STUDENT_WRITE_LOCK:
+            return student_service.bulk_import_students(
+                csv_content=csv_content,
+                admin_id=admin["id"],
+            )
+
+    return await asyncio.to_thread(_import)
 
 
 @router.get("", response_model=list[AdminStudentDirectoryRowOut])
@@ -101,18 +117,31 @@ async def list_students(
     student_code or full_name. Archived learners are listed only with
     ``include_archived=true``."""
     admin = await require_admin(authorization)
-    email = admin.get("email")
+    return await asyncio.to_thread(
+        _list_students_sync,
+        admin,
+        search=search,
+        limit=limit,
+        offset=offset,
+        include_archived=include_archived,
+    )
 
-    def _load():
-        hidden = {}
-        if test_data_visibility.hide_for(email=email, is_admin=True):
-            # Staging test data (TASK B2); excluded in SQL so pages stay full.
-            hidden["exclude_ids"] = test_data_visibility.hidden_student_ids()
-        return student_service.list_students(
-            search=search, limit=limit, offset=offset, include_archived=include_archived,
-            **hidden)
 
-    return await asyncio.to_thread(_load)
+def _list_students_sync(
+    admin: dict,
+    *,
+    search: Optional[str],
+    limit: int,
+    offset: int,
+    include_archived: bool,
+) -> list[dict]:
+    hidden = {}
+    if test_data_visibility.hide_for(email=admin.get("email"), is_admin=True):
+        # Staging test data (TASK B2); excluded in SQL so pages stay full.
+        hidden["exclude_ids"] = test_data_visibility.hidden_student_ids()
+    return student_service.list_students(
+        search=search, limit=limit, offset=offset, include_archived=include_archived,
+        **hidden)
 
 
 @router.get("/{student_id}")
@@ -142,7 +171,7 @@ async def update_student(
     for required_field in ("student_code", "full_name"):
         if required_field in data and data[required_field] is None:
             raise HTTPException(422, f"{required_field} cannot be null")
-    return student_service.update_student(student_id=str(student_id), data=data)
+    return await asyncio.to_thread(student_service.update_student, student_id=str(student_id), data=data)
 
 
 @router.delete("/{student_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -159,7 +188,8 @@ async def delete_student(
     returns 204 without a second audit row. Unknown id → 404.
     """
     admin = await require_admin(authorization)
-    student_service.archive_student(
+    await asyncio.to_thread(
+        student_service.archive_student,
         student_id=str(student_id), actor_id=admin["id"],
         reason=(reason or "").strip() or None,
         deactivate_account=deactivate_account,
