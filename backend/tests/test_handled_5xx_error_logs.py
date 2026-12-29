@@ -66,6 +66,17 @@ def payloads(monkeypatch):
     return rows
 
 
+def _drain_inserts(client) -> None:
+    """Wait for the handler's background inserts on the client's own loop.
+
+    Closing the client cancels tasks still queued for a worker thread, so on a
+    busy machine the insert would be lost before the assertion.
+    """
+    async def _wait():
+        await asyncio.gather(*list(main._handled_5xx_log_tasks), return_exceptions=True)
+    client.portal.call(_wait)
+
+
 class _FailingActivateCheck:
     """Supabase stand-in whose activate rate-limit RPC fails → 503."""
 
@@ -86,14 +97,15 @@ def _activate(*, body=None):
     user = AsyncMock(return_value={"id": USER_ID, "email": "l@x", "user_metadata": {}})
     with patch.object(auth, "get_supabase_user", new=user), \
             patch.object(auth, "supabase_admin", _FailingActivateCheck()):
-        # Context-managed client: one event loop for the request, and teardown
-        # waits for the handler's background insert to finish.
+        # Context-managed client: one event loop for the request and the insert.
         with TestClient(main.app, raise_server_exceptions=False) as client:
-            return client.post(
+            response = client.post(
                 "/auth/activate",
                 json={"access_code": ACCESS_CODE} if body is None else body,
                 headers={"Authorization": BEARER},
             )
+            _drain_inserts(client)
+            return response
 
 
 def _req(path="/things/{thing_id}", concrete="/things/42", method="GET", query=b""):
@@ -223,6 +235,7 @@ def test_curated_availability_endpoint_distinguishes_missing_migration_vs_ledger
     try:
         with TestClient(main.app, raise_server_exceptions=False) as client:
             resp = client.get("/admin/vocabulary/curated-availability", headers={"Authorization": BEARER})
+            _drain_inserts(client)
     finally:
         curated_readiness.clear_cache()
 

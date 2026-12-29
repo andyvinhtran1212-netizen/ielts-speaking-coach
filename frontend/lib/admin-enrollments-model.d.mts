@@ -258,6 +258,9 @@ export function receivedAgainstTuition(
   raw: unknown,
 ): { state: 'empty' | 'invalid' | 'below' | 'equal' | 'above'; value: number | null };
 export function belowTuitionWarning(order: Pick<AdminOrderView, 'tuition_vnd'> | null | undefined): string;
+export const BELOW_RECORDED_WARNING: string;
+export function recordedTotal(order: Pick<AdminOrderView, 'received_vnd'> | null | undefined): number | null;
+export function isBelowRecordedTotal(order: Pick<AdminOrderView, 'received_vnd'> | null | undefined, raw: unknown): boolean;
 export function validateConfirmDraft(
   order: Pick<AdminOrderView, 'status' | 'tuition_vnd'>,
   draft: { note?: string; allowExpired?: boolean; receivedVndRaw?: string },
