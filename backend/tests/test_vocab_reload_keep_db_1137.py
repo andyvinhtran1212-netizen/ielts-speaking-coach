@@ -29,6 +29,9 @@ class _FakeQuery:
     def range(self, *_a, **_k):
         return self
 
+    def limit(self, *_a, **_k):
+        return self
+
     def eq(self, *_a, **_k):
         return self
 
