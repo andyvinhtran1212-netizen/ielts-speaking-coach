@@ -64,7 +64,10 @@ async function openBox() {
 }
 
 /** Đề Listening có kiểm soát, chép chính tả bắt buộc, giao cho An và Bình. */
-async function giveControlledListening({ due = '2099-01-02' } = {}) {
+// A deadline always ahead of the clock and within the years the form accepts.
+const NEXT_YEAR_DUE = `${new Date().getFullYear() + 1}-01-02`;
+
+async function giveControlledListening({ due = NEXT_YEAR_DUE } = {}) {
   const dialog = await openBox();
   set(dialog, 'Kỹ năng', 'listening');
   await pick(dialog, 'Đề', 'Đề nghe số 1', 'lis-1');
@@ -98,13 +101,17 @@ describe('584 · D-692: giao thêm bài cho lớp này', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 
     expect(bodyOf(0)).toMatchObject({ content_id: 'lis-1', title: 'Đề nghe số 1', web_explanation_mode: 'admin_release', instructions: 'Nghe hai lần' });
+    expect(typeof bodyOf(0).give_request_id).toBe('string');
+    expect(typeof bodyOf(1).give_request_id).toBe('string');
+    expect(bodyOf(1).give_request_id).not.toBe(bodyOf(0).give_request_id);
     expect(bodyOf(1)).toEqual({
       ...bodyOf(0), content_id: 'lis-2', title: 'Đề nghe số 2', instructions: null,
       web_explanation_mode: 'disabled', post_test_capture_required: false,
+      give_request_id: bodyOf(1).give_request_id,
     });
     expect(bodyOf(1)).toMatchObject({
       skill: 'listening', delivery_mode: 'assigned_practice', dictation_mode: 'required',
-      due_date: '2099-01-02', due_time: '20:30', student_ids: ['st-1', 'st-2'],
+      due_date: NEXT_YEAR_DUE, due_time: '20:30', student_ids: ['st-1', 'st-2'],
     });
   });
 
@@ -137,7 +144,7 @@ describe('584 · D-692: giao thêm bài cho lớp này', () => {
   });
 
   it('keeps the box open with no button when the give fails', async () => {
-    post.mockRejectedValueOnce(new Error('Đề này chưa có transcript.'));
+    post.mockRejectedValueOnce(Object.assign(new Error('Đề này chưa có transcript.'), { status: 422 }));
     render(<AdminClassHomework cohortId="c-1" courseId="course-1" members={MEMBERS} {...props} />);
     await giveControlledListening();
     const dialog = await box();

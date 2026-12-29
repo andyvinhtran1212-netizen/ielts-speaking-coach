@@ -290,6 +290,7 @@ async def test_real_next_item_does_not_repeat_evidence_across_learner_sessions(m
             self.table, self.filters, self.payload, self.operation = table, {}, None, "select"
 
         def select(self, *_a): return self
+        def order(self, *_a, **_k): return self
         def range(self, *_a): return self
         def eq(self, column, value):
             self.filters[column] = value

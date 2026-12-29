@@ -6,6 +6,7 @@
 // after a session.
 import { useEffect, useRef } from 'react';
 
+import { InlineBold } from '@/components/learner/inline-bold';
 import { LearnerPage, PageBlock, RetryNotice } from '@/components/learner/learner-page';
 import page from '@/components/learner/learner-page.module.css';
 import sheet from '@/components/learner/learner-result.module.css';
@@ -90,7 +91,7 @@ function Question({ run }: { run: Run }) {
           note="Lưu sau mỗi câu; thoát rồi quay lại làm tiếp được." />
         <div ref={box} tabIndex={-1} className={work.question} role="group" aria-label={`Câu ${item.ordinal} trên ${item.total}`}>
           <p className={page.meta}>Câu {item.ordinal} trên {item.total}</p>
-          <ChoiceGroup key={item.item_id} mode="single" legend={item.prompt}
+          <ChoiceGroup key={item.item_id} mode="single" legend={<InlineBold text={item.prompt} />}
             value={run.selected == null ? '' : String(run.selected)}
             onChange={(value) => run.setSelected(Number(value))}
             options={item.options.map((option, index) => ({
@@ -147,6 +148,11 @@ function ReportView({ report }: { report: Report }) {
             })}
           </ol>
         ) : <p className={page.meta}>Chưa có nhóm nào cần ôn gấp.</p>}
+        {typeof report.hidden_review_count === 'number' && report.hidden_review_count > 0 ? (
+          <p className={page.meta}>
+            Còn {report.hidden_review_count} nhóm khác cũng nên ôn. Bắt đầu từ nhóm nền này trước.
+          </p>
+        ) : null}
       </PageBlock>
 
       <PageBlock id="groups" title="Các nhóm khác">

@@ -61,6 +61,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from database import supabase_admin
 from models.writing_give_preview import DuplicatesPreviewOut
+from services.class_assignment_service import InvalidDueYearError
 from services.cohort_assignment_service import Deadline, normalize_deadline
 from routers.admin import require_instructor
 from services import class_archive_service, essay_service, instructor_give_service, instructor_workflow, student_service, test_data_visibility
@@ -155,8 +156,11 @@ async def create_prompt(request: Request, body: dict, authorization: str | None 
     payload = _whitelist(body, _PROMPT_FIELDS)
     if not payload.get("title") or not payload.get("task_type") or not payload.get("prompt_text"):
         raise HTTPException(422, "title, task_type, prompt_text là bắt buộc.")
-    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").insert(payload).execute())  # stamps created_by
-    return (r.data or [{}])[0]
+    from services.access_code_gen import insert_row_idempotent
+    created = await asyncio.to_thread(
+        lambda: insert_row_idempotent(lambda: instructor_db(me).table("writing_prompts"), payload),
+    )  # stamps created_by
+    return created or {}
 
 
 @router.get("/prompts/{prompt_id}")
@@ -255,6 +259,8 @@ async def patch_assignment(request: Request, assignment_id: UUID, body: dict, au
     if "deadline" in payload:
         try:
             deadline = normalize_deadline(payload["deadline"])
+        except InvalidDueYearError as exc:
+            raise HTTPException(422, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, "Hạn nộp không hợp lệ.") from exc
         payload["deadline"] = deadline.isoformat() if deadline else None
@@ -572,6 +578,25 @@ async def export_docx(request: Request, essay_id: UUID, authorization: str | Non
     )
 
 
+async def _undo_regrade_claim(essay: dict, claimed_at: str) -> None:
+    """No job was queued: put back what the claim overwrote (same rule as admin, B1-21).
+
+    The insert may have failed AFTER committing, so an active job, or a failed
+    lookup, leaves the essay "grading" for the reaper to finish or restore.
+    """
+    try:
+        if await asyncio.to_thread(essay_service.active_writing_job_exists, essay["id"]):
+            return
+        await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update({
+            **{key: essay.get(key) for key in ("status", "regrade_count", "last_regraded_at",
+                                               "last_regraded_by", "analysis_level")},
+            "is_manually_edited": bool(essay.get("is_manually_edited")),
+        }).eq("id", essay["id"]).eq("status", "grading").eq("last_regraded_at", claimed_at).execute())
+        note_writing_mutation(essay["id"])
+    except Exception as exc:  # noqa: BLE001: the caller re-raises the scheduling error
+        logger.error("[instructor] regrade claim not undone essay=%s: %s", essay["id"], exc, exc_info=True)
+
+
 @router.post("/essays/{essay_id}/regrade", status_code=status.HTTP_202_ACCEPTED)
 @observe_writing_partial_failure
 async def regrade_essay(request: Request, essay_id: UUID, background_tasks: BackgroundTasks,
@@ -584,7 +609,8 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
     await asyncio.to_thread(lambda: assert_essay_owned(me, essay_id))
     essay = ((await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
              .select("id, status, is_flagged, task_type, analysis_level, "
-                     "form_of_address, selected_model, grading_tier, regrade_count")
+                     "form_of_address, selected_model, grading_tier, regrade_count, "
+                     "last_regraded_at, last_regraded_by, is_manually_edited")
              .eq("id", str(essay_id)).is_("deleted_at", "null").limit(1).execute())).data or [None])[0]
     if not essay:
         raise HTTPException(404, "Không tìm thấy.")
@@ -606,23 +632,28 @@ async def regrade_essay(request: Request, essay_id: UUID, background_tasks: Back
     # so an instructor regrade is counted in the #regraded oversight metric and
     # attributed to the GV. AI feedback + instructor_note are NOT touched here.
     new_count = (essay.get("regrade_count") or 0) + 1
+    claimed_at = _now_iso()
     claimed = await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update({
         "status": "grading", "analysis_level": effective_level,
-        "regrade_count": new_count, "last_regraded_at": _now_iso(), "last_regraded_by": me,
+        "regrade_count": new_count, "last_regraded_at": claimed_at, "last_regraded_by": me,
         "is_manually_edited": False,   # admin_edits_json DEAD post-GV-1c (not written)
     }).eq("id", str(essay_id)).eq("status", essay["status"]).execute())   # instructor_note preserved
     if not claimed.data:   # a concurrent regrade claimed it first: never queue a second paid job
         raise HTTPException(409, "Bài này đang được chấm lại.")
     note_writing_mutation(str(essay_id))
-    job_info = await asyncio.to_thread(lambda: essay_service.schedule_grading_job(
-        essay_id=str(essay_id), analysis_level=effective_level,
-        selected_model=essay.get("selected_model") or "gemini-2.5-pro",
-        grading_tier=essay.get("grading_tier") or "standard",
-        # regrade-resilience (Sprint W-MM): persist the pre-regrade status on the
-        # job so an out-of-process reaper takeover can restore it (the in-memory
-        # restore_status_on_fail below only covers the live BG task).
-        restore_status=essay.get("status"),
-    ))
+    try:
+        job_info = await asyncio.to_thread(lambda: essay_service.schedule_grading_job(
+            essay_id=str(essay_id), analysis_level=effective_level,
+            selected_model=essay.get("selected_model") or "gemini-2.5-pro",
+            grading_tier=essay.get("grading_tier") or "standard",
+            # regrade-resilience (Sprint W-MM): persist the pre-regrade status on the
+            # job so an out-of-process reaper takeover can restore it (the in-memory
+            # restore_status_on_fail below only covers the live BG task).
+            restore_status=essay.get("status"),
+        ))
+    except Exception:
+        await _undo_regrade_claim(essay, claimed_at)
+        raise
     # regrade-resilience: restore pre-regrade status on grader failure (essay's
     # status was read before the 'grading' write) — don't strand the prior version.
     background_tasks.add_task(essay_service._bg_grade_essay, str(essay_id), job_info["job_id"],
@@ -702,8 +733,11 @@ async def create_cohort(request: Request, body: dict, authorization: str | None 
     payload = _whitelist(body, ("name", "code_prefix", "description"))
     if not payload.get("name"):
         raise HTTPException(422, "name là bắt buộc.")
-    r = await asyncio.to_thread(lambda: instructor_db(me).table("cohorts").insert(payload).execute())   # stamps created_by
-    return (r.data or [{}])[0]
+    from services.access_code_gen import insert_row_idempotent
+    created = await asyncio.to_thread(
+        lambda: insert_row_idempotent(lambda: instructor_db(me).table("cohorts"), payload),
+    )  # stamps created_by
+    return created or {}
 
 
 @router.get("/cohorts/{cohort_id}")

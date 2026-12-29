@@ -23,13 +23,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from supabase import create_client
 
 from config import settings
-from database import supabase_admin
+from database import supabase_admin, user_client_options
 from routers.admin import require_admin
 from routers.auth import get_supabase_user
 from services.analytics import fire_event
 from services.maintenance_guard import MAINTENANCE_RESPONSES, block_new_work
 from services.d1_content_gen import GeminiBatchError, generate_d1_exercises
 from services.feature_flags import is_d1_enabled
+from services.flashcard_due import _DUE_REVIEW_PAGE, _VOCAB_ID_CHUNK
+from services.learner_write_lock import _learner_write_locks, learner_write_lock
 from services import rate_limit
 from services.srs import update_srs
 
@@ -45,7 +47,7 @@ admin_router = APIRouter(prefix="/admin/exercises", tags=["exercises-admin"])
 
 def _require_d1_enabled(user_id: str) -> None:
     if not is_d1_enabled(user_id, settings.D1_ENABLED):
-        raise HTTPException(403, "D1 exercises are not enabled for your account.")
+        raise HTTPException(403, "Tài khoản của bạn chưa mở phần bài điền từ.")
 
 
 def _bearer_token(authorization: str | None) -> str:
@@ -64,7 +66,7 @@ def _user_sb(token: str):
     Same pattern as routers/vocabulary_bank._user_sb — service-role MUST NOT
     be used on user-facing exercise routes.
     """
-    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY, options=user_client_options())
     client.postgrest.auth(token)
     return client
 
@@ -318,7 +320,7 @@ def _replay_attempt_or_conflict(
     same_answer = str(row.get("user_answer") or "").strip() == body.user_answer.strip()
     same_session = (row.get("session_id") or None) == (body.session_id or None)
     if row.get("exercise_id") != exercise_id or not same_answer or not same_session:
-        raise HTTPException(409, "client_attempt_id is already bound to different input.")
+        raise HTTPException(409, "Câu này đã được lưu với đáp án khác. Tải lại trang để làm tiếp.")
     return _attempt_result(row, replayed=True)
 
 
@@ -338,48 +340,66 @@ def _list_d1_exercises_sync(
     # Step 1: gather every D1 exercise this user has already attempted.
     # RLS on vocabulary_exercise_attempts (SELECT USING auth.uid()=user_id)
     # means we never leak another user's attempts here.
+    # Paginate past PostgREST's 1,000-row cap and fail loudly on DB errors
+    # instead of treating the learner as having zero attempts (mục 836 đợt 2).
     try:
-        attempted_res = (
-            sb.table("vocabulary_exercise_attempts")
-            .select("exercise_id")
-            .eq("exercise_type", "D1")
-            .execute()
-        )
-        attempted_ids = list({
-            row["exercise_id"] for row in (attempted_res.data or [])
-            if row.get("exercise_id")
-        })
+        attempted_set: set[str] = set()
+        offset = 0
+        while True:
+            page = (
+                sb.table("vocabulary_exercise_attempts")
+                .select("exercise_id")
+                .eq("exercise_type", "D1")
+                .order("id", desc=False)
+                .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                .execute()
+            ).data or []
+            for row in page:
+                if row.get("exercise_id"):
+                    attempted_set.add(row["exercise_id"])
+            if len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
     except Exception as e:
-        logger.warning(
-            "[exercises] list_d1 attempts lookup failed (falling back to no-exclude): %s", e,
-        )
-        attempted_ids = []
+        logger.error("[exercises] list_d1 attempts lookup failed: %s", e)
+        raise HTTPException(500, "Could not load exercises.")
 
     # Step 2: published D1 exercises NOT in the attempted set.  Pull more than
     # `limit` and shuffle in memory so the user gets a fresh random ordering
     # each call — Supabase REST doesn't expose ORDER BY random().
     try:
-        builder = (
-            sb.table("vocabulary_exercises")
-            .select("id, exercise_type, content_payload, created_at")
-            .eq("exercise_type", "D1")
-            .eq("status", "published")
-        )
-        if attempted_ids:
-            # PostgREST's not.in.() needs a non-empty list — branch when empty
-            # to avoid a 400 from the API.
-            builder = builder.not_.in_("id", attempted_ids)
-        res = (
-            builder
-            .order("created_at", desc=True)
-            .limit(limit * 4)
-            .execute()
-        )
+        take = limit * 4
+        use_sql_exclude = bool(attempted_set) and len(attempted_set) <= _VOCAB_ID_CHUNK
+        rows: list[dict] = []
+        offset = 0
+        while len(rows) < take:
+            builder = (
+                sb.table("vocabulary_exercises")
+                .select("id, exercise_type, content_payload, created_at")
+                .eq("exercise_type", "D1")
+                .eq("status", "published")
+            )
+            if use_sql_exclude:
+                builder = builder.not_.in_("id", list(attempted_set))
+            builder = builder.order("created_at", desc=True)
+            if use_sql_exclude or not attempted_set:
+                builder = builder.limit(take)
+            else:
+                # Too many attempted IDs for PostgREST not.in.() URL limit — page and filter in memory.
+                builder = builder.order("id", desc=False).range(offset, offset + _DUE_REVIEW_PAGE - 1)
+            page = builder.execute().data or []
+            for row in page:
+                if use_sql_exclude or not attempted_set or row.get("id") not in attempted_set:
+                    rows.append(row)
+                    if len(rows) >= take:
+                        break
+            if use_sql_exclude or not attempted_set or len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
     except Exception as e:
         logger.error("[exercises] list_d1 failed: %s", e)
         raise HTTPException(500, "Could not load exercises.")
 
-    rows = list(res.data or [])
     random.shuffle(rows)
     return [_public_view(r) for r in rows[:limit]]
 
@@ -453,27 +473,10 @@ async def get_d1_exercise(
 
 # ── User: D1 attempt ──────────────────────────────────────────────────────────
 
-# Serialize D1 attempt submissions per user inside the worker thread so two
-# concurrent submits with distinct client_attempt_id values cannot both pass
-# the prior-attempt read and both apply SRS updates (matches
-# routers/auth.py::_claim_followup_lock; no migration).
-_d1_attempt_locks: dict[str, list] = {}
-_d1_attempt_locks_guard = threading.Lock()
-
-
-@contextmanager
-def _d1_attempt_lock(user_id: str):
-    with _d1_attempt_locks_guard:
-        entry = _d1_attempt_locks.setdefault(user_id, [threading.Lock(), 0])
-        entry[1] += 1
-    try:
-        with entry[0]:
-            yield
-    finally:
-        with _d1_attempt_locks_guard:
-            entry[1] -= 1
-            if not entry[1]:
-                del _d1_attempt_locks[user_id]
+# Re-export the shared per-learner lock registry from services/learner_write_lock.py
+# so D1 attempts and flashcard reviews serialize on the same user_id key (Mục 1144 · D-1480).
+_d1_attempt_locks = _learner_write_locks
+_d1_attempt_lock = learner_write_lock
 
 
 def _submit_d1_attempt_sync(
@@ -533,7 +536,7 @@ def _submit_d1_attempt_locked(
                 .execute()
             )
             if not sess.data:
-                raise HTTPException(404, "Session not found.")
+                raise HTTPException(404, "Không tìm thấy lượt làm này. Tải lại trang để bắt đầu lượt mới.")
             session_row = sess.data[0]
             row_ids = session_row.get("exercise_ids") or []
             if (
@@ -543,7 +546,7 @@ def _submit_d1_attempt_locked(
                     and session_row.get("status") == "completed"
                 )
             ):
-                raise HTTPException(409, "Session is no longer active.")
+                raise HTTPException(409, "Lượt làm này đã kết thúc. Tải lại trang để tiếp tục.")
             if exercise_id not in row_ids:
                 raise HTTPException(409, "Exercise does not belong to this session.")
             snapshot = session_row.get("exercise_snapshot")
@@ -631,7 +634,7 @@ def _submit_d1_attempt_locked(
                 raise HTTPException(500, "Could not load exercise.")
 
             if not res.data or res.data[0].get("status") != "published":
-                raise HTTPException(404, "Exercise not found.")
+                raise HTTPException(404, "Câu này không còn trong kho bài.")
 
             row = res.data[0]
             payload = row.get("content_payload") or {}
@@ -950,20 +953,28 @@ def _start_d1_session_sync(
     # Step 1: collect attempted IDs once. The same column carries both
     # vocabulary_exercises.id and user_d1_questions.id (migration 054
     # dropped the FK on exercise_id), so the dedup-against-attempted
-    # check is source-agnostic.
+    # check is source-agnostic. Fail loudly on DB errors (mục 836 đợt 2).
     try:
-        attempted_res = (
-            sb.table("vocabulary_exercise_attempts")
-            .select("exercise_id")
-            .eq("exercise_type", "D1")
-            .execute()
-        )
-        attempted_ids = list({
-            r["exercise_id"] for r in (attempted_res.data or []) if r.get("exercise_id")
-        })
+        attempted_set: set[str] = set()
+        offset = 0
+        while True:
+            page = (
+                sb.table("vocabulary_exercise_attempts")
+                .select("exercise_id")
+                .eq("exercise_type", "D1")
+                .order("id", desc=False)
+                .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                .execute()
+            ).data or []
+            for r in page:
+                if r.get("exercise_id"):
+                    attempted_set.add(r["exercise_id"])
+            if len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
     except Exception as e:
-        logger.warning("[exercises] start_session attempts lookup failed: %s", e)
-        attempted_ids = []
+        logger.error("[exercises] start_session attempts lookup failed: %s", e)
+        raise HTTPException(500, "Could not load exercises.")
 
     # ── Step 2: personalized pool first ─────────────────────────────────────
     #
@@ -998,15 +1009,17 @@ def _start_d1_session_sync(
             blocked: set[str] = set()
             if vocab_ids:
                 try:
-                    vocab_status = (
-                        sb.table("user_vocabulary")
-                        .select("id, is_archived, is_pending")
-                        .in_("id", vocab_ids)
-                        .execute()
-                    )
-                    for v in (vocab_status.data or []):
-                        if v.get("is_archived") or v.get("is_pending"):
-                            blocked.add(v["id"])
+                    for start in range(0, len(vocab_ids), _VOCAB_ID_CHUNK):
+                        chunk = vocab_ids[start : start + _VOCAB_ID_CHUNK]
+                        vocab_status = (
+                            sb.table("user_vocabulary")
+                            .select("id, is_archived, is_pending")
+                            .in_("id", chunk)
+                            .execute()
+                        )
+                        for v in (vocab_status.data or []):
+                            if v.get("is_archived") or v.get("is_pending"):
+                                blocked.add(v["id"])
                 except Exception as e:
                     logger.warning(
                         "[exercises] start_session vocab-status defense check failed (proceeding without it): %s", e,
@@ -1015,8 +1028,8 @@ def _start_d1_session_sync(
                 pers_rows = [r for r in pers_rows if r.get("vocabulary_id") not in blocked]
         # Prefer unattempted personalized first, then attempted as
         # review fill.
-        unattempted = [r for r in pers_rows if r["id"] not in attempted_ids]
-        attempted_pool = [r for r in pers_rows if r["id"] in attempted_ids]
+        unattempted = [r for r in pers_rows if r["id"] not in attempted_set]
+        attempted_pool = [r for r in pers_rows if r["id"] in attempted_set]
         random.shuffle(unattempted)
         random.shuffle(attempted_pool)
         personalized = (unattempted + attempted_pool)[:size]
@@ -1031,16 +1044,32 @@ def _start_d1_session_sync(
     def _pull_admin(exclude_attempted: bool, take: int) -> list[dict]:
         """Pull up to `take * 4` admin-pool candidate rows then
         in-memory shuffle. Supabase REST has no ORDER BY random()."""
-        builder = (
-            sb.table("vocabulary_exercises")
-            .select("id, exercise_type, content_payload, status, target_vocab_id")
-            .eq("exercise_type", "D1")
-            .eq("status", "published")
-        )
-        if exclude_attempted and attempted_ids:
-            builder = builder.not_.in_("id", attempted_ids)
-        res = builder.limit(take * 4).execute()
-        rows = list(res.data or [])
+        want = take * 4
+        use_sql_exclude = exclude_attempted and bool(attempted_set) and len(attempted_set) <= _VOCAB_ID_CHUNK
+        rows: list[dict] = []
+        offset = 0
+        while len(rows) < want:
+            builder = (
+                sb.table("vocabulary_exercises")
+                .select("id, exercise_type, content_payload, status, target_vocab_id")
+                .eq("exercise_type", "D1")
+                .eq("status", "published")
+            )
+            if use_sql_exclude:
+                builder = builder.not_.in_("id", list(attempted_set))
+            if use_sql_exclude or not exclude_attempted or not attempted_set:
+                builder = builder.limit(want)
+            else:
+                builder = builder.order("id", desc=False).range(offset, offset + _DUE_REVIEW_PAGE - 1)
+            page = builder.execute().data or []
+            for r in page:
+                if use_sql_exclude or not exclude_attempted or not attempted_set or r.get("id") not in attempted_set:
+                    rows.append(r)
+                    if len(rows) >= want:
+                        break
+            if use_sql_exclude or not exclude_attempted or not attempted_set or len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
         random.shuffle(rows)
         return rows[:take]
 
@@ -1162,7 +1191,7 @@ def _get_d1_session_sync(
 
     if not sess.data:
         # RLS hides other users' sessions; treat as not-found from the caller's view.
-        raise HTTPException(404, "Session not found.")
+        raise HTTPException(404, "Không tìm thấy lượt làm này. Tải lại trang để bắt đầu lượt mới.")
 
     try:
         attempts = (
@@ -1219,7 +1248,7 @@ def _complete_d1_session_sync(
         raise HTTPException(500, "Could not load session.")
 
     if not sess_res.data:
-        raise HTTPException(404, "Session not found.")
+        raise HTTPException(404, "Không tìm thấy lượt làm này. Tải lại trang để bắt đầu lượt mới.")
 
     session_row = sess_res.data[0]
     exercise_ids: list[str] = list(session_row.get("exercise_ids") or [])
@@ -1257,7 +1286,7 @@ def _complete_d1_session_sync(
             status_code=409,
             detail={
                 "error": "session_incomplete",
-                "message": "Every exercise must be persisted before completion.",
+                "message": "Còn câu chưa được lưu. Tải lại trang để làm nốt.",
                 "missing_exercise_ids": missing_attempt_ids,
             },
         )
@@ -1369,7 +1398,7 @@ def _complete_d1_session_sync(
                 logger.error("[exercises] complete_session update returned no row session=%s", session_id)
                 raise HTTPException(500, "Could not persist session completion.")
     elif session_row.get("status") != "completed":
-        raise HTTPException(409, "Session cannot be completed from its current state.")
+        raise HTTPException(409, "Lượt làm này đã kết thúc. Tải lại trang để tiếp tục.")
 
     return {
         "session_id":    session_id,

@@ -434,6 +434,7 @@ def test_correction_completion_counts_only_wrong_items(monkeypatch):
         def eq(self, *_args): return self
         def order(self, *_args, **_kwargs): return self
         def limit(self, *_args): return self
+        def range(self, *_args): return self
         def execute(self): return Result()
 
     class Db:
@@ -473,7 +474,7 @@ def test_correction_event_fails_closed_when_explanation_is_hidden(monkeypatch):
             event_name="correction_result_seen", payload={},
         )
     except svc.PolicyError as exc:
-        assert "admin" in str(exc)
+        assert str(exc) == "Lời giải của bài này đang tạm đóng."
     else:
         raise AssertionError("hidden explanation accepted a learner event")
 
