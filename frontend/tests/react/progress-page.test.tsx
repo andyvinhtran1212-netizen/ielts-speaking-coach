@@ -123,7 +123,7 @@ describe('/progress', () => {
     expect(screen.getByText('Gần nhất: Đúng 7 trên 10 câu')).toBeTruthy();
     expect(screen.getByText('4 bài đã làm')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Band 7.5')).toBeTruthy();
-    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Đúng 18 trên 20 câu')).toBeTruthy();
     expect(screen.getByText('4 lượt luyện')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Đúng 8 trên 10 câu')).toBeTruthy();
@@ -155,7 +155,7 @@ describe('/progress', () => {
     try {
       await mount();
       expect(screen.getByText('Chưa luyện lượt nào')).toBeTruthy();
-      expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+      expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     } finally {
       DATA['/api/quiz/progress?skill_area=grammar'] = saved;
     }
@@ -164,8 +164,20 @@ describe('/progress', () => {
     state.expired = new Set(['/api/quiz/progress?skill_area=grammar']);
     await mount();
     expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
-    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     expect(document.body.textContent).not.toContain('content_expired');
+  });
+
+  it('Vocabulary without a Quick Check session says so, and Grammar keeps its own words', async () => {
+    const saved = DATA['/api/quiz/progress?skill_area=vocab'];
+    DATA['/api/quiz/progress?skill_area=vocab'] = { banks: [], recent_sessions: [], totals: { sessions: 0 } };
+    try {
+      await mount();
+      expect(screen.getByText('Chưa có phiên Quick Check nào')).toBeTruthy();
+      expect(screen.getByText('4 lượt luyện')).toBeTruthy();
+    } finally {
+      DATA['/api/quiz/progress?skill_area=vocab'] = saved;
+    }
   });
 
   it('one failing source marks only its own row', async () => {
@@ -173,9 +185,76 @@ describe('/progress', () => {
     await mount();
     expect(screen.getByText('Chưa tải được số liệu Writing.')).toBeTruthy();
     expect(screen.getByText('Chưa tải được số liệu Grammar.')).toBeTruthy();
-    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
     expect(screen.getByText('5 bài đã làm')).toBeTruthy();
+  });
+
+  describe('an account with no Writing profile (item 1083)', () => {
+    // What `writing_student.py` answers a course buyer, or a learner placed in no class.
+    const NO_PROFILE = 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài';
+    const WRITING = '/api/writing/my-essays';
+    const refuse = (path: string, error: unknown) => getWith.mockImplementation(async (asked: string) => {
+      if (asked.split('?')[0] === path) throw error;
+      return getWithImpl(asked);
+    });
+    const http = (status: number, message: string, over: object = {}) => Object.assign(new Error(message), { status, ...over });
+    const settle = () => act(async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    const retry = () => screen.queryByRole('button', { name: 'Thử lại số liệu Writing' });
+
+    it('reads as nothing handed in, not as a failed read', async () => {
+      refuse(WRITING, http(403, NO_PROFILE));
+      await mount();
+      expect(screen.getByText('Chưa nộp bài nào')).toBeTruthy();
+      expect(screen.queryByText(/Chưa tải được/)).toBeNull();
+      expect(retry()).toBeNull();
+      expect(screen.getByRole('link', { name: 'Xem bài Writing' })).toBeTruthy();
+      expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
+    });
+
+    it.each([
+      ['an archived profile', http(403, 'Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giáo viên.', { code: 'student_archived' })],
+      ['the same sentence under another code', http(403, NO_PROFILE, { code: 'writing_permission_required' })],
+      ['another 403', http(403, 'Không có quyền')],
+      ['a 500', http(500, NO_PROFILE)],
+      ['a lost connection', new TypeError('Failed to fetch')],
+    ])('%s stays an error with a retry', async (_name, error) => {
+      refuse(WRITING, error);
+      await mount();
+      expect(screen.getByText('Chưa tải được số liệu Writing.')).toBeTruthy();
+      expect(retry()).toBeTruthy();
+      expect(screen.queryByText('Chưa nộp bài nào')).toBeNull();
+    });
+
+    it('410 content_expired keeps its own sentence', async () => {
+      state.expired = new Set([WRITING]);
+      await mount();
+      expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
+      expect(screen.queryByText('Chưa nộp bài nào')).toBeNull();
+    });
+
+    it('a retry that gets this answer loads the row and moves focus to the skill name', async () => {
+      refuse(WRITING, http(500, 'HTTP 500'));
+      await mount();
+      refuse(WRITING, http(403, NO_PROFILE));
+      const button = retry()!;
+      button.focus();
+      fireEvent.click(button);
+      await settle();
+      expect(screen.getByText('Chưa nộp bài nào')).toBeTruthy();
+      expect(retry()).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Writing' }));
+    });
+
+    it.each([
+      ['Speaking', '/sessions/stats'],
+      ['Từ vựng', '/api/quiz/progress'],
+      ['Reading', '/api/student/skill-hub'],
+    ])('the same answer on %s is still a failed read', async (name, path) => {
+      refuse(path, http(403, NO_PROFILE));
+      await mount();
+      expect(screen.getByText(`Chưa tải được số liệu ${name}.`)).toBeTruthy();
+    });
   });
 
   it('Listening prints Band only when history has a band, and degrades cleanly on partial/empty skill-hub reads', async () => {
@@ -522,7 +601,7 @@ describe('/progress', () => {
       await settle();
       expect(urls).toEqual([LISTENING]);
       expect(screen.getByText('5 bài đã làm')).toBeTruthy();
-      for (const text of ['12 buổi đã chấm', '2 bài đã nộp', '4 bài đã làm', '9 lượt luyện', '4 lượt luyện']) {
+      for (const text of ['12 buổi đã chấm', '2 bài đã nộp', '4 bài đã làm', '9 phiên Quick Check', '4 lượt luyện']) {
         expect(screen.getByText(text)).toBeTruthy();
       }
       expect(screen.queryByText('Chưa tải được số liệu Listening.')).toBeNull();

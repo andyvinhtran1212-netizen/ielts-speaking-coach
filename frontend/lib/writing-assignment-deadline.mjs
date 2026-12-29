@@ -31,6 +31,23 @@ function vnDay(ms) {
   return Date.UTC(Number(year), Number(month) - 1, Number(day)) / 86400000;
 }
 
+/** "23/12" in Vietnam time; the year is added when it is not the year of `nowMs`. */
+function dayLabel({ year, month, day }, nowMs) {
+  return year === vnParts(nowMs).year ? `${day}/${month}` : `${day}/${month}/${year}`;
+}
+
+/**
+ * The day alone, same year rule as `formatDeadlineDate`.
+ *
+ * @param {string | null | undefined} iso
+ * @param {number} [nowMs]
+ * @returns {string}
+ */
+export function formatVnDay(iso, nowMs = Date.now()) {
+  const t = iso ? new Date(iso).getTime() : NaN;
+  return Number.isNaN(t) ? '' : dayLabel(vnParts(t), nowMs);
+}
+
 /**
  * "17:00, 23/12" in Vietnam time; the year is added when it is not this year.
  * Joined by hand: without a year, vi-VN Intl output is "23-12".
@@ -43,9 +60,8 @@ export function formatDeadlineDate(iso, nowMs = Date.now()) {
   if (!iso) return '';
   const t = new Date(iso).getTime();
   if (Number.isNaN(t)) return '';
-  const { year, month, day, hour, minute } = vnParts(t);
-  const date = year === vnParts(nowMs).year ? `${day}/${month}` : `${day}/${month}/${year}`;
-  return `${hour}:${minute}, ${date}`;
+  const parts = vnParts(t);
+  return `${parts.hour}:${parts.minute}, ${dayLabel(parts, nowMs)}`;
 }
 
 /**

@@ -7,9 +7,11 @@ import { useAdminProfile } from '@/components/admin-access-gate';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
 import { getAdminStudents } from '@/lib/admin-students-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import { StudentArchiveDialog, StudentEditDialog, StudentRestoreDialog } from '@/components/admin/student-record-dialogs';
 import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 import {
+  archiveDraftError,
   archiveStudentPath,
   cohortTruth,
   formatBandGoal,
@@ -252,6 +254,8 @@ export function AdminStudentsDirectory({ initialQuery }: { initialQuery?: string
     event.preventDefault();
     if (!archiveDraft || busy) return;
     const { student, reason, deactivateAccount } = archiveDraft;
+    const invalid = archiveDraftError(archiveDraft);
+    if (invalid) { setArchiveDraft({ ...archiveDraft, error: invalid }); return; }
     setBusy(true); setBanner(null); setArchiveDraft({ ...archiveDraft, error: '' });
     try {
       await window.api.delete(archiveStudentPath(student.id, { reason, deactivateAccount }));
@@ -358,30 +362,9 @@ export function AdminStudentsDirectory({ initialQuery }: { initialQuery?: string
       })}</tbody></table></div> : null}
     </section>
 
-    <Dialog open={Boolean(draft)} title={draft?.id ? 'Sửa hồ sơ học viên' : 'Thêm học viên'} description="Các trường tuỳ chọn để trống sẽ được xóa khỏi hồ sơ khi lưu." busy={busy} onClose={() => setDraft(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setDraft(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="asd-student-form" disabled={busy}>{busy ? 'Đang lưu…' : draft?.id ? 'Lưu thay đổi' : 'Tạo học viên'}</button></>}>
-      <form id="asd-student-form" className="acd-form asd-form" onSubmit={submitDraft}>
-        <Field label="Mã học viên"><input autoFocus required maxLength={64} value={draft?.studentCode || ''} onChange={(event) => draft && setDraft({ ...draft, studentCode: event.target.value, error: '' })} /></Field>
-        <Field label="Họ tên"><input required maxLength={255} value={draft?.fullName || ''} onChange={(event) => draft && setDraft({ ...draft, fullName: event.target.value, error: '' })} /></Field>
-        <div className="asd-form__row"><Field label="Band hiện tại"><input type="number" min="0" max="9" step="0.5" value={draft?.currentBand || ''} onChange={(event) => draft && setDraft({ ...draft, currentBand: event.target.value, error: '' })} /></Field><Field label="Band mục tiêu"><input type="number" min="0" max="9" step="0.5" value={draft?.targetBand || ''} onChange={(event) => draft && setDraft({ ...draft, targetBand: event.target.value, error: '' })} /></Field></div>
-        <Field label="Ngày mục tiêu"><input type="date" value={draft?.targetDate || ''} onChange={(event) => draft && setDraft({ ...draft, targetDate: event.target.value, error: '' })} /></Field>
-        <Field label="Ghi chú học tập"><textarea rows={4} value={draft?.notes || ''} onChange={(event) => draft && setDraft({ ...draft, notes: event.target.value, error: '' })} /></Field>
-        {draft?.error && <div className="acd-inline-error" role="alert">{draft.error}</div>}
-      </form>
-    </Dialog>
-    <Dialog open={Boolean(archiveDraft)} title={`Lưu trữ ${archiveDraft?.student.full_name || 'học viên'}`} description="Bài làm, điểm và lịch sử được giữ nguyên. Học viên rời mọi lớp đang học, không vào được Writing/lớp và không kích hoạt lại được bằng mã mới. Có thể khôi phục sau." busy={busy} onClose={() => setArchiveDraft(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setArchiveDraft(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="asd-archive-form" disabled={busy}>{busy ? 'Đang lưu trữ…' : 'Lưu trữ'}</button></>}>
-      <form id="asd-archive-form" className="acd-form asd-form" onSubmit={submitArchive}>
-        <Field label="Lý do (tuỳ chọn)"><textarea rows={3} maxLength={500} value={archiveDraft?.reason || ''} onChange={(event) => archiveDraft && setArchiveDraft({ ...archiveDraft, reason: event.target.value, error: '' })} disabled={busy} /></Field>
-        {archiveDraft?.student.user_id ? <label className="asd-check-field"><input type="checkbox" checked={archiveDraft.deactivateAccount} onChange={(event) => setArchiveDraft({ ...archiveDraft, deactivateAccount: event.target.checked, error: '' })} disabled={busy} /> Khoá luôn tài khoản đăng nhập (kể cả Speaking)</label> : <p className="asd-muted">Hồ sơ chưa liên kết tài khoản đăng nhập.</p>}
-        {archiveDraft?.error && <div className="acd-inline-error" role="alert">{archiveDraft.error}</div>}
-      </form>
-    </Dialog>
-    <Dialog open={Boolean(restoreDraft)} title={`Khôi phục ${restoreDraft?.student.full_name || 'học viên'}`} description="Học viên trở lại danh sách và các lớp đã rời khi lưu trữ (lớp đã bị xóa sẽ bỏ qua). Bài làm vẫn nguyên." busy={busy} onClose={() => setRestoreDraft(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setRestoreDraft(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="asd-restore-form" disabled={busy}>{busy ? 'Đang khôi phục…' : 'Khôi phục'}</button></>}>
-      <form id="asd-restore-form" className="acd-form asd-form" onSubmit={submitRestore}>
-        {restoreDraft?.student.archive_reason ? <p className="asd-muted">Lý do lưu trữ: {restoreDraft.student.archive_reason}</p> : null}
-        {restoreDraft?.student.user_id ? <label className="asd-check-field"><input type="checkbox" checked={restoreDraft.reactivateAccount} onChange={(event) => setRestoreDraft({ ...restoreDraft, reactivateAccount: event.target.checked, error: '' })} disabled={busy} /> Mở lại tài khoản đăng nhập nếu đang bị khoá</label> : null}
-        {restoreDraft?.error && <div className="acd-inline-error" role="alert">{restoreDraft.error}</div>}
-      </form>
-    </Dialog>
+    <StudentEditDialog draft={draft} busy={busy} onChange={setDraft} onClose={() => setDraft(null)} onSubmit={submitDraft} />
+    <StudentArchiveDialog draft={archiveDraft} busy={busy} onChange={setArchiveDraft} onClose={() => setArchiveDraft(null)} onSubmit={submitArchive} />
+    <StudentRestoreDialog draft={restoreDraft} busy={busy} onChange={setRestoreDraft} onClose={() => setRestoreDraft(null)} onSubmit={submitRestore} />
     <ProfileDialog profile={profile} onClose={() => setProfile(null)} />
   </main>;
 }

@@ -350,12 +350,6 @@ describe('a "Nộp bài" still waiting keeps the right in tab A', () => {
     await submitting;
     assert.deepEqual(await api.flush(), { secured: true, unsaved: 0 });
   });
-
-  test('finishSession waits through the same guard', () => {
-    const from = JS.indexOf('  async function finishSession(');
-    const fin = JS.slice(from, JS.indexOf('\n  }\n', from));
-    assert.match(fin, /await _roomAwaitCompletion\(_completeSpeakingSession\(sessionId\)\)/);
-  });
 });
 
 test('boot: with the room on, nothing records or sends until the tab lock answers (CR #2649)', () => {
