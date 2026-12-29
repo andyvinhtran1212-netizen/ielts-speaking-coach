@@ -410,6 +410,7 @@ def _run_writing_assigned_edit_case(
     monkeypatch.setattr(essay_service, "supabase_admin", db)
     monkeypatch.setattr(admin_writing_prompts, "supabase_admin", db)
     monkeypatch.setattr(instructor, "instructor_db", lambda me: db)
+    monkeypatch.setattr(instructor, "supabase_admin", db)
     monkeypatch.setattr(admin_writing_prompts, "require_admin", AsyncMock(side_effect=_fake_admin))
     monkeypatch.setattr(instructor, "_me", AsyncMock(side_effect=_fake_me))
     monkeypatch.setattr(writing_student, "datetime", _FixedDatetime)
@@ -441,17 +442,18 @@ def _run_writing_assigned_edit_case(
 
     with block_network():
         # 1) Trigger prompt edit via real admin or instructor route
+        # (mục 936: đề đang có bài viết dở thì phải bấm "Vẫn lưu", tức confirm_in_progress)
         if edit_kind == "admin_patch":
             edit_resp = client.patch(
                 f"/admin/writing/prompts/{PROMPT_ID}",
-                json={"prompt_text": PROMPT_V2},
+                json={"prompt_text": PROMPT_V2, "confirm_in_progress": True},
                 headers={"Authorization": "Bearer fake-admin"},
             )
             edit_loc = "backend/routers/admin_writing_prompts.py:436"
         else:
             edit_resp = client.patch(
                 f"/instructor/prompts/{PROMPT_ID}",
-                json={"prompt_text": PROMPT_V2},
+                json={"prompt_text": PROMPT_V2, "confirm_in_progress": True},
                 headers={"Authorization": "Bearer fake-inst"},
             )
             edit_loc = "backend/routers/instructor.py:173"
