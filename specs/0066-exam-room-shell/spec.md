@@ -341,7 +341,8 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
     ghi nhận bản cuối): "This test was closed by our server at [HH:MM]. Answers after
     [HH:MM] may not have been recorded."/"Máy chủ đã đóng bài lúc [HH:MM]. Các câu sau
     [HH:MM] có thể chưa được ghi nhận." với nút về `exit.href`. Không thử lại; bản sao tại
-    máy bị xoá theo FR-035 vì không còn gửi được.
+    máy bị xoá theo FR-035 vì không còn gửi được, trừ phần Writing của phòng Thi thử
+    (EXAMMOCK-0071 FR-010).
   - `expired_unsubmitted` (sửa đổi 1 mục (a): máy chủ từ chối lần nộp tới sau ân hạn, ví
     dụ Reading `submit` trả 422 "attempt expired"; lượt không được nộp): "Time ran out
     before your answers reached our server. This attempt was not submitted and has no
@@ -370,7 +371,9 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
     `paste-log` đổi `writing_drafts.updated_at`) và đồng hồ máy học viên khác máy chủ. Bản
     sao không có `baseValue` (ghi trước sửa đổi này) thì không tự gửi lại mà hỏi học viên
     giữ bản nào. Lượt đã nộp hoặc đã đóng
-    thì không gửi gì, chỉ xoá bản sao. Gửi xong và máy chủ xác nhận thì xoá bản sao.
+    thì không gửi gì, chỉ xoá bản sao. Ngoại lệ: phần Writing của phòng Thi thử giữ lại
+    task có chữ khác chữ máy chủ để học viên xem và sao chép, không gửi, tối đa 24 giờ kể
+    từ giờ máy chủ thu (EXAMMOCK-0071 FR-010). Gửi xong và máy chủ xác nhận thì xoá bản sao.
   - Dọn: xoá khi máy chủ xác nhận đã lưu các câu đó hoặc đã nộp; khi lượt được bỏ
     (`exit.abandon`); khi đăng xuất (bản của tài khoản đó); khi đăng nhập bằng tài khoản
     khác (mọi bản có `ownerKey` khác, xoá mà không đọc nội dung); và khi quá `expiresAt`

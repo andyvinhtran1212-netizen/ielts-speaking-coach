@@ -28,7 +28,7 @@ from fastapi import APIRouter, Header
 from config import settings
 from database import supabase_admin
 from services.grammar_content import grammar_service
-from services import runtime_flags, curated_readiness
+from services import runtime_flags, curated_readiness, private_content
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
@@ -377,6 +377,9 @@ async def health_runtime(authorization: str | None = Header(default=None)) -> di
         "deployment_id":    os.environ.get("RAILWAY_DEPLOYMENT_ID",  "unknown"),
         "service_name":     os.environ.get("RAILWAY_SERVICE_NAME",   "unknown"),
         "environment_name": os.environ.get("RAILWAY_ENVIRONMENT_NAME", "unknown"),
+        # Private Storage copy of the lesson content. Reported here, not in
+        # /health/ready: a slow copy must not mark the deployment as down.
+        "private_content": private_content.store.status(),
         "grammar_mappings": {
             "active_count":       active_count,
             "expected_count":     _EXPECTED_MAPPING_COUNT,
@@ -429,22 +432,10 @@ async def health_async_db(authorization: str | None = Header(default=None)) -> d
 
 
 def _default_executor_snapshot() -> dict | None:
-    """Busy/queued threads of the loop's default executor (``to_thread``), or
-    ``None`` before first use. Reads ThreadPoolExecutor internals defensively."""
-    executor = getattr(asyncio.get_running_loop(), "_default_executor", None)
-    if executor is None:
-        return None
-    try:
-        threads = len(executor._threads)
-        idle = executor._idle_semaphore._value
-        return {
-            "max_workers": executor._max_workers,
-            "threads": threads,
-            "busy": max(threads - idle, 0),
-            "queued": executor._work_queue.qsize(),
-        }
-    except Exception:
-        return {"unavailable": True}
+    """Busy/queued threads of the explicit I/O executor (1142 / D-1477), safe
+    under both ``asyncio`` and ``uvloop``."""
+    from services.io_threads import io_executor_snapshot
+    return io_executor_snapshot()
 
 
 # /health/grammar-check is public and each probe runs a full live grammar

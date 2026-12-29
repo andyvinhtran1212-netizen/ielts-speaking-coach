@@ -125,6 +125,9 @@ def _prepare_assessment_audio(
     converted_audio = extract_audio_segment(
         audio_bytes, sample.audio_start_s, sample.audio_end_s,
     )
+    if converted_audio == b"":
+        logger.warning("[pronunciation] trimmed segment empty — skipping segment %s..%s", sample.audio_start_s, sample.audio_end_s)
+        return b"", "audio/wav", 0.0
     extraction_succeeded = converted_audio is not audio_bytes
     if not extraction_succeeded:
         return audio_bytes, content_type, sample.duration_seconds
@@ -348,10 +351,18 @@ def _load_full_test_responses(session_ids: list[str]) -> list[dict]:
         raise
 
 
-def _expected_session_bands(session_rows: list[dict]) -> dict[str, Optional[float]]:
+def _expected_session_bands(
+    session_rows: list[dict],
+    followup_question_ids: set[str] | None = None,
+) -> dict[str, Optional[float]]:
     """Mirror sessions._compute_session_bands using in-memory rows to detect stale aggregates."""
+    excluded = {str(qid) for qid in (followup_question_ids or ())}
     fc_vals, lr_vals, gra_vals, p_vals, r_bands = [], [], [], [], []
     for row in session_rows:
+        if row.get("question_type") == "followup":
+            continue
+        if excluded and str(row.get("question_id") or "") in excluded:
+            continue
         final_ob = row.get("final_overall_band")
         ob = final_ob if final_ob is not None else row.get("overall_band")
         if ob is not None:
@@ -425,6 +436,13 @@ def _upsert_pronunciation(response_id: str, result: dict, extra: Optional[dict] 
 
 # ── POST /sessions/{session_id}/pronunciation/full ────────────────────────────
 
+def _write_final_band_p_sync(response_id: str, adj: float) -> None:
+    """Write ``responses.final_band_p`` once (run via ``asyncio.to_thread``)."""
+    supabase_admin.table("responses").update(
+        {"final_band_p": adj}
+    ).eq("id", response_id).execute()
+
+
 @router.post("/sessions/{session_id}/pronunciation/full")
 async def assess_full_test_pronunciation(
     session_id: str,
@@ -488,16 +506,21 @@ async def assess_full_test_pronunciation(
     # Fetch questions to get part numbers
     question_ids = list({r["question_id"] for r in all_responses if r.get("question_id")})
     part_by_qid: dict[str, int] = {}
+    followup_question_ids: set[str] = set()
 
     if question_ids:
         try:
             q_res = (
                 await asyncio.to_thread(lambda: supabase_admin.table("questions")
-                .select("id, part")
+                .select("id, part, question_type")
                 .in_("id", question_ids)
                 .execute())
             )
-            part_by_qid = {q["id"]: q["part"] for q in (q_res.data or [])}
+            for q in (q_res.data or []):
+                if q.get("question_type") == "followup":
+                    followup_question_ids.add(str(q["id"]))
+                else:
+                    part_by_qid[q["id"]] = q["part"]
         except Exception as e:
             logger.warning("[pronunciation/full] Failed to load questions: %s", e)
 
@@ -726,9 +749,12 @@ async def assess_full_test_pronunciation(
                                 # Persist final_band_p only when newly assessed or missing.
                                 if not r.get("_cached") or row.get("final_band_p") is None:
                                     try:
-                                        await asyncio.to_thread(lambda: supabase_admin.table("responses").update(
-                                            {"final_band_p": adj}
-                                        ).eq("id", rid).execute())
+                                        try:
+                                            await asyncio.to_thread(_write_final_band_p_sync, rid, adj)
+                                        except httpx.TimeoutException:
+                                            raise
+                                        except Exception:
+                                            await asyncio.to_thread(_write_final_band_p_sync, rid, adj)
                                         wrote_band_p = True
                                         for mem_row in all_responses:
                                             if mem_row.get("id") == rid:
@@ -781,7 +807,8 @@ async def assess_full_test_pronunciation(
                             _s_data = (_s_check.data or [{}])[0]
                             if _s_data.get("status") == "completed":
                                 _expected = _expected_session_bands(
-                                    [r for r in all_responses if r.get("session_id") == _sid]
+                                    [r for r in all_responses if r.get("session_id") == _sid],
+                                    followup_question_ids=followup_question_ids,
                                 )
                                 _bands_stale = (
                                     (

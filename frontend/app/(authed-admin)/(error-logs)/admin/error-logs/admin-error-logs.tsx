@@ -139,9 +139,10 @@ function ExposureLine({ metrics }: { metrics: any }) {
   );
 }
 
-export function AdminErrorLogs() {
+export function AdminErrorLogs({ measureOnly = false }: { measureOnly?: boolean } = {}) {
   const profile = useAdminProfile();
   const searchParams = useSearchParams();
+  const isMeasureView = measureOnly || searchParams?.get('view') === 'do';
   const [filters, setFilters] = useState<Filters>(() => initialErrorLogFilters(searchParams) as Filters);
   const urlFilterKey = `${searchParams?.get('level') || ''}|${searchParams?.get('source') || ''}`;
   const prevUrlFilterKey = useRef(urlFilterKey);
@@ -236,14 +237,14 @@ export function AdminErrorLogs() {
     setMigration(null);
     setRollback(null);
     setBanner(null);
-    void loadStats();
+    if (!isMeasureView) void loadStats();
     void loadMigration();
     return () => {
       statsSequence.current += 1;
       migrationSequence.current += 1;
       rollbackSequence.current += 1;
     };
-  }, [profile.id, loadMigration, loadStats]);
+  }, [profile.id, isMeasureView, loadMigration, loadStats]);
 
   useEffect(() => {
     if (prevUrlFilterKey.current === urlFilterKey) return;
@@ -253,9 +254,10 @@ export function AdminErrorLogs() {
   }, [searchParams, urlFilterKey]);
 
   useEffect(() => {
+    if (isMeasureView) return;
     void loadLogs(filters, offset);
     return () => { logsSequence.current += 1; };
-  }, [profile.id, filters, offset, loadLogs]);
+  }, [profile.id, isMeasureView, filters, offset, loadLogs]);
 
   const updateFilter = (key: keyof Filters, value: string) => {
     setOffset(0);
@@ -264,6 +266,10 @@ export function AdminErrorLogs() {
 
   const refreshAll = async () => {
     setBanner(null);
+    if (isMeasureView) {
+      await loadMigration();
+      return;
+    }
     await Promise.all([loadLogs(filters, offset), loadStats(), loadMigration()]);
   };
 
@@ -305,7 +311,7 @@ export function AdminErrorLogs() {
     }
   };
 
-  const anyLoading = logsLoading || statsLoading || migrationLoading;
+  const anyLoading = isMeasureView ? migrationLoading : (logsLoading || statsLoading || migrationLoading);
   const serving = typeof window !== 'undefined' ? (window as any).__AVER_RUNTIME_CONFIG__ || {} : {};
 
   return (
@@ -313,8 +319,12 @@ export function AdminErrorLogs() {
       <header className="el-header">
         <div>
           <p className="el-eyebrow">Vận hành hệ thống</p>
-          <h1>Báo lỗi</h1>
-          <p className="subtitle">Nhật ký lỗi giao diện và máy chủ. Đánh dấu xử lý sau khi rà soát.</p>
+          <h1>{isMeasureView ? 'Đo lỗi và quay lui' : 'Báo lỗi'}</h1>
+          <p className="subtitle">
+            {isMeasureView
+              ? 'Hai thẻ đo lỗi theo bản phát hành và đường dẫn. Danh sách lỗi và thao tác xử lý nằm ở Hộp thư sự cố.'
+              : 'Nhật ký lỗi giao diện và máy chủ. Đánh dấu xử lý sau khi rà soát.'}
+          </p>
         </div>
         <div className="el-header__actions">
           <button className="btn-primary" type="button" disabled={anyLoading} onClick={() => void refreshAll()}>
@@ -325,20 +335,24 @@ export function AdminErrorLogs() {
 
       {banner && <div className={`el-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}>{banner.text}</div>}
 
-      <section className="el-stats-grid" aria-label="Tổng quan báo lỗi" aria-busy={statsLoading || undefined}>
-        {[
-          ['Tổng số', stats.total, 'total'],
-          ['Chưa xử lý', stats.undismissed, 'undismissed'],
-          ['24 giờ qua', stats.last24h, 'last-24h'],
-          ['7 ngày qua', stats.last7d, 'last-7d'],
-        ].map(([label, value, key]) => (
-          <article className={`el-stat-card${key === 'undismissed' && value != null && Number(value) > 0 ? ' is-warning' : ''}`} key={String(key)} data-stat={key}>
-            <span className="label">{label}</span>
-            <strong className="value">{statsLoading ? '…' : formatInteger(value as number | null)}</strong>
-          </article>
-        ))}
-      </section>
-      {statsError && <div className="el-inline-error" role="alert">Không tải được thống kê: {statsError}</div>}
+      {!isMeasureView && (
+        <>
+          <section className="el-stats-grid" aria-label="Tổng quan báo lỗi" aria-busy={statsLoading || undefined}>
+            {[
+              ['Tổng số', stats.total, 'total'],
+              ['Chưa xử lý', stats.undismissed, 'undismissed'],
+              ['24 giờ qua', stats.last24h, 'last-24h'],
+              ['7 ngày qua', stats.last7d, 'last-7d'],
+            ].map(([label, value, key]) => (
+              <article className={`el-stat-card${key === 'undismissed' && value != null && Number(value) > 0 ? ' is-warning' : ''}`} key={String(key)} data-stat={key}>
+                <span className="label">{label}</span>
+                <strong className="value">{statsLoading ? '…' : formatInteger(value as number | null)}</strong>
+              </article>
+            ))}
+          </section>
+          {statsError && <div className="el-inline-error" role="alert">Không tải được thống kê: {statsError}</div>}
+        </>
+      )}
 
       <section className="el-panel" aria-labelledby="migration-title" aria-busy={migrationLoading || undefined}>
         <div className="el-panel__head">
@@ -403,7 +417,7 @@ export function AdminErrorLogs() {
         )}
       </section>
 
-      <section className="el-panel el-log-panel" aria-labelledby="logs-title">
+      {!isMeasureView && <section className="el-panel el-log-panel" aria-labelledby="logs-title">
         <div className="el-panel__head"><div><p className="el-eyebrow">Rà soát lỗi</p><h2 id="logs-title">Danh sách báo lỗi</h2></div></div>
         <div className="el-filter-grid">
           <label className="el-field"><span>Trạng thái</span><select value={filters.dismissed} onChange={(event) => updateFilter('dismissed', event.target.value)}><option value="false">Chưa xử lý</option><option value="true">Đã xử lý</option><option value="">Tất cả</option></select></label>
@@ -445,7 +459,7 @@ export function AdminErrorLogs() {
           <span>{rows.length ? `Dòng ${offset + 1}–${offset + rows.length}` : 'Không có dòng'}</span>
           <div><button className="btn-secondary" type="button" disabled={logsLoading || offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Trang trước</button><button className="btn-secondary" type="button" disabled={logsLoading || rows.length < PAGE_SIZE} onClick={() => setOffset(offset + PAGE_SIZE)}>Trang sau</button></div>
         </div>
-      </section>
+      </section>}
     </main>
   );
 }

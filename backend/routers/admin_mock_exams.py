@@ -37,12 +37,13 @@ from contextlib import suppress
 from datetime import timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Body, Header, HTTPException, Query
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from typing_extensions import NotRequired, TypedDict
 
 from routers.admin import require_admin
 from services.cohort_assignment_service import normalize_deadline
+from services.errors import safe_error
 from services import essay_service
 from services import mock_exam_assignment_service as assign_svc
 from services import mock_exam_audience_service as audience_svc
@@ -236,7 +237,14 @@ class AdminExamPickerRow(BaseModel):
     title: str
     test_id: str | None = None
     task_type: str | None = None
+    test_type: str | None = None
+    passage_count: int | None = None
+    total_questions: int | None = None
     is_public: bool | None = None
+    part: int | None = None
+    active_question_count: int | None = None
+    required_question_count: int | None = None
+    eligible: bool | None = None
 
 
 class AdminExamPickerPage(BaseModel):
@@ -425,7 +433,10 @@ async def available_reading_tests(authorization: str | None = Header(default=Non
 
 @router.get("/picker", response_model=AdminExamPickerPage)
 async def exam_picker_page(
-    kind: Literal["reading", "listening", "writing-task1", "writing-task2"],
+    kind: Literal[
+        "reading", "listening", "writing", "writing-task1", "writing-task2",
+        "speaking-part1", "speaking-part2", "speaking-part3",
+    ],
     q: str = Query(default="", max_length=100),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -462,6 +473,14 @@ async def create_exam(body: ExamCreate, authorization: str | None = Header(defau
         return created
     except svc.DuplicateExamCodeError as e:
         raise HTTPException(409, str(e))
+    except svc.SpeakingLibraryUnavailableError as e:
+        raise safe_error(
+            e,
+            status_code=503,
+            error_code="speaking_library_unavailable",
+            message=str(e),
+            context="mock_exam_create_speaking_library",
+        ) from e
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -490,6 +509,16 @@ async def update_exam(
             e, status_code=503, error_code="live_edit_check_unavailable",
             message="Chưa kiểm được kỳ có người đang thi không. Thử lại.",
         ) from e
+    except svc.SpeakingLibraryUnavailableError as e:
+        raise safe_error(
+            e,
+            status_code=503,
+            error_code="speaking_library_unavailable",
+            message=str(e),
+            context="mock_exam_update_speaking_library",
+        ) from e
+    except svc.ExamContentNotSealedError as e:
+        raise HTTPException(503, detail={"error_code": "exam_content_not_prepared", "message": str(e)})
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -721,6 +750,8 @@ async def schedule_exam(exam_id: str, authorization: str | None = Header(default
         return await _assignment_write(exam_id, audience_svc.schedule, exam_id, admin["id"])
     except audience_svc.AudienceError as e:
         raise _audience_error(e)
+    except svc.ExamContentNotSealedError as e:
+        raise HTTPException(503, detail={"error_code": "exam_content_not_prepared", "message": str(e)})
     except ValueError as e:
         raise HTTPException(422, {"code": "not_ready", "message": str(e), "missing": ["paper_not_ready"]})
 
@@ -758,7 +789,7 @@ async def roster(exam_id: str, authorization: str | None = Header(default=None))
     per-skill preliminary snapshot (L/R correct count, Writing word counts,
     Speaking session count) + claim status. Replaces the flat review queue."""
     await require_admin(authorization)
-    return {"roster": await asyncio.to_thread(wf.roster, exam_id)}
+    return await asyncio.to_thread(wf.roster_response, exam_id)
 
 
 @router.get("/{exam_id}/assignments")
@@ -833,6 +864,7 @@ async def bulk_grade_writing(
         queued: list[str] = []
         skipped: list[str] = []
         short: list[str] = []
+        failed: list[str] = []
         retest_skipped: list[str] = []
         for sitting_id in body.sitting_ids:
             sitting = svc.get_sitting(sitting_id)
@@ -857,11 +889,13 @@ async def bulk_grade_writing(
                 queued.append(essay_id)
             short.extend(res["short"])
             skipped.extend(res["skipped"])
+            failed.extend(res.get("failed") or [])
 
         return {
             "queued":         queued,
             "skipped":        skipped,
             "short":          short,
+            "failed":         failed,
             "retest_skipped": retest_skipped,
             "grading_tier":   body.grading_tier,
         }, jobs
@@ -1053,9 +1087,15 @@ async def sitting_pacing(
         raise HTTPException(404, str(e))
 
 
+class AdminRecordSpeakingBody(BaseModel):
+    allow_partial: bool = False
+
+
 @router.post("/sittings/{sitting_id}/record-speaking")
 async def admin_record_speaking(
-    sitting_id: str, authorization: str | None = Header(default=None),
+    sitting_id: str,
+    body: AdminRecordSpeakingBody | None = Body(default=None),
+    authorization: str | None = Header(default=None),
 ):
     """Unstick a sitting whose Speaking never got reported.
 
@@ -1064,8 +1104,13 @@ async def admin_record_speaking(
     fix it. Ratifies only the sessions ALREADY bound to this sitting, so it can
     never attach work the student didn't do."""
     admin = await require_admin(authorization)
+    allow_partial = bool(body.allow_partial) if body is not None else False
     try:
-        return await asyncio.to_thread(svc.admin_record_speaking, sitting_id, admin["id"])
+        return await asyncio.to_thread(
+            svc.admin_record_speaking, sitting_id, admin["id"], allow_partial=allow_partial,
+        )
+    except svc.SpeakingIncompleteError as e:
+        raise HTTPException(409, e.to_detail())
     except svc.NotFoundError as e:
         raise HTTPException(404, str(e))
     except svc.SittingConflictError as e:

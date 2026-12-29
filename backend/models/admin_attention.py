@@ -25,11 +25,13 @@ class QueueOut(_StrictOut):
     overdue: bool = False
     error: bool = False
     unavailable: bool = False
+    at_least: bool = False
 
 
 class WritingQueueOut(QueueOut):
     # AI-failed essays, part of ``count`` (FR-090 "AI lỗi nằm trong số Writing").
     ai_failed: Optional[int] = Field(default=None, ge=0)
+    mock: Optional[int] = Field(default=None, ge=0)
 
 
 class InstructorQueuesOut(_StrictOut):

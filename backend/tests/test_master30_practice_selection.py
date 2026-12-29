@@ -14,6 +14,7 @@ def selector(monkeypatch):
         def __init__(self,name): self.name=name;self.rows=[]
         def select(self,*_):return self
         def eq(self,*_):return self
+        def order(self,*_,**__):return self
         def range(self,*_):return self
         def update(self,value):calls.append(('update',value));return self
         def insert(self,value):calls.append(('insert',value));return self

@@ -15,11 +15,11 @@ import { PageState } from '@/components/ui/page-state';
 import { removeAckedFromCopy } from '@/lib/exam-room/local-copy.mjs';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import {
-  configuredMockSections, formatMockTime, mockWordCount, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
+  MOCK_OPEN_BLOCK_COPY, configuredMockSections, formatMockTime, mockWordCount, mockWritingTasks, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
 } from '@/lib/mock-exam-model.mjs';
 
 import styles from './mock-exam-room.module.css';
-import type { ConnectionState, MockState, Section } from './mock-exam-runner';
+import type { ConnectionState, MockOpenBlock, MockState, Section } from './mock-exam-runner';
 import { MockWritingRoom } from './mock-writing-room';
 // Tokens, base.css and fonts come from LegacyRoomRoot (lazyLegacyRoom in the runner).
 
@@ -44,6 +44,8 @@ export type MockRoomOutcome = {
 export interface MockExamRoomProps {
   loading: boolean;
   fatal: string | null;
+  /** The server did not seat the learner; `fatal` holds the same main sentence. */
+  openBlock?: MockOpenBlock | null;
   /** The link has no code or sitting: the runner is already leaving for Full Test. */
   linkError: boolean;
   onReload(): void;
@@ -209,7 +211,7 @@ export const MOCK_ROOM_COPY = {
     missed: { en: 'The window for this test has closed. Contact your teacher if you need a make-up test.', vi: 'Kỳ thi đã đóng. Bạn liên hệ giáo viên nếu cần thi bù.' },
     submitted: { en: 'Test submitted', vi: 'Đã nộp bài thi' },
   },
-  writingCounts: (t1: number, t2: number) => `Task 1: ${t1} words · Task 2: ${t2} words`,
+  writingCounts: (rows: { label: string; words: number }[]) => rows.map((row) => `${row.label}: ${row.words} words`).join(' · '),
 } as const;
 
 function Vi({ children }: { children: string }) {
@@ -302,7 +304,7 @@ function WritingConfirmed({ state, outcome }: { state: MockState; outcome: MockR
   const w = state.sitting.writingSubmission;
   return (
     <Notice kind="success" lang="en">
-      {MOCK_ROOM_COPY.writingDone} {MOCK_ROOM_COPY.writingCounts(mockWordCount(w.task1.text || ''), mockWordCount(w.task2.text || ''))}
+      {MOCK_ROOM_COPY.writingDone} {MOCK_ROOM_COPY.writingCounts(mockWritingTasks(state).map(({ slot, label }) => ({ label, words: mockWordCount(w[slot].text || '') })))}
     </Notice>
   );
 }
@@ -360,6 +362,29 @@ export function MockExamRoom(props: MockExamRoomProps) {
   }, [props.ownerKey, sittingId, writingSubmittedAt, serverTask1, serverTask2]);
 
   if (props.loading) return <Screen><PageState kind="loading" label="Loading" title="Loading the test" /></Screen>;
+  if (props.fatal && props.openBlock) {
+    const block = props.openBlock;
+    const other = block.kind === 'other-test';
+    return (
+      <Screen>
+        <PageState
+          kind="error"
+          headingLevel={1}
+          label={other ? 'Not opened' : 'Error'}
+          title={other ? MOCK_OPEN_BLOCK_COPY.otherTitle : MOCK_ROOM_COPY.error.en}
+          body={<>{props.fatal}<Vi>{other ? MOCK_OPEN_BLOCK_COPY.otherVi : block.note || MOCK_ROOM_COPY.error.vi}</Vi></>}
+          action={(
+            <div className={styles.actions}>
+              {other
+                ? <Button href={`/mock-exam?sitting=${encodeURIComponent(block.sittingId)}`}>{MOCK_OPEN_BLOCK_COPY.otherAction}</Button>
+                : <Button onClick={props.onReload}>Retry</Button>}
+              <Button variant="secondary" href={MOCK_OPEN_BLOCK_COPY.backHref}>{MOCK_OPEN_BLOCK_COPY.back}</Button>
+            </div>
+          )}
+        />
+      </Screen>
+    );
+  }
   if (props.fatal) {
     return (
       <Screen>
@@ -486,7 +511,11 @@ export function MockExamRoom(props: MockExamRoomProps) {
           <p className={styles.text}>{body.en}<Vi>{body.vi}</Vi></p>
           {speakingPending ? (
             <>
-              <p className={styles.text}>{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></p>
+              <p className={styles.text}>
+                {state.speakingResume?.expiredRestart
+                  ? <>Your previous Speaking attempt expired after 24 hours. Starting again will begin a new attempt.<Vi>Phần Speaking trước đã hết hạn sau 24 giờ. Bấm lại sẽ bắt đầu lượt mới từ đầu.</Vi></>
+                  : <>{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></>}
+              </p>
               <MicCheck copy={MOCK_ROOM_COPY.micCheck} cancelRef={micCancelRef} cancelSignal={micCancelSignal} />
               <Button
                 disabled={props.openingSpeaking}
@@ -498,7 +527,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
                   props.onSpeaking();
                 }}
               >
-                Start Speaking →
+                {state.speakingResume?.hasInProgress ? 'Continue Speaking →' : 'Start Speaking →'}
               </Button>
             </>
           ) : <p className={styles.text}>{MOCK_ROOM_COPY.awaitingReview.en}<Vi>{MOCK_ROOM_COPY.awaitingReview.vi}</Vi></p>}
