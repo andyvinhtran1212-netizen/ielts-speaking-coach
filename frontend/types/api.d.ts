@@ -20656,6 +20656,8 @@ export interface components {
             confirmed_flips?: {
                 [key: string]: number;
             } | null;
+            /** Confirmed Opened Unsubmitted */
+            confirmed_opened_unsubmitted?: number | null;
         };
         /**
          * DuplicatesPreview
