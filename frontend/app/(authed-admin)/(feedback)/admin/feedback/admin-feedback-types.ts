@@ -17,6 +17,18 @@ export type FeedbackItem = {
   createdAt: string | null;
 };
 
+export type FeedbackName = {
+  skill: FeedbackSkill;
+  testId: string;
+  title: string | null;
+  contentId: string | null;
+  contentStatus: 'draft' | 'published' | 'archived' | null;
+  contentLinkable: boolean;
+  examId: string | null;
+  examTitle: string | null;
+  examStatus: 'draft' | 'published' | 'archived' | null;
+};
+
 export type FeedbackInbox = {
   status: 'complete' | 'partial' | 'unavailable';
   snapshotTo: string;
@@ -25,6 +37,7 @@ export type FeedbackInbox = {
   itemStatus: FeedbackStatus | null;
   items: FeedbackItem[];
   count: number | null;
+  names: FeedbackName[];
   truncated: boolean;
   malformedCount: number;
 };

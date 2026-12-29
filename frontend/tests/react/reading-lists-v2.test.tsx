@@ -220,6 +220,27 @@ it('full tests: a failed history says so and is retried without asking for the t
   expect(libraryReads()).toHaveLength(1);
 });
 
+// The hub answers 200 with the failed parts named in `degraded` (student_home.py).
+it.each(['resume', 'history'] as const)('full tests: an unread %s says so, keeps the other part and is retried', async (part) => {
+  const good = replies['/api/student/skill-hub'] as Record<string, unknown>;
+  replies['/api/student/skill-hub'] = { ...good, [part]: [], degraded: [part] };
+  open(ReadingTestPage, '/reading/test');
+  await screen.findByText('Chưa tải được bài đang làm và lịch sử.');
+  expect(await screen.findByText(part === 'resume' ? 'Đề đã nộp' : 'Đề đang làm')).toBeTruthy();
+  replies['/api/student/skill-hub'] = good;
+  press('Thử lại');
+  await screen.findByText(part === 'resume' ? 'Đề đang làm' : 'Đề đã nộp');
+  expect(screen.queryByText('Chưa tải được bài đang làm và lịch sử.')).toBeNull();
+});
+
+it('full tests: an unread block this page does not show says nothing', async () => {
+  const good = replies['/api/student/skill-hub'] as Record<string, unknown>;
+  replies['/api/student/skill-hub'] = { ...good, degraded: ['suggestions', 'catalog', 'credits'] };
+  open(ReadingTestPage, '/reading/test');
+  expect(await screen.findByText('Đề đang làm')).toBeTruthy();
+  expect(screen.queryByText('Chưa tải được bài đang làm và lịch sử.')).toBeNull();
+});
+
 it.each([PAGES[0], PAGES[1], PAGES[2]])('%s: a failed list keeps the page and is retried in place; an empty one says so', async (url, Page) => {
   const path = url === '/reading/vocab' ? '/api/reading/vocab' : '/api/reading/test';
   replies[path] = statusError(500);

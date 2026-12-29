@@ -11,7 +11,8 @@
 // until it arrives the legacy tree shows, so a missing or slow profile never
 // blanks the page. When this browser remembers learner_v2 as on, the v2 loading
 // frame shows instead and `useLearnerV2HintWait` reads the profile itself,
-// falling back to the legacy tree after 4 s.
+// falling back to the legacy tree after 12 s without an account, or 4 s with
+// an account but no profile.
 import dynamic from 'next/dynamic';
 import { useEffect, type ReactNode } from 'react';
 
