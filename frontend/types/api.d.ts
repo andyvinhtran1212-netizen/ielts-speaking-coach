@@ -3397,6 +3397,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/class/late-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Class Late Note
+         * @description Báo lượt làm bài lớp có nộp sau hạn mà chưa được ghi nhận vào sổ lớp hay không.
+         */
+        get: operations["get_class_late_note_api_class_late_note_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/advanced-vocab/hints/{code}": {
         parameters: {
             query?: never;
@@ -4304,6 +4324,23 @@ export interface paths {
         };
         /** Get Learner Attempts */
         get: operations["get_learner_attempts_admin_learners__ref__attempts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/learners/{ref}/speaking-progress-4w": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Learner Speaking Progress 4W */
+        get: operations["get_learner_speaking_progress_4w_admin_learners__ref__speaking_progress_4w_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -18920,6 +18957,13 @@ export interface components {
              */
             renderer_affinity: "legacy" | "next";
         };
+        /** ClassLateNoteResponse */
+        ClassLateNoteResponse: {
+            /** Late */
+            late: boolean;
+            /** Due At */
+            due_at?: string | null;
+        };
         /** ClassWeekOut */
         ClassWeekOut: {
             /** Cohort Id */
@@ -25186,6 +25230,11 @@ export interface components {
              */
             min_answers: number;
             summary?: components["schemas"]["ProgressSummary"];
+            /**
+             * No Account
+             * @default false
+             */
+            no_account: boolean;
         };
         /** ProgressBody */
         ProgressBody: {
@@ -36154,6 +36203,40 @@ export interface operations {
             };
         };
     };
+    get_class_late_note_api_class_late_note_get: {
+        parameters: {
+            query: {
+                kind: "reading" | "listening" | "speaking" | "writing";
+                attempt_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassLateNoteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     topic_hints_api_advanced_vocab_hints__code__get: {
         parameters: {
             query?: {
@@ -37909,6 +37992,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LearnerAttempts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_learner_speaking_progress_4w_admin_learners__ref__speaking_progress_4w_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Progress4wResponse"];
                 };
             };
             /** @description Validation Error */
