@@ -8,6 +8,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MockExamRoom, type MockExamRoomProps } from '@/app/(authed-mock-exam)/mock-exam/mock-exam-room';
 import { MockWritingRoom, type MockWritingBridge, type MockWritingRoomProps } from '@/app/(authed-mock-exam)/mock-exam/mock-writing-room';
 import { localCopyKey, readLocalCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
+import { saveStatusText } from '@/lib/exam-room/submit-guard.mjs';
+import { EXAM_ROOM_STRINGS_EN } from '@/lib/exam-room/strings-en.mjs';
 import type { MockState } from '@/app/(authed-mock-exam)/mock-exam/mock-exam-runner';
 import { mockSubmitOutcome } from '@/lib/mock-exam-model.mjs';
 
@@ -621,6 +623,36 @@ describe('write right gained after another tab (FR-010, FR-013, HOLD #2555)', ()
     expect(copy.answers.task1.value).toBe('typed here, never saved');
     expect(copy.answers.task1).not.toHaveProperty('baseValue');
     await expect(p.bridge.current!.finalize()).resolves.toEqual({ task1_text: 'saved by the other tab', task2_text: '' });
+    vi.useRealTimers();
+  });
+
+  it('a save that keeps failing: "Retrying" stays through the automatic retries, then Retry saves', async () => {
+    vi.useFakeTimers();
+    const seen: string[] = [];
+    const warnings = new Set<string | null>();
+    let retry: (() => void) | null = null;
+    const save = vi.fn((): Promise<unknown> => Promise.reject(new Error('503')));
+    const p = writingProps({
+      saveWriting: save,
+      onSaveStatus: (status) => {
+        if (seen.at(-1) !== status.state) seen.push(status.state);
+        const line = saveStatusText(status, EXAM_ROOM_STRINGS_EN);
+        if (line.tone === 'warning') warnings.add(line.text);
+        retry = status.state === 'failed' ? status.onRetry : null;
+      },
+    });
+    render(<MockWritingRoom {...p} />);
+    fireEvent.change(screen.getByLabelText('Answer for Task 1'), { target: { value: 'server one more' } });
+    await act(() => vi.advanceTimersByTimeAsync(15_000 + 6 * 5_000 + 100));
+    expect(save).toHaveBeenCalledTimes(7);
+    expect(seen).toEqual(['idle', 'saving', 'retrying', 'failed']);
+    // The room goes on re-sending by itself, so the bar must not say it stopped.
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(save).toHaveBeenCalledTimes(8);
+    expect([...warnings]).toEqual(['Not saved. Retrying…']);
+    save.mockImplementation(() => Promise.resolve({}));
+    await act(async () => { retry!(); await vi.advanceTimersByTimeAsync(0); });
+    expect(seen).toEqual(['idle', 'saving', 'retrying', 'failed', 'retrying', 'failed', 'saving', 'saved']);
     vi.useRealTimers();
   });
 
