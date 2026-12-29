@@ -201,10 +201,19 @@ _GENERIC_STRUCTURE_ONLY_RE = re.compile(
 # First word quoted after "động từ sau": only the remaining words are verb-pattern issues.
 _MODAL_HEADS = frozenset("can could should would will must may might shall cannot".split())
 _SUBJECT_HEADS = frozenset("i you he she it we they".split())
+# These may open a subject ('my mother') or any other phrase ('the importance of'),
+# so they count as a subject only when the comment itself talks about agreement.
+_DETERMINER_HEADS = frozenset("my your his her its our their this that these those the".split())
 _AUXILIARY_HEADS = frozenset(
     "do does did have has had am is are was were be been there if when because and but or".split()
 )
 _QUOTE_CHAR = r"'\"\u2018\u2019\u201c\u201d"
+# The ending -s / -es, quoted or not.
+_S_ENDING = rf"(?:đuôi )?[{_QUOTE_CHAR}]?-?e?s\b"
+_AGREEMENT_WORDING_RE = re.compile(
+    rf"\bchia\b|số ít|số nhiều|(?:phải|cần|thiếu|quên) (?:thêm )?{_S_ENDING}"
+    rf"|phải là [{_QUOTE_CHAR}]?(?:is|are|was|were|has|have|does|do)\b"
+)
 
 
 def _match_specific_issue(issue_lower: str) -> str | None:
@@ -250,6 +259,31 @@ def _match_specific_issue(issue_lower: str) -> str | None:
         and "thiếu động từ" not in bare
     ):
         return "subject-verb-agreement"
+    # A dropped third-person -s has its own section in present-simple. The comment
+    # must name the missing ending: 'thiếu "has"' or an extra -s is another issue.
+    if (
+        re.search(r"ngôi thứ (?:ba|3)\b", bare)
+        and re.search(rf"(?:thiếu|quên|bỏ sót|không) (?:thêm )?{_S_ENDING}", issue_lower)
+        and not re.search(
+            r"đại từ|sở hữu|chủ ngữ|quá khứ|thừa|không cần|không phải ngôi|khuyết thiếu|modal", bare
+        )
+        and not re.search(rf"sau [{_QUOTE_CHAR}]?(?:do|does|did|can|could|will|would|should|must|may|might)\b", issue_lower)
+    ):
+        return "present-simple"
+    # A missing "be" leaves the clause without a verb. Structures with their own
+    # article keep it.
+    if re.search(
+        rf"thiếu (?:động từ |trợ động từ )?(?:to be\b|[{_QUOTE_CHAR}](?:to )?(?:be|is|are|am|was|were)[{_QUOTE_CHAR}])",
+        issue_lower,
+    ):
+        if "hiện tại tiếp diễn" in bare:
+            return "present-continuous"
+        if not re.search(
+            r"bị động|tiếp diễn|câu hỏi|nghi vấn|-ing|quan hệ|so sánh|khuyết thiếu|modal|hoàn thành", bare
+        ):
+            if re.search(rf"[{_QUOTE_CHAR}]there\b", issue_lower):
+                return "there-is-there-are"
+            return "missing-main-verbs"
     if (
         re.search(r"danh từ.{0,20}tính từ|tính từ.{0,20}danh từ", bare)
         and re.search(r"thay|nhầm|lẫn", bare)
@@ -281,6 +315,12 @@ def _match_specific_issue(issue_lower: str) -> str | None:
         if head in _MODAL_HEADS:
             return "modal-verbs"
         if head in _SUBJECT_HEADS:
+            return "subject-verb-agreement"
+        if (
+            head in _DETERMINER_HEADS
+            and _AGREEMENT_WORDING_RE.search(issue_lower)
+            and not re.search(r"thì\b|nguyên mẫu|-ing|to v\b|danh từ", bare)
+        ):
             return "subject-verb-agreement"
         if head not in _AUXILIARY_HEADS:
             return "gerund-vs-infinitive"
