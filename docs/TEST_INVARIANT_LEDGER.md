@@ -1748,14 +1748,6 @@ The edit, archive and restore dialogs of `/admin/students` moved to `frontend/co
 |---|---|
 | `frontend/tests/speaking-submission-controller.test.mjs` "unconfirmed native mutations keep the recording…": `/Bản ghi vẫn còn trên máy này/` on the text of `practice.js` | `frontend/tests/practice-recorded-retry-state.test.mjs` "Part 1/2, …: the message says the take is lost on reload" checks the exact message shown for five failures; the other assertions of the old test stay |
 
-## DICTATION-BACK-TO-LIST-1 (D-1246, item 967) — dictation links carry the list they come from
-
-The dictation links of the three Listening lists now pass `from`. Per `TESTPOLICY-0057`, three source checks were retired:
-
-| Retired source check | Replacement (renders the lists) |
-|---|---|
-| `admitCorePlayer('listening_dictation', …)` text in `frontend/tests/listening-tests-next-behavior.test.mjs`, `listening-mini-test-next-behavior.test.mjs`, `listening-skills-next-behavior.test.mjs` | `frontend/tests/react/listening-w5b-behavior.test.tsx` checks the rendered link of each list, including its `from`; `frontend/tests/react/listening-dictation-retry-wrong.test.tsx` checks where "back" goes |
-
 ## Content with answer keys leaves the public repository — 2026-12-23 (item 718)
 
 Tests that read the real papers now use invented ones of the same shape; checks of the real text itself retire here, because the private content repo owns that text:
