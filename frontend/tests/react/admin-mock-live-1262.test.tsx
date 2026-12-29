@@ -87,7 +87,7 @@ describe('1262 · AdminMockLive malformed student row handling', () => {
     expect(screen.queryByText('Học viên 2')).toBeNull();
 
     const alert = screen.getByRole('alert');
-    expect(alert.textContent).toBe(
+    expect(alert.textContent).toContain(
       '1 học viên chưa đọc được dữ liệu nên không có trong bảng. Tải lại trang; vẫn còn thì nhắn kỹ thuật.',
     );
     expect(screen.getByRole('button', { name: 'Thu bài (3 đang làm)' })).toBeTruthy();

@@ -114,6 +114,9 @@ function normalizeExam(raw) {
       ? Object.freeze(['task1', 'task2'].filter((slot) => exam.writing_tasks_set.includes(slot)))
       : null,
     speakingTopicSet: Object.freeze({ ...topicSet }),
+    hasSpeaking: typeof exam.has_speaking === 'boolean'
+      ? exam.has_speaking
+      : Object.keys(topicSet).length > 0,
     totalMinutes: finiteNonNegative(exam.total_minutes, 150),
     readingMinutes: finiteNonNegative(exam.reading_minutes, 60),
     writingMinutes: finiteNonNegative(exam.writing_minutes, 60),
@@ -127,6 +130,48 @@ export function mockExamParams(search) {
   const sittingId = nullableText(params.get('sitting'));
   if (!code && !sittingId) throw new Error('missing-mock-exam-identity');
   return Object.freeze({ code, sittingId });
+}
+
+/** Shown when the server refuses to seat the learner (item 869, D-1106). */
+export const MOCK_OPEN_BLOCK_COPY = Object.freeze({
+  otherTitle: 'You have another test in progress',
+  /** @param {string | null} name */
+  otherBody: (name) => `Finish ${name ? `"${name}"` : 'that test'} before you start this one. If you cannot continue it, contact your invigilator.`,
+  otherVi: 'Bạn còn một kỳ thi chưa xong. Làm xong kỳ đó rồi mới mở được kỳ này.',
+  otherAction: 'Continue that test',
+  denied: 'This test cannot be opened right now. If you need help, contact your invigilator.',
+  back: 'Back to Mock Tests',
+  backHref: '/tests',
+});
+
+/**
+ * The server refused to create the sitting. `note` is its own Vietnamese reason.
+ * Null: not such a refusal (network, session, account or device errors carry a
+ * code or an object), so the caller keeps its usual message.
+ * @param {unknown} caught
+ * @returns {{ note: string | null } | null}
+ */
+export function mockOpenRefusal(caught) {
+  if (!caught || typeof caught !== 'object') return null;
+  const { status, detail, code } = /** @type {{ status?: unknown, detail?: unknown, code?: unknown }} */ (caught);
+  if (![403, 404, 409].includes(Number(status)) || code) return null;
+  if (detail && typeof detail !== 'string') return null;
+  return { note: nullableText(detail) };
+}
+
+/**
+ * The learner's own live sitting of another exam, from `/my-sittings`: the only
+ * kind the server blocks on. A sitting that only waits for Speaking never blocks.
+ * @param {unknown} payload @param {string} requestedCode
+ * @returns {{ sittingId: string, name: string | null } | null}
+ */
+export function mockBlockingSitting(payload, requestedCode) {
+  const rows = /** @type {{ sittings?: unknown } | null} */ (payload)?.sittings;
+  if (!Array.isArray(rows)) return null;
+  const wanted = text(requestedCode).toUpperCase();
+  const row = rows.find((item) => item && text(item.sitting_id)
+    && MOCK_LIVE_STATUSES.includes(item.status) && text(item.code).toUpperCase() !== wanted);
+  return row ? { sittingId: text(row.sitting_id), name: nullableText(row.title) || nullableText(row.code) } : null;
 }
 
 /** @param {unknown} payload @param {string | null} [expectedSittingId] */
@@ -168,6 +213,16 @@ export function normalizeMockExamState(payload, expectedSittingId = null) {
     sectionTimeLeftSeconds,
     sectionDurationSeconds: finiteNonNegative(root.section_duration_seconds),
     selfPaced: normalizeSelfPaced(root.self_paced),
+    speakingResume: normalizeSpeakingResume(root.speaking_resume),
+  });
+}
+
+function normalizeSpeakingResume(value) {
+  if (!value || typeof value !== 'object') return null;
+  return Object.freeze({
+    hasInProgress: Boolean(value.has_in_progress),
+    expiredRestart: Boolean(value.expired_restart),
+    sessionId: nullableText(value.session_id),
   });
 }
 
@@ -359,7 +414,16 @@ export function mockSpeakingHref(sessionId) {
 
 export function mockSpeakingTopic(state) {
   const part1 = state?.exam?.speakingTopicSet?.part1;
-  if (Array.isArray(part1)) return text(part1[0]) || 'General';
+  if (Array.isArray(part1)) {
+    const titles = part1
+      .map((entry) => (entry && typeof entry === 'object' ? text(entry.title || entry.topic) : text(entry)))
+      .filter(Boolean);
+    if (titles.length) return titles.slice(0, 3).join('|||');
+    return 'General';
+  }
+  if (part1 && typeof part1 === 'object') {
+    return text(part1.title || part1.topic) || 'General';
+  }
   return text(part1) || 'General';
 }
 
