@@ -196,6 +196,38 @@ describe('reloading failed Listening audio', () => {
     expect(loads().currentTime).toBe(715);
   });
 
+  // MOCK-CLASS-AUDIO-SKIPS-OPENING-1 (item 1236)
+  const enterSitting = async (elapsed: () => Promise<number | null>) => {
+    Object.defineProperty(window, 'MockHook', { configurable: true, value: {
+      active: () => true, attach: vi.fn(async () => {}), sectionElapsedSeconds: elapsed,
+    } });
+    openAttempt(0, { attempt_purpose: 'mock_delivery', mock_sitting_id: 'sit-1' });
+    await enter(/Resume test/, '?id=paper-a&sitting_id=sit-1');
+  };
+
+  it.each(['full', 'mini'])('plays a %s paper from the start for a learner who was waiting when the section opened', async (type) => {
+    testType = type;
+    const elapsed = vi.fn(async () => 9);
+    await enterSitting(elapsed);
+    vi.setSystemTime(NOW + 60_000); // presses Play a minute later: still from the start
+    expect(loads().currentTime).toBe(0);
+    playsTo(3);
+    fireEvent.error(currentTag());
+    elapsed.mockResolvedValue(12);
+    await pressReload();
+    expect(loads().currentTime).toBe(0);
+    playsTo(180);
+    fireEvent.error(currentTag());
+    elapsed.mockResolvedValue(200);
+    await pressReload();
+    expect(loads().currentTime).toBe(200);
+  });
+
+  it('sends a learner who arrives late to where the class is', async () => {
+    await enterSitting(vi.fn(async () => 60));
+    expect(loads().currentTime).toBe(60);
+  });
+
   it('is not moved by a late event of the replaced tag or by timeupdate 0 before metadata', async () => {
     openAttempt(0);
     await enter(/Resume test/);

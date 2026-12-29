@@ -346,6 +346,7 @@ def test_admin_regrade_returns_vietnamese_502_on_unknown_and_stt_failure(monkeyp
     )
     monkeypatch.setattr(admin_sessions, "supabase_admin", fake_db)
     monkeypatch.setattr(admin_sessions, "recording_path", lambda _r: "u1/s1/q1.webm")
+    monkeypatch.setattr(admin_sessions, "_load_regrade_prior_row_sync", lambda _rid: {})
 
     retired_err = ModelRetiredError(
         RetirementStatus(
@@ -423,6 +424,7 @@ def test_admin_regrade_keeps_the_kill_switch_answer(monkeypatch):
     monkeypatch.setattr(admin_sessions, "supabase_admin", SimpleNamespace(
         storage=SimpleNamespace(from_=lambda _b: SimpleNamespace(download=lambda _p: b"audio"))))
     monkeypatch.setattr(admin_sessions, "recording_path", lambda _r: "u1/s1/q1.webm")
+    monkeypatch.setattr(admin_sessions, "_load_regrade_prior_row_sync", lambda _rid: {})
     with pytest.raises(PaidAIQuotaRefused) as exc:
         asyncio.run(admin_sessions._run_regrade_response(
             {"id": "resp-1", "session_id": "sess-1", "question_id": "q-1", "transcript": ""},

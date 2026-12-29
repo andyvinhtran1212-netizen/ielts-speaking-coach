@@ -31,6 +31,10 @@ from __future__ import annotations
 
 import io
 import logging
+import os
+import subprocess
+import tempfile
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -99,23 +103,131 @@ _MP3_MAGIC_PREFIXES = (
 
 # ── Duration probe ─────────────────────────────────────────────────────────
 
+_PROBE_TIMEOUT_SECONDS = 60
+_PROBE_CHUNK_BYTES = 64 * 1024
+_PROBE_PCM_BYTES_PER_SECOND = 16000  # mono (1 ch) * 8000 Hz * 2 bytes (s16le)
+_PROBE_STDERR_LIMIT_BYTES = 4096
+
 
 def probe_mp3_duration_seconds(mp3_bytes: bytes) -> int:
-    """Probe an MP3's duration via pydub. Returns int seconds (floor).
+    """Probe an MP3's duration by streaming decoded PCM via ffmpeg.
 
-    Raises RuntimeError on decode failure (corrupt MP3 / ffmpeg missing).
-    Sprint 13.4.3 Railway nixpacks ships ffmpeg, so a RuntimeError here
-    means the file is corrupt rather than a deploy misconfiguration.
+    Writes ``mp3_bytes`` to a temp file and pipes 8 kHz mono s16le PCM to
+    stdout, counting bytes only so peak server memory stays small. Returns
+    ``int(round(total_bytes / 16000, 3))``.
+
+    Raises RuntimeError on decode failure (corrupt/non-MP3, 0 decoded bytes,
+    timeout after 60s, or ffmpeg missing).
     """
+    tmp_path: str | None = None
+    proc: subprocess.Popen[bytes] | None = None
+    timer: threading.Timer | None = None
+    stderr_thread: threading.Thread | None = None
+    timed_out = threading.Event()
+    stderr_chunks: list[bytes] = []
+
     try:
-        from pydub import AudioSegment                                     # type: ignore
-    except ImportError as exc:                                              # pragma: no cover
-        raise RuntimeError(f"pydub not available: {exc}") from exc
-    try:
-        seg = AudioSegment.from_file(io.BytesIO(mp3_bytes), format="mp3")
-    except Exception as exc:                                                # pragma: no cover — covered via mocks
-        raise RuntimeError(f"Cannot decode MP3: {exc}") from exc
-    return int(len(seg) / 1000)
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
+            tmp_path = tmp.name
+            tmp.write(mp3_bytes)
+
+        cmd = [
+            "ffmpeg", "-v", "error", "-nostats", "-nostdin",
+            "-f", "mp3", "-i", tmp_path,
+            "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+            "-f", "s16le", "pipe:1",
+        ]
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as exc:
+            raise RuntimeError(f"ffmpeg not available: {exc}") from exc
+
+        def _on_timeout() -> None:
+            timed_out.set()
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        timer = threading.Timer(_PROBE_TIMEOUT_SECONDS, _on_timeout)
+        timer.daemon = True
+        timer.start()
+
+        def _drain_stderr() -> None:
+            assert proc is not None and proc.stderr is not None
+            kept = 0
+            while True:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    break
+                if kept < _PROBE_STDERR_LIMIT_BYTES:
+                    take = chunk[: _PROBE_STDERR_LIMIT_BYTES - kept]
+                    stderr_chunks.append(take)
+                    kept += len(take)
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_thread.start()
+
+        assert proc.stdout is not None
+        total_bytes = 0
+        while True:
+            chunk = proc.stdout.read(_PROBE_CHUNK_BYTES)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+
+        try:
+            returncode = proc.wait(timeout=_PROBE_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            _on_timeout()
+            proc.wait()
+            raise RuntimeError(
+                f"Cannot decode MP3: ffmpeg timed out after {_PROBE_TIMEOUT_SECONDS}s"
+            ) from None
+        finally:
+            if stderr_thread is not None:
+                stderr_thread.join(timeout=2)
+
+        if timed_out.is_set():
+            raise RuntimeError(
+                f"Cannot decode MP3: ffmpeg timed out after {_PROBE_TIMEOUT_SECONDS}s"
+            )
+        if returncode != 0:
+            err_msg = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
+            detail = err_msg or f"ffmpeg exit {returncode}"
+            raise RuntimeError(f"Cannot decode MP3: {detail}")
+        if total_bytes == 0:
+            raise RuntimeError("Cannot decode MP3: empty audio output")
+
+        return int(round(total_bytes / _PROBE_PCM_BYTES_PER_SECOND, 3))
+    finally:
+        if timer is not None:
+            timer.cancel()
+        if proc is not None:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+        if stderr_thread is not None and stderr_thread.is_alive():
+            stderr_thread.join(timeout=1)
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except FileNotFoundError:
+                pass
 
 
 # ── Upload validation ──────────────────────────────────────────────────────
