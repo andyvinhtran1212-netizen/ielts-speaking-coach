@@ -1937,3 +1937,11 @@ Changing a due date or reopening an assignment now combines the audit-log warnin
 |---|---|
 | `frontend/tests/admin-action-log.test.mjs` (`admin-class-homework.tsx` `audit_logged === false` banner regex) | "keeps both audit-log warning and missing-student notice in the single banner when both occur" |
 | `frontend/tests/admin-due-date-edit.test.mjs` (`saveDue` `setDueEditor(null); await canonicalMutation(...)` regex) | "closes dialog, reloads list, shows missing count, and opens backfill dialog to submit POST /backfill" & "shows normal success copy when missing_students is 0" |
+
+## Writing settle-before-close + instructor regrade reopen (items 1231 & 647, D-1601) — 2026-12-29
+
+When `reopen_review_after_regrade` fails during post-grade settlement, the job now stays `running` (instead of closing as `completed`) so the sweep retries reopening the instructor review row (`523-1231.diff`).
+
+| Previous check (item 647) | Replacement |
+|---|---|
+| `backend/tests/test_instructor_regrade_647.py::test_bg_regrade_reopen_error_is_logged_and_does_not_fail_job`: expected job status `completed` on reopen failure | Same file: expects job status `running` so the sweep retries the reopen cleanly |
