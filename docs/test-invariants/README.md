@@ -38,5 +38,6 @@ git add "$ledger" "docs/test-invariants/$item.md"
 
 Then read the new file. Rows added inside an existing table need the heading and
 the two table header lines, `##` becomes `#`, and entries that staging already
-has are dropped. When the second number is not 0, the branch changed old rows, so
-resolve that part by hand.
+has are dropped. A branch stacked on another branch also picks up the entries of
+that branch; keep only those of its own item. When the second number is not 0,
+the branch changed old rows, so resolve that part by hand.
