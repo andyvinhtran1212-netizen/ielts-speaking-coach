@@ -1515,6 +1515,24 @@ def _persist_grade(essay_id: str, job_id: str, feedback_row: dict, result) -> No
     ).eq("id", essay_id).execute()
 
 
+def _reopen_review_after_regrade(essay_id: str) -> None:
+    """647 (D-778): an instructor's regrade is saved and its credit settled. While the
+    essay is still 'graded' (not auto-delivered), a delivered instructor_reviews row
+    goes back to 'claimed' so the instructor can deliver again. Idempotent; never
+    touches writing_assignments. Raises on a database error."""
+    cur_rows = (
+        supabase_admin.table("writing_essays")
+        .select("status")
+        .eq("id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if cur_rows and cur_rows[0].get("status") == "graded":
+        from services import instructor_workflow
+        from uuid import UUID
+        instructor_workflow.reopen_review_after_regrade(UUID(essay_id))
+
+
 def _settle_and_close(
     essay: dict, essay_id: str, job_id: str, attempt_no: int, result,
     fenced_at: Optional[str], *, reopen_review: bool = False,
@@ -1561,29 +1579,10 @@ def _settle_and_close(
         from uuid import UUID
         instructor_workflow.create_review(UUID(essay_id))
 
-    # 647 (D-778) — Instructor regrade completed (and credit settled): if
-    # the job requested reopen_review and the essay is still 'graded' (not
-    # auto-delivered), reopen a delivered instructor_reviews row back to
-    # 'claimed' so the instructor can re-deliver without touching
-    # writing_assignments.
+    # 4b. 647 (D-778): the review reopens before the job closes. An error leaves the
+    # job open, so the sweep retries it (it reads the same job_payload flag).
     if reopen_review:
-        try:
-            cur_rows = (
-                supabase_admin.table("writing_essays")
-                .select("status")
-                .eq("id", essay_id)
-                .limit(1)
-                .execute()
-            ).data or []
-            if cur_rows and cur_rows[0].get("status") == "graded":
-                from services import instructor_workflow
-                from uuid import UUID
-                instructor_workflow.reopen_review_after_regrade(UUID(essay_id))
-        except Exception:  # noqa: BLE001 — never fail the grading job on review reopen
-            logger.exception(
-                "[grade %s] failed to reopen instructor review row after regrade",
-                essay_id,
-            )
+        _reopen_review_after_regrade(essay_id)
 
     # 5. Close the job LAST, against the timestamp written in step 1.
     comp_q = (
@@ -1627,6 +1626,7 @@ def _persist_grade_and_follow_up(
             essay_id, job_id,
         )
         return False
+
 
 # ── Async BG grader task ─────────────────────────────────────────────
 
@@ -2401,6 +2401,10 @@ def _reconcile_completed_job_sync(job: dict, essay: dict) -> bool:
         from services import instructor_workflow
         from uuid import UUID
         instructor_workflow.create_review(UUID(essay_id))
+    # 647: the live run stopped before reopening the instructor's review.
+    payload = job.get("job_payload")
+    if essay_status == "graded" and isinstance(payload, dict) and payload.get("reopen_review"):
+        _reopen_review_after_regrade(essay_id)
 
     # Close writing_jobs LAST under CAS matching the snapshot read by the reaper.
     attempt_no = int(job.get("attempt_count") or 0)
