@@ -205,6 +205,7 @@ export function assignmentPrefill(raw = {}) {
 
 export function assignmentHref(filters, prefill = {}) {
   const normalized = assignmentFilters(filters); const params = new URLSearchParams();
+  if (textOf(filters?.view) === 'so-giao') params.set('view', 'so-giao');
   if (normalized.status !== 'all') params.set('status', normalized.status);
   if (normalized.cohort) params.set('cohort', normalized.cohort);
   if (normalized.q) params.set('q', normalized.q);

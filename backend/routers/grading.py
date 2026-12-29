@@ -21,9 +21,11 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 import weakref
+from contextlib import contextmanager
 from functools import lru_cache
 from datetime import datetime, timezone
 
@@ -626,10 +628,31 @@ def _apply_off_topic_penalty(grading: dict, verdict, is_practice: bool) -> bool:
     return True
 
 
+_grading_quota_locks: dict[str, list] = {}
+_grading_quota_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _grading_quota_lock(user_id: str):
+    """Per-user ref-counted threading lock, auto-cleaned when no waiter remains."""
+    with _grading_quota_locks_guard:
+        entry = _grading_quota_locks.setdefault(user_id, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _grading_quota_locks_guard:
+            entry[1] -= 1
+            if not entry[1]:
+                del _grading_quota_locks[user_id]
+
+
 def _check_and_count_grading(user_id: str) -> None:
-    """Trần chấm trong ngày rồi ghi lượt này, liền nhau trong một luồng."""
-    enforce_grading_rate_limit(user_id, settings.MAX_GRADINGS_PER_USER_PER_DAY)
-    record_grading_attempt(user_id)
+    """Trần chấm trong ngày rồi ghi lượt này, tuần tự theo user trong một luồng."""
+    with _grading_quota_lock(str(user_id)):
+        enforce_grading_rate_limit(user_id, settings.MAX_GRADINGS_PER_USER_PER_DAY)
+        record_grading_attempt(user_id)
 
 
 # ── POST /sessions/{session_id}/responses ─────────────────────────────────────
