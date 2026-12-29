@@ -316,6 +316,60 @@ describe('AdminSettings — Đề khởi đầu tab (#428 / FR-126)', () => {
     await waitFor(() => expect(calls('/admin/settings/log?section=starters')).toBe(2));
   });
 
+  it('displays paper kind in current starter and dropdown options without leaking kind into saved values or trailing dot when null', async () => {
+    setupStartersApi({
+      starters: () => Promise.resolve({
+        items: [
+          { skill: 'speaking', value: { topic_id: 's-1' }, title: 'Hometown', kind: 'Part 2', available: true },
+          { skill: 'writing', value: null, title: null, kind: null, available: null },
+          { skill: 'listening', value: { test_uuid: 'l-1' }, title: 'Listening One', kind: 'Mini test', available: true },
+          { skill: 'reading', value: { test_uuid: 'r-1' }, title: 'Reading One', kind: null, available: true },
+        ],
+      }),
+      candidates: (path: string) => {
+        const skill = new URL(path, 'https://example.test').searchParams.get('skill');
+        if (skill === 'listening') {
+          return Promise.resolve({
+            items: [
+              { id: 'l-full', title: 'Listening Full', kind: 'Full test' },
+              { id: 'l-drill', title: 'Listening Drill', kind: 'Bài luyện' },
+              { id: 'l-none', title: 'Listening Unknown', kind: null },
+            ],
+            truncated: false,
+          });
+        }
+        return Promise.resolve({ items: [], truncated: false });
+      },
+    });
+    render(<AdminSettings />);
+
+    await screen.findByRole('heading', { name: 'Đề khởi đầu cho người mới' });
+    const listeningRow = screen.getByRole('rowheader', { name: 'Listening' }).closest('tr')!;
+    expect(within(listeningRow).getByText('Listening One · Mini test', { selector: 'strong' })).toBeTruthy();
+    const readingRow = screen.getByRole('rowheader', { name: 'Reading' }).closest('tr')!;
+    expect(within(readingRow).getByText('Reading One', { selector: 'strong' })).toBeTruthy();
+    expect(within(readingRow).queryByText(/·/)).toBeNull();
+
+    const select = await screen.findByLabelText('Chọn đề Listening');
+    await waitFor(() => expect((select as HTMLSelectElement).disabled).toBe(false));
+    const labels = Array.from((select as HTMLSelectElement).options).map((o) => o.textContent);
+    expect(labels).toContain('Listening Full · Full test');
+    expect(labels).toContain('Listening Drill · Bài luyện');
+    expect(labels).toContain('Listening Unknown');
+    expect(labels).not.toContain('Listening Unknown · ');
+
+    fireEvent.change(select, { target: { value: 'l-full' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu…' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/Lý do/), { target: { value: 'Chọn bài Full' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu thay đổi' }));
+    await screen.findByText(/Đã lưu 1 đề khởi đầu\. Đã ghi vào nhật ký cài đặt\./);
+    expect(api.patch).toHaveBeenCalledWith('/admin/settings/learner-starters', {
+      changes: [{ skill: 'listening', value: { test_uuid: 'l-full' } }],
+      reason: 'Chọn bài Full',
+    });
+  });
+
   it('clears a starter via Bỏ đề button and sends null value', async () => {
     setupStartersApi();
     render(<AdminSettings />);

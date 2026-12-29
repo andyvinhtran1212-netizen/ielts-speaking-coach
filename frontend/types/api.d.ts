@@ -28549,6 +28549,8 @@ export interface components {
             id: string;
             /** Title */
             title: string;
+            /** Kind */
+            kind?: string | null;
         };
         /** StarterCandidateList */
         StarterCandidateList: {
@@ -28579,6 +28581,8 @@ export interface components {
             } | null;
             /** Title */
             title: string | null;
+            /** Kind */
+            kind?: string | null;
             /** Available */
             available: boolean | null;
         };
