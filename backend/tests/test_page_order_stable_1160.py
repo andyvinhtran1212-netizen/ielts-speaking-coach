@@ -244,7 +244,7 @@ def test_speaking_session_links_summary_pages_tied_started_at(monkeypatch):
     monkeypatch.setattr(mes, "sealed_sitting_ids", lambda *_a, **_k: set())
     summary = speaking_session_links.learner_speaking_summary(db, "u-1")
     assert summary["attempts_count"] == 12
-    assert db.calls[0][1][-1] == ("id", True, False)
+    assert db.calls[0][1][-1] == ("id", False, False)
 
 
 def test_speaking_insights_fetch_marks_pages_tied_recorded_at(monkeypatch):

@@ -147,8 +147,12 @@ def test_track_article_view_concurrent_first_view_returns_ok_and_single_row(monk
             assert name == "article_views"
             return _UniqueArticleViewsQuery()
 
+    from contextlib import nullcontext
     monkeypatch.setattr(grammar, "get_supabase_user", AsyncMock(return_value=USER))
     monkeypatch.setattr(grammar, "supabase_admin", _UniqueArticleViewsDB())
+    # Bypass the in-process lock (Mục 1144) so this test still exercises the DB
+    # ignore_duplicates=True guard against two simultaneous first views across workers.
+    monkeypatch.setattr(grammar, "learner_write_lock", lambda _k: nullcontext())
 
     async def _run():
         return await asyncio.gather(

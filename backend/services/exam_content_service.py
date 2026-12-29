@@ -105,9 +105,9 @@ def publication_readiness(kind: str, row: dict) -> tuple[bool, Optional[str]]:
         questions = int(row.get("total_questions") or 0)
         test_type = str(row.get("test_type") or "full")
         if test_type == "mini":
-            if passages != 1 or questions < 1:
+            if not 1 <= passages <= 3 or questions < 1:
                 return False, (
-                    f"Reading Mini test cần đúng 1 passage và có câu hỏi; hiện có "
+                    f"Reading Mini test cần từ 1 đến 3 passages và có câu hỏi; hiện có "
                     f"{passages} passages, {questions} câu."
                 )
             return True, None

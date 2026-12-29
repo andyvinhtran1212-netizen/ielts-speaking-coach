@@ -20,11 +20,13 @@ functions below: each returns the empty value until its package wires it.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import math
 import re
 import threading
 from datetime import date, datetime, timedelta, timezone
+from time import perf_counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
@@ -108,15 +110,21 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
     Today may reconcile the class ledger under FR-078. With `read_only`,
     existing hand-ins are reflected in the reply without updating the ledger."""
     from routers.class_student import _due_sort_key, _student_for_user, _visible_assignments, _visible_writing_gives
+    from services import server_timing
     from services.class_membership_service import active_cohort_ids_for_student
     from database import supabase_admin
 
+    _t_stu = perf_counter()
     student = _student_for_user(user_id, account_name)
     if not student:
+        server_timing.record_detail("assigned_student", (perf_counter() - _t_stu) * 1000)
         return False, [], False
     cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
+    server_timing.record_detail("assigned_student", (perf_counter() - _t_stu) * 1000)
     # Writing given to the learner personally belongs to no class.
+    _t_w = perf_counter()
     personal, personal_stale = _visible_writing_gives(student["id"], None, now)
+    server_timing.record_detail("assigned_writing_personal", (perf_counter() - _t_w) * 1000)
     if not cohort_ids:
         return False, sorted(personal, key=_due_sort_key), personal_stale
     options = {"reconcile_student_only": True} if reconcile_student_only else {}
@@ -171,7 +179,7 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
 
 _RESUME_SOURCES = (
     # (kind, table, extra columns)
-    ("speaking", "sessions", "part, mode"),
+    ("speaking", "sessions", "part, mode, full_test_attempt_id"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
     ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
@@ -271,6 +279,114 @@ def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[
                      "updated_at": _iso(updated) if updated else None}
 
 
+def full_test_resume_groups(
+    sb,
+    user_id: str,
+    attempt_ids: List[str],
+    now: datetime,
+) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Check every Part (without status/expiry filters) for Full Test resume groups.
+
+    Returns ``{attempt_id: {"latest_row": ..., "latest_part": N, "earliest_expires_at": iso}}``
+    only when every Part row is ``in_progress``, contiguous from Part 1..N with no
+    duplicates, and has a valid ``resume_expires_at`` strictly greater than ``now``.
+    Otherwise maps that ``attempt_id`` to ``None``.
+    """
+    unique_attempts = sorted({str(a) for a in attempt_ids if a})
+    if not unique_attempts:
+        return {}
+    rows = (
+        sb.table("sessions")
+        .select("id, full_test_attempt_id, part, status, resume_expires_at, started_at")
+        .eq("user_id", user_id)
+        .eq("mode", "test_full")
+        .in_("full_test_attempt_id", unique_attempts)
+        .execute()
+    ).data or []
+
+    by_attempt: Dict[str, List[Dict[str, Any]]] = {aid: [] for aid in unique_attempts}
+    for row in rows:
+        aid = str(row.get("full_test_attempt_id") or "")
+        if aid in by_attempt and row.get("id"):
+            by_attempt[aid].append(row)
+
+    out: Dict[str, Optional[Dict[str, Any]]] = {}
+    now_utc = now.astimezone(timezone.utc) if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    for aid, part_rows in by_attempt.items():
+        if not part_rows:
+            out[aid] = None
+            continue
+        valid = True
+        earliest_exp: Optional[datetime] = None
+        seen_parts: Dict[int, Dict[str, Any]] = {}
+        for pr in part_rows:
+            if pr.get("status") != "in_progress":
+                valid = False
+                break
+            part_num = pr.get("part")
+            if not isinstance(part_num, int) or part_num not in (1, 2, 3) or part_num in seen_parts:
+                valid = False
+                break
+            exp_dt = _parse_ts(pr.get("resume_expires_at"))
+            if exp_dt is None or exp_dt <= now_utc:
+                valid = False
+                break
+            if earliest_exp is None or exp_dt < earliest_exp:
+                earliest_exp = exp_dt
+            seen_parts[part_num] = pr
+        if not valid or not seen_parts or earliest_exp is None:
+            out[aid] = None
+            continue
+        max_part = max(seen_parts.keys())
+        if set(seen_parts.keys()) != set(range(1, max_part + 1)):
+            out[aid] = None
+            continue
+        latest_row = seen_parts[max_part]
+        out[aid] = {
+            "latest_row": latest_row,
+            "latest_part": max_part,
+            "earliest_expires_at": _iso(earliest_exp),
+        }
+    return out
+
+
+def _group_speaking_resume_rows(
+    sb,
+    user_id: str,
+    rows: List[Dict[str, Any]],
+    now: datetime,
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """Collapse active Full Test Parts sharing ``full_test_attempt_id`` into 1 row.
+
+    Legacy sessions without ``full_test_attempt_id`` keep their individual rows.
+    """
+    attempt_ids = sorted({
+        str(r["full_test_attempt_id"])
+        for r in rows
+        if r.get("mode") == "test_full" and r.get("full_test_attempt_id")
+    })
+    groups = full_test_resume_groups(sb, user_id, attempt_ids, now) if attempt_ids else {}
+    emitted_attempts = set()
+    entries: List[Tuple[str, Dict[str, Any]]] = []
+    for r in rows:
+        if r.get("mode") == "test_full" and r.get("full_test_attempt_id"):
+            aid = str(r["full_test_attempt_id"])
+            if aid in emitted_attempts:
+                continue
+            emitted_attempts.add(aid)
+            group = groups.get(aid)
+            if not group:
+                continue
+            latest_row = dict(group["latest_row"])
+            latest_row["resume_expires_at"] = group["earliest_expires_at"]
+            entries.append((f"Speaking Full Test, đang ở Part {group['latest_part']}", latest_row))
+            continue
+        part = r.get("part")
+        title = f"Speaking Part {part}" if part else "Speaking"
+        entries.append((title, r))
+    return entries
+
+
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
     from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
@@ -285,18 +401,17 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        # Fetch extra candidates before dropping expired or unpublished attempts
-        # so newer unusable rows do not crowd out an older open attempt (#433, 710).
-        fetch_limit = RESUME_LIMIT * 3 if kind != "speaking" else RESUME_LIMIT
+        # Fetch extra candidates before dropping expired or unpublished attempts (#433, 710)
+        # or collapsing multi-part Full Test Speaking attempts (mục 843) so
+        # multiple Parts / unusable rows never crowd out another resumable session.
+        fetch_limit = RESUME_LIMIT * 3
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
         if kind == "speaking":
-            for r in rows:
-                part = r.get("part")
-                title = f"Speaking Part {part}" if part else "Speaking"
+            for title, r in _group_speaking_resume_rows(sb, user_id, rows, now):
                 items.append(_resume_item(kind, title, r,
                                           _launch("speaking", session_id=str(r["id"]))))
             continue
@@ -568,7 +683,7 @@ def _fetch_writing_results(
     def _run(extra: str, flt) -> list:
         query = apply_committed_essay_filter(
             sb.table("writing_essays")
-            .select(f"id, task_type, delivered_at{extra}")
+            .select(f"id, task_type, delivered_at, is_flagged{extra}")
             .in_("student_id", student_ids)
             .eq("status", "delivered")
             .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
@@ -583,7 +698,8 @@ def _fetch_writing_results(
     out: List[Tuple[datetime, str, Dict[str, Any]]] = []
     for e in filter_committed_essays(run_committed_essay_filtered(_run)):
         ts = _parse_ts(e.get("delivered_at"))
-        if ts is None:
+        # A flagged hand-in is stored `delivered` but nobody graded it.
+        if ts is None or e.get("is_flagged"):
             continue
         key = f"writing:{e['id']}"
         out.append((ts, key, {
@@ -677,7 +793,18 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
     ] + [
         {**c[2], "seen": True} for c in seen_shown
     ]
+    if items and _results_window_closed(user_id, now):
+        return {"new_results": [], "new_results_cursor": None}
     return {"new_results": items, "new_results_cursor": cursor}
+
+
+def _results_window_closed(user_id: str, now: datetime) -> bool:
+    """True once the learner's graded work is closed to them (FR-048): the
+    result page answers 410 then, so no link may lead there. A window that
+    cannot be read keeps the results (``content_window`` degrades to open)."""
+    from services import retention_policy
+
+    return retention_policy.window_closed(retention_policy.content_window(user_id, now), now)
 
 
 def validate_seen(seen_until: datetime, seen_key: str, now: datetime) -> Optional[str]:
@@ -1368,8 +1495,20 @@ async def get_today_concurrent(
             ),
             "returning": lambda: build_returning(make_sb(), user_id, now),
         })
-    outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
-                                    return_exceptions=True)
+    def _timed_part(part_name: str, fn: Callable[[], Any]) -> Any:
+        from services import server_timing
+        _t0 = perf_counter()
+        try:
+            return fn()
+        finally:
+            server_timing.record_detail(f"today_{part_name}", (perf_counter() - _t0) * 1000)
+
+    # Each worker gets its own copy_context() (never share one Context across threads).
+    outcomes = await asyncio.gather(
+        *(asyncio.to_thread(contextvars.copy_context().run, _timed_part, pname, fn)
+          for pname, fn in parts.items()),
+        return_exceptions=True,
+    )
     for outcome in outcomes:
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome

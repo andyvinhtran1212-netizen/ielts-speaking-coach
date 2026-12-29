@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 
 import {
   actionsFor, bulkRefs, bulkResultText, confirmText, formatWhen, groupHref, groupsApiQuery,
-  inboxQueryString, learnerHref, parseInboxQuery, undoActionFor,
+  inboxQueryString, learnerHref, parseInboxQuery, retryDismissGroups, undoActionFor,
 } from '../lib/admin-incidents-model.mjs';
 import { ADMIN_NAV_GROUPS, adminRouteFor } from '../lib/admin-nav-registry.mjs';
 
@@ -79,8 +79,36 @@ describe('incident actions', () => {
     assert.match(text, /1 nhóm có ghi nhận mới nên chưa đổi; tải lại để xem\./);
     assert.match(text, /1 nhóm không còn\./);
     assert.match(text, /1 nhóm chưa ghi được/);
-    assert.match(text, /Một số dòng lỗi cũ chưa được đánh dấu/);
+    assert.match(text, /Một số dòng lỗi cũ chưa được đánh dấu\./);
     assert.match(text, /1 nhóm chưa đổi: đã có ghi nhận mới hoặc không còn/);
+    assert.match(
+      bulkResultText('resolve', { changed: 0, conflicts: [], dismiss_failed: [] }, { fromRetry: true }),
+      /Đã đánh dấu nốt các dòng còn lại\./,
+    );
+    assert.doesNotMatch(
+      bulkResultText('resolve', { changed: 0, conflicts: [], dismiss_failed: ['x'] }, { fromRetry: true }),
+      /Đã đánh dấu nốt các dòng còn lại\./,
+    );
+    assert.match(
+      bulkResultText('reopen', { changed: 1, conflicts: [], dismiss_failed: [], warnings: ['Chưa mở hết.'] }),
+      /Chưa mở hết\./,
+    );
+  });
+
+  it('retryDismissGroups matches only errors/feedback groups on resolve/ignore', () => {
+    const sample = [
+      { source: 'errors', fingerprint: 'e1' },
+      { source: 'grading', fingerprint: 'g1' },
+      { source: 'feedback', fingerprint: 'f1' },
+    ];
+    assert.deepEqual(
+      retryDismissGroups('resolve', sample, ['e1', 'g1', 'f1']),
+      [{ source: 'errors', fingerprint: 'e1' }, { source: 'feedback', fingerprint: 'f1' }],
+    );
+    assert.deepEqual(retryDismissGroups('ignore', sample, ['f1']), [{ source: 'feedback', fingerprint: 'f1' }]);
+    assert.deepEqual(retryDismissGroups('claim', sample, ['e1']), []);
+    assert.deepEqual(retryDismissGroups('reopen', sample, ['f1']), []);
+    assert.deepEqual(retryDismissGroups('resolve', sample, []), []);
   });
 
   it('shows Vietnam time', () => {
