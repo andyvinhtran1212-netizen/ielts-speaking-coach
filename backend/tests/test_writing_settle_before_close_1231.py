@@ -585,3 +585,83 @@ def test_assignment_sync_bool_contract_and_reconciler_leaves_job_open():
             db.tables["writing_jobs"][0], db.tables["writing_essays"][0],
         ) is False
     assert db.tables["writing_jobs"][0]["status"] == "running"
+
+
+def test_reopen_review_647_runs_after_settle_and_before_job_close_1231():
+    from types import SimpleNamespace
+    from services import instructor_workflow
+
+    order = []
+    db = _MemDB(_seed())
+    eid = db.tables["writing_essays"][0]["id"]
+    jid = db.tables["writing_jobs"][0]["id"]
+    db.tables["writing_essays"][0]["status"] = "graded"
+    db.tables["writing_jobs"][0]["status"] = "running"
+    db.tables["writing_jobs"][0]["attempt_count"] = 1
+    db.tables["writing_jobs"][0]["started_at"] = "2026-12-29T00:00:00+00:00"
+    essay = dict(db.tables["writing_essays"][0])
+    result = SimpleNamespace(grading_tier="standard")
+
+    def _mark(essay_id):
+        assert essay_id == eid
+        order.append("mark_graded")
+        return True
+
+    def _settle(essay_id, **_kw):
+        assert essay_id == eid
+        order.append("settle_credit")
+        return True
+
+    def _reopen(_uuid):
+        assert db.tables["writing_jobs"][0]["status"] == "running"
+        order.append("reopen_review")
+
+    orig_table = db.table
+
+    class _OrderDB(_MemDB):
+        def table(self, name):
+            q = orig_table(name)
+            real_exec = q.execute
+
+            def _exec():
+                if name == "writing_jobs" and q._op == "update" and (q._payload or {}).get("status") == "completed":
+                    order.append("job_completed")
+                return real_exec()
+
+            q.execute = _exec
+            return q
+
+    odb = _OrderDB(db.tables)
+
+    def _fence(job_id, attempt_no, old_ts, new_ts):
+        assert job_id == jid
+        db.tables["writing_jobs"][0]["started_at"] = new_ts
+        return True
+
+    with patch.object(essay_service, "supabase_admin", odb), \
+         patch.object(essay_service, "_persist_grade"), \
+         patch.object(essay_service, "_fence_running_job_for_persist", side_effect=_fence), \
+         patch.object(sync, "mark_assignment_graded", side_effect=_mark), \
+         patch.object(essay_service, "_settle_writing_credit_after_grade", side_effect=_settle), \
+         patch.object(instructor_workflow, "reopen_review_after_regrade", side_effect=_reopen):
+        assert essay_service._persist_grade_and_follow_up(
+            essay, jid, 1, {"essay_id": eid}, result, "2026-12-29T00:00:00+00:00", reopen_review=True,
+        ) is True
+
+    assert order == ["mark_graded", "settle_credit", "reopen_review", "job_completed"]
+
+    # If assignment sync fails, reopen_review must NOT run and job stays open.
+    order.clear()
+    db2 = _MemDB(_seed())
+    db2.tables["writing_essays"][0]["status"] = "graded"
+    db2.tables["writing_jobs"][0]["status"] = "running"
+    with patch.object(essay_service, "supabase_admin", db2), \
+         patch.object(essay_service, "_persist_grade"), \
+         patch.object(essay_service, "_fence_running_job_for_persist", return_value=True), \
+         patch.object(sync, "mark_assignment_graded", return_value=False), \
+         patch.object(instructor_workflow, "reopen_review_after_regrade", side_effect=_reopen):
+        assert essay_service._persist_grade_and_follow_up(
+            essay, jid, 1, {"essay_id": eid}, result, "2026-12-29T00:00:00+00:00", reopen_review=True,
+        ) is False
+    assert order == []
+    assert db2.tables["writing_jobs"][0]["status"] == "running"
