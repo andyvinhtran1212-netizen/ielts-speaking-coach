@@ -24,6 +24,7 @@ import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import {
   MOCK_LIVE_STATUSES,
+  MOCK_OPEN_BLOCK_COPY,
   MOCK_SECTION_LABELS,
   MOCK_SUBMIT_AUTO_RETRIES,
   MOCK_WRITING_GUIDANCE,
@@ -35,14 +36,17 @@ import {
   holdBlockedMockSubmit,
   isMockSubmitSettled,
   keptFinalWriting,
+  mockBlockingSitting,
   mockExamParams,
   mockExamView,
   mockFrameQuestions,
+  mockOpenRefusal,
   mockPlayerHref,
   mockSpeakingHref,
   mockSpeakingTopic,
   mockSubmitOutcome,
   mockWordCount,
+  mockWritingTasks,
   mockWritingTimeAllocation,
   normalizeIntegrity,
   normalizeMockExamState,
@@ -62,6 +66,10 @@ import type { MockWritingBridge } from './mock-writing-room';
 const MockExamRoom = lazyLegacyRoom<MockExamRoomProps>(() => import('./mock-exam-room').then((m) => m.MockExamRoom));
 
 export type Section = 'listening' | 'reading' | 'writing';
+/** Why the server did not seat the learner: their other live sitting, or its own words. */
+export type MockOpenBlock =
+  | { kind: 'other-test'; sittingId: string; name: string | null }
+  | { kind: 'denied'; note: string | null };
 export type ConnectionState = null | 'offline' | 'submitting' | 'submit_failed';
 type SaveCue = 'idle' | 'saving' | 'saved' | 'failed';
 type Layout = 'left' | 'right' | 'top' | 'bottom';
@@ -85,10 +93,14 @@ export interface MockState {
   exam: {
     listeningTestId: string | null;
     readingTestCode: string | null;
+    examTitle?: string;
     readingTitle: string;
     writingTask1: Prompt | null;
     writingTask2: Prompt | null;
+    /** Slots the exam set; null or absent when the server does not say. */
+    writingTasksSet?: ReadonlyArray<'task1' | 'task2'> | null;
     speakingTopicSet: Record<string, unknown>;
+    hasSpeaking?: boolean;
     writingMinutes: number;
     reviewSlaDays: number;
   };
@@ -100,6 +112,12 @@ export interface MockState {
   sectionDurationSeconds: number | null;
   /** EXAMMOCK-0071 FR-014: back-to-back state of a self-paced sitting, else null. */
   selfPaced?: MockSelfPaced | null;
+  /** Mục 847 (D-1075): active/expired Speaking Part 1 summary from server. */
+  speakingResume?: {
+    hasInProgress: boolean;
+    expiredRestart: boolean;
+    sessionId: string | null;
+  } | null;
 }
 
 export interface MockSelfPaced {
@@ -146,6 +164,8 @@ const CONNECTION_MESSAGES: Record<Exclude<ConnectionState, null>, string> = {
  * Request helpers of the runner. Flag off: the exact calls of today. Flag on
  * (EXAMMOCK-0071 FR-012): every call passes `{ noRedirect: true }`, so a 401
  * throws instead of leaving the page before the Writing copy is kept.
+ * Flag off, sends pass `{ rejectUnauthorized: true }`: the shared sign-in box
+ * still opens, but a 401 throws too, so it is never taken for a kept answer.
  */
 export const REQUEST_DEADLINE_MS = 30_000;
 /**
@@ -154,6 +174,8 @@ export const REQUEST_DEADLINE_MS = 30_000;
  * try. The server replays both.
  */
 export const HAND_IN_DEADLINE_MS = 4_000;
+/** Older page: pause before a collection the server refused with a 401 is tried again. */
+const SIGNED_OUT_RETRY_MS = 5_000;
 /** Under the 8-second poll, so one swallowed read never costs a whole collection. */
 export const STATE_DEADLINE_MS = 7_000;
 function bounded<T>(run: (signal: AbortSignal) => Promise<T>, outer?: AbortSignal, timeoutMs = REQUEST_DEADLINE_MS): Promise<T> {
@@ -165,17 +187,17 @@ function bounded<T>(run: (signal: AbortSignal) => Promise<T>, outer?: AbortSigna
 export function mockRunnerApi(noRedirect: boolean) {
   const handIns = new Map<string, { open: Set<Promise<unknown>>; owed: boolean; late: { reply: unknown; at: number } | null }>();
   const opts = (signal?: AbortSignal, keepalive?: boolean) => ({
-    ...(signal ? { signal } : {}), ...(keepalive !== undefined ? { keepalive } : {}), ...(noRedirect ? { noRedirect: true } : {}),
+    ...(signal ? { signal } : {}), ...(keepalive !== undefined ? { keepalive } : {}), ...(noRedirect ? { noRedirect: true } : { rejectUnauthorized: true }),
   });
   return {
     get<T = unknown>(path: string, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
       if (noRedirect) return bounded((own) => window.api.getWith<T>(path, undefined, opts(own)), signal, timeoutMs);
-      if (signal) return window.api.getWith<T>(path, undefined, opts(signal));
+      if (signal) return window.api.getWith<T>(path, undefined, { signal });
       return window.api.get<T>(path);
     },
     post<T = unknown>(path: string, body: unknown, headers?: Record<string, string>, timeoutMs?: number): Promise<T> {
       if (noRedirect) return bounded((own) => window.api.postWith<T>(path, body, headers, opts(own)), undefined, timeoutMs);
-      return headers ? window.api.postWith<T>(path, body, headers) : window.api.post<T>(path, body);
+      return window.api.postWith<T>(path, body, headers, opts());
     },
     /**
      * A hand-in the deadline gives up on is not cancelled: on a slow line it may
@@ -183,7 +205,7 @@ export function mockRunnerApi(noRedirect: boolean) {
      * in the pause between the two.
      */
     handIn<T = unknown>(path: string, body: unknown): Promise<T> {
-      if (!noRedirect) return window.api.post<T>(path, body);
+      if (!noRedirect) return window.api.postWith<T>(path, body, undefined, opts());
       const key = `${path} ${JSON.stringify(body)}`;
       const line = handIns.get(key) || { open: new Set<Promise<unknown>>(), owed: false, late: null };
       handIns.set(key, line);
@@ -295,6 +317,28 @@ export function ErrorCard({ message, retry, back }: { message: string; retry?: (
   );
 }
 
+function OpenBlockCard({ block, retry }: { block: MockOpenBlock; retry: () => void }) {
+  const copy = MOCK_OPEN_BLOCK_COPY;
+  const other = block.kind === 'other-test';
+  const vi = other ? copy.otherVi : block.note;
+  return (
+    <main className="me-center">
+      <section className="me-card me-status-card" role="alert">
+        <div className="me-status-icon" aria-hidden="true">!</div>
+        <h1 className="me-h1">{other ? copy.otherTitle : 'Unable to open the test'}</h1>
+        <p className="me-muted">{other ? copy.otherBody(block.name) : copy.denied}</p>
+        {vi ? <p className="me-muted" lang="vi">{vi}</p> : null}
+        <div className="me-checklist">
+          {other
+            ? <a className="av-button av-button-primary" href={`/mock-exam?sitting=${encodeURIComponent(block.sittingId)}`}>{copy.otherAction}</a>
+            : <button className="av-button av-button-primary" type="button" onClick={retry}>Retry</button>}
+          <a className="av-button av-button-secondary" href={copy.backHref}>{copy.back}</a>
+        </div>
+      </section>
+    </main>
+  );
+}
+
 function Checklist({ state, retake, onStart, starting }: {
   state: MockState;
   retake: boolean;
@@ -332,7 +376,7 @@ function WaitingRoom({ state, code, onStart, starting, startError }: {
   startError: string | null;
 }) {
   const retake = state.examMode === 'retake';
-  const title = `${retake ? 'Retake' : 'Mock test'}: ${state.exam.readingTitle || code || 'IELTS'}`;
+  const title = `${retake ? 'Retake' : 'Mock test'}: ${state.exam.examTitle || state.exam.readingTitle || code || 'IELTS'}`;
   const message = retake
     ? 'Select a section to start. Each section has its own timer and is submitted automatically when time runs out.'
     : state.activeSection === 'not_started'
@@ -366,9 +410,13 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
         </p>
         {speakingPending ? (
           <div className="me-submitted-extra">
-            <p className="me-muted">Complete the three-part <strong>Speaking</strong> section to finish the test.</p>
+            <p className="me-muted">
+              {state.speakingResume?.expiredRestart
+                ? 'Your previous Speaking attempt expired after 24 hours. Starting again will begin a new attempt.'
+                : <>Complete the three-part <strong>Speaking</strong> section to finish the test.</>}
+            </p>
             <button className="av-button av-button-primary" disabled={openingSpeaking} type="button" onClick={onSpeaking}>
-              {openingSpeaking ? 'Opening…' : 'Start Speaking →'}
+              {openingSpeaking ? 'Opening…' : (state.speakingResume?.hasInProgress ? 'Continue Speaking →' : 'Start Speaking →')}
             </button>
           </div>
         ) : <p className="me-muted me-submitted-extra">Your results are awaiting examiner review.</p>}
@@ -390,7 +438,8 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
     const task2 = chooseWritingDraft(state.sitting.writingSubmission.task2, readLocalDraft(sittingId, 'task2'));
     return { task1, task2 };
   }, [sittingId]);
-  const [task, setTask] = useState<'task1' | 'task2'>('task1');
+  const tasks = mockWritingTasks(state);
+  const [task, setTask] = useState<'task1' | 'task2'>(tasks[0].slot);
   const [task1, setTask1] = useState(initial.task1.text);
   const [task2, setTask2] = useState(initial.task2.text);
   const [saveCue, setSaveCue] = useState<SaveCue>('idle');
@@ -406,7 +455,9 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
   const [split, setSplit] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('mock-writing-split'));
-      return Number.isFinite(saved) ? Math.max(25, Math.min(75, saved)) : 45;
+      if (saved > 0) return Math.max(25, Math.min(75, saved));
+      // Below 860px the question always sits above the answer, which needs the height.
+      return window.matchMedia('(max-width: 860px)').matches ? 25 : 45;
     } catch { return 45; }
   });
   const task1Ref = useRef(task1);
@@ -448,7 +499,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
       `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/writing`,
       body,
       undefined,
-      { keepalive, signal: controller.signal },
+      { keepalive, signal: controller.signal, rejectUnauthorized: true },
     ).then(() => {
       if (generation !== generationRef.current) return;
       lastSavedRef.current = { task1: body.task1_text, task2: body.task2_text };
@@ -604,10 +655,12 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
   const prompt = task === 'task1' ? state.exam.writingTask1 : state.exam.writingTask2;
   const value = task === 'task1' ? task1 : task2;
   const counts = { task1: mockWordCount(task1), task2: mockWordCount(task2) };
-  const guidance = MOCK_WRITING_GUIDANCE[task];
+  const current = tasks.find((item) => item.slot === task) || tasks[0];
+  const guidance = MOCK_WRITING_GUIDANCE[current.kind];
   const timeAllocation = mockWritingTimeAllocation(
     state.sectionDurationSeconds,
     state.exam.writingMinutes,
+    tasks,
   );
   const recommendedMinutes = task === 'task1'
     ? timeAllocation.task1Minutes
@@ -617,21 +670,21 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
     : `Suggested time: ${recommendedMinutes} minutes`;
   const currentCount = counts[task];
   const targetReached = currentCount >= guidance.minWords;
-  const taskVariant = task === 'task1' && prompt?.taskType === 'task1_academic' ? 'Academic'
-    : task === 'task1' && prompt?.taskType === 'task1_general' ? 'General Training' : null;
-  const taskInstruction = task === 'task2'
+  const taskVariant = prompt?.taskType === 'task1_academic' ? 'Academic'
+    : prompt?.taskType === 'task1_general' ? 'General Training' : null;
+  const taskInstruction = current.kind === 'task2'
     ? 'Present a clear position, develop your ideas and support them with relevant examples.'
     : prompt?.taskType === 'task1_academic'
       ? 'Summarise and compare the main features. Do not include personal opinions.'
       : prompt?.taskType === 'task1_general'
         ? 'Write a letter using the appropriate role, purpose and tone. Address all bullet points.'
         : 'Follow the instructions and write a complete response.';
-  const shortTasks = (['task1', 'task2'] as const).filter((name) => (
-    counts[name] < MOCK_WRITING_GUIDANCE[name].minWords
+  const shortTasks = tasks.filter(({ slot, kind }) => (
+    counts[slot] < MOCK_WRITING_GUIDANCE[kind].minWords
   ));
-  const taskStatus = (name: 'task1' | 'task2') => {
-    const count = counts[name];
-    const target = MOCK_WRITING_GUIDANCE[name].minWords;
+  const taskStatus = ({ slot, kind }: (typeof tasks)[number]) => {
+    const count = counts[slot];
+    const target = MOCK_WRITING_GUIDANCE[kind].minWords;
     if (count === 0) return 'Not started';
     if (count >= target) return 'Minimum reached';
     return `${count}/${target} words`;
@@ -642,17 +695,17 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
     <div className="me-writing">
       <div className="mw-toolbar">
         <div className="me-wtabs" role="tablist" aria-label="Select task">
-          {(['task1', 'task2'] as const).map((name, index) => (
+          {tasks.map((item) => (
             <button
-              aria-selected={task === name}
-              className={`me-tab${task === name ? ' active' : ''}`}
-              key={name}
+              aria-selected={task === item.slot}
+              className={`me-tab${task === item.slot ? ' active' : ''}`}
+              key={item.slot}
               role="tab"
               type="button"
-              onClick={() => setTask(name)}
+              onClick={() => setTask(item.slot)}
             >
-              <span className="me-tab__label">Task {index + 1}</span>
-              <span className="me-tab__status">{taskStatus(name)}</span>
+              <span className="me-tab__label">{item.label}</span>
+              <span className="me-tab__status">{taskStatus(item)}</span>
             </button>
           ))}
         </div>
@@ -683,7 +736,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
         <div className="mw-time-guidance">
           <strong>{formatMockTime(remaining)} remaining</strong>
           <span>
-            {shortTasks.map((name) => `Task ${name === 'task1' ? '1' : '2'} needs ${MOCK_WRITING_GUIDANCE[name].minWords - counts[name]} more words`).join(' · ')}.
+            {shortTasks.map(({ slot, kind, label }) => `${label} needs ${MOCK_WRITING_GUIDANCE[kind].minWords - counts[slot]} more words`).join(' · ')}.
              This is a word count guideline, not an assessment of writing quality.
           </span>
         </div>
@@ -691,13 +744,13 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
       <div className="mw-split" data-layout={layout} ref={splitRef} style={splitStyle}>
         <section className="mw-pane mw-pane--prompt" aria-label="Question">
           <header className="mw-prompt-head">
-            <p>WRITING TASK {task === 'task1' ? '1' : '2'}</p>
-            <h1>{prompt?.title || `Task ${task === 'task1' ? '1' : '2'}`}</h1>
+            <p>WRITING {current.label.toUpperCase()}</p>
+            <h1>{prompt?.title || current.label}</h1>
             <div className="mw-task-meta" aria-label="Task information">
               <span>At least {guidance.minWords} words</span>
               <span>{timeGuidance}</span>
               {taskVariant ? <span>{taskVariant}</span> : null}
-              {guidance.scoreWeight === 2 ? <span>Worth twice as much as Task 1</span> : null}
+              {guidance.scoreWeight === 2 && tasks.some((item) => item.kind === 'task1') ? <span>Worth twice as much as Task 1</span> : null}
             </div>
           </header>
           <aside className="mw-instructions">
@@ -705,10 +758,10 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
             <p>{taskInstruction}</p>
           </aside>
           <div className="me-prompt-text">
-            {prompt?.promptText || `(No question available for ${task === 'task1' ? 'Task 1' : 'Task 2'})`}
+            {prompt?.promptText || `(No question available for ${current.label})`}
           </div>
-          {task === 'task1' && prompt?.promptImageUrl ? <img className="me-prompt-image" src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
-          {task === 'task1' && prompt?.promptImageLookupFailed ? <p className="me-prompt-image-failed" role="alert">The Task 1 chart could not be loaded. Retrying automatically — tell your invigilator if it does not appear.</p> : null}
+          {current.kind === 'task1' && prompt?.promptImageUrl ? <img className="me-prompt-image" src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
+          {current.kind === 'task1' && prompt?.promptImageLookupFailed ? <p className="me-prompt-image-failed" role="alert">The Task 1 chart could not be loaded. Retrying automatically — tell your invigilator if it does not appear.</p> : null}
         </section>
         <div
           aria-label="Resize question and answer panels"
@@ -727,17 +780,17 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
         />
         <section className="mw-pane mw-pane--editor" aria-label="Your answer">
           <header className="mw-editor-head">
-            <div><span>YOUR ANSWER</span><strong>Task {task === 'task1' ? '1' : '2'}</strong></div>
+            <div><span>YOUR ANSWER</span><strong>{current.label}</strong></div>
             <span className={`mw-target-state${targetReached ? ' is-ready' : ''}`}>
               {targetReached ? 'Minimum word count reached' : `${guidance.minWords - currentCount} more words to reach the minimum`}
             </span>
           </header>
           <textarea
-            aria-label={`Answer for ${task === 'task1' ? 'Task 1' : 'Task 2'}`}
+            aria-label={`Answer for ${current.label}`}
             aria-describedby={`mock-writing-count-${task}`}
             autoCorrect="off"
             className="me-essay"
-            placeholder={`Write your answer for ${task === 'task1' ? 'Task 1' : 'Task 2'}…`}
+            placeholder={`Write your answer for ${current.label}…`}
             readOnly={locked}
             spellCheck={false}
             value={value}
@@ -748,7 +801,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
             <span>Minimum: {guidance.minWords} words</span>
           </div>
           <div
-            aria-label={`Word count progress for Task ${task === 'task1' ? '1' : '2'}`}
+            aria-label={`Word count progress for ${current.label}`}
             aria-valuemax={guidance.minWords}
             aria-valuemin={0}
             aria-valuenow={Math.min(currentCount, guidance.minWords)}
@@ -773,6 +826,7 @@ export function MockExamRunner() {
   }, [queryKey]);
   const [state, setState] = useState<MockState | null>(null);
   const [fatal, setFatal] = useState<string | null>(params.error);
+  const [openBlock, setOpenBlock] = useState<MockOpenBlock | null>(null);
   // G02-T11: a link without a code or sitting goes back to Full Test with a
   // notice (shown there in Vietnamese); the English card above is only what
   // flashes while the browser leaves.
@@ -1028,6 +1082,7 @@ export function MockExamRunner() {
     controllerRef.current = controller;
     integrityRef.current = null;
     setFatal(null);
+    setOpenBlock(null);
     setConnection(null);
     setState(null);
 
@@ -1048,10 +1103,29 @@ export function MockExamRunner() {
         let sittingId = params.value.sittingId;
         let createdNow = false;
         if (!sittingId) {
-          const created = await retryIdempotent<any>(() => apiRef.current.post(
-            `/api/mock-exams/${encodeURIComponent(params.value!.code!)}/sittings`,
-            {},
-          ));
+          const code = params.value.code!;
+          let created: any;
+          try {
+            created = await retryIdempotent<any>(() => apiRef.current.post(
+              `/api/mock-exams/${encodeURIComponent(code)}/sittings`,
+              {},
+            ));
+          } catch (caught) {
+            // Only creating the sitting can be refused for another exam; an error
+            // later in the test keeps the messages of `userMessage`.
+            const refusal = mockOpenRefusal(caught);
+            if (!refusal || controller.signal.aborted || boot !== bootRef.current) throw caught;
+            // The server answers 409 for more than one reason, so the learner's own
+            // list decides. It is a help, not a condition: unread means "denied".
+            const mine = statusOf(caught) === 409
+              ? await bounded((own) => apiRef.current.get('/api/mock-exams/my-sittings', own), controller.signal, STATE_DEADLINE_MS).catch(() => null)
+              : null;
+            if (controller.signal.aborted || boot !== bootRef.current) return;
+            const blocking = mockBlockingSitting(mine, code);
+            setOpenBlock(blocking ? { kind: 'other-test', ...blocking } : { kind: 'denied', note: refusal.note });
+            setFatal(blocking ? MOCK_OPEN_BLOCK_COPY.otherBody(blocking.name) : MOCK_OPEN_BLOCK_COPY.denied);
+            return;
+          }
           sittingId = String(created?.id || '').trim();
           createdNow = created?.created === true;
           if (!sittingId) throw new Error('invalid-open-sitting-response');
@@ -1363,8 +1437,9 @@ export function MockExamRunner() {
         // with no passing "section submitted" before it.
         if (pendingCollectionSection === 'writing') await loadState().catch(() => {});
         if (!disposed) setFlushedCollectionKey(collectionKey);
-      } catch {
-        if (!disposed) retryTimer = window.setTimeout(() => { void drain(); }, 1_000);
+      } catch (caught) {
+        const pause = !examRoomRef.current && statusOf(caught) === 401 ? SIGNED_OUT_RETRY_MS : 1_000;
+        if (!disposed) retryTimer = window.setTimeout(() => { void drain(); }, pause);
       }
     };
     void drain();
@@ -1728,6 +1803,7 @@ export function MockExamRunner() {
       <MockExamRoom
         loading={status === 'initial-loading' || (!state && !fatal)}
         fatal={fatal}
+        openBlock={openBlock}
         linkError={Boolean(params.error)}
         onReload={() => setReloadNonce((value) => value + 1)}
         state={state}
@@ -1788,6 +1864,7 @@ export function MockExamRunner() {
   }
 
   if (status === 'initial-loading' || (!state && !fatal)) return <MockExamRunnerLoading />;
+  if (fatal && openBlock) return <OpenBlockCard block={openBlock} retry={() => setReloadNonce((value) => value + 1)} />;
   if (fatal) {
     return params.error
       ? <ErrorCard message={fatal} back={{ href: '/tests', label: 'Back to Mock Tests' }} />

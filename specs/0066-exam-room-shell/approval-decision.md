@@ -98,3 +98,17 @@ chat, verbatim:
 
 FR-014 moves the connection banner from the top of the room to just above the bottom bar.
 Not approved by this decision: turning on any surface on staging or production.
+
+## Amendment 5
+
+On 2026-12-25 at 22:04 Asia/Saigon (15:04:02 UTC), the owner (anh Andy) wrote in the project
+chat, verbatim:
+
+> duyệt sửa spec 0066 (FR-034, FR-035) và spec 0071 (FR-010): thi thử Writing bị thu bài khi thiếu chữ cuối thì học viên xem và sao chép được phần còn trên máy trong 24 giờ, không gửi thêm
+
+FR-034 and FR-035 gain one exception, for the Writing section of the mock room: a task whose
+text on the device differs from the server's is kept for at most 24 hours after the server
+closed the section (EXAMMOCK-0071 FR-010). Every other room still clears its copy.
+
+Not approved by this decision: accepting or sending any text after the section closes, and
+turning on any surface on staging or production.
