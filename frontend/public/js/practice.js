@@ -1956,8 +1956,8 @@
         var retryMessage = explicitStop
           ? err.message
           : (err && err.code === 'ambiguous_commit'
-               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
-               : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để thử lại.');
+               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
+               : 'Máy chủ chưa nhận bản ghi này. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để thử lại.');
         if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
           _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
         } else if (err && (
@@ -5592,10 +5592,12 @@
       }
       var nextTopic;
       if (part === 2) {
-        if (_ftP2Topic) {
+        if (_sittingId) {
+          // Mục 847: never let a stale tab ielts_ft_p2topic leak into a mock exam;
+          // the server overrides topic canonically from speaking_topic_set.
+          nextTopic = 'General';
+        } else if (_ftP2Topic) {
           nextTopic = _ftP2Topic;
-        } else if (_sittingId) {
-          nextTopic = _sessionData.topic || 'General';
         } else if (existingNextPart) {
           nextTopic = 'General';
         } else {

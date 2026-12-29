@@ -233,6 +233,12 @@ def _sitting_state_sync(sitting_id: str, user_id) -> dict:
     content = svc.get_exam_content_for_sitting(sitting)
     # Owner checked above; Task 1 chart refs become short-lived signed URLs.
     attach_signed_image_urls([content.get("writing_task1"), content.get("writing_task2")])
+    speaking_resume = None
+    if content.get("has_speaking") and not sitting.get("speaking_completed_at"):
+        try:
+            speaking_resume = svc.sitting_speaking_resume_summary(sitting_id, user_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[mock-exams] speaking_resume lookup failed sitting=%s: %s", sitting_id, exc)
     return {
         "sitting": sitting,
         "exam": content,
@@ -259,6 +265,7 @@ def _sitting_state_sync(sitting_id: str, user_id) -> dict:
         # FR-014: per-section state of a back-to-back self-paced sitting
         # (null for every other sitting, and always while the flag is off).
         "self_paced": self_paced,
+        "speaking_resume": speaking_resume,
     }
 
 
