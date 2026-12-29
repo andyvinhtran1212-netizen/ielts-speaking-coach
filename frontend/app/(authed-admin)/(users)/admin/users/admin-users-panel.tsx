@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getAdminUsers } from '@/lib/admin-users-api';
+import { getAdminAccessCodes, getAdminUsers } from '@/lib/admin-users-api';
+import {
+  clearPendingIssuance,
+  isDefiniteClientError,
+  issuanceFingerprint,
+  newClientRequestId,
+  readPendingIssuance,
+  savePendingIssuance,
+} from '@/lib/admin-code-replay';
 import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { normalizeUsersPayload, selectUsers, validateCodeDraft, vnEndOfDayIso } from '@/lib/admin-users-model.mjs';
 import { patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
@@ -35,8 +43,9 @@ import {
 
 type GenerateAndAssignResponse = {
   code?: string;
+  replayed?: boolean;
   cohort_joined?: boolean;
-  cohort_join_reason?: 'no_student_profile' | 'student_archived' | 'cohort_archived' | 'join_failed' | null;
+  cohort_join_reason?: 'no_student_profile' | 'student_archived' | 'cohort_archived' | 'left_cohort' | 'join_failed' | null;
   backfilled?: number;
   backfill_failed?: boolean;
   backfill_partial?: boolean;
@@ -47,10 +56,14 @@ function generateAssignBanner(
   reloaded: boolean,
 ): Banner {
   const code = response?.code || '';
+  const replayed = response?.replayed === true;
   const reloadSuffix = reloaded ? '' : ' (chưa tải lại được dữ liệu chuẩn.)';
   if (response?.cohort_joined === true) {
+    const baseText = replayed
+      ? `Mã ${code} đã được cấp từ lần gửi trước (không tạo thêm mã mới), đã ở trong lớp.`
+      : `Đã tạo và gán mã ${code}, đã thêm vào lớp.`;
     const outcome = formatLateJoinerAssignBanner(
-      `Đã tạo và gán mã ${code}, đã thêm vào lớp.`,
+      baseText,
       response,
     ) as { kind: 'success' | 'warning'; text: string };
     // admin-user-ui StatusBanner supports 'success' | 'error' (role='alert' for non-success).
@@ -59,17 +72,27 @@ function generateAssignBanner(
       : { kind: 'error', text: `${outcome.text}${reloadSuffix}` };
   }
   if (response?.cohort_joined === false) {
+    const prefix = replayed
+      ? `Mã ${code} đã được cấp từ lần gửi trước (không tạo thêm mã mới)`
+      : `Đã tạo và gán mã ${code}`;
     const reasonText = response.cohort_join_reason === 'no_student_profile'
-      ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì tài khoản này chưa có hồ sơ học viên. Hãy tạo hồ sơ rồi thêm vào lớp ở trang lớp.`
+      ? `${prefix}, nhưng chưa thêm vào lớp vì tài khoản này chưa có hồ sơ học viên. Hãy tạo hồ sơ rồi thêm vào lớp ở trang lớp.`
       : response.cohort_join_reason === 'student_archived'
-        ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì hồ sơ học viên đang lưu trữ.`
+        ? `${prefix}, nhưng chưa thêm vào lớp vì hồ sơ học viên đang lưu trữ.`
         : response.cohort_join_reason === 'cohort_archived'
-          ? `Đã tạo và gán mã ${code}, nhưng chưa thêm vào lớp vì lớp đã lưu trữ.`
-          : `Đã tạo và gán mã ${code}, nhưng chưa thêm được vào lớp. Hãy thêm ở trang lớp.`;
+          ? `${prefix}, nhưng chưa thêm vào lớp vì lớp đã lưu trữ.`
+          : response.cohort_join_reason === 'left_cohort'
+            ? `${prefix}; học viên đã rời lớp nên không tự thêm lại.`
+            : `${prefix}, nhưng chưa thêm được vào lớp. Hãy thêm ở trang lớp.`;
     return {
       kind: 'error',
       text: `${reasonText}${reloadSuffix}`,
     };
+  }
+  if (replayed) {
+    return reloaded
+      ? { kind: 'success', text: `Mã ${code} đã được cấp từ lần gửi trước (không tạo thêm mã mới).` }
+      : { kind: 'error', text: `Mã ${code} đã được cấp từ lần gửi trước nhưng chưa tải lại được dữ liệu chuẩn.` };
   }
   return reloaded
     ? { kind: 'success', text: `Đã tạo và gán mã ${code} cho người dùng.` }
@@ -107,10 +130,11 @@ type GenerateDraft = {
   error: string;
 };
 
-export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
+export function AdminUsersPanel({ profileId, cohorts, cohortsError, initialUserId = '' }: {
   profileId: string;
   cohorts: AdminCohort[];
   cohortsError: string | null;
+  initialUserId?: string;
 }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -118,6 +142,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
   const [banner, setBanner] = useState<Banner>(null);
   const [role, setRole] = useState('');
   const [search, setSearch] = useState('');
+  const [focusedUserId, setFocusedUserId] = useState(initialUserId.trim());
   const [sort, setSort] = useState<SortState>({ field: 'created_at', order: 'desc' });
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [convert, setConvert] = useState<ConvertDraft | null>(null);
@@ -161,15 +186,37 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
     return () => { sequence.current += 1; };
   }, [profileId, loadUsers]);
 
-  const rows = useMemo(
-    () => selectUsers(users, { role, search }, sort) as AdminUser[],
-    [users, role, search, sort],
+  useEffect(() => {
+    setFocusedUserId(initialUserId.trim());
+  }, [initialUserId]);
+
+  const focusedUsers = useMemo(
+    () => (focusedUserId ? users.filter((user) => user.id === focusedUserId) : users),
+    [users, focusedUserId],
   );
+  const rows = useMemo(
+    () => selectUsers(focusedUsers, { role, search }, sort) as AdminUser[],
+    [focusedUsers, role, search, sort],
+  );
+  const showNotFound = Boolean(!loading && !loadError && focusedUserId && focusedUsers.length === 0);
+  const clearFocusedUser = () => {
+    setFocusedUserId('');
+    setRole('');
+    setSearch('');
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('user')) {
+        url.searchParams.delete('user');
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    }
+  };
   const stats = useMemo(() => ({
     total: users.length,
     active: users.filter((user) => user.is_active).length,
     staff: users.filter((user) => user.role !== 'student').length,
     coded: users.filter((user) => user.code_summary.has_active_code).length,
+    codeLookupFailed: users.some((user) => user.code_summary.lookup_failed),
   }), [users]);
 
   const sortBy = (field: string) => setSort((current) => ({
@@ -359,6 +406,49 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
       setGenerate({ ...generate, error: messageOf(caught) });
       return;
     }
+    const fingerprint = issuanceFingerprint({
+      targetUserId: generate.user.id,
+      codeType: generate.codeType,
+      cohortId: generate.cohortId || null,
+      permissions: generate.permissions,
+      sessionLimit: validation.sessionLimit,
+      expiresAt,
+    });
+    const pending = readPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
+    if (pending?.uncertain && pending.fingerprint !== fingerprint) {
+      setMutationBusy(true);
+      try {
+        const [codesRefreshed] = await Promise.all([
+          getAdminAccessCodes().then(() => true).catch(() => false),
+          loadUsers(true),
+        ]);
+        if (codesRefreshed) {
+          clearPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
+          setGenerate({
+            ...generate,
+            error: 'Lần trước chưa rõ kết quả. Đã tải lại danh sách mã để bạn kiểm tra trước khi gửi nội dung mới.',
+          });
+        } else {
+          setGenerate({
+            ...generate,
+            error: 'Lần trước chưa rõ kết quả và chưa tải lại được danh sách mã. Hãy tải lại trước khi đổi nội dung.',
+          });
+        }
+      } finally {
+        setMutationBusy(false);
+      }
+      return;
+    }
+
+    const clientRequestId = pending && pending.fingerprint === fingerprint
+      ? pending.clientRequestId
+      : newClientRequestId();
+    savePendingIssuance(profileId, 'generate_and_assign', generate.user.id, {
+      clientRequestId,
+      fingerprint,
+      uncertain: true,
+    });
+
     setMutationBusy(true);
     try {
       const response = await window.api.post<GenerateAndAssignResponse>('/admin/access-codes/generate-and-assign', {
@@ -368,11 +458,16 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
         cohort_id: generate.cohortId || null,
         session_limit: validation.sessionLimit,
         expires_at: expiresAt,
+        client_request_id: clientRequestId,
       });
+      clearPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
       const reloaded = await loadUsers(true);
       setGenerate(null);
       setBanner(generateAssignBanner(response, reloaded));
     } catch (caught) {
+      if (isDefiniteClientError(caught)) {
+        clearPendingIssuance(profileId, 'generate_and_assign', generate.user.id);
+      }
       setGenerate({ ...generate, error: messageOf(caught) });
     } finally {
       setMutationBusy(false);
@@ -396,7 +491,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
         <div className="au-stat"><span>Tổng tài khoản</span><strong>{stats.total.toLocaleString('vi-VN')}</strong></div>
         <div className="au-stat"><span>Đang hoạt động</span><strong>{stats.active.toLocaleString('vi-VN')}</strong></div>
         <div className="au-stat"><span>Quản trị & giảng viên</span><strong>{stats.staff.toLocaleString('vi-VN')}</strong></div>
-        <div className="au-stat"><span>Có mã hiệu lực</span><strong>{stats.coded.toLocaleString('vi-VN')}</strong></div>
+        <div className="au-stat"><span>Có mã hiệu lực</span><strong>{stats.codeLookupFailed ? '—' : stats.coded.toLocaleString('vi-VN')}</strong></div>
       </div>
 
       <StatusBanner banner={banner} />
@@ -427,15 +522,24 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
           <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên hoặc email…" />
         </Field>
         <button className="adm-btn-secondary" type="button" onClick={() => { setRole(''); setSearch(''); }} disabled={!role && !search}>Xóa lọc</button>
+        {focusedUserId && !showNotFound && (
+          <button className="adm-btn-secondary" type="button" onClick={clearFocusedUser}>Xem tất cả</button>
+        )}
         <button className="adm-btn-secondary" type="button" onClick={() => void loadUsers()} disabled={loading || mutationBusy}>{loading ? 'Đang tải…' : 'Tải lại'}</button>
       </div>
 
       {loadError && <div className="au-inline-error" role="alert">Không tải được người dùng: {loadError}</div>}
-      {loading && !users.length ? <LoadingState /> : rows.length === 0 ? (
+      {loading && !users.length ? <LoadingState /> : loadError && !users.length ? null : showNotFound ? (
+        <div className="au-empty" role="status">
+          <strong>Không tìm thấy tài khoản này</strong>
+          <span>Mã tài khoản trong đường dẫn không khớp tài khoản nào.</span>
+          <button className="adm-btn-secondary" type="button" onClick={clearFocusedUser}>Xem tất cả</button>
+        </div>
+      ) : rows.length === 0 ? (
         <EmptyState title="Không có tài khoản phù hợp" detail="Thử xóa bộ lọc hoặc tìm bằng email khác." />
       ) : (
         <div className="au-table-scroll" data-testid="users-table-scroll">
-          <table className="au-table au-users-table">
+          <table className="au-table au-users-table au-table--cards">
             <thead><tr>
               <th><SortButton field="display_name" sort={sort} onSort={sortBy}>Người dùng</SortButton></th>
               <th>Mã kích hoạt</th>
@@ -453,17 +557,17 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
               const summary = user.code_summary;
               const primary = summary.codes[0];
               return <tr key={user.id}>
-                <td><div className="au-user-cell"><strong>{user.display_name || 'Chưa có tên'}</strong><span>{user.email || 'Chưa có email'}</span></div></td>
-                <td>{primary ? <div className="au-code-cell"><code>{primary.code || '—'}</code>{summary.code_count > 1 && <span>+{summary.code_count - 1} mã</span>}</div> : <span className="au-muted">Chưa có mã</span>}</td>
-                <td>{summary.code_type ? <span className="adm-chip">{codeTypeLabel(summary.code_type)}</span> : '—'}</td>
-                <td><span className="au-permission-summary">{summary.permissions.length ? summary.permissions.join(', ') : '—'}</span></td>
-                <td>{summary.has_active_code ? <span className="adm-status-pill is-active">Có mã hiệu lực</span> : <span className="adm-status-pill is-inactive">Không có mã active</span>}</td>
-                <td>{user.cohort_names.length ? <div className="au-cohort-list">{user.cohort_names.map((name) => <span className="adm-chip" key={name}>{name}</span>)}{user.cohort_lookup_failed ? <span className="au-warning-text">⚠ lookup failed</span> : null}</div> : user.cohort_lookup_failed ? <span className="au-warning-text">⚠ Không đọc được lớp</span> : user.cohort_name || '—'}</td>
-                <td><span className={`au-role is-${user.role}`}>{user.role}</span></td>
-                <td className="au-number">{user.sessions_today.toLocaleString('vi-VN')}</td>
-                <td>{user.is_active ? <span className="adm-status-pill is-active">Active</span> : <span className="adm-status-pill is-revoked">Inactive</span>}</td>
-                <td><time dateTime={user.created_at || undefined}>{formatDate(user.created_at)}</time></td>
-                <td><div className="au-row-actions">
+                <td data-label="Người dùng"><div className="au-user-cell"><strong>{user.display_name || 'Chưa có tên'}</strong><span>{user.email || 'Chưa có email'}</span></div></td>
+                <td data-label="Mã kích hoạt">{summary.lookup_failed ? <span className="au-warning-text">⚠ Chưa đọc được mã</span> : primary ? <div className="au-code-cell"><code>{primary.code || '—'}</code>{summary.code_count > 1 && <span>+{summary.code_count - 1} mã</span>}</div> : <span className="au-muted">Chưa có mã</span>}</td>
+                <td data-label="Loại">{summary.lookup_failed ? '—' : summary.code_type ? <span className="adm-chip">{codeTypeLabel(summary.code_type)}</span> : '—'}</td>
+                <td data-label="Quyền"><span className="au-permission-summary">{summary.lookup_failed ? '—' : summary.permissions.length ? summary.permissions.join(', ') : '—'}</span></td>
+                <td data-label="Trạng thái mã">{summary.lookup_failed ? <span className="au-warning-text">⚠ Chưa đọc được mã</span> : summary.has_active_code ? <span className="adm-status-pill is-active">Có mã hiệu lực</span> : <span className="adm-status-pill is-inactive">Không có mã active</span>}</td>
+                <td data-label="Lớp">{user.cohort_names.length ? <div className="au-cohort-list">{user.cohort_names.map((name) => <span className="adm-chip" key={name}>{name}</span>)}{user.cohort_lookup_failed ? <span className="au-warning-text">⚠ lookup failed</span> : null}</div> : user.cohort_lookup_failed ? <span className="au-warning-text">⚠ Không đọc được lớp</span> : user.cohort_name || '—'}</td>
+                <td data-label="Vai trò"><span className={`au-role is-${user.role}`}>{user.role}</span></td>
+                <td data-label="Phiên hôm nay" className="au-number">{user.sessions_today == null ? '—' : user.sessions_today.toLocaleString('vi-VN')}</td>
+                <td data-label="Tài khoản">{user.is_active ? <span className="adm-status-pill is-active">Active</span> : <span className="adm-status-pill is-revoked">Inactive</span>}</td>
+                <td data-label="Ngày tạo"><time dateTime={user.created_at || undefined}>{formatDate(user.created_at)}</time></td>
+                <td data-label="Thao tác"><div className="au-row-actions">
                   <label className="sr-only" htmlFor={`role-${user.id}`}>Đổi vai trò của {user.email}</label>
                   <select id={`role-${user.id}`} value={user.role} onChange={(event) => askRoleChange(user, event.target.value)} disabled={mutationBusy}>
                     {ROLES.map((item) => <option key={item} value={item}>{item}</option>)}
@@ -476,8 +580,8 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
                   >{staffPendingId === user.id ? 'Đang xử lý…' : user.is_active ? 'Tạm khóa' : 'Mở khóa'}</button>}
                   <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setHistoryUser(user)}>Lịch sử quyền</button>
                   <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConvert({ user, studentCode: user.email.split('@')[0] || '', fullName: user.display_name || user.email, error: '' })}>Tạo hồ sơ HV</button>
-                  {!summary.has_active_code && <button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => setGenerate({ user, codeType: 'mass', cohortId: '', permissions: ['all'], sessionLimit: '', expiresAt: '', error: '' })}>Tạo + gán mã</button>}
-                  {summary.has_active_code && primary && <button className="adm-btn-danger adm-btn-sm" type="button" onClick={() => setConfirm({
+                  {!summary.lookup_failed && !summary.has_active_code && <button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => setGenerate({ user, codeType: 'mass', cohortId: '', permissions: ['all'], sessionLimit: '', expiresAt: '', error: '' })}>Tạo + gán mã</button>}
+                  {!summary.lookup_failed && summary.has_active_code && primary && <button className="adm-btn-danger adm-btn-sm" type="button" onClick={() => setConfirm({
                     title: 'Gỡ người dùng khỏi mã',
                     body: `Gỡ ${user.email || user.display_name} khỏi mã ${primary.code}? Tài khoản sẽ mất quyền từ mã này ngay, nhưng lịch sử kích hoạt được giữ nguyên.`,
                     confirmLabel: 'Gỡ khỏi mã',

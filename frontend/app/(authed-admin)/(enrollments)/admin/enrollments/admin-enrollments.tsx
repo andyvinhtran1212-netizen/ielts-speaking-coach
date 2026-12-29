@@ -25,12 +25,15 @@ import {
 import {
   ORDER_FILTER_TABS,
   ORDER_INFO_KIND_LABELS,
+  BELOW_RECORDED_WARNING,
   RECEIVED_TOTAL_HINT,
   RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
   adminOrderSweepAlerts,
   adminOrdersQuery,
   belowTuitionWarning,
+  isBelowRecordedTotal,
+  recordedTotal,
   buildConfirmedOrdersCsv,
   buildSevenDayCardView,
   canCancelOrder,
@@ -1320,6 +1323,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   const sevenDayCard = buildSevenDayCardView(counts);
   const confirmStanding = receivedAgainstTuition(dialogOrder, confirmDraft.receivedVndRaw);
   const confirmNoteRequired = confirmStanding.state === 'below' || confirmStanding.state === 'above';
+  const recordedReceived = recordedTotal(dialogOrder);
   const dialogTuition = typeof dialogOrder?.tuition_vnd === 'number' ? dialogOrder.tuition_vnd : null;
   // ADMIN-SALES-MOBILE-390-1 (D-301): at < 640 px the three actions become a bar
   // fixed to the bottom, so the detail panel reserves room for it.
@@ -2079,11 +2083,18 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               type="text"
               inputMode="numeric"
               value={requestInfoDraft.receivedVndRaw}
+              aria-describedby={recordedReceived !== null ? `${dialogId}-recorded` : undefined}
               onChange={(event) =>
                 setRequestInfoDraft((prev) => ({ ...prev, receivedVndRaw: event.target.value }))
               }
             />
           </AdminV2Field>
+          {recordedReceived !== null && (
+            <p id={`${dialogId}-recorded`} className={styles.muted}>Đã ghi trước đó: {formatAdminVnd(recordedReceived)}</p>
+          )}
+          {isBelowRecordedTotal(dialogOrder, requestInfoDraft.receivedVndRaw) && (
+            <Notice kind="warning" live="status">{BELOW_RECORDED_WARNING}</Notice>
+          )}
           <AdminV2Field label="Lời nhắn gửi học viên">
             <textarea
               id="eo-info-message"
