@@ -27629,6 +27629,10 @@ export interface components {
             href: string;
             /** Updated At */
             updated_at?: string | null;
+            /** Class Due At */
+            class_due_at?: string | null;
+            /** Class Closed */
+            class_closed?: boolean | null;
         };
         /** SkillHubStarter */
         SkillHubStarter: {
@@ -29132,6 +29136,10 @@ export interface components {
             href: string;
             /** Expires At */
             expires_at?: string | null;
+            /** Class Due At */
+            class_due_at?: string | null;
+            /** Class Closed */
+            class_closed?: boolean | null;
         };
         /** TodayReturning */
         TodayReturning: {
