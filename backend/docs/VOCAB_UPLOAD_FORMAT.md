@@ -83,6 +83,16 @@ The Markdown body after the frontmatter:
 - `## Ví dụ …`, `## Ghi nhớ …` etc. → rendered below the card **only** when the
   word has no structured `example`/`memory_hook` (so curated words don't duplicate).
 
+## Re-import / update semantics
+
+When re-importing a card that already exists under the same `(category, slug)`:
+- **Omitted frontmatter key** (key absent from `raw_frontmatter`): keeps the existing database value.
+- **Explicit empty frontmatter key** (e.g. `example: ""`, `example:`, `synonyms: []`): clears the existing value and is listed under `will_clear` during `dry_run=true` preview.
+- **Empty body**: keeps existing `body_html` and `gloss_vi`.
+- **Non-empty body without a first paragraph** (e.g. headings/lists only): updates `body_html` and clears `gloss_vi` (listed in `will_clear`).
+- **Audio invalidation**: when `example` or `headword` text actually changes (via import or `PATCH /api/admin/vocabulary/{id}`), `audio_example` / `audio_headword` is reset to `NULL` so `pregen_vocab_audio.py` regenerates it. Saving identical text keeps the existing audio URL.
+- Existing lesson provenance `source` (`L##…`) is still preserved when the incoming card does not carry a lesson stamp.
+
 ---
 
 ## Example (fully enriched — the B2 shape)
