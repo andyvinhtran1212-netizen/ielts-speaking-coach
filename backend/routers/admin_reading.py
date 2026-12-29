@@ -570,7 +570,9 @@ async def import_reading_content(
             _refuse_foreign_passage_slug(existing.data[0], parsed.slug, owner_test_id=None)
             if existing.data[0].get("status") == "archived":
                 raise HTTPException(409, "Mã này là bài đã cất. Hãy dùng mã khác.")
-            payload = build_reading_passage_payload(parsed, parsed.slug, existing=True)
+            payload = build_reading_passage_payload(parsed, parsed.slug)
+            if published_raw is None:
+                payload.pop("status", None)
             file_has_metadata = "metadata" in payload
             expected_updated_at = None
             has_updated_at_token = False
@@ -621,7 +623,7 @@ async def import_reading_content(
             passage_id = existing.data[0]["id"]
             result["action"] = "updated"
         else:
-            payload = build_reading_passage_payload(parsed, parsed.slug, existing=False)
+            payload = build_reading_passage_payload(parsed, parsed.slug)
             payload["created_by"] = admin["id"]
             r = await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").insert(payload).execute())
             if not r.data:
