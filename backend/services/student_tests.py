@@ -496,8 +496,9 @@ def build_assigned_exams(sb, user_id: str, *, open_only: bool = False) -> List[D
         ", starts_at, listening_test_id, reading_minutes, writing_minutes" if audience_enabled else "")
     meta = _tests_by_id(sb, "mock_exams", cols, exam_ids)
 
-    exam_days = _exam_days(sb, user_id, [str(s["sitting_id"]) for s in done.values()
-                                         if s.get("status") != "released"])
+    # The Today page shows no finished exam, so it does not read their days.
+    exam_days = {} if open_only else _exam_days(
+        sb, user_id, [str(s["sitting_id"]) for s in done.values() if s.get("status") != "released"])
 
     def _open_skills(exam_id: str, exam_row: Dict[str, Any], in_audience: bool) -> Optional[List[str]]:
         if in_audience:
