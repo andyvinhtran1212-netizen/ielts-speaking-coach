@@ -16383,6 +16383,8 @@ export interface components {
             count: number | null;
             /** Groups */
             groups: components["schemas"]["AdminFeedbackGroupOut"][];
+            /** Names */
+            names?: components["schemas"]["AdminFeedbackNameOut"][];
             /** Truncated */
             truncated: boolean;
             /** Malformed Count */
@@ -16428,6 +16430,33 @@ export interface components {
             identity_kind: "user" | "anonymous" | "unknown";
             /** Created At */
             created_at?: string | null;
+        };
+        /** AdminFeedbackNameOut */
+        AdminFeedbackNameOut: {
+            /**
+             * Skill
+             * @enum {string}
+             */
+            skill: "reading" | "listening" | "vocabulary";
+            /** Test Id */
+            test_id: string;
+            /** Title */
+            title?: string | null;
+            /** Content Id */
+            content_id?: string | null;
+            /** Content Status */
+            content_status?: ("draft" | "published" | "archived") | null;
+            /**
+             * Content Linkable
+             * @default false
+             */
+            content_linkable: boolean;
+            /** Exam Id */
+            exam_id?: string | null;
+            /** Exam Title */
+            exam_title?: string | null;
+            /** Exam Status */
+            exam_status?: ("draft" | "published" | "archived") | null;
         };
         /** AdminFeedbackStatusOut */
         AdminFeedbackStatusOut: {
