@@ -118,7 +118,8 @@ function normalizeImportBlock(value) {
     ? { field: row.field, message: row.message } : null);
   if (!errors.every(Boolean) || !(value.parsed_data == null || isObject(value.parsed_data))) return null;
   const category = value.parsed_data && isString(value.parsed_data.category) ? value.parsed_data.category : '';
-  return { index: value.index, headword: value.headword, slug: value.slug, category, errors, action: value.action ?? '', forecastAction: value.db_action ?? '' };
+  const willClear = Array.isArray(value.will_clear) ? value.will_clear.filter(isString) : [];
+  return { index: value.index, headword: value.headword, slug: value.slug, category, errors, action: value.action ?? '', forecastAction: value.db_action ?? '', willClear };
 }
 
 export function normalizeVocabImport(value, expectedDryRun) {
