@@ -209,15 +209,25 @@ def _order_code_or_none(value: Any) -> Optional[str]:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def _latest_expiry_item(rows: List[Dict[str, Any]]) -> Tuple[Optional[datetime], Dict[str, Any]]:
-    """Return ``(max_expires_dt_or_none_if_unlimited, representative_row)``."""
+def _latest_expiry_item(
+    rows: List[Dict[str, Any]],
+    *,
+    prefer_renewable: bool = False,
+) -> Tuple[Optional[datetime], Dict[str, Any]]:
+    """Return ``(max_expires_dt_or_none_if_unlimited, representative_row)``.
+
+    When ``prefer_renewable`` is set (expired courses only, Mục 1279 · D-1675),
+    an expiry timestamp tie favors a row with ``can_renew`` truthy so the
+    learner keeps the renewal link and matching credit balance.
+    """
     far = datetime.max.replace(tzinfo=timezone.utc)
     floor = datetime.min.replace(tzinfo=timezone.utc)
     best_row = rows[0]
-    best_key = (0, floor)
+    best_key = (0, floor, 0)
     for row in rows:
         exp = student_today._parse_ts(row.get("expires_at"))
-        key = (1, far) if exp is None else (0, exp)
+        renew_rank = 1 if (prefer_renewable and bool(row.get("can_renew"))) else 0
+        key = (1, far, 0) if exp is None else (0, exp, renew_rank)
         if key >= best_key:
             best_key = key
             best_row = row
@@ -351,7 +361,7 @@ def build_online(
             }
             future_only.append(((earliest_start, row["title"]), row))
         else:
-            max_exp, latest_row = _latest_expiry_item(exp_rows)
+            max_exp, latest_row = _latest_expiry_item(exp_rows, prefer_renewable=True)
             raw_credits = latest_row.get("credits") if isinstance(latest_row.get("credits"), dict) else {}
             row = {
                 "course_code": code,

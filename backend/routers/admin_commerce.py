@@ -1497,7 +1497,48 @@ def _guard_feature_removal(product_id: str, row: dict) -> None:
         raise _feature_in_use(view["active_learners"], view["open_orders"])
 
 
+_SLUG_LOCKED_MSG = (
+    "Khoá đã có đơn, mã, người học hoặc thư đã gửi nên không đổi được đường dẫn. "
+    "Link trong thư đã gửi sẽ hỏng."
+)
+
+
+def _guard_slug_change(product_id: str, row: dict) -> None:
+    """Mục 1276 PR 1 (D-1672): refuse changing ``slug`` once any order (even
+    cancelled/expired), entitlement, issued access code, or sent open-alert
+    email exists for the product — existing emails carry links keyed by slug."""
+    if "slug" not in row:
+        return
+    current = _product_or_404(product_id)
+    if current.get("archived_at"):
+        raise _product_archived()
+    if row["slug"] == current.get("slug"):
+        return
+    # Query by the id returned by the database (never the raw path string) so
+    # an uppercase UUID in the URL cannot miss rows.
+    db_id = str(current["id"])
+    checks = (
+        lambda: supabase_admin.table("enrollment_orders")
+            .select("id").eq("product_id", db_id).limit(1).execute(),
+        lambda: supabase_admin.table("entitlements")
+            .select("id").eq("product_id", db_id).limit(1).execute(),
+        lambda: supabase_admin.table("access_codes")
+            .select("id").eq("product_id", db_id).limit(1).execute(),
+        lambda: supabase_admin.table("course_open_alerts")
+            .select("id").eq("product_id", db_id).not_.is_("notified_at", "null").limit(1).execute(),
+    )
+    for read in checks:
+        try:
+            res = read()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[admin-commerce] slug lock check failed: %s", exc.__class__.__name__)
+            raise _admin_unavailable() from exc
+        if res.data:
+            raise _error(409, "product_locked", _SLUG_LOCKED_MSG)
+
+
 def update_product(product_id: str, row: dict) -> dict:
+    _guard_slug_change(product_id, row)
     _guard_feature_removal(product_id, row)
     if not row:
         if _product_or_404(product_id).get("archived_at"):
