@@ -16,6 +16,6 @@ Giữ nguyên toàn bộ số task gốc (`T025…T030`), không dùng lại s�
 - [ ] **T028 (G09-T28) Trang Kết quả một bài giao — PHẦN BÁO CÁO BUỔI ĐÃ CÓ Ở `712` (`e4977fc97`), CHỈ CÒN DELTA.**
   - Đã có trên `712` (`e4977fc97`, chưa ở staging): `admin-class-lesson-report.tsx`, `instructor-lesson-reports.tsx`.
   - Còn thiếu (delta, kiểm lại sau merge `712`): khung 5 khối chung, bảng 5 trạng thái thống nhất, nút lưu câu chữa (phụ thuộc quyết định migration của T027).
-- [x] **T030 (G09-T30) Bảng công bố điểm bài kiểm tra khoá — BỎ PHẦN BACKEND, ĐÃ CÓ Ở `752` (`0082`).**
+- [ ] **T030 (G09-T30) Bảng công bố điểm bài kiểm tra khoá — CÒN THIẾU MÀN HÌNH; MÁY CHỦ ĐÃ CÓ Ở `752` (`0082`).**
   - Backend & migrations `473/522/523/524`: đã có trọn ở nhánh `752` @ `b678074d8d54088acd4d6ea9d4e5ff59de89e1b5` (`COURSETESTRELEASE-0082`, chưa ở staging). Đề xuất **đóng phần backend T030** trong `0085`.
-  - Phần giao diện `/admin/classes/[cohortId]/assignments/[assignmentId]/release`: chưa có trên `752`; đọc lại sau khi `752` vào staging và mở mục UI riêng theo `0082` nếu còn thiếu.
+  - Phần giao diện `/admin/classes/[cohortId]/assignments/[assignmentId]/release` (FR-131): chưa có trên `752`, làm ở `0085` sau khi `752` vào staging. Không đóng việc này trước khi có màn hình.

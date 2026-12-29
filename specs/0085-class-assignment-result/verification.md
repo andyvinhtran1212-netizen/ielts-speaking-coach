@@ -17,7 +17,7 @@ Spec ở `status: draft`; mọi mục chưa vào staging giữ `PENDING` hoặc 
 | FR-128 | kind=test; ref=partial in `712` (`e4977fc97`: `course_lesson_report.py`) | PENDING |
 | FR-129 | kind=test; ref=partial (`course_test`) in `712` (`e4977fc97`); biến thể `rubric` kiểm sau merge | PENDING |
 | FR-130 | kind=test; ref=planned in delta T027/T028 (`review_items`, `"xin số"`) | PENDING |
-| FR-131 | rationale=backend đã có trọn ở nhánh 752 (b678074d8, COURSETESTRELEASE-0082, chưa ở staging); đề xuất đóng phần backend trong 0085 và kiểm UI /release sau khi 752 merge | N/A |
+| FR-131 | kind=test; ref=planned in T030 (màn công bố điểm, gọi API của `752` / `0082`) | PENDING |
 
 ## Release evidence
 
