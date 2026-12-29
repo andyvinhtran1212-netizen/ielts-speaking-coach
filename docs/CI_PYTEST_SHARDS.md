@@ -15,6 +15,28 @@ afterward, and actual per-shard test seconds plus longest/mean in the aggregate
 job summary. The balance target is longest <= 1.3 times the mean; compare job
 wall times too, since setup can vary independently.
 
+## Two pytest processes per shard (item 1328)
+
+Each shard job, main and PG17, runs `run --lane-ports 5432 5433`: two pytest
+processes ("lanes") on one runner, split by the same LPT rule and weights. Check
+names, shard counts and runners are unchanged, and `verify` still sees one
+`shard-<n>.json` per job with every test exactly once.
+
+- **One cluster per lane.** Tests create roles and databases, which a cluster
+  shares, so lane 2 uses the `postgres-lane-2` service on port 5433. Every
+  environment variable that holds a Postgres URL is moved to the lane's port.
+  A URL without a port, on another port, on another host, or not on its own in
+  the variable stops the shard before any test; so do `PGHOST`, `PGPORT` and
+  the other libpq defaults. A new Postgres variable needs `localhost:5432`
+  written out.
+- **Own temp directory.** Each lane has its own `TMPDIR`. A test that writes to
+  a fixed path, port or a file in the checkout can meet the other lane's test.
+- **Log.** Lines arrive as they are written, starting with `[lane 1]` or
+  `[lane 2]`. A test that prints nothing for a minute is named in a
+  `still running:` line, so a job stopped at its time limit shows where it hung.
+- **To go back to one process,** remove `--lane-ports 5432 5433`; the second
+  service then does nothing and can go too.
+
 ## Snapshot provenance (CI-SHARD4-TIMEOUT, 2026-11-10)
 
 Source: [Tests run 42447937193](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/42447937193),
