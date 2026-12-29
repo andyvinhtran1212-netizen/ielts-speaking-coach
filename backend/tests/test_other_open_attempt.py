@@ -320,7 +320,7 @@ def test_listening_failed_read_still_opens_the_test(listening):
     assert _open(listening, class_item=CLASS_A) == {"attempt": None}
 
 
-@pytest.mark.parametrize("test_type", ["full", "drill"])
+@pytest.mark.parametrize("test_type", ["full", "drill", "practice"])
 @pytest.mark.parametrize("scope", [
     {}, {"standalone": True}, {"class_item": CLASS_A}, {"class_item": CLASS_B}])
 @pytest.mark.parametrize("item", [None, CLASS_A, CLASS_B])
