@@ -89,6 +89,51 @@ def _words(n: int) -> str:
     return " ".join(f"w{i}" for i in range(n))
 
 
+def _seed_speaking_topics(fake: _StrictMatrixFakeSupabase) -> dict:
+    """Seed 3 distinct Part 1 topics (x3), 1 Part 2 (x1), and 1 Part 3 (x5) for 847 PR 2."""
+    p1_ids = [str(uuid4()) for _ in range(3)]
+    for idx, tid in enumerate(p1_ids, 1):
+        fake.seed("topics", {
+            "id": tid, "title": f"Invented P1 Topic {idx}", "part": 1, "is_active": True,
+        })
+        for q_no in range(1, 4):
+            fake.seed("topic_questions", {
+                "id": str(uuid4()), "topic_id": tid, "part": 1, "order_num": q_no,
+                "question_text": f"Invented P1 T{idx} Q{q_no}?",
+                "question_type": "personal", "is_active": True,
+            })
+
+    p2_id = str(uuid4())
+    fake.seed("topics", {
+        "id": p2_id, "title": "Invented P2 Topic", "part": 2, "is_active": True,
+    })
+    fake.seed("topic_questions", {
+        "id": str(uuid4()), "topic_id": p2_id, "part": 2, "order_num": 1,
+        "question_text": "Describe an invented topic.",
+        "question_type": "cuecard",
+        "cue_card_bullets": ["where", "when"],
+        "cue_card_reflection": "why",
+        "is_active": True,
+    })
+
+    p3_id = str(uuid4())
+    fake.seed("topics", {
+        "id": p3_id, "title": "Invented P3 Topic", "part": 3, "is_active": True,
+    })
+    for q_no in range(1, 6):
+        fake.seed("topic_questions", {
+            "id": str(uuid4()), "topic_id": p3_id, "part": 3, "order_num": q_no,
+            "question_text": f"Invented P3 Q{q_no}?",
+            "question_type": "discussion", "is_active": True,
+        })
+
+    return {
+        "part1": [{"topic_id": tid} for tid in p1_ids],
+        "part2": {"topic_id": p2_id},
+        "part3": {"topic_id": p3_id},
+    }
+
+
 def _seed_papers(
     fake: _StrictMatrixFakeSupabase,
     *,
@@ -102,7 +147,7 @@ def _seed_papers(
         "reading_test_id": None,
         "writing_task1_prompt_id": None,
         "writing_task2_prompt_id": None,
-        "speaking_topic_set": {"part1": ["Invented topic"]} if speaking else {},
+        "speaking_topic_set": _seed_speaking_topics(fake) if speaking else {},
         "total_minutes": 120,
         "reading_minutes": 60,
         "writing_minutes": 60,
