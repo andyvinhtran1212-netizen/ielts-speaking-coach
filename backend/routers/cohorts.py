@@ -196,14 +196,17 @@ async def create_cohort(
         "created_at": now_iso,
         "updated_at": now_iso,
     }
+    from services.access_code_gen import insert_row_idempotent
     try:
-        r = await asyncio.to_thread(lambda: supabase_admin.table("cohorts").insert(payload).execute())
+        created = await asyncio.to_thread(
+            lambda: insert_row_idempotent(lambda: supabase_admin.table("cohorts"), payload),
+        )
     except Exception as exc:
         logger.error("[cohorts] create failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tạo lớp. Vui lòng thử lại.") from None
-    if not r.data:
+    if not created:
         raise HTTPException(500, "Không tạo được lớp")
-    return r.data[0]
+    return created
 
 
 @router.patch("/{cohort_id}")

@@ -292,13 +292,13 @@ async def _handle_grade_failure(
     safety block). Records the attempt, then either requeues (attempts remain —
     the next attempt may switch to the fallback model) or marks terminal-failed
     (exhausted) so the admin UI stops showing a perpetual 'đang chấm'."""
-    if not _owns_job(job_id, attempt_no):
+    if not await asyncio.to_thread(lambda: _owns_job(job_id, attempt_no)):
         logger.warning(
             "[grade %s] attempt %d superseded by a newer attempt — abandoning failure",
             essay_id, attempt_no,
         )
         return
-    _record_attempt_failure(job_id, attempt_no=attempt_no, model=model, kind=kind, exc=exc)
+    await asyncio.to_thread(lambda: _record_attempt_failure(job_id, attempt_no=attempt_no, model=model, kind=kind, exc=exc))
     if attempt_no < max_attempts:
         logger.warning(
             "[grade %s] attempt %d/%d failed (%s) — requeueing",
@@ -314,7 +314,7 @@ async def _handle_grade_failure(
             )
             if expected_started_at is not None:
                 upd_q = upd_q.eq("started_at", expected_started_at)
-            upd_res = upd_q.execute()
+            upd_res = await asyncio.to_thread(lambda: upd_q.execute())
             if enforce_cas and not (upd_res.data or []):
                 logger.warning(
                     "[grade %s] attempt %d CAS lost on requeue — skipping schedule",
@@ -334,7 +334,7 @@ async def _handle_grade_failure(
             "[grade %s] attempt %d/%d failed (%s) — attempts exhausted, terminal",
             essay_id, attempt_no, max_attempts, kind,
         )
-        _mark_failed(
+        await asyncio.to_thread(lambda: _mark_failed(
             essay_id,
             job_id,
             exc,
@@ -344,7 +344,7 @@ async def _handle_grade_failure(
             expected_attempt_count=attempt_no,
             expected_started_at=expected_started_at if expected_started_at is not None else _UNSET,
             enforce_cas=enforce_cas,
-        )
+        ))
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -851,7 +851,7 @@ def _settle_writing_credit_after_grade(
             )
 
         rows = (
-            supabase_admin.table("writing_essays").select("review_mode, sitting_id")
+            supabase_admin.table("writing_essays").select("review_mode, sitting_id, status")
             .eq("id", essay_id).limit(1).execute()
         ).data or []
         if rows and rows[0].get("review_mode") == "ai_instant":
@@ -869,8 +869,9 @@ def _settle_writing_credit_after_grade(
             delivery = credits.deliver_writing_essay_instant(essay_id)
             if delivery is None:
                 return False                      # RPC error, already logged there
-            if delivery == "delivered":
-                writing_assignment_status_sync.mark_assignment_delivered(essay_id)
+            if delivery == "delivered" or rows[0].get("status") == "delivered":
+                if not writing_assignment_status_sync.mark_assignment_delivered(essay_id):
+                    return False
     except Exception as exc:  # noqa: BLE001
         logger.warning("[credits] writing settle after grade failed essay=%s: %s", essay_id, exc)
         return False
@@ -1397,6 +1398,150 @@ def _fence_running_job_for_persist(
     return bool(fence_res.data or [])
 
 
+def _persist_grade(essay_id: str, job_id: str, feedback_row: dict, result) -> None:
+    """Write the graded version and move the pointer. Sync: run it in one worker
+    thread. An error here still goes to ``_handle_grade_failure``."""
+    # GV-1b — versioned write. First grade → version 1; regrade → next
+    # version (kept, NOT overwriting prior versions, so they stay
+    # compare-able). Idempotent on job_id: a re-invoked BG task for the same
+    # job reuses its row instead of burning a new version slot.
+    # version-management: base table (the view filters to current only).
+    existing = (
+        supabase_admin.table("writing_feedback")
+        .select("version")
+        .eq("essay_id", essay_id)
+        .eq("provenance->>job_id", job_id)
+        .limit(1).execute()
+    ).data
+    if existing:
+        version = existing[0]["version"]
+        supabase_admin.table("writing_feedback").update(feedback_row).eq(
+            "essay_id", essay_id).eq("version", version).execute()
+    else:
+        live = _ancestor_versions(essay_id)
+        if live:
+            _gc_orphan_versions(essay_id, live)   # reclaim slots so version ≤ 3
+            cur = max(live)
+            version, parent = cur + 1, cur
+        else:
+            version, parent = 1, None
+        feedback_row.setdefault("id", str(uuid.uuid4()))
+        feedback_row.setdefault("created_at", _now())
+        feedback_row["version"]        = version
+        feedback_row["source"]         = _source_for_tier(result.grading_tier)
+        feedback_row["parent_version"] = parent
+        supabase_admin.table("writing_feedback").insert(feedback_row).execute()
+
+    # Sprint 2.7b — persist Deep tier per-pass metadata to the
+    # writing_essays.grading_tier_metadata JSONB column so the
+    # cost/latency/degradation breakdown is queryable without
+    # re-running the grader. Standard tier writes {} (the existing
+    # writing_feedback flat columns already carry single-pass
+    # tokens / cost / duration). Empty dicts skipped to avoid
+    # unnecessary writes.
+    # GV-1b — the status and the current-version pointer move in ONE update,
+    # after the feedback row exists. Between two updates a teacher could open
+    # the essay as graded with the previous version still current, and approve
+    # that one. If the write fails, current_version stays on the last-good
+    # version and the row just inserted becomes an orphan that the next
+    # regrade GCs — the 3-version budget is never silently consumed.
+    essay_update: dict = {
+        "status": "graded", "error_message": None, "current_version": version,
+    }
+    if result.tier_metadata:
+        essay_update["grading_tier_metadata"] = result.tier_metadata
+    supabase_admin.table("writing_essays").update(
+        essay_update,
+    ).eq("id", essay_id).execute()
+
+
+def _settle_and_close(
+    essay: dict, essay_id: str, job_id: str, attempt_no: int, result,
+    fenced_at: Optional[str],
+) -> bool:
+    """WRITING-SETTLE-BEFORE-CLOSE-1 (1231, D-1601): run the post-grade steps, then
+    close the job. Same order as ``_reconcile_completed_job_sync``. False leaves the
+    job 'running', so ``reap_stuck_grading_jobs`` finishes the remaining steps."""
+    # 1. Confirm ownership and refresh started_at, so the sweep does not start
+    # while these steps run.
+    close_started_at = fenced_at
+    if fenced_at is not None:
+        close_started_at = _now()
+        if not _fence_running_job_for_persist(job_id, attempt_no, fenced_at, close_started_at):
+            logger.warning(
+                "[grade %s] job=%s lost ownership fence before assignment/credit/review side effects",
+                essay_id, job_id,
+            )
+            return False
+
+    # 2. W-ASSIGN-STATUS — the linked assignment follows the essay to 'graded'.
+    # Idempotent and forward-only (WHERE status='submitted').
+    if not writing_assignment_status_sync.mark_assignment_graded(essay_id):
+        logger.warning(
+            "[grade %s] job=%s assignment sync failed; leaving job running for the sweep",
+            essay_id, job_id,
+        )
+        return False
+
+    # 3. COURSEACCESS-0055 plan 5.6: commit the credit and deliver an ai_instant
+    # essay, only after the grade is saved.
+    if not _settle_writing_credit_after_grade(
+        essay_id, is_self_practice_hint=bool(essay.get("is_self_practice")),
+    ):
+        logger.warning(
+            "[grade %s] job=%s credit/delivery settle incomplete; leaving job running for the sweep",
+            essay_id, job_id,
+        )
+        return False
+
+    # 4. Instructor tier: idempotent instructor_reviews row. An error leaves the
+    # job open, so the sweep retries it.
+    if result.grading_tier == GradingTier.INSTRUCTOR:
+        from services import instructor_workflow
+        from uuid import UUID
+        instructor_workflow.create_review(UUID(essay_id))
+
+    # 5. Close the job LAST, against the timestamp written in step 1.
+    comp_q = (
+        supabase_admin.table("writing_jobs")
+        .update({
+            "status":       "completed",
+            "completed_at": _now(),
+        })
+        .eq("id", job_id)
+        .eq("status", "running")
+        .eq("attempt_count", attempt_no)
+    )
+    if close_started_at is not None:
+        comp_q = comp_q.eq("started_at", close_started_at)
+    closed = bool(comp_q.execute().data or [])
+    if close_started_at is not None and not closed:
+        logger.warning(
+            "[grade %s] job=%s lost completion fence after assignment/credit/review side effects",
+            essay_id, job_id,
+        )
+        return False
+    return True
+
+
+def _persist_grade_and_follow_up(
+    essay: dict, job_id: str, attempt_no: int, feedback_row: dict, result,
+    fenced_at: Optional[str],
+) -> bool:
+    """``_persist_grade``, then ``_settle_and_close``. Sync: run it in one worker
+    thread. False when the job was left open or another attempt took it over."""
+    essay_id = feedback_row["essay_id"]
+    _persist_grade(essay_id, job_id, feedback_row, result)
+    try:
+        return _settle_and_close(essay, essay_id, job_id, attempt_no, result, fenced_at)
+    except Exception:  # noqa: BLE001 — the grade is saved: never requeue or fail it
+        logger.exception(
+            "[grade %s] job=%s post-grade settle/close failed; leaving job running for the sweep",
+            essay_id, job_id,
+        )
+        return False
+
+
 # ── Async BG grader task ─────────────────────────────────────────────
 
 async def _bg_grade_essay(
@@ -1436,9 +1581,9 @@ async def _bg_grade_essay(
     has_claimed_row = False
     try:
         jrow = (
-            supabase_admin.table("writing_jobs")
+            (await asyncio.to_thread(lambda: supabase_admin.table("writing_jobs")
             .select("status, attempt_count, max_attempts, started_at, job_payload")
-            .eq("id", job_id).limit(1).execute()
+            .eq("id", job_id).limit(1).execute()))
         ).data
         observed_attempt_count = None
         observed_started_at: Any = _UNSET
@@ -1463,7 +1608,7 @@ async def _bg_grade_essay(
             if observed_attempt_count is not None:
                 job_claim_q = job_claim_q.eq("attempt_count", observed_attempt_count)
             job_claim_q = _apply_started_at_filter(job_claim_q, observed_started_at)
-        claim_res = job_claim_q.execute()
+        claim_res = await asyncio.to_thread(lambda: job_claim_q.execute())
         has_claimed_row = bool(claim_res.data)
         if cas_queued and not has_claimed_row:
             logger.info(
@@ -1471,9 +1616,9 @@ async def _bg_grade_essay(
                 essay_id, job_id,
             )
             return
-        supabase_admin.table("writing_essays").update({
+        await asyncio.to_thread(lambda: supabase_admin.table("writing_essays").update({
             "status": "grading",
-        }).eq("id", essay_id).execute()
+        }).eq("id", essay_id).execute())
 
         # Load essay payload — student_id pulled in for Phase 1.5a so we
         # can fetch this student's recurring-patterns aggregate before
@@ -1487,11 +1632,11 @@ async def _bg_grade_essay(
         )
         try:
             er = (
-                supabase_admin.table("writing_essays")
+                await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
                 .select(f"{_essay_cols}, is_self_practice")
                 .eq("id", essay_id)
                 .limit(1)
-                .execute()
+                .execute())
             )
         except Exception as exc:
             from services.writing_self_practice import is_missing_column_error
@@ -1520,13 +1665,13 @@ async def _bg_grade_essay(
         #   • student has <5 graded essays (Phase-1 behaviour preserved)
         #   • the lookup itself raised (defensive — grading must not
         #     fail because history is unavailable)
-        recurring_patterns  = get_recurring_patterns(essay["student_id"])
-        band_trajectory     = get_band_trajectory(
+        recurring_patterns  = await asyncio.to_thread(lambda: get_recurring_patterns(essay["student_id"]))
+        band_trajectory     = await asyncio.to_thread(lambda: get_band_trajectory(
             essay["student_id"],
             task_type=essay.get("task_type"),
             exclude_essay_id=essay_id,
-        )
-        sentence_structure  = get_sentence_structure_history(essay["student_id"])
+        ))
+        sentence_structure  = await asyncio.to_thread(lambda: get_sentence_structure_history(essay["student_id"]))
 
         # ai_usage_logs.user_id references users.id, while writing_essays owns
         # a students.id. Resolve the FK explicitly; telemetry lookup failure
@@ -1534,11 +1679,11 @@ async def _bg_grade_essay(
         usage_user_id = None
         try:
             student_rows = (
-                supabase_admin.table("students")
+                (await asyncio.to_thread(lambda: supabase_admin.table("students")
                 .select("user_id")
                 .eq("id", essay["student_id"])
                 .limit(1)
-                .execute()
+                .execute()))
             ).data or []
             if student_rows:
                 usage_user_id = student_rows[0].get("user_id")
@@ -1590,14 +1735,14 @@ async def _bg_grade_essay(
             # this essay predates submit-time image snapshots. Never substitute
             # a new chart for a historical snapshot that fails to load.
             prompt_image_url_fallback=(
-                current_prompt_image_for_essay(essay_id)
+                await asyncio.to_thread(lambda: current_prompt_image_for_essay(essay_id))
                 if essay["task_type"] == "task1_academic"
                 and not essay.get("prompt_image_url") else None
             ),
             # Verified Task 1 answer key (reviewed) — anchors Task Achievement
             # accuracy. Gated on the feature flag; snapshot-first, prompt
             # fallback. None → grade as before (image-only).
-            prompt_image_facts=resolve_prompt_facts_for_grading(essay_id, essay),
+            prompt_image_facts=await asyncio.to_thread(lambda: resolve_prompt_facts_for_grading(essay_id, essay)),
             usage_user_id=usage_user_id,
             usage_student_id=essay.get("student_id"),
             usage_resource_id=essay_id,
@@ -1624,7 +1769,7 @@ async def _bg_grade_essay(
         # now holds the lease), this stale worker must NOT persist: its feedback
         # version + 'graded' write would clobber the authoritative retry. Abandon
         # the result silently; the current attempt is the source of truth.
-        if not _owns_job(job_id, attempt_no):
+        if not await asyncio.to_thread(lambda: _owns_job(job_id, attempt_no)):
             logger.warning(
                 "[grade %s] attempt %d superseded before persist — abandoning result",
                 essay_id, attempt_no,
@@ -1701,116 +1846,15 @@ async def _bg_grade_essay(
                 return
             claim_started_at = persist_ts
 
-        # GV-1b — versioned write. First grade → version 1; regrade → next
-        # version (kept, NOT overwriting prior versions, so they stay
-        # compare-able). Idempotent on job_id: a re-invoked BG task for the same
-        # job reuses its row instead of burning a new version slot.
-        # version-management: base table (the view filters to current only).
-        existing = (
-            supabase_admin.table("writing_feedback")
-            .select("version")
-            .eq("essay_id", essay_id)
-            .eq("provenance->>job_id", job_id)
-            .limit(1).execute()
-        ).data
-        if existing:
-            version = existing[0]["version"]
-            supabase_admin.table("writing_feedback").update(feedback_row).eq(
-                "essay_id", essay_id).eq("version", version).execute()
-        else:
-            live = _ancestor_versions(essay_id)
-            if live:
-                _gc_orphan_versions(essay_id, live)   # reclaim slots so version ≤ 3
-                cur = max(live)
-                version, parent = cur + 1, cur
-            else:
-                version, parent = 1, None
-            feedback_row.setdefault("id", str(uuid.uuid4()))
-            feedback_row.setdefault("created_at", _now())
-            feedback_row["version"]        = version
-            feedback_row["source"]         = _source_for_tier(result.grading_tier)
-            feedback_row["parent_version"] = parent
-            supabase_admin.table("writing_feedback").insert(feedback_row).execute()
-
-        # Sprint 2.7b — persist Deep tier per-pass metadata to the
-        # writing_essays.grading_tier_metadata JSONB column so the
-        # cost/latency/degradation breakdown is queryable without
-        # re-running the grader. Standard tier writes {} (the existing
-        # writing_feedback flat columns already carry single-pass
-        # tokens / cost / duration). Empty dicts skipped to avoid
-        # unnecessary writes.
-        essay_update: dict = {"status": "graded", "error_message": None}
-        if result.tier_metadata:
-            essay_update["grading_tier_metadata"] = result.tier_metadata
-        supabase_admin.table("writing_essays").update(
-            essay_update,
-        ).eq("id", essay_id).execute()
-
-        # GV-1b — advance the current-version pointer LAST (ordered best-effort,
-        # Supabase has no real transaction). If THIS write fails, current_version
-        # stays on the last-good version (delivery stays correct, never a
-        # half-written one) and the row just inserted becomes an orphan that the
-        # next regrade GCs — the 3-version budget is never silently consumed.
-        supabase_admin.table("writing_essays").update(
-            {"current_version": version},
-        ).eq("id", essay_id).execute()
-        comp_q = (
-            supabase_admin.table("writing_jobs")
-            .update({
-                "status":       "completed",
-                "completed_at": _now(),
-            })
-            .eq("id", job_id)
-            .eq("status", "running")
-            .eq("attempt_count", attempt_no)
+        # One thread for the grade and everything that follows it: a cancelled
+        # task (shutdown between requests) still finishes both. The job closes
+        # last, so the sweep finishes any step that did not complete.
+        completed = await asyncio.to_thread(
+            _persist_grade_and_follow_up, essay, job_id, attempt_no, feedback_row, result,
+            persist_ts if has_claimed_row else None,
         )
-        if has_claimed_row:
-            comp_q = comp_q.eq("started_at", persist_ts)
-        comp_res = comp_q.execute()
-        if has_claimed_row and not (comp_res.data or []):
-            logger.warning(
-                "[grade %s] job=%s lost completion fence before assignment/credit/review side effects",
-                essay_id,
-                job_id,
-            )
+        if not completed:
             return
-
-        # W-ASSIGN-STATUS — the linked assignment follows the essay to
-        # 'graded' (+ graded_at). Called only after every grade write above
-        # committed, so a failed pointer/job write cannot leave the assignment
-        # 'graded' over an essay that is then marked failed. Best-effort,
-        # idempotent and forward-only (WHERE status='submitted'): a re-run or a
-        # regrade of a delivered essay never moves the assignment backwards.
-        writing_assignment_status_sync.mark_assignment_graded(essay_id)
-
-        # COURSEACCESS-0055 plan 5.6: commit the credit (and deliver an
-        # ai_instant essay) only after the pointer and job writes above, so a
-        # write that fails and requeues never commits a grade that is retried.
-        await asyncio.to_thread(
-            _settle_writing_credit_after_grade,
-            essay_id,
-            is_self_practice_hint=bool(essay.get("is_self_practice")),
-        )
-
-        # Sprint 2.7d.1 — Instructor tier: post-grading hook creates
-        # an instructor_reviews queue row so the admin queue page
-        # surfaces this essay for human review. Idempotent — a
-        # retried grade run will see the existing row and no-op.
-        # Failure to create the row logs but does not fail the grade
-        # — the essay still has its AI Pass 1 feedback persisted; an
-        # admin can manually create the review row if needed (or
-        # reschedule the grade so the create_review hook re-runs).
-        if result.grading_tier == GradingTier.INSTRUCTOR:
-            try:
-                from services import instructor_workflow
-                from uuid import UUID
-                instructor_workflow.create_review(UUID(essay_id))
-            except Exception:  # noqa: BLE001 — never block delivery on this
-                logger.exception(
-                    "[grade %s] failed to create instructor review row "
-                    "post-grading; manual create may be needed",
-                    essay_id,
-                )
 
         logger.info(
             "[grade %s] done band=%s tokens=%s/%s cost=%s",
@@ -1822,22 +1866,22 @@ async def _bg_grade_essay(
         failure_kind = (
             "AIKillSwitchPaused" if isinstance(exc, PaidAIQuotaRefused) else "AISafetyBlockError"
         )
-        if not _owns_job(job_id, attempt_no):
+        if not await asyncio.to_thread(lambda: _owns_job(job_id, attempt_no)):
             logger.warning(
                 "[grade %s] attempt %d superseded — abandoning %s",
                 essay_id, attempt_no, failure_kind,
             )
         else:
-            _record_attempt_failure(job_id, attempt_no=attempt_no, model=model,
-                                    kind=failure_kind, exc=exc)
-            _mark_failed(
+            await asyncio.to_thread(lambda: _record_attempt_failure(job_id, attempt_no=attempt_no, model=model,
+                                    kind=failure_kind, exc=exc))
+            await asyncio.to_thread(lambda: _mark_failed(
                 essay_id, job_id, exc, kind=failure_kind,
                 restore_status=restore_status,
                 expected_job_status="running",
                 expected_attempt_count=attempt_no,
                 expected_started_at=claim_started_at,
                 enforce_cas=has_claimed_row,
-            )
+            ))
     except (APIRetryFailedError, InvalidJSONError, UngroundedWritingFeedbackError) as exc:
         await _handle_grade_failure(
             essay_id, job_id, exc, kind=type(exc).__name__,
@@ -2118,6 +2162,7 @@ def _reap_failed_self_practice_quota_sync(page_size: int = 100, max_releases: in
                 .eq("status", "failed")
                 .is_("deleted_at", "null")
                 .order("created_at", desc=True)
+                .order("id", desc=True)
             )
             q = q.limit(page_size) if offset == 0 else q.range(offset, offset + page_size - 1)
             failed_rows = q.execute().data or []
@@ -2253,7 +2298,8 @@ def _reconcile_completed_job_sync(job: dict, essay: dict) -> bool:
     ptr_q.execute()
 
     # Idempotent post-grade steps BEFORE closing the job.
-    writing_assignment_status_sync.mark_assignment_graded(essay_id)
+    if not writing_assignment_status_sync.mark_assignment_graded(essay_id):
+        return False                              # job stays open for the next sweep
     # No hint: the settle reads ``is_self_practice`` itself and copes with an
     # environment that has not applied migration 515.
     if not _settle_writing_credit_after_grade(essay_id):
@@ -2309,12 +2355,12 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
 
     try:
         candidates = (
-            supabase_admin.table("writing_jobs")
+            (await asyncio.to_thread(lambda: supabase_admin.table("writing_jobs")
             .select("id, essay_id, status, created_at, started_at, attempt_count, "
                     "max_attempts, job_payload")
             .in_("status", list(_REAPER_INFLIGHT_STATUSES))
             .lt("created_at", std_cutoff.isoformat())   # necessary (created ≤ started); refined below
-            .execute()
+            .execute()))
         ).data or []
     except Exception as exc:  # noqa: BLE001
         logger.error("[writing-reaper] candidate query failed: %s", exc)
@@ -2329,9 +2375,9 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
             continue
         try:
             er = (
-                supabase_admin.table("writing_essays")
+                (await asyncio.to_thread(lambda: supabase_admin.table("writing_essays")
                 .select("status, grading_tier, selected_model, deleted_at, error_message")
-                .eq("id", essay_id).limit(1).execute()
+                .eq("id", essay_id).limit(1).execute()))
             ).data
             essay = er[0] if er else {}
             # Soft-deleted essays (deleted_at set) are hidden from every normal
@@ -2438,10 +2484,10 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
             stuck_exc = RuntimeError(
                 "grading job stuck past timeout (process likely died mid-grade)"
             )
-            _record_attempt_failure(
+            await asyncio.to_thread(lambda: _record_attempt_failure(
                 job_id, attempt_no=max(attempt_no, 1), model=model,
                 kind="StuckTimeout", exc=stuck_exc,
-            )
+            ))
 
             if attempt_no < max_attempts:
                 logger.warning(
@@ -2459,7 +2505,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                     upd_q = upd_q.eq("attempt_count", attempt_no)
                 if "started_at" in job:
                     upd_q = _apply_started_at_filter(upd_q, job.get("started_at"))
-                upd_res = upd_q.execute()
+                upd_res = await asyncio.to_thread(lambda: upd_q.execute())
                 if not (upd_res.data or []):
                     summary["skipped"] += 1
                     continue
@@ -2474,7 +2520,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                 # regrade-resilience: restore the pre-regrade good status persisted
                 # on the job (job_payload.restore_status) instead of stranding a
                 # previously graded/reviewed/delivered essay in 'failed'.
-                marked = _mark_failed(
+                marked = await asyncio.to_thread(lambda: _mark_failed(
                     essay_id,
                     job_id,
                     stuck_exc,
@@ -2484,7 +2530,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                     expected_attempt_count=attempt_no if job.get("attempt_count") is not None else None,
                     expected_started_at=job["started_at"] if "started_at" in job else _UNSET,
                     enforce_cas=True,
-                )
+                ))
                 if not marked:
                     summary["skipped"] += 1
                     continue
@@ -2723,6 +2769,7 @@ def list_essays(
         .is_("deleted_at", "null")          # hide soft-deleted essays
         .eq("self_practice_committed", True)  # hide uncommitted provisional self-practice rows
         .order("created_at", desc=True)
+        .order("id", desc=True)
     )
     # Mock filter: the mock-writing review lives in its own queue tab, so the
     # regular tabs pass mock=False (exclude), the Mock tab passes mock=True.
@@ -2772,6 +2819,7 @@ def list_essays(
             .select(_QUEUE_SELECT)
             .is_("deleted_at", "null")
             .order("created_at", desc=True)
+            .order("id", desc=True)
         )
         if mock is True:
             q_fb = q_fb.not_.is_("sitting_id", "null")

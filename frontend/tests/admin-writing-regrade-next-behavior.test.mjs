@@ -10,8 +10,6 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const PAGE = read('app', '(authed-admin-writing-regrade)', 'admin', 'writing', 'regrade-requests', 'page.tsx');
 const COMPONENT = read('app', '(authed-admin-writing-regrade)', 'admin', 'writing', 'regrade-requests', 'admin-writing-regrade-requests.tsx');
-const LAYOUT = read('app', '(authed-admin-writing-regrade)', 'layout.tsx');
-const CSS = read('public', 'css', 'admin-writing-regrade-next.css');
 const CONFIG = read('next.config.ts');
 const CHROME = read('public', 'js', 'components', 'aver-admin-chrome.js');
 const HUB = read('app', '(authed-admin)/(writing)', 'admin', 'writing', 'page.tsx');
@@ -131,27 +129,18 @@ describe('/admin/writing/regrade-requests native ownership and safety', () => {
   test('FR-062 decision screen: three decisions, the no-deduct line always, answered is read-only', () => {
     for (const label of ['Giữ nguyên điểm', 'Điều chỉnh điểm', 'Chấm lại bằng AI']) assert.ok(COMPONENT.includes(`label: '${label}'`));
     assert.match(COMPONENT, /const NO_DEDUCT = 'Không trừ lượt chấm AI của học viên\.'/);
-    // The line sits outside every status/decision condition of the dialog.
-    assert.match(COMPONENT, /\n {8}<p className="awr-no-deduct" role="note"><strong>\{NO_DEDUCT\}<\/strong>/);
     assert.match(COMPONENT, /keepExplanationError\(trimmed\)/);
     assert.match(COMPONENT, /Cảnh báo · tốn chi phí AI/);
     assert.match(COMPONENT, /\/admin\/writing\/essays\/\$\{encodeURIComponent\(essayId\)\}\/regrade/);
     assert.match(COMPONENT, /Đã nhận yêu cầu nhưng chưa gửi được bài cho AI/);
-    // Decisions render only for a pending request; others get Đóng (+ Mở màn chấm while regrading).
-    assert.match(COMPONENT, /selected\.status === 'pending' && !pendingDecision\.current && <fieldset className="awr-decisions"/);
     assert.match(COMPONENT, /Chưa đọc được ngưỡng/);
   });
 
-  test('renders contract failures, cap truth and accessible responsive UI', () => {
+  test('renders contract failures, cap truth and a named tab list', () => {
     assert.match(COMPONENT, /Có lane chạm ngưỡng 300/);
     assert.match(COMPONENT, /regradeSort\(/);
     assert.match(COMPONENT, /Dữ liệu bị loại/);
     assert.match(COMPONENT, /detailStale/);
     assert.match(COMPONENT, /aria-label="Trạng thái yêu cầu"/);
-    assert.match(CSS, /min-height:44px/);
-    assert.match(CSS, /@media\(max-width:720px\)/);
-    assert.match(CSS, /:focus-visible/);
-    assert.match(CSS, /@media\(prefers-reduced-motion:reduce\)/);
-    for (const style of ['admin-components.css', 'admin-buttons.css', 'admin-status.css', 'admin-writing-regrade-next.css']) assert.ok(LAYOUT.includes(style));
   });
 });

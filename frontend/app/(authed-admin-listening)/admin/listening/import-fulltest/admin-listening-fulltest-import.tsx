@@ -44,7 +44,7 @@ const SLOT_COPY: Record<Field, { step: string; label: string; hint: string }> = 
   questionPaper: { step: '01', label: 'Đề thi (Question Paper)', hint: 'Đề và cấu trúc câu hỏi · tối đa 2 MB' },
   solution: { step: '02', label: 'Đáp án & giải thích (Solution)', hint: 'Đáp án, giải thích, mốc thời gian audio · tối đa 2 MB' },
   timings: { step: '03', label: 'Bảng mốc thời gian (Timing map)', hint: 'Mốc từng phần và khung giờ từng câu · tối đa 2 MB' },
-  audio: { step: '04', label: 'Audio đầy đủ (MP3)', hint: 'File MP3 tổng hợp sẵn · tối đa 60 MB' },
+  audio: { step: '04', label: 'Audio đầy đủ (MP3)', hint: 'File MP3 tổng hợp sẵn · tối đa 50 MB' },
 };
 
 const messageOf = (caught: unknown) => caught instanceof Error ? caught.message : String(caught || 'Lỗi không xác định');

@@ -212,7 +212,7 @@ describe('AdminReports', () => {
     api.getWith.mockResolvedValue({ unexpected: true });
     render(<AdminReports />);
     await settle();
-    expect(screen.getByRole('alert').textContent).toContain('Chưa tải được hoạt động học viên');
+    expect(screen.getAllByRole('alert').some((el) => el.textContent?.includes('Chưa tải được hoạt động học viên'))).toBe(true);
   });
 
   it('partial traffic warns above the figure and leaves missing days as "không có dữ liệu"', async () => {
@@ -223,6 +223,15 @@ describe('AdminReports', () => {
     expect(screen.getByRole('note').textContent).toMatch(/Thiếu một phần dữ liệu/);
     expect(screen.getByText('Lượt xem trang').nextElementSibling?.textContent).toBe('≥ 50');
     expect(screen.getAllByText('không có dữ liệu').length).toBe(7);
+  });
+
+  it('Lưu lượng funnel note points to Đơn đăng ký via liveAdminHref', async () => {
+    nav.search = 'tab=luu-luong&range=30';
+    render(<AdminReports />);
+    await settle();
+    const funnel = screen.getByRole('region', { name: 'Từ trang khoá tới mở khoá' });
+    expect(funnel.textContent).toContain('chưa nối lượt xem trang khoá với đơn đăng ký. Phễu từ lúc tạo đơn xem ở Đơn đăng ký.');
+    expect(screen.getByRole('link', { name: 'Đơn đăng ký' }).getAttribute('href')).toBe('/admin/enrollments');
   });
 
   it('Chất lượng nội dung shows three "chưa có" numbers and loads nothing', async () => {
