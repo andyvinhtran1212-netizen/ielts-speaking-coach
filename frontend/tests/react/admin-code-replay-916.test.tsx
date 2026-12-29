@@ -68,6 +68,10 @@ beforeEach(() => {
     configurable: true,
     value: { get, getWith, post },
   });
+  if (typeof HTMLDialogElement !== 'undefined') {
+    HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+  }
 });
 
 afterEach(() => {
@@ -176,7 +180,7 @@ describe('Mục 916 · D-1188 — AdminAccessCodesPanel refill client_request_id
   async function triggerRefillConfirm() {
     fireEvent.click(await screen.findByRole('button', { name: /Thao tác khác với mã SRC1-CODE-2026/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Cấp mã mới' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Cấp mã mới' });
+    const dialog = await screen.findByRole('alertdialog', { name: 'Cấp mã mới' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cấp mã mới' }));
   }
 
