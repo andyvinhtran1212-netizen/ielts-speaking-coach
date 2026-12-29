@@ -67,10 +67,15 @@ function defaultTabId() {
  * `onHandoverRefused` runs on the writing tab when a takeover was refused
  * because flush could not secure the answers; the tab keeps writing and should
  * say so.
+ * `onOtherTabUnsaved` runs on the asking tab: `true` once the writer answered that
+ * it still has answers it could not secure, `false` when that no longer applies.
+ * It is a channel of its own: the answer may come after the 5 s, when the state is
+ * already `stuck`, and `onChange` must not report the same state twice.
  * @param {{
  *   surface: string, attemptKey: string,
  *   flush: () => Promise<{ secured: boolean, unsaved?: number }>,
  *   onHandoverRefused?: () => void,
+ *   onOtherTabUnsaved?: (unsaved: boolean) => void,
  *   reloadFromServer: () => Promise<unknown>,
  *   onChange?: (state: TabGuardState) => void,
  *   locks?: { request: Function } | null,
@@ -85,6 +90,7 @@ function defaultTabId() {
 export function createTabGuard(options) {
   const {
     surface, attemptKey, flush, reloadFromServer, onChange = () => {}, onHandoverRefused = () => {},
+    onOtherTabUnsaved = () => {},
     locks = null, channelFactory = null, storage = null,
     timers = globalThis, now = () => Date.now(), tabId = defaultTabId(),
     page = typeof window === 'undefined' ? null : window,
@@ -117,6 +123,10 @@ export function createTabGuard(options) {
   /** @type {any} */
   let heartbeat = null;
   let attempt = 0;
+  // The learner pressed "Use this tab" and no answer has made that moot yet. Not tied to one
+  // request: a busy writer answers once, maybe after the learner reloaded and asked again.
+  let asked = false;
+  let otherTabUnsaved = false;
   /** @type {{ postMessage(m: any): void, close(): void, onmessage: ((e: { data: any }) => void) | null } | null} */
   let channel = null;
   try { channel = channelFactory ? channelFactory(CHANNEL_NAME) : null; } catch { channel = null; }
@@ -126,7 +136,22 @@ export function createTabGuard(options) {
   function set(next) {
     if (stopped || state === next) return;
     state = next;
+    if (next === 'acquiring') asked = false;
+    if (next !== 'stuck') tellUnsaved(false);
     try { onChange(next); } catch { /* listener errors never break the guard */ }
+  }
+
+  /** @param {boolean} next */
+  function tellUnsaved(next) {
+    if (stopped || otherTabUnsaved === next) return;
+    otherTabUnsaved = next;
+    try { onOtherTabUnsaved(next); } catch { /* listener errors never break the guard */ }
+  }
+
+  /** Stuck because of this browser, not the other tab: an answer from there no longer explains it. */
+  function stuckHere() {
+    asked = false;
+    set('stuck');
   }
 
   /** @param {Record<string, unknown>} message */
@@ -235,7 +260,7 @@ export function createTabGuard(options) {
     } catch {
       // The browser refused the Web Lock outright (e.g. SecurityError): read-only with the notice.
       clearPending();
-      if (myAttempt === attempt) set('stuck');
+      if (myAttempt === attempt) stuckHere();
       return;
     }
     heldDone = Promise.resolve(request).catch(() => {});
@@ -244,7 +269,7 @@ export function createTabGuard(options) {
       // browser refusing the lock: never stay in 'pending', never write.
       if (cancelled || myAttempt !== attempt) return;
       clearPending();
-      if (!releaseHeld) { set('stuck'); return; }
+      if (!releaseHeld) { stuckHere(); return; }
       // It was ours and the browser took it back, usually just after the page was shown again.
       if (page?.document?.visibilityState === 'hidden') {
         letGo();
@@ -265,7 +290,7 @@ export function createTabGuard(options) {
   }
   /** Lock the inputs at once, then ask for a free right; another tab that has it keeps it. */
   function takeBack() {
-    if (askedSinceShown) { letGo(); set('stuck'); return; }
+    if (askedSinceShown) { letGo(); stuckHere(); return; }
     askedSinceShown = true;
     lostByBrowser = false;
     if (mode === 'locks') markLeaving();
@@ -344,11 +369,14 @@ export function createTabGuard(options) {
       const msg = event?.data;
       if (!msg || msg.key !== key || msg.from === tabId || stopped) return;
       if (msg.type === 'takeover') void handOver();
-      if (msg.type === 'handover-refused' && pendingTimer != null && state === 'pending') {
-        // The writer could not secure its answers: stop waiting, stay read-only.
-        attempt += 1;
-        try { pendingAbort?.abort(); } catch { /* ignore */ }
-        clearPending();
+      if (msg.type === 'handover-refused' && asked && (state === 'pending' || state === 'stuck')) {
+        // The writer could not secure its answers: stop waiting, stay read-only, say why.
+        if (state === 'pending') {
+          attempt += 1;
+          try { pendingAbort?.abort(); } catch { /* ignore */ }
+          clearPending();
+        }
+        tellUnsaved(true);
         set('stuck');
       }
     };
@@ -374,7 +402,7 @@ export function createTabGuard(options) {
       if (myAttempt !== attempt || stopped) return;
       if (free()) {
         clearPending();
-        if (!writeToken()) { set('stuck'); return; }
+        if (!writeToken()) { stuckHere(); return; }
         holdToken();
         void becomeWriter(myAttempt);
         return;
@@ -418,6 +446,7 @@ export function createTabGuard(options) {
       if (state !== 'read-only' && state !== 'stuck') return;
       clearPending();
       set('pending');
+      asked = true;
       post({ type: 'takeover' });
       if (mode === 'locks') requestLock(true); else tryToken(true);
     },
@@ -425,6 +454,7 @@ export function createTabGuard(options) {
     reload() {
       if (state !== 'stuck' && state !== 'read-only' && state !== 'load-failed') return;
       clearPending();
+      asked = false;
       set('pending');
       enter();
     },

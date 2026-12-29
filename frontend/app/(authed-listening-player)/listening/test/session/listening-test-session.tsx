@@ -2959,6 +2959,7 @@ export function ListeningTestSession() {
           <ListeningTabNotice
             state={nonRoomTabGuard.state}
             refused={nonRoomTabGuard.refused}
+            otherTabUnsaved={nonRoomTabGuard.otherTabUnsaved}
             onceAudio={!practice}
             onTakeover={nonRoomTabGuard.takeover}
             onReload={nonRoomTabGuard.reload}
