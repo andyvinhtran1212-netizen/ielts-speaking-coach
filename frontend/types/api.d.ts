@@ -16345,6 +16345,14 @@ export interface components {
             total_questions?: number | null;
             /** Is Public */
             is_public?: boolean | null;
+            /** Part */
+            part?: number | null;
+            /** Active Question Count */
+            active_question_count?: number | null;
+            /** Required Question Count */
+            required_question_count?: number | null;
+            /** Eligible */
+            eligible?: boolean | null;
         };
         /** AdminFeedbackGroupOut */
         AdminFeedbackGroupOut: {
@@ -16848,6 +16856,14 @@ export interface components {
             segments?: unknown;
         } & {
             [key: string]: unknown;
+        };
+        /** AdminRecordSpeakingBody */
+        AdminRecordSpeakingBody: {
+            /**
+             * Allow Partial
+             * @default false
+             */
+            allow_partial: boolean;
         };
         /** AdminResponseRegradeResponse */
         AdminResponseRegradeResponse: {
@@ -55751,7 +55767,7 @@ export interface operations {
     exam_picker_page_admin_mock_exams_picker_get: {
         parameters: {
             query: {
-                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2";
+                kind: "reading" | "listening" | "writing" | "writing-task1" | "writing-task2" | "speaking-part1" | "speaking-part2" | "speaking-part3";
                 q?: string;
                 limit?: number;
                 offset?: number;
@@ -56636,7 +56652,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdminRecordSpeakingBody"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
