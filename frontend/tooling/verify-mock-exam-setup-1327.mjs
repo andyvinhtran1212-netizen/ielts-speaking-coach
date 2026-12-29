@@ -81,10 +81,19 @@ await page.route('**/*', async (route) => {
 });
 await stubAdminMfaStatus(page);
 
-const measureOverflow = () => page.evaluate(() => ({
-  client: document.documentElement.clientWidth,
-  scroll: document.documentElement.scrollWidth,
-}));
+// The admin frame clips its <main>, so the document never scrolls sideways even when
+// the form runs off the screen: measure <main> and the controls themselves.
+const measureOverflow = () => page.evaluate(() => {
+  const main = document.querySelector('main');
+  const controls = [...document.querySelectorAll('main input, main select, main button')];
+  return {
+    client: document.documentElement.clientWidth,
+    scroll: document.documentElement.scrollWidth,
+    mainClient: main?.clientWidth || 0,
+    mainScroll: main?.scrollWidth || 0,
+    controlsRight: Math.ceil(Math.max(0, ...controls.map((el) => el.getBoundingClientRect().right))),
+  };
+});
 
 await page.goto(`${BASE}/admin/mock-tests/new`, { waitUntil: 'domcontentloaded' });
 await page.getByText(/Chủ đề lấy từ kho luyện chung/).waitFor({ state: 'visible' });
@@ -95,7 +104,10 @@ for (const width of [390, 768, 1280]) {
   await page.waitForTimeout(100);
   const overflow = await measureOverflow();
   check(`1327: trang tạo kỳ thi không tràn ngang ở ${width} px`,
-    overflow.scroll <= overflow.client,
+    overflow.mainClient > 0 && overflow.controlsRight > 0
+      && overflow.scroll <= overflow.client
+      && overflow.mainScroll <= overflow.mainClient
+      && overflow.controlsRight <= overflow.client,
     JSON.stringify(overflow));
 }
 
@@ -105,17 +117,16 @@ await page.getByRole('button', { name: new RegExp(`Nhân bản ${LONG_EXAM.title
 const dialog = page.getByRole('dialog', { name: 'Nhân bản kỳ thi' });
 await dialog.waitFor({ state: 'visible' });
 await page.waitForTimeout(100);
-const dupOverflow = await page.evaluate(() => {
-  const dlg = document.querySelector('[role="dialog"]');
-  return {
-    client: document.documentElement.clientWidth,
-    scroll: document.documentElement.scrollWidth,
-    dialogClient: dlg?.clientWidth || 0,
-    dialogScroll: dlg?.scrollWidth || 0,
-  };
-});
+// Measure through the role locator: the box is a native <dialog>, with no role attribute to select by.
+const dupOverflow = await dialog.evaluate((dlg) => ({
+  client: document.documentElement.clientWidth,
+  scroll: document.documentElement.scrollWidth,
+  dialogClient: dlg.clientWidth,
+  dialogScroll: dlg.scrollWidth,
+}));
 check('1327: hộp nhân bản kỳ thi không tràn ngang ở 390 px',
-  dupOverflow.scroll <= dupOverflow.client && dupOverflow.dialogScroll <= dupOverflow.dialogClient,
+  dupOverflow.dialogClient > 0
+    && dupOverflow.scroll <= dupOverflow.client && dupOverflow.dialogScroll <= dupOverflow.dialogClient,
   JSON.stringify(dupOverflow));
 
 check('1327: không có lỗi JavaScript', errors.length === 0, errors.join(' | '));
