@@ -939,3 +939,43 @@ def test_refill_that_loses_the_insert_race_returns_the_winning_code(monkeypatch)
     monkeypatch.setattr(aca, "_find_code_by_id", first_lookup_is_too_early)
     replay = _refill("src-1", request_id)
     assert replay["replayed"] is True and replay["new_code"] == winner["code"]
+
+
+def test_replay_code_id_retries_uncertain_assignment_and_revokes_orphan_on_double_failure(monkeypatch):
+    import httpx
+
+    db = _setup(monkeypatch)
+    attempts = []
+
+    def _flaky_ensure(cid, uid, aid, reason, code):
+        attempts.append((cid, uid, code))
+        if len(attempts) == 1:
+            raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(aca, "_ensure_assignment_for_replay", _flaky_ensure)
+    cid_ok = str(uuid.uuid4())
+    created = aca._issue_code_and_assign(
+        user_id="u-1", admin_id="adm-1", reason="replay", code_id=cid_ok,
+    )
+    assert len(attempts) == 2
+    row_ok = next(r for r in db.tables["access_codes"] if r["id"] == created["id"])
+    assert row_ok.get("is_revoked") is not True
+    assert row_ok.get("is_active") is True
+
+    # Double uncertain failure revokes the newly inserted orphan code.
+    attempts.clear()
+
+    def _always_timeout(cid, uid, aid, reason, code):
+        attempts.append((cid, uid, code))
+        raise httpx.ReadTimeout("timed out again")
+
+    monkeypatch.setattr(aca, "_ensure_assignment_for_replay", _always_timeout)
+    cid_fail = str(uuid.uuid4())
+    with pytest.raises(httpx.ReadTimeout):
+        aca._issue_code_and_assign(
+            user_id="u-1", admin_id="adm-1", reason="replay", code_id=cid_fail,
+        )
+    assert len(attempts) == 2
+    row_fail = next(r for r in db.tables["access_codes"] if r["id"] == cid_fail)
+    assert row_fail["is_revoked"] is True
+    assert row_fail["is_active"] is False

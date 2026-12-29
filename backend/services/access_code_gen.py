@@ -295,6 +295,10 @@ def _insert(table: Callable[[], Any], rows: list[dict], *, single: bool) -> tupl
                 # Point 4: On 23505, ALWAYS read back by `id` BEFORE _is_code_collision,
                 # because _is_code_collision returns False when the duplicate key is `id`.
                 if is_unique_violation(exc):
+                    if not resent_uncertain and is_id_collision(exc):
+                        # First-attempt PK collision belongs to a concurrent 916 replay;
+                        # let the caller read it back and report `replayed: True`.
+                        raise
                     found = _fetch_rows_by_ids(table, ids)
                     if len(found) == len(ids):
                         return _ReadbackResult(found), [str(r["code"]) for r in found]
