@@ -15,7 +15,7 @@ export type ExamRoomSaveStatus =
   | { state: 'saving'; lastSavedAt?: Date }
   | { state: 'saved'; lastSavedAt: Date }
   | { state: 'retrying'; lastSavedAt?: Date; unsaved: number }
-  /** `stopped`: nothing is being re-sent right now, so the text must not say it is. */
+  /** `stopped: false`: the room is still re-sending by itself, and the text says so. */
   | { state: 'failed'; lastSavedAt?: Date; unsaved: number; stopped?: boolean; onRetry(): void };
 
 export type ExamRoomSubmitOutcome =
