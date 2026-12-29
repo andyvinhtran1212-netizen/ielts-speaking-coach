@@ -50375,6 +50375,7 @@ export interface operations {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                audience?: ("exam_only" | "library") | null;
             };
             header?: {
                 authorization?: string | null;
@@ -50414,6 +50415,7 @@ export interface operations {
                 dry_run?: boolean;
                 published?: boolean;
                 mini?: boolean;
+                audience?: ("exam_only" | "library") | null;
             };
             header?: {
                 authorization?: string | null;

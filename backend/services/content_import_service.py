@@ -219,6 +219,24 @@ def _published_error(fm: dict) -> list[dict]:
              f"published phải là true hoặc false, không đặt trong dấu nháy; nhận {value!r}."}]
 
 
+def _display_order_error(fm: dict) -> list[dict]:
+    """Reject non-integer display_order instead of silently coercing to 0 (1315)."""
+    value = fm.get("display_order")
+    if value is None:
+        return []
+    if isinstance(value, bool):
+        return [{"field": "display_order", "message":
+                 f"display_order phải là số nguyên; nhận {value!r}."}]
+    if isinstance(value, int):
+        return []
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped or re.fullmatch(r"-?\d+", stripped):
+            return []
+    return [{"field": "display_order", "message":
+             f"display_order phải là số nguyên; nhận {value!r}."}]
+
+
 def parse_markdown_with_frontmatter(text: str) -> ParsedContent:
     """Split frontmatter + body, then route type-specific keys into
     type_data. Raises FrontmatterError when no frontmatter block exists."""
@@ -249,6 +267,7 @@ def validate_content(p: ParsedContent) -> list[dict]:
 
     # ── Common fields ──
     errors.extend(_published_error(p.raw_frontmatter))
+    errors.extend(_display_order_error(p.raw_frontmatter))
     if p.content_type not in CONTENT_TYPES:
         err("content_type", f"Phải là một trong: {', '.join(CONTENT_TYPES)}.")
     if not p.title or len(p.title) < 2:
@@ -1125,13 +1144,17 @@ def build_reading_question_payloads(questions: list, passage_id: str) -> list[di
     return rows
 
 
-def build_reading_passage_payload(p: ParsedReadingPassage, slug: str) -> dict:
+def build_reading_passage_payload(p: ParsedReadingPassage, slug: str, *, existing: bool = False) -> dict:
     """Map a validated passage to a reading_passages row payload. library is
     DERIVED from content_type (Sprint 20.3 generalisation): L1 → 'l1_vocab',
     L2 → 'l2_skill'. The `published` bool maps to the status enum. skill_focus
     is persisted for L2 (the schema CHECK in mig 086 allows it for L1/L3 too
     but the column is L2-meaningful). `created_by` is stamped by the router on
-    INSERT only."""
+    INSERT only.
+
+    When updating an existing slug (1315 PR 2, D-1742), omitting or leaving
+    `published` blank drops `status` from the UPDATE payload so the live status
+    is preserved; explicit `false` still writes `'draft'`."""
     payload = {
         "library":           p.library,
         "slug":              slug,
@@ -1148,8 +1171,9 @@ def build_reading_passage_payload(p: ParsedReadingPassage, slug: str) -> dict:
         "skill_focus":       p.skill_focus,
         "word_count":        p.word_count,
         "estimated_minutes": p.estimated_minutes,
-        "status":            "published" if p.published else "draft",
     }
+    if not existing or (getattr(p, "raw_frontmatter", None) or {}).get("published") is not None:
+        payload["status"] = "published" if p.published else "draft"
     # Full Vietnamese translation + grammar_focus live in the metadata JSONB (no
     # schema change — reading_passages.metadata is the catch-all, Pattern #15).
     # Built as ONE dict so a passage carrying BOTH doesn't clobber the other;
