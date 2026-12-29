@@ -183,7 +183,8 @@ def _empty() -> Dict[str, Any]:
 
 def _homework_punctuality(db, cohort_id: str, student_ids: List[str],
                           degraded: Optional[List[str]] = None,
-                          now: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+                          now: Optional[str] = None,
+                          unactivated_ids: Optional[Set[str]] = None) -> Dict[str, Dict[str, Any]]:
     """student_id → {assigned, submitted, late, missing, on_time_pct}.
 
     Two batched reads for the whole class, not one per student: the cohort's
@@ -296,7 +297,9 @@ def _homework_punctuality(db, cohort_id: str, student_ids: List[str],
             if due and submitted_at and submitted_at > due:
                 bucket["late"] += 1
         elif due and due < now_dt:
-            bucket["missing"] += 1
+            # Mục 920 · D-1192: học viên chưa có tài khoản không cộng missing.
+            if not (unactivated_ids and sid in unactivated_ids):
+                bucket["missing"] += 1
 
     out: Dict[str, Dict[str, Any]] = {}
     for sid in student_ids:
@@ -411,9 +414,12 @@ def cohort_progress(db, cohort_id: str) -> Dict[str, Any]:
         logger.warning("[cohort-progress] listening failed: %s", exc)
         degraded.append("listening")
 
+    unactivated_ids = {s["id"] for s in students if not s.get("user_id")}
     homework: Dict[str, Dict[str, Any]] = {}
     try:
-        homework = _homework_punctuality(db, cohort_id, student_ids, degraded)
+        homework = _homework_punctuality(
+            db, cohort_id, student_ids, degraded, unactivated_ids=unactivated_ids,
+        )
     except Exception as exc:
         logger.warning("[cohort-progress] homework punctuality failed: %s", exc)
         degraded.append("homework")

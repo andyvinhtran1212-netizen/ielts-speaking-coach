@@ -35,6 +35,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from database import supabase_admin
 from services import test_data_visibility
+from services.class_membership_service import left_before_due, parse_left_at
 from services.writing_self_practice import (
     apply_committed_essay_filter,
     filter_committed_essays,
@@ -54,12 +55,17 @@ _BAND_GROUP_COUNT = 3
 @dataclass
 class AssignmentHistory:
     """The deadline-passed class assignments of one learner, newest first."""
-    past_due: list[dict[str, Any]] = field(default_factory=list)  # {title, due_at, late, missing}
+    past_due: list[dict[str, Any]] = field(default_factory=list)  # {title, due_at, cohort_id, missing, late, left}
     # A lesson item (skill "course") with an empty ledger but some linked lesson
     # work: whether it was handed in, and when, is the ledger repair's call
     # (all sections, late work allowed), which a read cannot make. Such an item
     # is left out of past_due, and the learner's history is not decided.
     unconfirmed: bool = False
+    # Mục 1321 · D-1749: same as ``unconfirmed``, counting only classes the
+    # learner has not left after the deadline. ``compute()`` uses this flag so
+    # an undecided item in a left class never hides active late streaks, while
+    # summary cards keep reading ``unconfirmed``.
+    unconfirmed_active: bool = False
 
     @property
     def overdue(self) -> list[dict[str, Any]]:
@@ -202,6 +208,31 @@ def _timed(timings: Any, name: str, fn: Callable[[], Any]) -> Any:
         timings.add(name, (perf_counter() - start) * 1000.0)
 
 
+def _left_memberships_by_student(student_ids: list[str]) -> dict[tuple[str, str], str]:
+    """Read inactive memberships with ``left_at`` for ``student_ids`` (batched).
+
+    Read errors propagate so callers surface failure instead of inventing missing work.
+    """
+    out: dict[tuple[str, str], str] = {}
+    for offset in range(0, len(student_ids), _ID_CHUNK):
+        chunk = student_ids[offset:offset + _ID_CHUNK]
+        rows = _paged(
+            lambda c=chunk: supabase_admin.table("student_cohort_memberships")
+            .select("id, student_id, cohort_id, left_at")
+            .in_("student_id", c)
+            .eq("is_active", False)
+            .not_.is_("left_at", "null")
+            .order("id")
+        )
+        for row in rows:
+            sid = row.get("student_id")
+            cid = row.get("cohort_id")
+            left_at = row.get("left_at")
+            if sid and cid and left_at:
+                out[(str(sid), str(cid))] = str(left_at)
+    return out
+
+
 def class_work(student_ids: Iterable[str], now: datetime,
                cohort_ids: Optional[frozenset[str]] = None,
                *, timings: Any = None, metric_prefix: str = "cw") -> dict[str, list[dict[str, Any]]]:
@@ -307,7 +338,7 @@ def class_work(student_ids: Iterable[str], now: datetime,
         if lesson else {}
     )
 
-    out: dict[str, list[dict[str, Any]]] = {sid: [] for sid in ids}
+    candidates: list[tuple[str, dict[str, Any]]] = []
     for item in items:
         a = assignments[str(item["assignment_id"])]
         due = _parse(a.get("due_at"))
@@ -319,12 +350,12 @@ def class_work(student_ids: Iterable[str], now: datetime,
             proof = evidence.get(str(item.get("id")))
             if proof is not None and (due is None or proof <= due):
                 submitted = proof
-        out.setdefault(str(item["student_id"]), []).append({
+        candidates.append((str(item["student_id"]), {
             "item_id": str(item.get("id")), "assignment_id": str(a["id"]),
             "cohort_id": str(a.get("cohort_id") or ""), "title": a.get("title") or "",
             "due_at": due, "submitted_at": submitted, "unconfirmed": unconfirmed,
             "handed_in": not unconfirmed and (submitted is not None or item.get("state") in ("submitted", "graded")),
-        })
+        }))
     for wa in writing_rows:
         due = _parse(wa.get("deadline"))
         submitted = _parse(wa.get("submitted_at"))
@@ -335,7 +366,7 @@ def class_work(student_ids: Iterable[str], now: datetime,
             f"writing:{group_id}:{prompt_id}" if (group_id and prompt_id) else f"writing:{wa['id']}"
         )
         title = wa.get("name") or (prompt_titles.get(str(prompt_id)) if prompt_id else None) or "Bài viết"
-        out.setdefault(str(wa["student_id"]), []).append({
+        candidates.append((str(wa["student_id"]), {
             "item_id": f"wa:{wa['id']}",
             "assignment_id": assignment_key,
             "cohort_id": str(wa.get("cohort_id") or ""),
@@ -344,7 +375,32 @@ def class_work(student_ids: Iterable[str], now: datetime,
             "submitted_at": submitted,
             "unconfirmed": False,
             "handed_in": handed_in,
-        })
+        }))
+
+    # Mục 920 · D-1192: bỏ dòng chưa nộp (kể cả unconfirmed và Writing có cohort_id)
+    # của người rời lớp trước hoặc đúng hạn, SAU khi đã đọc xong bằng chứng nộp.
+    pending_sids = sorted({
+        sid for sid, row in candidates if not row["handed_in"] and row["cohort_id"]
+    })
+    left_map = (
+        _timed(timings, f"{sub_pfx}left", lambda: _left_memberships_by_student(pending_sids))
+        if pending_sids else {}
+    )
+    out: dict[str, list[dict[str, Any]]] = {sid: [] for sid in ids}
+    for sid, row in candidates:
+        left_raw = (
+            left_map.get((sid, row["cohort_id"]))
+            if (not row["handed_in"] and row["cohort_id"])
+            else None
+        )
+        if left_raw is not None and left_before_due(left_raw, row["due_at"]):
+            continue
+        row["left"] = bool(
+            not row["handed_in"]
+            and row["cohort_id"]
+            and parse_left_at(left_raw) is not None
+        )
+        out.setdefault(sid, []).append(row)
     return out
 
 
@@ -363,12 +419,15 @@ def assignment_history(student_ids: Iterable[str], now: datetime,
                 continue
             if row["unconfirmed"]:
                 out[sid].unconfirmed = True
+                if not row.get("left"):
+                    out[sid].unconfirmed_active = True
                 continue
             submitted = row["submitted_at"]
             out[sid].past_due.append({
                 "title": row["title"], "due_at": due, "cohort_id": row["cohort_id"],
                 "missing": not row["handed_in"],
                 "late": not row["handed_in"] or (submitted is not None and submitted > due),
+                "left": bool(row.get("left")),
             })
         out[sid].past_due.sort(key=lambda r: r["due_at"], reverse=True)
     return out
@@ -377,6 +436,8 @@ def assignment_history(student_ids: Iterable[str], now: datetime,
 def _late_streak(history: AssignmentHistory) -> int:
     streak = 0
     for row in history.past_due:
+        if row.get("missing") and row.get("left"):
+            continue
         if not row["late"]:
             break
         streak += 1
@@ -788,12 +849,12 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
         sid = p.get("student_id")
         uid = p.get("user_id")
         mine = history.get(str(sid), AssignmentHistory()) if sid else AssignmentHistory()
-        if mine.unconfirmed:
+        if mine.unconfirmed_active:
             undecided.add(p["key"])
             if "assignments" not in failed:
                 failed.append("assignments")
         # Undecided only for this learner: the others' streaks are still read.
-        if late_n is not None and sid and history_read and not mine.unconfirmed:
+        if late_n is not None and sid and history_read and not mine.unconfirmed_active:
             streak = _late_streak(mine)
             if streak >= late_n:
                 found["late_streak"] = f"trễ {streak} bài liên tiếp"

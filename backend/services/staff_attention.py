@@ -534,11 +534,29 @@ def _past_due_work(ctx: _Ctx) -> dict[str, list[dict]]:
             sorted(students), ctx.now, ctx.cohort_ids,
             timings=ctx.timings, metric_prefix="due_cw",
         ) if students else {}
+        # Mục 920 · D-1192: bỏ mục chưa nộp của học viên chưa có tài khoản.
+        pending_sids = sorted({
+            sid
+            for sid, rows in work.items()
+            for row in rows
+            if not row["handed_in"]
+            and row["assignment_id"] in assignments
+            and row.get("due_at") is not None
+            and row["due_at"] < ctx.now
+        })
+        unactivated: set[str] = set()
+        for chunk in _chunks(pending_sids):
+            for st in directory._paged(lambda c=chunk: supabase_admin.table("students")
+                                       .select("id, user_id").in_("id", c).order("id")):
+                if st.get("id") and not st.get("user_id"):
+                    unactivated.add(str(st["id"]))
         out: dict[str, list[dict]] = {}
-        for rows in work.values():
+        for sid, rows in work.items():
             for row in rows:
                 due = row.get("due_at")
                 if row["assignment_id"] in assignments and due is not None and due < ctx.now:
+                    if not row["handed_in"] and sid in unactivated:
+                        continue
                     out.setdefault(row["assignment_id"], []).append(row)
         return out
     return ctx.memo("past_due_work", read)
@@ -549,9 +567,12 @@ def q_assignments_overdue(ctx: _Ctx) -> dict[str, Any]:
     dues: list[datetime] = []
     for rows in work.values():
         # An undecided lesson item is neither counted as missing nor as handed in.
+        # Mục 1321 · D-1749: skip unsubmitted rows from learners who left after due
+        # (filter here, NOT in _past_due_work, so on_time_rate keeps full history).
         missing_dues = [
             r["due_at"] for r in rows
-            if not r["handed_in"] and not r["unconfirmed"] and r["due_at"] is not None
+            if not r["handed_in"] and not r["unconfirmed"] and not r.get("left")
+            and r["due_at"] is not None
             and r["due_at"] < ctx.now
         ]
         if missing_dues:
