@@ -38,7 +38,7 @@ from routers.admin import require_admin
 from routers.admin_learners import _person, _thresholds
 from services import admin_learner_attempts, admin_learner_cost, admin_learner_log
 from services import admin_learner_profile as profile
-from services import learner_care_notes as care_notes, speaking_progress_4w, test_data_visibility
+from services import learner_attention, learner_care_notes as care_notes, speaking_progress_4w, test_data_visibility
 from services.errors import safe_error
 
 logger = logging.getLogger(__name__)
@@ -64,11 +64,33 @@ async def get_learner_overview(ref: str, authorization: str | None = Header(defa
     now = datetime.now(timezone.utc)
     failed: list[str] = []
     alert_failed: list[str] = []
-    alerts, goal, continuity, assigned, scores, due_notes = await asyncio.gather(
-        _block("alerts", lambda: profile.alerts(person, thresholds, now=now, failed_sources=alert_failed, hide_test=hide), failed),
+
+    async def _alerts_and_assigned() -> tuple[Any, Any]:
+        # Mục 1202 / D-1564: read class_work once and share with both alerts and assigned.
+        if person.student_id:
+            try:
+                shared_work: Any = await asyncio.to_thread(
+                    lambda: learner_attention.class_work([person.student_id], now, parallel=True),
+                )
+                shared_history: Any = learner_attention.history_from_class_work(shared_work, now)
+            except Exception as exc:
+                logger.warning("learner overview: shared class_work failed (%s)", type(exc).__name__)
+                shared_work = None
+                shared_history = None
+        else:
+            shared_work = {}
+            shared_history = {}
+        return await asyncio.gather(
+            _block("alerts", lambda: profile.alerts(
+                person, thresholds, now=now, failed_sources=alert_failed, hide_test=hide, history=shared_history,
+            ), failed),
+            _block("assigned", lambda: profile.assigned(person, now=now, work=shared_work), failed),
+        )
+
+    (alerts, assigned), goal, continuity, scores, due_notes = await asyncio.gather(
+        _alerts_and_assigned(),
         _block("goal", lambda: profile.goal(person), failed),
         _block("continuity", lambda: profile.continuity(person, now=now), failed),
-        _block("assigned", lambda: profile.assigned(person, now=now), failed),
         _block("scores", lambda: profile.scores(person), failed),
         _block("care_notes", lambda: care_notes.due(person), failed),
     )
@@ -98,7 +120,7 @@ async def resolve_learner_goal(ref: str, body: GoalResolveIn, authorization: str
     except Exception as exc:
         logger.exception("learner goal: resolve failed")
         raise HTTPException(503, {"code": "goal_write_failed",
-                                  "message": "Chưa lưu được mục tiêu. Không có thay đổi nào được ghi; thử lại."}) from exc
+                                  "message": "Máy chủ chưa xác nhận được việc lưu."}) from exc
     # Canonical read-back: the goal as now stored, not the value sent. The
     # write is already committed, so any failure from here on says so.
     try:
@@ -107,7 +129,7 @@ async def resolve_learner_goal(ref: str, body: GoalResolveIn, authorization: str
     except Exception as exc:
         logger.exception("learner goal: read-back failed")
         raise HTTPException(503, {"code": "goal_saved_unreadable",
-                                  "message": "Đã lưu mục tiêu nhưng chưa đọc lại được. Tải lại trang."}) from exc
+                                  "message": "Chưa đọc lại được mục tiêu sau khi ghi."}) from exc
     return {"goal": goal}
 
 

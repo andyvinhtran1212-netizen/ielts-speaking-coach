@@ -1,6 +1,7 @@
 const TEXT = (value) => typeof value === 'string' ? value.trim() : '';
 const SECTION = new Set(['not_started', 'listening', 'reading', 'writing', 'done']);
 const TEST_SECTION = new Set(['listening', 'reading', 'writing']);
+const ASSIGNABLE_SKILL = new Set(['listening', 'reading', 'writing', 'speaking']);
 const STUDENT_STATE = new Set(['absent', 'waiting', 'working', 'submitted', 'missed']);
 
 const nonNegative = (value, fallback = 0) => {
@@ -58,22 +59,24 @@ function normalizeLiveStudent(raw, configuredSections, examMode) {
   if (!raw || typeof raw !== 'object') return null;
   const studentName = TEXT(raw.student_name);
   if (!studentName || !raw.sections || typeof raw.sections !== 'object') return null;
+  const configuredSet = new Set(configuredSections);
   const sections = {};
   for (const [key, value] of Object.entries(raw.sections)) {
     if (!TEST_SECTION.has(key)) return null;
     const section = normalizeStudentSection(value);
     if (!section) return null;
+    if (examMode === 'retake' && !configuredSet.has(key)) continue;
     sections[key] = section;
   }
   let assignedSkills = null;
   if (Array.isArray(raw.assigned_skills)) {
     assignedSkills = raw.assigned_skills.map(TEXT);
-    if (assignedSkills.some((item) => !TEST_SECTION.has(item))
+    if (assignedSkills.some((item) => !ASSIGNABLE_SKILL.has(item))
         || new Set(assignedSkills).size !== assignedSkills.length) return null;
   }
   const sectionKeys = Object.keys(sections);
-  const expectedSections = examMode === 'retake' && assignedSkills
-    ? assignedSkills
+  const expectedSections = assignedSkills !== null
+    ? configuredSections.filter((section) => assignedSkills.includes(section))
     : configuredSections;
   if (sectionKeys.length !== expectedSections.length
       || expectedSections.some((section) => !sectionKeys.includes(section))) return null;
@@ -140,16 +143,22 @@ export function normalizeLiveSnapshot(raw) {
   if (!serverTime || Number.isNaN(Date.parse(serverTime))
       || (exam.section_duration_seconds != null && sectionDurationSeconds == null)
       || (exam.section_time_left_seconds != null && sectionTimeLeftSeconds == null)) return null;
-  const students = raw.students.map((student) => normalizeLiveStudent(
-    student, configuredSections, examMode,
-  ));
-  if (students.some((student) => !student)) return null;
-  if (students.some((student) => Object.keys(student.sections).some((key) => !configuredSections.includes(key)))) return null;
-  const sittingIds = students.map((student) => student.sittingId).filter(Boolean);
-  const userIds = students.map((student) => student.userId).filter(Boolean);
-  if (new Set(sittingIds).size !== sittingIds.length || new Set(userIds).size !== userIds.length) return null;
+  const rawSittingIds = raw.students.map((student) => (student && typeof student === 'object' ? TEXT(student.sitting_id) : '')).filter(Boolean);
+  const rawUserIds = raw.students.map((student) => (student && typeof student === 'object' ? TEXT(student.user_id) : '')).filter(Boolean);
+  if (new Set(rawSittingIds).size !== rawSittingIds.length || new Set(rawUserIds).size !== rawUserIds.length) return null;
+  const students = [];
+  let droppedStudents = 0;
+  for (const rawStudent of raw.students) {
+    const normalized = normalizeLiveStudent(rawStudent, configuredSections, examMode);
+    if (!normalized || Object.keys(normalized.sections).some((key) => !configuredSections.includes(key))) {
+      droppedStudents += 1;
+      continue;
+    }
+    students.push(normalized);
+  }
   const collectedSection = TEXT(exam.collected_section) || null;
   const collectionSweepCompletedSection = TEXT(exam.collection_sweep_completed_section) || null;
+  const collectingForSeconds = nullableNonNegative(exam.collecting_for_seconds);
   if (collectedSection && !TEST_SECTION.has(collectedSection)) return null;
   if (collectionSweepCompletedSection && !TEST_SECTION.has(collectionSweepCompletedSection)) return null;
   return {
@@ -163,6 +172,7 @@ export function normalizeLiveSnapshot(raw) {
       activeSection,
       collectedSection,
       collectionSweepCompletedSection,
+      collectingForSeconds,
       sectionStartedAt: TEXT(exam.section_started_at) || null,
       sectionDurationSeconds,
       sectionTimeLeftSeconds,
@@ -177,6 +187,7 @@ export function normalizeLiveSnapshot(raw) {
     },
     sections,
     students,
+    droppedStudents,
     serverTime,
   };
 }
@@ -260,6 +271,16 @@ function normalizePacingSection(key, raw) {
   };
 }
 
+function normalizePacingWritingLabels(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const slot of ['task1', 'task2']) {
+    const label = TEXT(raw[slot]);
+    if (label) out[slot] = label;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function normalizePacing(raw) {
   if (!raw || typeof raw !== 'object' || !TEXT(raw.sitting_id) || !TEXT(raw.exam_id)
       || !raw.sections || typeof raw.sections !== 'object' || !raw.caveats || typeof raw.caveats !== 'object') return null;
@@ -279,6 +300,7 @@ export function normalizePacing(raw) {
     examCode: TEXT(raw.exam_code),
     status: TEXT(raw.status),
     sections,
+    writingLabels: normalizePacingWritingLabels(raw.writing_labels),
   };
 }
 

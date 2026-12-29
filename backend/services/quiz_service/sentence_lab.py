@@ -18,6 +18,7 @@ from services.class_assignment_service import (
     assignment_timer_state,
     mark_item_submitted,
 )
+from services.supabase_paging import fetch_all
 
 from ._common import (
     WRITING_IN_FLIGHT,
@@ -208,8 +209,8 @@ async def _grade_and_save_revision(*, user_id: str, sub: dict, items: list,
                 entries, mode="review", usage_user_id=user_id, call_budget=budget)
         if any(g.get("ok") is None for g in graded):
             raise HTTPException(503, {
-                "message": "Bộ chấm chưa đọc được đủ các câu viết lại. Bài vẫn "
-                           "còn nguyên — bấm Gửi lại sau ít phút.",
+                "error_code": "grader_incomplete",
+                "message": "Máy chưa chấm được hết các câu viết lại. Bạn bấm Gửi lại sau ít phút.",
                 "grader_down": True,
             })
     now = _now()
@@ -315,6 +316,40 @@ def _writing_flight(item_id: str, attempt_no: int):
         WRITING_IN_FLIGHT.discard(key)
 
 
+def _refresh_completion_with_retry(
+    *, user_id: str, bank_id: str, item_id: str, assignment_id: str | None,
+) -> dict:
+    """Retry ``refresh_course_completion`` once on DB/5xx failure; never retry 4xx."""
+    try:
+        return refresh_course_completion(
+            user_id=user_id, bank_id=bank_id, item_id=item_id, assignment_id=assignment_id,
+        )
+    except HTTPException as exc:
+        if 400 <= exc.status_code < 500:
+            raise
+        logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
+                       item_id, exc.status_code)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
+                       item_id, exc)
+    return refresh_course_completion(
+        user_id=user_id, bank_id=bank_id, item_id=item_id, assignment_id=assignment_id,
+    )
+
+
+def _best_effort_refresh_before_409(
+    *, user_id: str, bank_id: str, item_id: str, assignment_id: str | None,
+) -> None:
+    """Repair the course ledger before returning 409 for an already-graded submission."""
+    try:
+        _refresh_completion_with_retry(
+            user_id=user_id, bank_id=bank_id, item_id=item_id, assignment_id=assignment_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] writing completion refresh before 409 failed item=%s: %s",
+                       item_id, exc)
+
+
 async def submit_course_writing(*, user_id: str, bank_id: str,
                                 answers: dict, duration_sec: int = 0,
                                 assignment_item_id: str | None = None,
@@ -404,6 +439,11 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
                 # sổ lớp (codex #971).
                 retry_stamp = already[0].get("graded_at")
             else:
+                await asyncio.to_thread(
+                    _best_effort_refresh_before_409,
+                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
+                    assignment_id=item.get("assignment_id"),
+                )
                 raise HTTPException(409, "Phần tự luận chỉ nộp được một lần.")
 
         # `explain` (đáp án mẫu) vào BẢN CHỤP luôn. Đọc nó từ đề hiện hành lúc hiện
@@ -451,8 +491,8 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
                          "item=%s model=%s unresolved=%s", item["id"], model_name,
                          sum(g.get("ok") is None for g in graded))
             raise HTTPException(503, {
-                "message": "Bộ chấm chưa đọc được đủ mọi câu nên chưa chốt bài của "
-                           "em. Bài vẫn còn nguyên — bấm Nộp lại sau ít phút.",
+                "error_code": "grader_incomplete",
+                "message": "Máy chưa chấm được hết các câu nên bài chưa được nộp. Bạn bấm Nộp lại sau ít phút.",
                 "grader_down": True,
             })
 
@@ -493,6 +533,11 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
             # phải lỗi máy chủ — và bản chấm vừa tốn tiền gọi model thì bỏ, vì bản
             # ĐẦU TIÊN mới là bản thật.
             if "23505" in str(exc) or "duplicate key" in str(exc).lower():
+                await asyncio.to_thread(
+                    _best_effort_refresh_before_409,
+                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
+                    assignment_id=item.get("assignment_id"),
+                )
                 raise HTTPException(409, "Phần tự luận chỉ nộp được một lần.")
             logger.error("[quiz] save course writing failed: %s", exc, exc_info=True)
             raise HTTPException(500, "Lỗi lưu bài tự luận. Vui lòng thử lại.") from None
@@ -507,15 +552,29 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
             "graded_at": saved.get("graded_at"),
             "duration_sec": row["duration_sec"],
         }
-        try:
-            result["course"] = refresh_course_completion(
-                user_id=user_id, bank_id=bank_id, item_id=item["id"],
-                assignment_id=item.get("assignment_id"),
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[quiz] writing completion refresh failed item=%s: %s",
-                           item.get("id"), exc)
-            result["completion_pending"] = True
+        for _try in range(2):
+            try:
+                result["course"] = refresh_course_completion(
+                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
+                    assignment_id=item.get("assignment_id"),
+                )
+                break
+            except HTTPException as exc:
+                if 400 <= exc.status_code < 500 or _try == 1:
+                    logger.warning("[quiz] writing completion refresh failed item=%s: %s",
+                                   item.get("id"), exc)
+                    result["completion_pending"] = True
+                    break
+                logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
+                               item.get("id"), exc.status_code)
+            except Exception as exc:  # noqa: BLE001
+                if _try == 1:
+                    logger.warning("[quiz] writing completion refresh failed item=%s: %s",
+                                   item.get("id"), exc)
+                    result["completion_pending"] = True
+                    break
+                logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
+                               item.get("id"), exc)
         return result
 
 
@@ -862,9 +921,16 @@ def course_verdict(
 
         # Đề GỐC — thước để server tự chấm lại. Câu tự luận không chấm máy nên
         # đứng ngoài thước.
-        qrows = (supabase_admin.table("quiz_questions")
-                 .select("qid, answer, type, counts_toward_mastery")
-                 .eq("bank_id", bank_id).limit(2000).execute().data) or []
+        qrows = fetch_all(
+            lambda: supabase_admin.table("quiz_questions")
+            .select("id, qid, answer, type, counts_toward_mastery")
+            .eq("bank_id", bank_id)
+            .order("id"),
+            max_pages=11,
+            label="quiz_questions_verdict",
+        )
+        if len(qrows) > 10_000:
+            raise RuntimeError("quiz_questions exceeded 10000-row safety cap")
 
         # Lượt làm ĐÃ LƯU của các phiên được nêu tên. Phân trang tường minh:
         # PostgREST cắt 1000 dòng im lặng (lớp lỗi tái diễn — xem bộ nhớ dự án),
@@ -874,6 +940,7 @@ def course_verdict(
             page = (supabase_admin.table("quiz_attempts")
                     .select("session_id, qid, answer_given, created_at")
                     .in_("session_id", session_ids)
+                    .order("id")
                     .range(off, off + 999).execute()).data or []
             att.extend(page)
             if len(page) < 1000:

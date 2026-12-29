@@ -6,8 +6,7 @@
 
 import { useEffect, useState } from 'react';
 
-import { Button, Dialog, Notice, TextField } from '@/components/ui';
-import { messageOf } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, Button, Notice, TextField, adminV2MessageOf as messageOf } from '@/components/admin/v2';
 import { checkDueDateYear } from '@/lib/due-date-year';
 import { getBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
@@ -179,7 +178,7 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
   };
 
   return (
-    <Dialog
+    <AdminV2Dialog
       open
       onClose={onClose}
       busy={busy}
@@ -223,6 +222,6 @@ export function DuplicateExamDialog({ source, onClose, onCreated }: {
         <p className={styles.help}>Để trống thì đặt sau ở bước Tổ chức.</p>
       </>)}
       {error && <Notice kind="error">{error}</Notice>}
-    </Dialog>
+    </AdminV2Dialog>
   );
 }

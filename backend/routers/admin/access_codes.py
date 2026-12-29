@@ -150,16 +150,16 @@ async def generate_access_codes(
     rows = [dict(row_base) for _ in range(body.count)]
 
     try:
-        result, codes = insert_with_unique_codes(
+        result, codes = await asyncio.to_thread(lambda: insert_with_unique_codes(
             lambda: supabase_admin.table("access_codes"), rows,
-        )
+        ))
     except Exception as exc:
         logger.error("[admin] generate access codes failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tạo access codes. Vui lòng thử lại.") from None
 
     actor = _actor_id(admin)
     for row in (result.data or []):
-        _audit_entitlement(actor, "create", row.get("id"), after={
+        await asyncio.to_thread(lambda: _audit_entitlement(actor, "create", row.get("id"), after={
             "code":          row.get("code"),
             "permissions":   row.get("permissions"),
             "session_limit": row.get("session_limit"),
@@ -170,7 +170,7 @@ async def generate_access_codes(
             "product_id":    row.get("product_id"),
             "grant_days":    row.get("grant_days"),
             "grant_credits": row.get("grant_credits"),
-        })
+        }))
 
     return {"created": len(result.data or rows), "codes": codes}
 
@@ -190,7 +190,7 @@ async def generate_access_codes(
 # omits it.
 
 class AccessCodeQuota(BaseModel):
-    used: int
+    used: int | None = None
     limit: int | None = None
     remaining: int | None = None
     limit_type: str
@@ -229,6 +229,7 @@ class AccessCodeOut(BaseModel):
     assigned_user_count: int | None = None
     assigned_users: list[AccessCodeAssignedUser] = Field(default_factory=list)
     cohort_name: str | None = None
+    cohort_lookup_failed: bool | None = None
     association_lookup_failed: bool | None = None
 
 
@@ -274,13 +275,13 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
     await require_admin(authorization)
 
     try:
-        codes = _usage_paged(
+        codes = await asyncio.to_thread(lambda: _usage_paged(
             lambda: supabase_admin.table("access_codes").select(
                 "id, code, is_used, is_revoked, is_active, used_by, used_at, "
                 "created_at, permissions, session_limit, expires_at, "
                 "code_type, cohort_id, notes, product_id, grant_days, grant_credits"
             )
-        )
+        ))
     except Exception as exc:
         logger.error("[admin] list access codes failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải access codes. Vui lòng thử lại.") from None
@@ -304,11 +305,11 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
     id_chunks = _access_code_id_chunks(code_ids)
     for chunk_no, id_chunk in enumerate(id_chunks, start=1):
         try:
-            rows = _usage_paged(
+            rows = await asyncio.to_thread(lambda: _usage_paged(
                 lambda ids=id_chunk: supabase_admin.table("user_code_assignments")
                 .select("id, code_id, user_id, is_active")
                 .in_("code_id", ids)
-            )
+            ))
         except Exception as exc:
             # Shape only — status, sizes, error class; no ids or user data.
             logger.warning(
@@ -355,10 +356,10 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
     for id_chunk in _access_code_id_chunks(all_uids):
         try:
             ur = (
-                supabase_admin.table("users")
+                await asyncio.to_thread(lambda: supabase_admin.table("users")
                 .select("id, email, display_name")
                 .in_("id", id_chunk)
-                .execute()
+                .execute())
             )
             for u in (ur.data or []):
                 user_info[u["id"]] = {
@@ -382,15 +383,25 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
     # statuses, showing inflated "remaining" while students were blocked.
     # Graceful: a failed count omits quota rather than failing the whole list.
     session_counts: dict[str, int] = {}
+    failed_count_uids: set[str] = set()
     if all_uids:
         try:
-            session_counts = get_completed_session_counts(all_uids)
+            session_counts = await asyncio.to_thread(lambda: get_completed_session_counts(all_uids))
+            failed_count_uids = set(getattr(session_counts, "failed_uids", ()))
         except Exception as exc:
             logger.warning("list_access_codes: session count lookup failed: %s", exc)
+            failed_count_uids = set(all_uids)
 
     def _quota_for(uid: str, code: dict) -> dict:
-        used = session_counts.get(uid, 0)
         limit = code.get("session_limit")
+        if uid in failed_count_uids:
+            return {
+                "used": None,
+                "limit": limit,
+                "remaining": None,
+                "limit_type": "unlimited" if limit is None else "per_user_via_code",
+            }
+        used = session_counts.get(uid, 0)
         if limit is None:
             return {"used": used, "limit": None, "remaining": None, "limit_type": "unlimited"}
         return {"used": used, "limit": limit, "remaining": max(0, limit - used),
@@ -426,21 +437,27 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
     # display the cohort label in the table without a second round trip).
     cohort_ids = list({c.get("cohort_id") for c in codes if c.get("cohort_id")})
     cohort_name_by_id: dict[str, str] = {}
+    cohort_lookup_failed = False
     if cohort_ids:
         try:
             cr = (
-                supabase_admin.table("cohorts")
+                await asyncio.to_thread(lambda: supabase_admin.table("cohorts")
                 .select("id, name")
                 .in_("id", cohort_ids)
-                .execute()
+                .execute())
             )
             for row in (cr.data or []):
                 cohort_name_by_id[row["id"]] = row.get("name") or ""
         except Exception as exc:
+            cohort_lookup_failed = True
             logger.warning("list_access_codes: cohort lookup failed: %s", exc)
     for c in codes:
         if c.get("cohort_id"):
-            c["cohort_name"] = cohort_name_by_id.get(c["cohort_id"], "")
+            if cohort_lookup_failed:
+                c["cohort_name"] = None
+                c["cohort_lookup_failed"] = True
+            else:
+                c["cohort_name"] = cohort_name_by_id.get(c["cohort_id"], "")
         else:
             c["cohort_name"] = None
 
@@ -458,12 +475,12 @@ async def list_unassigned_codes(authorization: str | None = Header(default=None)
     await require_admin(authorization)
     try:
         r = (
-            supabase_admin.table("access_codes")
+            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
             .select("id, code, code_type, permissions, session_limit, expires_at, cohort_id, created_at")
             .eq("is_used", False)
             .eq("is_revoked", False)
             .order("created_at", desc=True)
-            .execute()
+            .execute())
         )
     except Exception as exc:
         logger.error("[admin] list unassigned codes failed: %s", exc, exc_info=True)
@@ -866,15 +883,15 @@ async def usage_by_user(
     session count, last activity, and AI cost. Batched (no N+1)."""
     await require_admin(authorization)
     try:
-        users = _usage_paged(
+        users = await asyncio.to_thread(lambda: _usage_paged(
             lambda: supabase_admin.table("users")
             .select("id, email, display_name, role")
-        )
+        ))
     except Exception as exc:
         logger.warning("usage: users list failed: %s", exc)
         raise HTTPException(500, "Không thể tải dữ liệu hoạt động") from exc
 
-    agg = _aggregate_usage_for_users([u["id"] for u in users], date_from, date_to)
+    agg = await asyncio.to_thread(lambda: _aggregate_usage_for_users([u["id"] for u in users], date_from, date_to))
     return [
         {
             "user_id": u["id"],
@@ -896,36 +913,36 @@ async def code_usage(code_id: str, authorization: str | None = Header(default=No
     + aggregate totals. Drilled from the Sprint 17.1 codes UI."""
     await require_admin(authorization)
     code_rows = (
-        supabase_admin.table("access_codes")
+        (await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
         .select("id, code, session_limit, code_type, cohort_id")
         .eq("id", code_id)
         .limit(1)
-        .execute()
+        .execute()))
         .data
     ) or []
     if not code_rows:
         raise HTTPException(404, "Mã không tồn tại")
     code = code_rows[0]
 
-    asgn = _usage_paged(
+    asgn = await asyncio.to_thread(lambda: _usage_paged(
         lambda: supabase_admin.table("user_code_assignments")
         .select("id, user_id, assigned_at")
         .eq("code_id", code_id)
         .eq("is_active", True)   # only active assignments count toward the rollup
-    )
+    ))
     uids = [a["user_id"] for a in asgn]
 
     users: dict[str, dict] = {}
     if uids:
         for id_chunk in _usage_id_chunks(uids):
-            for u in _usage_paged(
+            for u in await asyncio.to_thread(lambda: _usage_paged(
                 lambda id_chunk=id_chunk: supabase_admin.table("users")
                 .select("id, email, display_name, role")
                 .in_("id", id_chunk)
-            ):
+            )):
                 users[u["id"]] = u
 
-    agg = _aggregate_usage_for_users(uids)
+    agg = await asyncio.to_thread(lambda: _aggregate_usage_for_users(uids))
     per_user = [
         {
             "user_id": uid,
@@ -1089,10 +1106,10 @@ async def foot_traffic(
                 )
             page_size = min(FOOT_TRAFFIC_PAGE, FOOT_TRAFFIC_MAX_ROWS - len(rows))
             batch = (
-                q.order("created_at")
+                (await asyncio.to_thread(lambda: q.order("created_at")
                 .order("id")
                 .limit(page_size)
-                .execute()
+                .execute()))
                 .data
                 or []
             )
@@ -1340,4 +1357,4 @@ async def dashboard_reading_attempts(
     the explicit refresh action always obtains a new canonical snapshot."""
     await require_admin(authorization)
     response.headers["Cache-Control"] = "private, no-store"
-    return admin_reading_dashboard.compute_reading_attempts_dashboard(days=days)
+    return await asyncio.to_thread(lambda: admin_reading_dashboard.compute_reading_attempts_dashboard(days=days))

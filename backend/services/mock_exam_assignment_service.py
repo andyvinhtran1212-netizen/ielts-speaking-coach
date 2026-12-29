@@ -66,15 +66,15 @@ _SKILL_LABEL = {"listening": "Listening", "reading": "Reading", "writing": "Writ
 
 
 def servable_skills(exam: dict) -> list:
-    """Which retake skills this exam can actually put in front of a student.
+    """Which retake skills can be OPENED once assigned — NOT whether Writing
+    should be newly assigned.
 
-    Deliberately the SAME rule as mock_exam_service._configured_sections: a
-    Listening/Reading section is nothing without its test id — the runner builds
-    an iframe src from it and gets `id=undefined` — whereas WRITING is always
-    part of an exam even with no prompts attached, because the panel is native
-    textareas and the runner renders the missing prompt as "(Không có đề Task
-    N)". A promptless Writing paper is a content gap for the admin to fix, not a
-    section the student cannot open.
+    Answers "can the learner open this section when they click Start?" (used by
+    the exam room start gate). A Listening/Reading section needs its test id,
+    whereas an already-assigned Writing paper can still open without prompts
+    ("(Không có đề Task N)"). New Writing assignments on a promptless exam are
+    refused separately by ``missing_new_writing_users`` in the assignment
+    preflights.
     """
     have = []
     if (exam or {}).get("listening_test_id"):
@@ -83,6 +83,60 @@ def servable_skills(exam: dict) -> list:
         have.append("reading")
     have.append("writing")
     return have
+
+
+def _existing_assignment_skills(exam_id) -> dict[str, set[str]]:
+    rows = (supabase_admin.table("mock_exam_assignments")
+            .select("user_id, skills").eq("exam_id", str(exam_id))
+            .execute().data or [])
+    return {
+        str(r["user_id"]): set(r.get("skills") or ())
+        for r in rows
+        if r.get("user_id")
+    }
+
+
+def missing_new_writing_users(
+    exam: dict,
+    entries: list[dict],
+    existing_skills: dict[str, set[str]],
+) -> list[str]:
+    """User IDs newly assigned ``writing`` on an exam with zero Writing prompts.
+
+    Checks the two prompt IDs strictly via ``writing_tasks_set`` (never
+    ``exam_has_writing``). Users who already hold ``writing`` in
+    ``existing_skills`` (e.g. window renewal) are allowed through.
+    """
+    from services.mock_exam_service import writing_tasks_set
+    if writing_tasks_set(exam):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        uid = entry.get("user_id")
+        if not uid:
+            continue
+        uid_str = str(uid)
+        if uid_str in seen:
+            continue
+        if "writing" in (entry.get("skills") or ()) and "writing" not in existing_skills.get(uid_str, set()):
+            seen.add(uid_str)
+            out.append(uid_str)
+    return out
+
+
+def unservable_skill_error(exam: dict, exam_id, wanted: dict) -> UnservableSkillError:
+    """Build the canonical UnservableSkillError shared by assign and mirror."""
+    # PC-J225: an unknown skill key is client input — clip it, list at most 10.
+    detail = "; ".join(clip_user_values((
+        f"{_SKILL_LABEL.get(s) or clip_user_value(s)} ({len(uids)} học viên)"
+        for s, uids in wanted.items()
+    ), limit=120))
+    return UnservableSkillError(
+        f"Đề test lại {exam.get('code') or exam_id!r} chưa có nội dung cho: {detail}. "
+        "Gắn đề cho kĩ năng đó rồi gán lại, hoặc bỏ tick kĩ năng đó — nếu gán "
+        "bây giờ, học viên sẽ bấm 'Bắt đầu' và đồng hồ chạy trên một phần trống."
+    )
 
 
 def _assert_servable(exam_id, merged: dict) -> None:
@@ -105,18 +159,15 @@ def _assert_servable(exam_id, merged: dict) -> None:
         for s in info["skills"]:
             if s not in ok:
                 wanted.setdefault(s, []).append(uid)
+    entries = [{"user_id": uid, "skills": info["skills"]} for uid, info in merged.items()]
+    from services.mock_exam_service import writing_tasks_set
+    if not writing_tasks_set(exam) and any("writing" in e["skills"] for e in entries):
+        new_writing = missing_new_writing_users(exam, entries, _existing_assignment_skills(exam_id))
+        if new_writing:
+            wanted["writing"] = new_writing
     if not wanted:
         return
-    # PC-J225: an unknown skill key is client input — clip it, list at most 10.
-    detail = "; ".join(clip_user_values((
-        f"{_SKILL_LABEL.get(s) or clip_user_value(s)} ({len(uids)} học viên)"
-        for s, uids in wanted.items()
-    ), limit=120))
-    raise UnservableSkillError(
-        f"Đề test lại {exam.get('code') or exam_id!r} chưa có nội dung cho: {detail}. "
-        "Gắn đề cho kĩ năng đó rồi gán lại, hoặc bỏ tick kĩ năng đó — nếu gán "
-        "bây giờ, học viên sẽ bấm 'Bắt đầu' và đồng hồ chạy trên một phần trống."
-    )
+    raise unservable_skill_error(exam, exam_id, wanted)
 
 
 def _parse_ts(value):

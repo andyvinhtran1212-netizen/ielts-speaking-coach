@@ -30,13 +30,26 @@ test('a failed or missing source is an error with no count, never 0', () => {
     incident_groups_open: undefined,
     enrollments_reported: ok('7'),
   }));
-  assert.deepEqual(data.queues.writing_review, { state: 'error', count: null, oldestAt: null, overdue: false, aiFailed: null });
+  assert.deepEqual(data.queues.writing_review, { state: 'error', count: null, oldestAt: null, overdue: false, aiFailed: null, mock: null, atLeast: false });
   assert.equal(data.queues.regrade_new.count, 4);
   assert.equal(data.queues.regrade_new.overdue, true);
   assert.equal(data.queues.feedback_open.state, 'unavailable');
   assert.equal(data.queues.incident_groups_open.state, 'error');
   assert.equal(data.queues.enrollments_reported.state, 'error');
   assert.equal(data.queues.classes_unmetered.count, 0);
+});
+
+test('at_least propagates as atLeast and rejects count 0 as error (1079)', () => {
+  const data = normalizeAttention(body({
+    incident_groups_open: ok(3, { oldest_at: '2026-11-17T01:00:00Z', at_least: true }),
+    feedback_open: ok(0, { at_least: true }),
+  }));
+  assert.equal(data.queues.incident_groups_open.state, 'ok');
+  assert.equal(data.queues.incident_groups_open.count, 3);
+  assert.equal(data.queues.incident_groups_open.atLeast, true);
+  assert.equal(data.queues.feedback_open.state, 'error');
+  assert.equal(data.queues.feedback_open.count, null);
+  assert.equal(data.queues.feedback_open.atLeast, false);
 });
 
 test('a foreign shape is null; a null block stays null', () => {

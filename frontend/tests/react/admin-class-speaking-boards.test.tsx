@@ -9,6 +9,7 @@ vi.mock('next/link', () => ({
 }));
 
 import { ClassSpeakingBoards } from '@/components/admin/class-speaking-boards';
+import { normalizeSpeakingPerformancePayload } from '@/lib/admin-class-speaking-boards-model.mjs';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -249,6 +250,16 @@ it('shows stale warning and applies neutral is-stale class on missing cells when
   expect(missingCell.className).toContain('is-stale');
 });
 
+it('shows stale warning on speaking performance board when stale=true and treats missing stale as false', async () => {
+  mockWindowApi(async () => ({ ...PERF_SAMPLE, stale: true }));
+  render(<ClassSpeakingBoards cohortId="c-1" activeMemberIds={new Set(['st-active', 'st-unactivated'])} />);
+
+  fireEvent.click(screen.getByRole('button', { name: /Hiệu suất Speaking/ }));
+  await screen.findByText('Số có thể còn thiếu, tải lại sau.');
+  expect(normalizeSpeakingPerformancePayload(PERF_SAMPLE)?.stale).toBe(false);
+  expect(normalizeSpeakingPerformancePayload({ ...PERF_SAMPLE, stale: true })?.stale).toBe(true);
+});
+
 it('shows separate backend student_flags and work_flags, exact label/why, and solo-open delay note', async () => {
   mockWindowApi(async () => PERF_SAMPLE);
   render(<ClassSpeakingBoards cohortId="c-1" activeMemberIds={new Set(['st-active', 'st-unactivated'])} />);
@@ -486,4 +497,39 @@ it('opening the daily grid after performance keeps the note until performance is
     const note = Boolean(screen.queryByText('Số bài nộp có thể trễ vài phút so với bảng hằng ngày.'));
     expect({ reads, note }).not.toEqual({ reads: 1, note: false });
   });
+});
+
+it('renders Đã rời lớp / Chưa có tài khoản / Không được giao bài này on none cells (920)', async () => {
+  mockWindowApi(async () => ({
+    tasks: [
+      { id: 't1', title: 'B1', day: '2026-12-01', due_at: null },
+      { id: 't2', title: 'B2', day: '2026-12-02', due_at: null },
+      { id: 't3', title: 'B3', day: '2026-12-03', due_at: null },
+    ],
+    students: [{
+      student_id: 'st-1',
+      name: 'Học viên A',
+      student_code: 'HV1',
+      activated: false,
+      cells: [
+        { state: 'none', score: null, session_id: null, reason: 'left' },
+        { state: 'none', score: null, session_id: null, reason: 'no-account' },
+        { state: 'none', score: null, session_id: null },
+      ],
+      done: 0,
+      missing: 0,
+      streak: 0,
+      avg_band: null,
+    }],
+    assignment_count: 3,
+    stale: false,
+  }));
+
+  render(<ClassSpeakingBoards cohortId="c-1" activeMemberIds={new Set(['st-1'])} />);
+  fireEvent.click(screen.getByRole('button', { name: /Bài Speaking hằng ngày/ }));
+  await screen.findByRole('region', { name: /Lưới bài Speaking hằng ngày/ });
+
+  expect(screen.getByLabelText('Đã rời lớp').textContent).toBe('—');
+  expect(screen.getByLabelText('Chưa có tài khoản').textContent).toBe('—');
+  expect(screen.getByLabelText('Không được giao bài này').textContent).toBe('—');
 });

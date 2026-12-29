@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import math
 import os
@@ -79,6 +80,7 @@ from routers.admin_incidents import router as admin_incidents_router
 from routers.admin_learner_profile import router as admin_learner_profile_router
 from routers.admin_care_notes import router as admin_care_notes_router
 from routers.admin_overview import router as admin_overview_router
+from routers.admin_exam_rooms import router as admin_exam_rooms_router
 from routers.admin_ai import router as admin_ai_router
 from routers.admin_writing import router as admin_writing_router
 from routers.admin_writing_prompts import router as admin_writing_prompts_router
@@ -341,6 +343,7 @@ app.include_router(admin_incidents_router)
 app.include_router(admin_learner_profile_router)
 app.include_router(admin_care_notes_router)
 app.include_router(admin_overview_router)
+app.include_router(admin_exam_rooms_router)
 app.include_router(admin_ai_router)
 app.include_router(admin_writing_router)
 app.include_router(admin_writing_prompts_router)
@@ -975,10 +978,24 @@ async def startup_event():
     from services.provider_fixtures import assert_fixture_mode_safe
     assert_fixture_mode_safe()
 
+    # 1142 / D-1477: install the explicit 40-worker default I/O executor before
+    # loop_monitor and any background loop so /health/async-db reports live
+    # busy/queued counts under both asyncio and uvloop.
+    from services import io_threads
+    io_threads.install_io_executor()
+
     # A TestClient/embedded server can restart the lifespan in one interpreter;
     # rebuild the sync PostgREST pool if the preceding shutdown closed it.
     from database import init_supabase_http_client
     init_supabase_http_client()
+
+    from services.vocab_content import vocab_service
+    logger.info(
+        "[startup] VocabContentService init took %.1fms (source=%s, articles=%d)",
+        vocab_service.startup_load_ms,
+        vocab_service._source,
+        len(vocab_service._all_articles),
+    )
 
     logger.info("Server started")
 
@@ -1015,19 +1032,24 @@ async def startup_event():
     # WRITING_REAPER_ENABLED=false.
     if settings.WRITING_REAPER_ENABLED:
         import asyncio as _asyncio_reaper
-        from services import essay_service
+        from services import essay_service, writing_prompt_analysis
 
         async def _writing_reaper_loop():
             while True:
                 await _asyncio_reaper.sleep(settings.WRITING_REAPER_INTERVAL_SECONDS)
                 try:
                     res = await essay_service.reap_stuck_grading_jobs()
-                    if res.get("read_failed"):
+                    prompt_res = await _asyncio_reaper.to_thread(
+                        writing_prompt_analysis.reap_stuck_prompt_analyses,
+                    )
+                    if res.get("read_failed") or prompt_res.get("read_failed"):
                         background_loops.record_error("writing_reaper", "ReadFailed")
                     else:
                         background_loops.record_ok("writing_reaper")
                     if res.get("requeued") or res.get("failed"):
                         logger.info("[writing-reaper] sweep %s", res)
+                    if prompt_res.get("failed"):
+                        logger.info("[writing-reaper] prompt-analysis sweep %s", prompt_res)
                 except _asyncio_reaper.CancelledError:
                     raise
                 except Exception as exc:
@@ -1214,6 +1236,9 @@ async def shutdown_event():
     close_supabase_http_client()
     # USE_ASYNC_DB's client (if startup built one) has its own HTTP/1.1 pool.
     await close_supabase_async()
+    # 1142 / D-1477: non-blocking executor release (never stalls 30 s shutdown).
+    from services import io_threads
+    io_threads.shutdown_io_executor()
 
 
 @app.get("/topics", dependencies=_ACTIVE_LEARNER)
@@ -1234,7 +1259,7 @@ async def get_topics(
         )
         if part is not None:
             query = query.eq("part", part)
-        res = query.execute()
+        res = await asyncio.to_thread(query.execute)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi khi tải topics: {exc}")
 
