@@ -9742,6 +9742,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listening/tests/dictation/session/{session_id}/practice-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Listening Dictation Practice Context
+         * @description What a reopened report needs to practise its wrong sentences again.
+         *
+         *     Only this report's own sentences are returned. The opening route
+         *     (``GET /tests/{id}/dictation``) sends every section's transcript, so the
+         *     page must not use it for a section the learner has not done.
+         */
+        get: operations["get_listening_dictation_practice_context_api_listening_tests_dictation_session__session_id__practice_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/listening/tests/dictation/flag": {
         parameters: {
             query?: never;
@@ -20237,6 +20261,39 @@ export interface components {
             /** Detail */
             detail: components["schemas"]["DictationPolicyDetail"] | components["schemas"]["DictationValidationIssue"][] | string;
         };
+        /** DictationPracticeAttempt */
+        DictationPracticeAttempt: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Test Id */
+            test_id: string;
+            /** Section Num */
+            section_num: number;
+            /** Units */
+            units: components["schemas"]["DictationUnit"][];
+            /**
+             * Grading Version
+             * @enum {string}
+             */
+            grading_version: "legacy-whitespace-v1" | "lexical-v2";
+            /** Reference Sha256 */
+            reference_sha256?: string | null;
+        };
+        /**
+         * DictationPracticeContextResponse
+         * @description What a reopened report needs to offer practice again; never a write.
+         */
+        DictationPracticeContextResponse: {
+            /** Session Id */
+            session_id: string;
+            attempt: components["schemas"]["DictationPracticeAttempt"] | null;
+            /** Audio Url */
+            audio_url: string | null;
+            /** Audio Duration Seconds */
+            audio_duration_seconds: number | null;
+            /** Section Count */
+            section_count: number | null;
+        };
         /** DictationPracticeRequest */
         DictationPracticeRequest: {
             /**
@@ -21477,6 +21534,11 @@ export interface components {
             grant_days?: number | null;
             /** Grant Credits */
             grant_credits?: number | null;
+            /**
+             * Client Request Id
+             * @description Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại
+             */
+            client_request_id?: string | null;
         };
         /**
          * GenerateAudioRequest
@@ -26313,6 +26375,11 @@ export interface components {
             to_user_id?: string | null;
             /** Reason */
             reason?: string | null;
+            /**
+             * Client Request Id
+             * @description Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại
+             */
+            client_request_id?: string | null;
         };
         /** RegradeAction */
         RegradeAction: {
@@ -47911,6 +47978,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DictationStoredSessionResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+        };
+    };
+    get_listening_dictation_practice_context_api_listening_tests_dictation_session__session_id__practice_context_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPracticeContextResponse"];
                 };
             };
             /** @description Conflict */
