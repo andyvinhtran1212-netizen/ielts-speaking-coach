@@ -13,21 +13,6 @@
 # Reconciled with staging 292df61a6 after the 01/11/2026 merge rounds (owner decision):
 # stale entries removed or shrunk; the rows below the existing order marked
 # 'Existing staging #NNNN' are debt that was already on staging, not new code.
-routers/admin/sessions.py::_run_regrade_response::db.execute	2	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/sessions.py::_run_regrade_response::routers.admin.sessions._reattach_pronunciation_for_regrade	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/sessions.py::_run_regrade_response::services.grading_telemetry.log_fallback_events	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/sessions.py::admin_get_alerts::db.execute	4	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/sessions.py::admin_get_session::db.execute	5	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/sessions.py::admin_list_sessions::db.execute	3	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/sessions.py::admin_rebuild_summary::db.execute	1	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/sessions.py::admin_rebuild_summary::routers.admin.sessions._regrade_compute_session_bands	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/sessions.py::admin_rebuild_summary::routers.admin.sessions._regrade_incomplete_response_ids	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/sessions.py::admin_regrade_response::db.execute	3	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/sessions.py::admin_regrade_response::routers.admin.sessions._regrade_compute_session_bands	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/sessions.py::admin_regrade_response::routers.admin.sessions._regrade_incomplete_response_ids	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/sessions.py::admin_regrade_session::db.execute	4	G5	Existing inline sync DB execution; offload in G5.
-routers/admin/sessions.py::admin_regrade_session::routers.admin.sessions._regrade_compute_session_bands	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
-routers/admin/sessions.py::admin_regrade_session::routers.admin.sessions._regrade_incomplete_response_ids	1	G5	Existing sync helper reaches blocking I/O; offload caller in G5.
 routers/class_student.py::my_assignments::routers.class_student._student_for_user	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/class_student.py::my_assignments::routers.class_student._visible_assignments	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 routers/class_student.py::my_assignments::services.class_membership_service.active_cohort_ids_for_student	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
