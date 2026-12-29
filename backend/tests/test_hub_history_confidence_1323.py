@@ -335,3 +335,22 @@ def test_home_aggregator_hides_latest_band_without_falling_back(skill):
     card2 = builder(_CappedDB(tables), "u-1")
     assert card2["last_band"] == 8.0
     assert card2["attempts_count"] == 2
+
+
+@pytest.mark.parametrize("skill", SKILLS)
+@pytest.mark.parametrize("class_requires,shown", [(False, 7.0), (True, None)])
+def test_home_latest_band_follows_the_class_policy_not_the_test_policy(skill, class_requires, shown):
+    att_t, test_t, exp_col, _cap_col = _keys(skill)
+    tables = {
+        att_t: [_attempt("a-cls", "t-1", band=7.0, class_assignment_item_id="ci-1")],
+        test_t: [{"id": "t-1", "title": "T", "test_type": "full",
+                  "web_explanation_mode": "disabled" if class_requires else "required"}],
+        "class_assignment_items": [{"id": "ci-1", "assignment_id": "asg-1"}],
+        "class_assignments": [{"id": "asg-1", "content_config": {"correction_policy": {
+            "web_explanation_mode": "required", "post_test_capture_required": class_requires}}}],
+        "web_explanation_objects": [{"id": "e-1", exp_col: "t-1", "is_current": True}],
+        "mock_post_test_captures": [],
+        "listening_attempts": [],
+    }
+    builder = home._build_reading if skill == "reading" else home._build_listening
+    assert builder(_CappedDB(tables), "u-1")["last_band"] == shown
