@@ -166,3 +166,101 @@ test('receipt reconciles only against a changed audited_at and acknowledged valu
   assert.equal(listeningAuditReceiptReconciled(ack, { saved: { auditedAt: '2026-08-14T05:00:00Z', auditor: 'a' } }), false);
   assert.equal(listeningAuditReceiptReconciled(ack, { saved: { auditedAt: '2026-08-14T04:00:00Z', auditor: 'other' } }), true);
 });
+
+// ── Mục 899 (D-1171): changed-only patch, keep_change, requiredRepairs, whyCorrect ─
+
+test('899: changed-only patch omits unchanged parsed fields and reports no changes', () => {
+  const baseline = {
+    templateKind: 'mcq',
+    prompt: 'P1',
+    answer: 'A',
+    alternatives: 'one\ntwo',
+    traps: 'contrast',
+    options: 'A | Alpha\nB | Beta',
+    solution: 'Because A',
+    windowStart: '1',
+    windowEnd: '3',
+    requiredRepairs: [],
+    hadAudioWindow: true,
+  };
+  // Only formatting differences (extra spaces/blank lines) -> no changes
+  const sameParsed = { ...baseline, alternatives: '  one \n\n two  ', windowStart: '1.0', windowEnd: '3.00' };
+  const none = buildListeningAuditQuestionPatch(sameParsed, 'v1', baseline);
+  assert.equal(none.ok, false);
+  assert.equal(none.noChanges, true);
+  assert.equal(none.error, 'Chưa có thay đổi nào để lưu.');
+
+  // Only answer changed -> only answer + expected_updated_at sent (no solution/options/prompt)
+  const onlyAns = buildListeningAuditQuestionPatch({ ...baseline, answer: 'B' }, 'v1', baseline);
+  assert.equal(onlyAns.ok, true);
+  assert.deepEqual(onlyAns.value, { expected_updated_at: 'v1', answer: 'B' });
+
+  // Matcher checks only fields present in patch plus changed version
+  assert.equal(questionMatchesListeningAuditPatch(
+    { exerciseUpdatedAt: 'v2', prompt: 'P1', answer: 'B', alternatives: ['one', 'two'], trapMechanisms: ['contrast'], options: [{ letter: 'A', text: 'Alpha' }, { letter: 'B', text: 'Beta' }], solution: 'Other note', audioWindow: { start: 1, end: 3 } },
+    onlyAns.value,
+    'v1',
+  ), true);
+  assert.equal(questionMatchesListeningAuditPatch(
+    { exerciseUpdatedAt: 'v1', answer: 'B' },
+    onlyAns.value,
+    'v1',
+  ), false);
+});
+
+test('899: keep_change sends BOTH answer and alternatives when either changes', () => {
+  const baseline = {
+    templateKind: 'keep_change',
+    prompt: '15 May',
+    answer: '20 May',
+    alternatives: '21 May',
+    traps: '',
+    options: '',
+    solution: 'S',
+    windowStart: '',
+    windowEnd: '',
+    requiredRepairs: [],
+    hadAudioWindow: false,
+  };
+  const ansChanged = buildListeningAuditQuestionPatch({ ...baseline, answer: 'KEEP' }, 'v1', baseline);
+  assert.equal(ansChanged.ok, true);
+  assert.deepEqual(ansChanged.value, { expected_updated_at: 'v1', answer: 'KEEP', alternatives: ['21 May'] });
+
+  const altChanged = buildListeningAuditQuestionPatch({ ...baseline, alternatives: '22 May' }, 'v1', baseline);
+  assert.equal(altChanged.ok, true);
+  assert.deepEqual(altChanged.value, { expected_updated_at: 'v1', answer: '20 May', alternatives: ['22 May'] });
+});
+
+test('899: requiredRepairs field from baseline is ALWAYS sent even when saved as empty list', () => {
+  const baseline = {
+    templateKind: 'short_answer',
+    prompt: 'P',
+    answer: 'A',
+    alternatives: '',
+    traps: '',
+    options: '',
+    solution: 'S',
+    windowStart: '',
+    windowEnd: '',
+    requiredRepairs: ['alternatives'],
+    hadAudioWindow: false,
+  };
+  // Admin cleared requiredRepairs by editing alternatives to empty string
+  const repaired = { ...baseline, requiredRepairs: [], alternatives: '   ' };
+  const built = buildListeningAuditQuestionPatch(repaired, 'v1', baseline);
+  assert.equal(built.ok, true);
+  assert.deepEqual(built.value, { expected_updated_at: 'v1', alternatives: [] });
+});
+
+test('899: normalizeListeningAuditDetail keeps whyCorrect only when non-empty and different from solution', () => {
+  const raw = payload();
+  raw.sections[0].questions[0].solution = 'admin note';
+  raw.sections[0].questions[0].why_correct = 'learner visible explanation';
+  const normalized = normalizeListeningAuditDetail(raw, 'test-1');
+  assert.equal(normalized.sections[0].questions[0].whyCorrect, 'learner visible explanation');
+
+  const rawSame = payload();
+  rawSame.sections[0].questions[0].solution = 'same';
+  rawSame.sections[0].questions[0].why_correct = 'same';
+  assert.equal(normalizeListeningAuditDetail(rawSame, 'test-1').sections[0].questions[0].whyCorrect, null);
+});
