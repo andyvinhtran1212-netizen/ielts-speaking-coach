@@ -355,9 +355,9 @@ async def _grade_ok(fake, **extra):
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "get_band_trajectory", return_value=None), \
          patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded",
-                      side_effect=lambda _e: fake.calls.append({"table": "sync", "op": "graded"})), \
+                      side_effect=lambda _e: fake.calls.append({"table": "sync", "op": "graded"}) or True), \
          patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_delivered",
-                      side_effect=lambda _e: fake.calls.append({"table": "sync", "op": "delivered"})):
+                      side_effect=lambda _e: fake.calls.append({"table": "sync", "op": "delivered"}) or True):
         await essay_service._bg_grade_essay(BG_ESSAY_ID, BG_JOB_ID, **extra)
 
 
@@ -375,7 +375,8 @@ async def test_bg_grade_commits_after_every_grade_write_and_keeps_review_flow(wo
     job_done = max(i for i, c in enumerate(fake.calls)
                    if c["table"] == "writing_jobs" and c["op"] == "update"
                    and c["payload"].get("status") == "completed")
-    assert job_done < commit
+    # 1231 (D-1601): commit credit & sync assignment BEFORE closing writing_jobs.
+    assert commit < job_done
     rpc = fake.calls[commit]["payload"]
     assert rpc == {"p_resource_type": "writing_essay", "p_resource_id": BG_ESSAY_ID}
     assert ("fn_deliver_writing_essay_instant", "rpc") not in ops       # NULL mode: review as today

@@ -1,6 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { VoidSittingDialog } from '@/app/(authed-admin)/(mock-live)/admin/mock-live/void-sitting-dialog';
+
+// jsdom has no showModal/close; the v2 dialogs are native <dialog> elements.
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 afterEach(() => {
   cleanup();
@@ -18,13 +25,13 @@ it('renders Vietnamese void description & validation error without void/audit tr
 
   const submitBtn = screen.getByRole('button', { name: 'Hủy lượt thi' });
   fireEvent.click(submitBtn);
-  const alert = await screen.findByRole('alert');
-  expect(alert.textContent).toBe('Cần nêu lý do để lưu nhật ký kiểm tra cho lượt thi bị hủy.');
-  expect(alert.textContent).not.toContain('audit trail');
+  // The error is the field's own description, read out when the field takes focus.
+  const field = await screen.findByRole('textbox', { description: 'Cần nêu lý do để lưu nhật ký kiểm tra cho lượt thi bị hủy.' });
+  expect(field.getAttribute('aria-invalid')).toBe('true');
   expect(onConfirm).not.toHaveBeenCalled();
 
   fireEvent.change(screen.getByLabelText(/Lý do hủy/), { target: { value: '  Mở nhầm đề  ' } });
   fireEvent.click(submitBtn);
   await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('Mở nhầm đề'));
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByLabelText(/Lý do hủy/).getAttribute('aria-invalid')).toBeNull();
 });

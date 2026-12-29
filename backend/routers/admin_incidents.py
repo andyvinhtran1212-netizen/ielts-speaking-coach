@@ -43,6 +43,7 @@ from models.admin_incidents import (
 from routers.admin import require_admin
 from services import incident_inbox as inbox
 from services import ops_thresholds
+from services.access_code_gen import is_uncertain_write_error
 from services.error_log_grouping import SOURCES, Group
 
 logger = logging.getLogger(__name__)
@@ -205,6 +206,38 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+_TRANSITION_RECOVERY: dict[str, tuple[str, str, str]] = {
+    "claim": ("in_review", "claimed_by", "claimed_at"),
+    "resolve": ("resolved", "resolved_by", "resolved_at"),
+    "ignore": ("ignored", "resolved_by", "resolved_at"),
+}
+
+
+def _same_timestamp(after_val, before_val) -> bool:
+    if after_val is None or before_val is None:
+        return after_val == before_val
+    parsed_after = inbox._parse(after_val)
+    parsed_before = inbox._parse(before_val)
+    if parsed_after is not None and parsed_before is not None:
+        return parsed_after == parsed_before
+    return str(after_val) == str(before_val)
+
+
+def _recovered_transition(action: str, actor_id: str, before: Optional[dict], after: Optional[dict]) -> bool:
+    spec = _TRANSITION_RECOVERY.get(action)
+    if not spec or not after:
+        return False
+    target_status, actor_col, ts_col = spec
+    if after.get("status") != target_status:
+        return False
+    if str(after.get(actor_col) or "") != str(actor_id):
+        return False
+    after_ts = after.get(ts_col)
+    if not after_ts:
+        return False
+    return not _same_timestamp(after_ts, (before or {}).get(ts_col))
+
+
 @router.post("/groups/bulk", response_model=IncidentBulkOut)
 async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Header(default=None)):
     admin = await require_admin(authorization)
@@ -258,12 +291,24 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
                 await asyncio.to_thread(inbox.reopen_feedback_rows, group, row)
             result = await asyncio.to_thread(inbox.transition, ref.source, ref.fingerprint, body.action,
                                              admin["id"], last_seen, note, closed_before)
-        except Exception:
-            logger.exception("incident inbox: transition failed")
-            write_failed += 1
-            conflicts.append({"source": ref.source, "fingerprint": ref.fingerprint, "status": 503,
-                              "code": "write_failed"})
-            continue
+        except Exception as exc:
+            recovered = False
+            if body.action in _TRANSITION_RECOVERY and is_uncertain_write_error(exc):
+                try:
+                    after_map = await asyncio.to_thread(inbox.stored_states, [key])
+                    recovered = _recovered_transition(body.action, admin["id"], row, after_map.get(key))
+                except Exception:
+                    logger.exception("incident inbox: transition read-back failed")
+                    recovered = False
+            if not recovered:
+                logger.exception("incident inbox: transition failed")
+                write_failed += 1
+                conflicts.append({"source": ref.source, "fingerprint": ref.fingerprint, "status": 503,
+                                  "code": "write_failed"})
+                continue
+            logger.warning("incident inbox: transition outcome recovered via read-back action=%s key=%s",
+                           body.action, key)
+            result = {"status": _TRANSITION_RECOVERY[body.action][0], "changed": True}
         if body.action in ("resolve", "ignore") and ref.source == "feedback" and group:
             # Also when nothing changed: the group is then already closed this
             # way, and its rows may be open from a failed or older closing.
@@ -273,10 +318,9 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
             except Exception:
                 logger.exception("incident inbox: closing user_feedback rows failed")
                 dismiss_failed.append(ref.fingerprint)
-        if not result.get("changed"):
-            continue
-        changed += 1
         if body.action == "resolve" and ref.source == "errors" and group:
+            # Also when nothing changed: the group is then already resolved,
+            # and its rows may still be open from a failed or older closing.
             try:
                 ids = group.open_record_ids
                 if "errors" in snap.truncated:   # rows past the scan window too (CR nit c)
@@ -286,6 +330,8 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
             except Exception:
                 logger.exception("incident inbox: dismissing error_logs rows failed")
                 dismiss_failed.append(ref.fingerprint)
+        if result.get("changed"):
+            changed += 1
 
     logger.info("incident_group_action action=%s groups=%d changed=%d conflicts=%d dismiss_failed=%d",
                 body.action, len(seen), changed, len(conflicts), len(dismiss_failed))
