@@ -1553,6 +1553,14 @@ The three pages moved from page stylesheets in `public/css` to CSS modules. Sour
 | `admin-writing-regrade-next-behavior.test.mjs` sheet links, media queries, `awr-no-deduct` and `awr-decisions` markup | `admin-writing-regrade-decisions.test.tsx` (no-deduct line, decisions only while pending) and `admin-writing-regrade-v2-676.test.tsx` |
 | `admin-writing-new-next-behavior.test.mjs` sheet link and media queries | `admin-writing-new-v2-676.test.tsx`: layout, unchanged submit body, receipt kept when the answer is lost |
 
+## Read-only Writing give shows the stored draft — 2026-12-25 (WRITING-REOPEN-CHOOSE-1 / D-1157)
+
+The old editor now keeps the server draft in `ms.serverText`, so the line the regex pinned has moved. Per `TESTPOLICY-0057` it was retired; the behaviour was already executed elsewhere:
+
+| Retired source check | Replacement (`frontend/tests/react/writing-local-draft.test.tsx`, renders the editor) |
+|---|---|
+| `frontend/tests/writing-archived-draft-readonly.test.mjs` `draft\.draft_text \|\| ''` in `renderModal` | "a pending submit receipt wins over an older copy, and a read-only open ignores the copy without deleting it": the read-only editor shows the server draft, not the copy of this tab |
+
 ## Listening audio reload position — 2026-12-22 (LIS-AUDIO-RETRY-KEEP-POSITION-1 / D-515)
 
 Reloading failed audio takes the position from the last place reached, not from a tag that failed before its metadata. Per `TESTPOLICY-0057`, the four source regexes that pinned the old position lines were retired and replaced by executed checks:
