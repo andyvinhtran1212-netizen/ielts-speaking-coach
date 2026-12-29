@@ -6,8 +6,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button, Dialog, Notice, PageState, TextField } from '@/components/ui';
-import { messageOf } from '@/components/admin-directory-ui';
+import {
+  AdminV2Dialog, AdminV2Header, AdminV2Page, Button, Notice, PageState, TextField, adminV2MessageOf as messageOf,
+} from '@/components/admin/v2';
 import { pickerRowDetail } from '@/lib/admin-mock-exams-model.mjs';
 import { getBrowserJsonAt, patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
@@ -36,6 +37,7 @@ import {
 import type { components } from '@/types/api';
 import type { ApiPostJson } from '@/lib/openapi-contract';
 
+import { cx } from '@/components/ui/cx';
 import styles from './mock-exam-org.module.css';
 
 type OrgExam = import('@/lib/mock-exam-org-model.mjs').OrgExam;
@@ -45,7 +47,15 @@ type Audience = import('@/lib/mock-exam-org-model.mjs').Audience;
 type AudiencePatch = Partial<components['schemas']['AudiencePatch']>;
 type StepId = import('@/lib/mock-exam-org-model.mjs').SetupStepId;
 type ApiError = Error & { status?: number; code?: string | null; detail?: unknown };
-type PickerKind = 'listening' | 'reading' | 'writing';
+type PickerKind = 'listening' | 'reading' | 'writing' | 'writing-task1' | 'writing-task2';
+type SpeakingTopicRow = {
+  id: string;
+  title: string;
+  part?: number;
+  active_question_count?: number;
+  required_question_count?: number;
+  eligible?: boolean;
+};
 type PickerRow = { id: string; title?: string; test_id?: string; task_type?: string; test_type?: string | null; passage_count?: number | null; total_questions?: number | null; full_audio_duration_seconds?: number | null };
 type Cohort = { id: string; name: string; is_active?: boolean };
 type Student = { id: string; full_name: string; student_code?: string; user_id?: string | null };
@@ -55,7 +65,7 @@ const EXAMS_PATH = '/admin/mock-exams';
 const AUDIENCE_PATH = '/admin/mock-exams/{exam_id}/audience';
 const SCHEDULE_FIELDS = [
   'skills', 'exam_mode', 'listening_test_id', 'reading_test_id', 'writing_task1_prompt_id',
-  'writing_task2_prompt_id', 'starts_at', 'open_from', 'open_until',
+  'writing_task2_prompt_id', 'speaking_topic_set', 'starts_at', 'open_from', 'open_until',
 ];
 
 function stepHref(examId: string | null, step: StepId) {
@@ -88,7 +98,7 @@ function PaperPicker({ kind, label, value, onChange }: { kind: PickerKind; label
   }, [kind, query]);
   const known = rows.some((row) => row.id === value);
   return (
-    <div className={styles.row}>
+    <div className={cx(styles.row, styles.picker)}>
       <label className={styles.field}><span>Tìm đề {label}</span>
         <input type="search" value={query} maxLength={100} onChange={(event) => setQuery(event.target.value)} />
       </label>
@@ -100,6 +110,184 @@ function PaperPicker({ kind, label, value, onChange }: { kind: PickerKind; label
         </select>
       </label>
       {error && <span className={styles.help} role="alert">Không tải được kho đề: {error}</span>}
+    </div>
+  );
+}
+
+const SPEAKING_PICKER_PAGE = 100;
+
+/** Every topic of one Part: the server pages, so read until `total`. */
+async function loadSpeakingTopics(part: 1 | 2 | 3): Promise<SpeakingTopicRow[]> {
+  const rows: SpeakingTopicRow[] = [];
+  for (;;) {
+    const page = await window.api.get<{ items?: SpeakingTopicRow[]; total?: number }>(
+      `/admin/mock-exams/picker?kind=speaking-part${part}&limit=${SPEAKING_PICKER_PAGE}&offset=${rows.length}`,
+    );
+    if (!page || !Array.isArray(page.items)) throw new Error('Kho chủ đề trả về dữ liệu sai định dạng.');
+    rows.push(...page.items);
+    if (page.items.length < SPEAKING_PICKER_PAGE || rows.length >= (page.total ?? rows.length)) return rows;
+  }
+}
+
+function SpeakingPaperPicker({
+  form,
+  saved,
+  lockReason,
+  onChange,
+}: {
+  form: Form;
+  saved: OrgExam['speakingPaper'];
+  lockReason: 'has-sittings' | 'not-draft' | null;
+  onChange: (patch: Partial<Pick<Form, 'speakingPart1Ids' | 'speakingPart2Id' | 'speakingPart3Id'>>) => void;
+}) {
+  const locked = Boolean(lockReason);
+  const [p1Rows, setP1Rows] = useState<SpeakingTopicRow[]>([]);
+  const [p2Rows, setP2Rows] = useState<SpeakingTopicRow[]>([]);
+  const [p3Rows, setP3Rows] = useState<SpeakingTopicRow[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let dead = false;
+    const load = async () => {
+      try {
+        const [r1, r2, r3] = await Promise.all([loadSpeakingTopics(1), loadSpeakingTopics(2), loadSpeakingTopics(3)]);
+        if (dead) return;
+        setP1Rows(r1);
+        setP2Rows(r2);
+        setP3Rows(r3);
+        setLoaded(true);
+        setError(null);
+      } catch (caught) {
+        if (!dead) setError(messageOf(caught));
+      }
+    };
+    void load();
+    return () => { dead = true; };
+  }, []);
+
+  const renderOptions = (rows: SpeakingTopicRow[], required: number, excludeIds: Set<string> = new Set()) => (
+    rows.map((row) => {
+      const count = row.active_question_count ?? 0;
+      const req = row.required_question_count ?? required;
+      const enough = row.eligible !== false && count >= req;
+      const duplicated = excludeIds.has(row.id);
+      const label = enough
+        ? `${row.title} (${count} câu)`
+        : `${row.title} — có ${count} trên ${req} câu`;
+      return (
+        <option key={row.id} value={row.id} disabled={!enough || duplicated}>
+          {label}
+        </option>
+      );
+    })
+  );
+
+  // A saved topic may since have been turned off: keep it visible, never as "Chưa chọn".
+  const savedTitles = new Map<string, string>([
+    ...(saved?.part1Ids ?? []).map((id, i): [string, string] => [id, saved?.part1Titles[i] ?? '']),
+    [saved?.part2Id ?? '', saved?.part2Title ?? ''],
+    [saved?.part3Id ?? '', saved?.part3Title ?? ''],
+  ]);
+  const missingOption = (rows: SpeakingTopicRow[], value: string) => (
+    value && !rows.some((row) => row.id === value)
+      ? <option value={value}>{savedTitles.get(value) || 'Chủ đề đã chọn'}{loaded ? ' (đang tắt trong kho)' : ''}</option>
+      : null
+  );
+
+  const emptyNotice = (rows: SpeakingTopicRow[], part: 1 | 2 | 3, required: number) => {
+    if (!loaded) return null;
+    const hasEnough = rows.some((row) => (row.eligible !== false) && (row.active_question_count ?? 0) >= required);
+    if (hasEnough) return null;
+    return (
+      <span className={styles.help}>
+        Chưa có chủ đề nào đủ câu cho phần này (cần {required} câu).{' '}
+        <a href={`/admin/speaking/topics?part=${part}`}>Mở kho chủ đề Part {part}</a>
+      </span>
+    );
+  };
+
+  const p1Ids = Array.isArray(form.speakingPart1Ids) ? form.speakingPart1Ids : ['', '', ''];
+  const handleP2Change = (nextP2Id: string) => {
+    const patch: Partial<Pick<Form, 'speakingPart2Id' | 'speakingPart3Id'>> = { speakingPart2Id: nextP2Id };
+    const picked = p2Rows.find((r) => r.id === nextP2Id);
+    if (picked) {
+      const currentP3 = p3Rows.find((r) => r.id === form.speakingPart3Id);
+      const prevP2 = p2Rows.find((r) => r.id === form.speakingPart2Id);
+      const shouldPrefill = !form.speakingPart3Id || (
+        currentP3 && prevP2 && currentP3.title.trim().toLowerCase() === prevP2.title.trim().toLowerCase()
+      );
+      if (shouldPrefill) {
+        const matchingP3 = p3Rows.find(
+          (r) => r.title.trim().toLowerCase() === picked.title.trim().toLowerCase()
+            && r.eligible !== false
+            && (r.active_question_count ?? 0) >= 5,
+        );
+        if (matchingP3) patch.speakingPart3Id = matchingP3.id;
+      }
+    }
+    onChange(patch);
+  };
+
+  return (
+    <div className={styles.section} data-speaking-paper-picker="">
+      <p className={styles.help}>
+        <strong>Speaking</strong> · Chủ đề lấy từ kho luyện chung, học viên có thể đã luyện câu này.
+        {lockReason === 'has-sittings'
+          ? ' Kỳ thi đã có người thi nên không đổi được đề Speaking ở đây.'
+          : lockReason === 'not-draft'
+            ? ' Kỳ thi không còn là bản nháp nên không đổi được đề Speaking ở đây.'
+            : ''}
+      </p>
+      {error && <span className={styles.help} role="alert">Không tải được kho chủ đề Speaking: {error}</span>}
+      {[0, 1, 2].map((idx) => {
+        const otherSelected = new Set(p1Ids.filter((id, i) => i !== idx && Boolean(id)));
+        return (
+          <label key={idx} className={styles.field}>
+            <span>Speaking Part 1 · chủ đề {idx + 1} (cần 3 câu)</span>
+            <select
+              value={p1Ids[idx] || ''}
+              disabled={locked}
+              onChange={(event) => {
+                const next = [...p1Ids];
+                next[idx] = event.target.value;
+                onChange({ speakingPart1Ids: next });
+              }}
+            >
+              <option value="">Chưa chọn</option>
+              {missingOption(p1Rows, p1Ids[idx] || '')}
+              {renderOptions(p1Rows, 3, otherSelected)}
+            </select>
+          </label>
+        );
+      })}
+      {emptyNotice(p1Rows, 1, 3)}
+      <label className={styles.field}>
+        <span>Speaking Part 2 (cần 1 câu)</span>
+        <select
+          value={form.speakingPart2Id || ''}
+          disabled={locked}
+          onChange={(event) => handleP2Change(event.target.value)}
+        >
+          <option value="">Chưa chọn</option>
+          {missingOption(p2Rows, form.speakingPart2Id)}
+          {renderOptions(p2Rows, 1)}
+        </select>
+      </label>
+      {emptyNotice(p2Rows, 2, 1)}
+      <label className={styles.field}>
+        <span>Speaking Part 3 (cần 5 câu)</span>
+        <select
+          value={form.speakingPart3Id || ''}
+          disabled={locked}
+          onChange={(event) => onChange({ speakingPart3Id: event.target.value })}
+        >
+          <option value="">Chưa chọn</option>
+          {missingOption(p3Rows, form.speakingPart3Id)}
+          {renderOptions(p3Rows, 5)}
+        </select>
+      </label>
+      {emptyNotice(p3Rows, 3, 5)}
     </div>
   );
 }
@@ -120,6 +308,8 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   const [audienceError, setAudienceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const saveInProgress = useRef(false);
+  const [audienceBusy, setAudienceBusy] = useState(false);
+  const audienceInProgress = useRef(false);
   const [saveError, setSaveError] = useState<{ at: string; message: string } | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -260,18 +450,24 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   };
 
   const patchAudience = async (body: AudiencePatch) => {
-    if (!exam) return;
+    if (!exam || audienceInProgress.current) return;
+    audienceInProgress.current = true;
+    setAudienceBusy(true);
     setActionError(null);
     try {
       const response = await patchBrowserJsonAt(AUDIENCE_PATH, `/admin/mock-exams/${encodeURIComponent(exam.id)}/audience`, body);
       const value = normalizeAudience(response);
       if (value?.mirrorFailed) setActionError('Đã lưu danh sách nhưng chưa ghi được lượt giao. Bấm lại thao tác vừa rồi để thử lại.');
       else if (value) setServerMissing(null);
+      // Read the stored list back whatever happened (no optimistic rows).
+      await readAudience(exam.id);
     } catch (caught) {
       setActionError(messageOf(caught));
+      await readAudience(exam.id);
+    } finally {
+      audienceInProgress.current = false;
+      setAudienceBusy(false);
     }
-    // Read the stored list back whatever happened (no optimistic rows).
-    await readAudience(exam.id);
   };
 
   const schedule = async () => {
@@ -309,10 +505,10 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   const dirty = !exam || (() => { const built = buildPatchBody(form, exam, null); return !built.ok || Object.keys(built.value).length > 0; })();
   const visibleSavedAt = saveError ? null : savedAt;
 
-  if (loadState === 'loading') return <main className={styles.page}><PageState kind="loading" title="Đang mở kỳ thi…" /></main>;
-  if (loadState === 'error') return <main className={styles.page}><PageState kind="error" title="Chưa mở được kỳ thi" body={loadError} action={<Button variant="secondary" onClick={() => examId.current && void reload(examId.current, true)}>Thử lại</Button>} /></main>;
-  if (loadState === 'missing') return <main className={styles.page}><PageState kind="error" title="Không tìm thấy kỳ thi" body="Kỳ thi này không còn trong danh sách." action={<Button href="/admin/mock-tests">Về danh sách kỳ thi</Button>} /></main>;
-  if (loadState === 'not-draft') return <main className={styles.page}><PageState kind="locked" title="Kỳ thi đã lên lịch" body="Trang này chỉ soạn kỳ thi ở Nháp. Kỳ thi đã lên lịch được theo dõi ở trang kỳ thi." action={<Button href={`/admin/mock-tests?view=console&tab=live&exam_id=${encodeURIComponent(exam?.id || '')}`}>Mở kỳ thi</Button>} /></main>;
+  if (loadState === 'loading') return <AdminV2Page className={styles.v2}><PageState kind="loading" title="Đang mở kỳ thi…" /></AdminV2Page>;
+  if (loadState === 'error') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="error" title="Chưa mở được kỳ thi" body={loadError} action={<Button variant="secondary" onClick={() => examId.current && void reload(examId.current, true)}>Thử lại</Button>} /></AdminV2Page>;
+  if (loadState === 'missing') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="error" title="Không tìm thấy kỳ thi" body="Kỳ thi này không còn trong danh sách." action={<Button href="/admin/mock-tests">Về danh sách kỳ thi</Button>} /></AdminV2Page>;
+  if (loadState === 'not-draft') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="locked" label="Không còn ở Nháp" title="Kỳ thi đã lên lịch" body="Trang này chỉ soạn kỳ thi ở Nháp. Kỳ thi đã lên lịch được theo dõi ở trang kỳ thi." action={<Button href={`/admin/mock-tests/${encodeURIComponent(exam?.id || '')}`}>Mở kỳ thi</Button>} /></AdminV2Page>;
 
   const skillsOn = form.skills;
   // The Listening seat clock: the saved paper's from the server, a newly picked
@@ -324,17 +520,15 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   const examSkills = exam?.skills || skillsOn;
 
   return (
-    <main className={styles.page}>
-      <header className={styles.head}>
-        <div>
-          <h1>Tổ chức kỳ thi{form.title.trim() ? ` · ${form.title.trim()}` : ''}</h1>
-          <p>Nháp{visibleSavedAt ? ` · đã lưu lúc ${visibleSavedAt}` : exam ? '' : ' · chưa lưu'}</p>
-        </div>
-        <div className={styles.actions}>
+    <AdminV2Page className={styles.v2}>
+      <AdminV2Header
+        title={`Tổ chức kỳ thi${form.title.trim() ? ` · ${form.title.trim()}` : ''}`}
+        subtitle={`Nháp${visibleSavedAt ? ` · đã lưu lúc ${visibleSavedAt}` : exam ? '' : ' · chưa lưu'}`}
+        actions={<>
           <Button variant="secondary" href="/admin/mock-tests">Về danh sách</Button>
           <Button variant="secondary" loading={saving} loadingLabel="Đang lưu…" onClick={() => void save(step)}>Lưu nháp</Button>
-        </div>
-      </header>
+        </>}
+      />
 
       {saveError && (
         <Notice kind="warning" title="Lưu nháp không thành công" action={<Button size="sm" variant="secondary" disabled={saving} onClick={() => void save(step)}>Lưu lại</Button>}>
@@ -377,9 +571,12 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           {skillsOn.includes('writing') && <PaperPicker kind="writing" label="Writing 1" value={form.writingTask1PromptId} onChange={(value) => setForm({ ...form, writingTask1PromptId: value })} />}
           {skillsOn.includes('writing') && <PaperPicker kind="writing" label="Writing 2" value={form.writingTask2PromptId} onChange={(value) => setForm({ ...form, writingTask2PromptId: value })} />}
           {skillsOn.includes('speaking') && (
-            <p className={styles.help}>
-              Speaking: {exam?.hasSpeakingPaper ? 'đã có đề Speaking.' : 'chưa chọn được đề Speaking ở trang này. Bỏ Speaking khỏi kỹ năng dự thi để lên lịch, hoặc chờ phần chọn đề Speaking.'}
-            </p>
+            <SpeakingPaperPicker
+              form={form}
+              saved={exam?.speakingPaper}
+              lockReason={exam?.hasSittings ? 'has-sittings' : exam && exam.status !== 'draft' ? 'not-draft' : null}
+              onChange={(patch) => setForm({ ...form, ...patch })}
+            />
           )}
           <p className={styles.help}>Thứ tự làm bài cố định: Listening → Reading → Writing, Speaking ghi âm sau cùng; kỹ năng không dự thi thì bỏ qua. Đề Listening chỉ lên lịch được khi audio đủ mọi đoạn.</p>
         </section>
@@ -393,10 +590,10 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           ) : (
             <>
               <div className={styles.row}>
-                <Button variant="secondary" disabled={disabled} onClick={() => setDialog('cohorts')}>+ Thêm lớp</Button>
+                <Button variant="secondary" disabled={disabled || audienceBusy} onClick={() => setDialog('cohorts')}>+ Thêm lớp</Button>
                 <Button variant="secondary" disabled={disabled} onClick={() => setDialog('students')}>+ Thêm học viên</Button>
                 <Button variant="secondary" disabled>Dùng nhóm đã lưu</Button>
-                {audience?.items.some((i) => i.sourceKind === 'cohort') && <Button variant="secondary" disabled={disabled} onClick={() => void patchAudience(audienceAddBody({ refresh_cohorts: true }, form))}>Cập nhật theo lớp</Button>}
+                {audience?.items.some((i) => i.sourceKind === 'cohort') && <Button variant="secondary" disabled={disabled || audienceBusy} onClick={() => void patchAudience(audienceAddBody({ refresh_cohorts: true }, form))}>Cập nhật theo lớp</Button>}
               </div>
               <p className={styles.help}>Nhóm đã lưu chưa có trên hệ thống này. Ba nguồn cộng dồn vào một danh sách; học viên có trong hai nguồn chỉ hiện một dòng, cột Nguồn ghi nguồn đầu tiên.</p>
               {audienceError && <Notice kind="error" title="Chưa đọc được danh sách người thi" action={<Button size="sm" variant="secondary" onClick={() => exam && void readAudience(exam.id)}>Tải lại</Button>}>{audienceError}. Danh sách dưới đây có thể chưa mới; chưa đổi được khoảng mở cho tới khi tải lại được.</Notice>}
@@ -409,7 +606,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
                     <tbody>
                       {audience.items.map((item) => (
                         <tr key={item.studentId}>
-                          <td><input type="checkbox" aria-label={`Chọn ${item.name}`} checked={item.selected} disabled={!item.userId || disabled} onChange={(event) => void patchAudience({ set: [{ student_id: item.studentId, selected: event.target.checked }] })} /></td>
+                          <td><input type="checkbox" aria-label={`Chọn ${item.name}`} checked={item.selected} disabled={!item.userId || disabled || audienceBusy} onChange={(event) => void patchAudience({ set: [{ student_id: item.studentId, selected: event.target.checked }] })} /></td>
                           <td>{item.name}</td>
                           <td>{item.source}</td>
                           <td>
@@ -504,9 +701,9 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
         {visibleSavedAt && <span className={styles.saved}>Đã lưu lúc {visibleSavedAt}</span>}
       </div>
 
-      {exam && <CohortDialog open={dialog === 'cohorts'} onClose={() => setDialog(null)} onAdd={async (ids) => { setDialog(null); await patchAudience(audienceAddBody({ add_cohort_ids: ids }, form)); }} />}
-      {exam && <StudentDialog open={dialog === 'students'} onClose={() => setDialog(null)} present={new Set(audience?.items.map((i) => i.studentId))} onAdd={async (id) => { await patchAudience(audienceAddBody({ add_student_ids: [id] }, form)); }} />}
-    </main>
+      {exam && <CohortDialog open={dialog === 'cohorts'} busy={audienceBusy} onClose={() => setDialog(null)} onAdd={async (ids) => { setDialog(null); await patchAudience(audienceAddBody({ add_cohort_ids: ids }, form)); }} />}
+      {exam && <StudentDialog open={dialog === 'students'} busy={audienceBusy} onClose={() => setDialog(null)} present={new Set(audience?.items.map((i) => i.studentId))} onAdd={async (id) => { await patchAudience(audienceAddBody({ add_student_ids: [id] }, form)); }} />}
+    </AdminV2Page>
   );
 }
 
@@ -543,7 +740,7 @@ async function pushWindow(examId: string, form: Form): Promise<string | null> {
   }
 }
 
-function CohortDialog({ open, onClose, onAdd }: { open: boolean; onClose: () => void; onAdd: (ids: string[]) => Promise<void> }) {
+function CohortDialog({ open, busy = false, onClose, onAdd }: { open: boolean; busy?: boolean; onClose: () => void; onAdd: (ids: string[]) => Promise<void> }) {
   const [cohorts, setCohorts] = useState<Cohort[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -562,7 +759,7 @@ function CohortDialog({ open, onClose, onAdd }: { open: boolean; onClose: () => 
     return () => { dead = true; };
   }, [open]);
   return (
-    <Dialog open={open} onClose={onClose} title="Thêm lớp · chọn được nhiều lớp" actions={<><Button disabled={!picked.length} onClick={() => void onAdd(picked)}>Thêm lớp đã chọn</Button><Button variant="secondary" onClick={onClose}>Đóng</Button></>}>
+    <AdminV2Dialog open={open} onClose={onClose} title="Thêm lớp · chọn được nhiều lớp" actions={<><Button disabled={!picked.length || busy} onClick={() => void onAdd(picked)}>Thêm lớp đã chọn</Button><Button variant="secondary" onClick={onClose}>Đóng</Button></>}>
       {error ? <Notice kind="error">Chưa tải được danh sách lớp: {error}</Notice> : cohorts === null ? <p role="status">Đang tải lớp…</p> : cohorts.length === 0 ? <p>Chưa có lớp nào đang mở.</p> : (
         <ul className={styles.missing}>
           {cohorts.map((c) => (
@@ -571,11 +768,11 @@ function CohortDialog({ open, onClose, onAdd }: { open: boolean; onClose: () => 
         </ul>
       )}
       <p className={styles.help}>Thêm lớp chụp danh sách lúc thêm; học viên vào lớp sau đó được thêm bằng &quot;Cập nhật theo lớp&quot;.</p>
-    </Dialog>
+    </AdminV2Dialog>
   );
 }
 
-function StudentDialog({ open, onClose, onAdd, present }: { open: boolean; onClose: () => void; onAdd: (id: string) => Promise<void>; present: Set<string> }) {
+function StudentDialog({ open, busy = false, onClose, onAdd, present }: { open: boolean; busy?: boolean; onClose: () => void; onAdd: (id: string) => Promise<void>; present: Set<string> }) {
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<Student[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -594,17 +791,17 @@ function StudentDialog({ open, onClose, onAdd, present }: { open: boolean; onClo
     return () => { dead = true; window.clearTimeout(timer); };
   }, [open, query]);
   return (
-    <Dialog open={open} onClose={onClose} title="Thêm học viên · tìm theo tên hoặc mã học viên" actions={<Button variant="secondary" onClick={onClose}>Đóng</Button>}>
+    <AdminV2Dialog open={open} onClose={onClose} title="Thêm học viên · tìm theo tên hoặc mã học viên" actions={<Button variant="secondary" onClick={onClose}>Đóng</Button>}>
       <label className={styles.field}><span>Tìm học viên</span><input type="search" value={query} maxLength={128} onChange={(event) => setQuery(event.target.value)} /></label>
       {error && <Notice kind="error">Chưa tìm được: {error}</Notice>}
       <ul className={styles.missing}>
         {rows.map((s) => (
           <li key={s.id}>
             {s.full_name}{s.student_code ? ` · ${s.student_code}` : ''}{' '}
-            {present.has(s.id) ? <span className={styles.help}>Đã có trong danh sách</span> : <Button size="sm" variant="secondary" onClick={() => void onAdd(s.id)}>Thêm</Button>}
+            {present.has(s.id) ? <span className={styles.help}>Đã có trong danh sách</span> : <Button size="sm" variant="secondary" disabled={busy} onClick={() => void onAdd(s.id)}>Thêm</Button>}
           </li>
         ))}
       </ul>
-    </Dialog>
+    </AdminV2Dialog>
   );
 }

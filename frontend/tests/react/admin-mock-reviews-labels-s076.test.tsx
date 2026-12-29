@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MOCK_WORKFLOW_STEPS } from '@/components/admin/mock-workflow';
 
 vi.mock('@/components/admin-access-gate', () => ({
@@ -24,6 +24,12 @@ function makeRow(id: string, reviewStatus: string, essay = false) {
     retest_flags: {},
   };
 }
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 afterEach(() => {
   cleanup();

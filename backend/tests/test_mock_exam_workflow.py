@@ -2085,8 +2085,10 @@ def test_save_final_bands_band_errors_and_conflict_keep_precedence(fake_db, svc,
                             retest_flags={"speaking": True})
     assert not isinstance(exc.value, wf.SkillNotInSittingError)
     rv["status"] = "released"
-    with pytest.raises(wf.ConflictError):
+    with pytest.raises(wf.ConflictError) as conflict:
         wf.save_final_bands(rv["id"], admin, _LRW_BANDS, retest_flags={"speaking": True})
+    assert "Kết quả đã công bố nên không đổi được nữa." in str(conflict.value)
+    assert "thu hồi" not in str(conflict.value).lower()
 
 
 def _post_final_bands(review_id, admin, body):
@@ -2319,6 +2321,34 @@ def test_roster_retest_flags_never_gate_grading(fake_db, svc, wf, monkeypatch):
     assert rv["retest_flags"] == {"listening": True, "writing": False}
     sit = next(s for s in fake_db.rows("mock_exam_sittings") if s["id"] == "sit-1")
     assert sit["needs_retest"] is False, "the picker must not gate grading"
+
+
+def test_roster_retest_flags_released_conflict_has_no_recall_copy(fake_db, svc, wf, monkeypatch):
+    """Mục 845 / D-1071: both released guards (pre-read and concurrent UPDATE
+    miss) raise ConflictError without telling staff to recall the result."""
+    _seed_retest_fixture(fake_db)
+    monkeypatch.setattr(wf, "_required_skills", lambda _sid: ("listening", "reading", "writing"))
+    rv = next(r for r in fake_db.rows("mock_exam_reviews") if r["id"] == "rv-1")
+    rv["status"] = "released"
+    with pytest.raises(wf.ConflictError) as pre_read:
+        wf.set_retest_flags_for_sitting("sit-1", "admin-1", {"listening": True})
+    assert "Kết quả đã công bố nên không đổi được nữa." in str(pre_read.value)
+    assert "thu hồi" not in str(pre_read.value).lower()
+
+    # Simulate a concurrent release landing between get_review_for_sitting and UPDATE.
+    rv["status"] = "claimed"
+    real_get = wf.get_review_for_sitting
+
+    def release_before_update(sitting_id):
+        snap = dict(real_get(sitting_id))
+        rv["status"] = "released"
+        return snap
+
+    monkeypatch.setattr(wf, "get_review_for_sitting", release_before_update)
+    with pytest.raises(wf.ConflictError) as race:
+        wf.set_retest_flags_for_sitting("sit-1", "admin-1", {"listening": True})
+    assert "Kết quả đã công bố nên không đổi được nữa." in str(race.value)
+    assert "thu hồi" not in str(race.value).lower()
 
 
 def test_roster_retest_flags_unticking_clears(fake_db, svc, wf, monkeypatch):
@@ -2627,6 +2657,10 @@ def test_bulk_release_never_relaxes_the_writing_gate(fake_db, svc, wf, monkeypat
 def test_bulk_release_skips_an_already_published_sitting(fake_db, svc, wf, monkeypatch):
     admin = "admin-1"
     _seed_releasable(fake_db, "sit-1", "rv-1", admin, status="released")
+    # Fully published: a sitting still locked is a half-finished release (874).
+    next(r for r in fake_db.rows("mock_exam_sittings") if r["id"] == "sit-1").update(
+        status="released", sealed=False,
+    )
     monkeypatch.setattr(wf, "_writing_pending_tasks", lambda _sid: [])
     out = wf.bulk_release_sittings(["sit-1"], admin)
     assert out["released"] == []
@@ -4664,7 +4698,7 @@ def test_admin_can_unstick_a_speaking_pending_sitting(fake_db, svc, wf):
                               "sitting_id": str(s["id"]), "status": "submitted"})
     fake_db.seed("responses", {"id": str(uuid4()), "session_id": sess})
 
-    out = svc.admin_record_speaking(s["id"], "admin-1")
+    out = svc.admin_record_speaking(s["id"], "admin-1", allow_partial=True)
 
     assert out["status"] == "all_submitted"
     assert svc.get_sitting(s["id"])["speaking_session_ids"] == [sess]
@@ -4706,7 +4740,7 @@ def test_admin_unstick_is_idempotent(fake_db, svc):
     fake_db.seed("sessions", {"id": sess, "user_id": str(u),
                               "sitting_id": str(s["id"]), "status": "submitted"})
     fake_db.seed("responses", {"id": str(uuid4()), "session_id": sess})
-    svc.admin_record_speaking(s["id"], "admin-1")
+    svc.admin_record_speaking(s["id"], "admin-1", allow_partial=True)
     svc.admin_record_speaking(s["id"], "admin-1")       # must not raise
     assert svc.get_sitting(s["id"])["speaking_session_ids"] == [sess]
 
@@ -5727,6 +5761,8 @@ def test_bulk_save_bands_skips_unclaimed_and_released_rows(fake_db, svc, wf):
     reasons = {s["sitting_id"]: s["reason"] for s in out["skipped"]}
     assert "Chưa nhận" in reasons["sit-q"]
     assert "Đã công bố" in reasons["sit-r"]
+    assert "thu hồi" not in reasons["sit-r"].lower()
+    assert "kết quả không đổi được nữa." in reasons["sit-r"]
 
 
 def test_bulk_save_bands_will_not_band_another_admins_review(fake_db, svc, wf):
