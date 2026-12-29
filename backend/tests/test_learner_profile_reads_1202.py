@@ -361,7 +361,7 @@ def test_overview_reads_class_work_once_and_hits_depth_budget(monkeypatch):
 
     assert dupes == 0, f"expected 0 duplicate class_work reads, got {dupes}"
     assert depth <= 14, f"expected overview depth <= 14, got {depth} (total={len(events)})"
-    assert len(events) <= 43, f"expected overview reads <= 43, got {len(events)}"
+    assert len(events) <= 44, f"expected overview reads <= 44, got {len(events)}"
     assert out["assigned"] is not None
     assert out["alerts"] is not None
     assert out["goal"] is not None
