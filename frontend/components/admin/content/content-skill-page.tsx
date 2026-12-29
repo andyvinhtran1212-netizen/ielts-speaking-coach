@@ -57,7 +57,7 @@ const SKILL_META: Record<ContentSkill, {
   },
 };
 
-const PROGRAMS_BY_SKILL: Record<ContentSkill, ReadonlyArray<{ title: string; detail: string; href: string; cta: string }>> = {
+const PROGRAMS_BY_SKILL: Record<ContentSkill, ReadonlyArray<{ title: string; detail: string; href: string; cta: string; secondaryHref?: string; secondaryCta?: string }>> = {
   listening: [
     { title: 'Bài nghe luyện tập', detail: 'Kho bài nghe theo CEFR, accent và bốn dạng bài tập.', href: '/admin/listening?tab=items', cta: 'Mở danh sách bài nghe' },
     { title: 'Đề thi Cambridge & Mock', detail: 'Các bộ test bundle và đề thi ẩn/công khai.', href: '/admin/listening?tab=items&type=tests', cta: 'Mở kho đề thi' },
@@ -70,7 +70,14 @@ const PROGRAMS_BY_SKILL: Record<ContentSkill, ReadonlyArray<{ title: string; det
   writing: [
     { title: 'Đề theo Course 1–5', detail: 'Lọc và phân bổ đề Writing theo khoá học hoặc bài chưa phân bổ.', href: '/admin/writing?tab=items', cta: 'Mở kho đề Writing' },
     { title: 'Thư viện mẹo viết', detail: 'Mẹo Task 1, Task 2 và hướng dẫn Markdown.', href: '/admin/writing?tab=items&type=tips', cta: 'Mở mẹo viết' },
-    { title: 'Giao bài theo lớp', detail: 'Chuyển sang quản lý lớp để giao bài viết cho học viên.', href: '/admin/classes', cta: 'Đi tới Lớp' },
+    {
+      title: 'Giao bài theo lớp',
+      detail: 'Chuyển sang quản lý lớp để giao bài viết cho học viên.',
+      href: '/admin/classes',
+      cta: 'Đi tới Lớp',
+      secondaryHref: '/admin/writing/assignments?view=so-giao',
+      secondaryCta: 'Bài Writing đã giao: đổi hạn, xoá',
+    },
   ],
   speaking: [
     { title: 'Part 1 · Interview', detail: 'Chủ đề phỏng vấn ngắn và audio mẫu.', href: '/admin/speaking?tab=items&part=1', cta: 'Mở Part 1' },
@@ -188,6 +195,11 @@ export function ContentSkillPage({ skill }: { skill: ContentSkill }) {
                 <Link className={styles.cardLink} href={card.href}>
                   {card.cta} →
                 </Link>
+                {card.secondaryHref && card.secondaryCta && (
+                  <Link className={styles.cardLink} href={card.secondaryHref}>
+                    {card.secondaryCta} →
+                  </Link>
+                )}
               </article>
             ))}
           </div>
