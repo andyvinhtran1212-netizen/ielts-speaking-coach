@@ -179,11 +179,12 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
 
 _RESUME_SOURCES = (
     # (kind, table, extra columns)
-    ("speaking", "sessions", "part, mode, full_test_attempt_id"),
+    ("speaking", "sessions", "part, mode, full_test_attempt_id, class_assignment_item_id"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
     ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
 )
+_WRITING_DRAFT_SCAN = 9
 
 # Tables in _RESUME_SOURCES that carry a `sitting_id` column (`dictation_attempts` does not).
 _RESUME_HAS_SITTING_ID = frozenset({
@@ -206,6 +207,30 @@ def _titles(sb, table: str, ids: List[str]) -> Dict[str, str]:
 _FORM_PROGRAMMES = frozenset({
     "general-listening-practice", "ielts-listening-practice", "ielts-80-days-listening",
 })
+
+
+def is_standalone_programme_attempt(row: Dict[str, Any], test: Optional[Dict[str, Any]]) -> bool:
+    """True when a Listening attempt is a standalone programme form (mục 411, 904).
+
+    ``report_only`` alone is NOT enough because Black Eye papers also use it.
+    """
+    return (
+        row.get("scoring_policy") == "report_only"
+        and not row.get("class_assignment_item_id")
+        and bool(test)
+        and test.get("programme_id") in _FORM_PROGRAMMES
+    )
+
+
+def listening_result_href(
+    row: Dict[str, Any],
+    test: Optional[Dict[str, Any]],
+    test_type: Optional[str] = None,
+) -> str:
+    """Result/review href for a submitted Listening attempt (mục 904)."""
+    if is_standalone_programme_attempt(row, test):
+        return f"/listening/programmes/result/{row['id']}"
+    return review_href("listening", row["id"], test_type)
 
 
 def _listening_resume_href(row: Dict[str, Any], test_id: str, scope: Dict[str, str],
@@ -248,26 +273,57 @@ def _student_ids(sb, user_id: str) -> List[str]:
 def _writing_draft(sb, user_id: str) -> Optional[Tuple[Optional[datetime], Dict[str, Any]]]:
     """The newest unsubmitted Writing draft as (updated_at, the skill hub's
     resume row). Submit deletes the draft row (routers/writing_student), so a
-    row with words is unsubmitted."""
+    row with words is unsubmitted. Scans up to 9 drafts in batched reads so a
+    submitted, deleted, or archived-class draft never hides an open one (#903)."""
+    from services.class_archive_service import archive_finish_allowed, archived_cohort_rows
+
     student_ids = _student_ids(sb, user_id)
     if not student_ids:
         return None
     rows = (
         sb.table("writing_drafts").select("assignment_id, word_count, updated_at")
         .in_("student_id", student_ids).gt("word_count", 0)
-        .order("updated_at", desc=True).limit(1).execute()
+        .order("updated_at", desc=True).limit(_WRITING_DRAFT_SCAN).execute()
     ).data or []
-    if not rows or not rows[0].get("assignment_id"):
+    assignment_ids = list(dict.fromkeys(
+        str(r["assignment_id"]) for r in rows if r.get("assignment_id")
+    ))
+    if not assignment_ids:
         return None
-    draft = rows[0]
-    assignment_id = str(draft["assignment_id"])
+    assignment_rows = (
+        sb.table("writing_assignments")
+        .select("id, prompt_id, status, cohort_id, is_timed, started_at, submitted_at")
+        .in_("id", assignment_ids)
+        .execute()
+    ).data or []
+    assignments_by_id = {
+        str(a["id"]): a for a in assignment_rows if isinstance(a, dict) and a.get("id")
+    }
+    cohort_ids = list(dict.fromkeys(
+        str(a["cohort_id"]) for a in assignments_by_id.values() if a.get("cohort_id")
+    ))
+    archived_by_id = archived_cohort_rows(sb, cohort_ids) if cohort_ids else {}
+
+    chosen: Optional[Tuple[Dict[str, Any], Dict[str, Any]]] = None
+    for draft in rows:
+        raw_aid = draft.get("assignment_id")
+        if not raw_aid:
+            continue
+        assignment = assignments_by_id.get(str(raw_aid))
+        if not assignment or assignment.get("status") in ("submitted", "graded", "delivered"):
+            continue
+        cohort_id = str(assignment["cohort_id"]) if assignment.get("cohort_id") else None
+        if cohort_id and cohort_id in archived_by_id:
+            if not archive_finish_allowed(assignment, archived_by_id[cohort_id]):
+                continue
+        chosen = (draft, assignment)
+        break
+    if chosen is None:
+        return None
+    draft, assignment = chosen
+    assignment_id = str(assignment["id"])
     title = "Bản nháp Writing"
-    assignment = (sb.table("writing_assignments").select("id, prompt_id, status")
-                  .eq("id", assignment_id).limit(1)
-                  .execute()).data or []
-    if not assignment or assignment[0].get("status") in ("submitted", "graded", "delivered"):
-        return None
-    prompt_id = assignment[0].get("prompt_id")
+    prompt_id = assignment.get("prompt_id")
     if prompt_id:
         prompt = (sb.table("writing_prompts").select("title, task_type").eq("id", prompt_id)
                   .limit(1).execute()).data or []
@@ -388,9 +444,11 @@ def _group_speaking_resume_rows(
 
 
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.class_archive_service import archived_class_item_ids
     from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
-    items: List[Dict[str, Any]] = []
+    raw_by_kind: List[Tuple[str, List[Dict[str, Any]]]] = []
+    all_class_items: List[str] = []
     for kind, table, extra in _RESUME_SOURCES:
         q = (
             sb.table(table)
@@ -401,15 +459,33 @@ def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
         )
         if table in _RESUME_HAS_SITTING_ID:
             q = q.is_("sitting_id", "null")
-        # Fetch extra candidates before dropping expired or unpublished attempts (#433, 710)
-        # or collapsing multi-part Full Test Speaking attempts (mục 843) so
-        # multiple Parts / unusable rows never crowd out another resumable session.
+        # Fetch extra candidates before dropping expired, unpublished, or
+        # archived-class attempts (#433, 710, 903) or collapsing multi-part
+        # Full Test Speaking attempts (mục 843) so unusable / multi-Part rows
+        # never crowd out open resumable sessions.
         fetch_limit = RESUME_LIMIT * 3
         rows = (
             q.order("started_at", desc=True)
             .limit(fetch_limit)
             .execute()
         ).data or []
+        raw_by_kind.append((kind, rows))
+        all_class_items.extend(
+            str(r["class_assignment_item_id"])
+            for r in rows
+            if r.get("class_assignment_item_id")
+        )
+
+    # Single batched archived-class lookup across all four sources (#903).
+    archived_items = archived_class_item_ids(sb, all_class_items)
+
+    items: List[Dict[str, Any]] = []
+    for kind, rows in raw_by_kind:
+        if archived_items:
+            rows = [
+                r for r in rows
+                if str(r.get("class_assignment_item_id") or "") not in archived_items
+            ]
         if kind == "speaking":
             for title, r in _group_speaking_resume_rows(sb, user_id, rows, now):
                 items.append(_resume_item(kind, title, r,
@@ -1185,8 +1261,24 @@ def _open_surveys_for(user_id: str) -> List[Dict[str, Any]]:  # GOI-13
     return []
 
 
-def _mock_exams_for(user_id: str) -> List[Dict[str, Any]]:  # G08-T22
-    return []
+def _mock_exams_for(user_id: str, sb=None) -> List[Dict[str, Any]]:  # G08-T22, mục 902
+    from services.student_tests import build_assigned_exams
+
+    if sb is None:
+        from database import supabase_admin
+        sb = supabase_admin
+    rows = build_assigned_exams(sb, user_id, open_only=True)
+    return [
+        {
+            "title": row["title"],
+            "href": row["href"],
+            "state": row["state"],
+            "closes_at": row.get("closes_at"),
+            "has_sitting_in_progress": bool(row.get("has_sitting_in_progress")),
+        }
+        for row in rows
+        if row.get("state") == "open"
+    ]
 
 
 def _safe_repeat_error(user_id: str) -> Optional[Dict[str, Any]]:
@@ -1260,7 +1352,7 @@ def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Di
 
 # "course_state" (D-337 HOLD): a failed lesson/progress read must reach the UI,
 # so an empty day is never claimed while the course outline is unknown.
-_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state", "returning")
+_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state", "returning", "mock_exams")
 
 # TODAY-RETURNING-1 (D-235): read the most frequent study-day sources first so
 # regular learners short-circuit in <= 3 queries.
@@ -1304,8 +1396,10 @@ def _returning_sources() -> List[Tuple[str, str]]:
 def _returning_select_cols(table: str, ts_col: str) -> str:
     if table == "sessions":
         return f"id, {ts_col}, sitting_id, part, status, last_accessed_at, audio_purged_at, content_purged_at"
-    if table in ("reading_test_attempts", "listening_test_attempts"):
+    if table == "reading_test_attempts":
         return f"id, user_id, test_id, {ts_col}, sitting_id, status, class_assignment_item_id"
+    if table == "listening_test_attempts":
+        return f"id, user_id, test_id, {ts_col}, sitting_id, status, class_assignment_item_id, scoring_policy"
     if table == "writing_self_practice_sessions":
         return f"id, {ts_col}, essay_id"
     return ts_col
@@ -1349,6 +1443,7 @@ def _returning_last(
     *,
     user_id: Optional[str] = None,
     now: Optional[datetime] = None,
+    sb: Any = None,
 ) -> Optional[Dict[str, Any]]:
     if table == "sessions":
         if row.get("sitting_id") is not None or not row.get("id"):
@@ -1380,11 +1475,29 @@ def _returning_last(
     if table == "listening_test_attempts":
         if row.get("sitting_id") is not None or not row.get("id"):
             return None
-        link = (
-            review_href("listening", row["id"], None)
-            if row.get("status") == "submitted" and not _capture_pending("listening", row)
-            else None
-        )
+        link: Optional[str] = None
+        if row.get("status") == "submitted":
+            test_meta: Optional[Dict[str, Any]] = None
+            lookup_failed = False
+            if row.get("scoring_policy") == "report_only" and not row.get("class_assignment_item_id"):
+                test_id = str(row.get("test_id") or "")
+                if not test_id or sb is None:
+                    lookup_failed = True
+                else:
+                    try:
+                        found = (
+                            sb.table("listening_tests")
+                            .select("id, programme_id")
+                            .eq("id", test_id)
+                            .limit(1)
+                            .execute()
+                        ).data or []
+                        test_meta = found[0] if found else None
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("[today] returning listening test lookup failed: %s", exc.__class__.__name__)
+                        lookup_failed = True
+            if not lookup_failed and not _capture_pending("listening", row):
+                link = listening_result_href(row, test_meta, None)
         return {
             "skill": "listening",
             "title": "Bài Listening",
@@ -1454,7 +1567,7 @@ def build_returning(sb: Any, user_id: str, now: datetime) -> Optional[Dict[str, 
     return {
         "days_away": days_away,
         "last_day": best_day.isoformat(),
-        "last": _returning_last(best_table, best_row, user_id=user_id, now=now),
+        "last": _returning_last(best_table, best_row, user_id=user_id, now=now, sb=sb),
     }
 
 
@@ -1492,6 +1605,7 @@ async def get_today_concurrent(
                 make_sb(), now, lambda: _safe_repeat_error(user_id),
             ),
             "returning": lambda: build_returning(make_sb(), user_id, now),
+            "mock_exams": lambda: _mock_exams_for(user_id, make_sb()),
         })
     def _timed_part(part_name: str, fn: Callable[[], Any]) -> Any:
         from services import server_timing
@@ -1604,6 +1718,6 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         "returning": take("returning", None),
         "trial_today_left": _trial_today_left_for(user_id) if state == "no_course" else None,
         "open_surveys": _open_surveys_for(user_id),
-        "mock_exams": _mock_exams_for(user_id),
+        "mock_exams": take("mock_exams", []),
         "degraded": [key for key in _DEGRADABLE if key in degraded],
     }
