@@ -20,7 +20,13 @@ export function lazyPage<Props extends object>(load: () => Promise<ComponentType
     const [failure, setFailure] = useState<{ error: unknown } | null>(null);
 
     useEffect(() => {
-      if (loaded) return undefined;
+      if (loaded) {
+        // The code landed while Next kept this page hidden: its effect was
+        // cleaned up, so the state never got it. Show it on the way back.
+        const View = loaded;
+        setPage((current) => current ?? { View });
+        return undefined;
+      }
       let mounted = true;
       load().then(
         (View) => {

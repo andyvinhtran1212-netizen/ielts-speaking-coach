@@ -2,7 +2,7 @@
 // request, as soon as its code arrives; React's 300 ms hold on a Suspense
 // fallback no longer sits in between.
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { StrictMode, useEffect, type ComponentType } from 'react';
+import { Activity, StrictMode, useEffect, type ComponentType } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { EarlyTreeBoundary } from '@/components/learner/early-tree-boundary';
@@ -84,5 +84,30 @@ it('survives the double mount of StrictMode', async () => {
   const { flights, Lazy } = code();
   render(<StrictMode><Lazy accountId="a" /></StrictMode>);
   await act(async () => { flights.forEach((flight) => flight.resolve(Page)); });
+  expect(screen.getByText('page of a')).toBeTruthy();
+});
+
+it('code that lands while the page is kept hidden is on screen when the learner comes back', async () => {
+  const { flights, load, Lazy } = code();
+  const kept = (mode: 'visible' | 'hidden') => <Activity mode={mode}><Lazy accountId="a" /></Activity>;
+  const view = render(kept('visible'));
+  view.rerender(kept('hidden'));
+  await act(async () => { flights[0].resolve(Page); });
+  expect(opened).not.toHaveBeenCalled();
+  view.rerender(kept('visible'));
+  expect(screen.getByText('page of a')).toBeTruthy();
+  expect(opened).toHaveBeenCalledTimes(1);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+it('code that failed while the page was hidden is asked for again when the learner comes back', async () => {
+  const { flights, load, Lazy } = code();
+  const kept = (mode: 'visible' | 'hidden') => <Activity mode={mode}><Lazy accountId="a" /></Activity>;
+  const view = render(kept('visible'));
+  view.rerender(kept('hidden'));
+  await act(async () => { flights[0].reject(new Error('offline')); });
+  view.rerender(kept('visible'));
+  expect(load).toHaveBeenCalledTimes(2);
+  await act(async () => { flights[1].resolve(Page); });
   expect(screen.getByText('page of a')).toBeTruthy();
 });
