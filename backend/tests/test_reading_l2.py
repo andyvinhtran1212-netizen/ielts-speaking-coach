@@ -7,14 +7,13 @@
   • GET  /api/reading/skill           — L2 list (auth-gated)
   • GET  /api/reading/skill/{slug}    — L2 detail (no answer-key leak)
   • POST /api/reading/skill/{slug}/check — L2 instant feedback grading
-  • backend/content/reading/l2-*.md seeds parse + validate cleanly
+  • a skill file (invented sample) parses + validates cleanly
 
 DB + auth patched (no real DB), matching test_reading_l1.py.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
@@ -24,6 +23,7 @@ from services.content_import_service import (
     parse_reading_passage,
     validate_reading_passage,
 )
+from tests.reading_samples import l2_exercise
 
 
 def _client() -> TestClient:
@@ -36,7 +36,6 @@ _AUTH = {"Authorization": "Bearer fake.user.jwt"}
 _ADMIN_USER = {"id": "00000000-0000-0000-0000-00000000aaaa", "email": "admin@x"}
 _USER = {"id": "00000000-0000-0000-0000-00000000bbbb", "email": "u@x"}
 
-_CONTENT_DIR = Path(__file__).parent.parent / "content" / "reading"
 
 _L2_MD = """---
 content_type: reading_skill_exercise
@@ -256,16 +255,12 @@ def test_l2_check_grades_a_matching_headings_answer():
     assert results[0]["skill_tag"] == "skimming"
 
 
-# ── Seed L2 content is well-formed + importable ───────────────────────
+# ── A skill file is well-formed + importable ───────────────────────
 
 
-def test_seed_l2_passages_parse_and_validate_clean():
-    files = sorted(_CONTENT_DIR.glob("l2-*.md"))
-    assert files, "expected at least 1 seed L2 exercise"
-    for f in files:
-        parsed = parse_reading_passage(f.read_text(encoding="utf-8"))
-        errors = validate_reading_passage(parsed)
-        assert errors == [], f"{f.name} has validation errors: {errors}"
-        assert parsed.library == "l2_skill"
-        assert parsed.skill_focus, f"{f.name} should declare skill_focus"
-        assert parsed.questions, f"{f.name} should ship skill-tagged questions"
+def test_skill_file_parses_and_validates_clean():
+    parsed = parse_reading_passage(l2_exercise())
+    assert validate_reading_passage(parsed) == []
+    assert parsed.library == "l2_skill"
+    assert parsed.skill_focus == "skimming"
+    assert len(parsed.questions) == 2

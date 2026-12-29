@@ -195,14 +195,29 @@ def test_published_lessons_become_chapters_and_a_count(client, catalog):
     ]
     body = client.get("/api/courses/ielts-6").json()
     assert body["chapters"] == [
-        {"title": "Chặng 1", "lessons": [
+        {"no": 1, "title": "Chặng 1", "lessons": [
             {"title": "Bài 1", "kind": "reading", "duration_min": None, "is_preview": False, "preview_href": None},
             {"title": "Bài 2", "kind": "video", "duration_min": 11, "is_preview": True,
              "preview_href": "/courses/ielts-6/preview/B02"}]},
-        {"title": "Chặng 2", "lessons": [
+        {"no": 2, "title": "Chặng 2", "lessons": [
             {"title": "Bài 3", "kind": "practice", "duration_min": None, "is_preview": False, "preview_href": None}]},
     ]
     assert client.get("/api/courses").json()["items"][0]["lesson_count"] == 3
+
+
+def test_chapters_carry_their_stage_number_in_lesson_order(client, catalog):
+    # COURSE-PAGE-CHAPTER-DEDUP-1: the page prints "Chặng N" from this number,
+    # not from the list index, so a gap in stage numbers (1, 3) stays visible.
+    catalog["lessons"] = [
+        _lesson(3, 3, stage_title="Luyện đề"),
+        _lesson(1, 1, stage_title="Nền tảng"),
+        _lesson(2, 1, stage_title="Nền tảng"),
+    ]
+    chapters = client.get("/api/courses/ielts-6").json()["chapters"]
+    assert [(c["no"], c["title"], len(c["lessons"])) for c in chapters] == [
+        (1, "Nền tảng", 2),
+        (3, "Luyện đề", 1),
+    ]
 
 
 def test_a_course_without_published_lessons_keeps_null_outline(client, catalog):

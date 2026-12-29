@@ -20,6 +20,16 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+# COURSEACCESS-0055 FR-036 (G04-T13): an answer the session did not send to
+# Azure is not "unavailable": its session's P band comes from another answer.
+# Shown on /practice (#3456), /result and the PDF export; stored as p_feedback
+# of not-sampled answers by routers/grading.py. Do not reword without a new
+# approval: earlier answers keep the text they were stored with.
+PRON_NOT_SAMPLED_FEEDBACK = (
+    "Câu này không được chọn để chấm phát âm: mỗi phiên chỉ chấm phát âm "
+    "trên một câu trả lời đủ dài."
+)
+
 
 @dataclass
 class SelectedSample:
@@ -201,6 +211,9 @@ def extract_audio_segment(
 
     cmd += ["-f", "wav", "pipe:1"]
 
+    from services.azure_pronunciation import has_wav_audio_samples
+
+    is_trimmed = start_s is not None or end_s is not None
     try:
         proc = subprocess.run(
             cmd,
@@ -208,19 +221,28 @@ def extract_audio_segment(
             capture_output=True,
             timeout=30,
         )
-        if proc.returncode == 0 and len(proc.stdout) > 44:
+        if proc.returncode == 0 and has_wav_audio_samples(proc.stdout):
             logger.info(
                 "[sampling] segment extract OK: start=%s end=%s  %dB → %dB",
                 start_s, end_s, len(audio_bytes), len(proc.stdout),
             )
             return proc.stdout
-        else:
+        if is_trimmed and proc.returncode == 0:
             logger.warning(
-                "[sampling] ffmpeg segment extract returned code %d  stderr=%s",
-                proc.returncode,
+                "[sampling] ffmpeg trimmed segment empty (bytes=%d start=%s end=%s) — skipping segment  stderr=%s",
+                len(proc.stdout),
+                start_s,
+                end_s,
                 proc.stderr.decode(errors="replace")[:300],
             )
-            return audio_bytes
+            return b""
+        logger.warning(
+            "[sampling] ffmpeg failed or empty (code=%d bytes=%d) — falling back to original  stderr=%s",
+            proc.returncode,
+            len(proc.stdout),
+            proc.stderr.decode(errors="replace")[:300],
+        )
+        return audio_bytes
     except FileNotFoundError:
         logger.warning("[sampling] ffmpeg not found — returning original bytes")
         return audio_bytes

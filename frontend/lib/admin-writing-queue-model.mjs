@@ -1,4 +1,5 @@
 import { normalizeWritingQueueContext, writingNavigationHref, writingQueueSearch } from './admin-writing-navigation-model.mjs';
+import { foldVietnamese } from './vi-fold.mjs';
 
 export { writingQueueSearch };
 
@@ -62,15 +63,18 @@ export function writingQueueApiPath(filters) {
 
 export function legacyWritingQueuePage(raw, query, now = Date.now()) {
   if (!Array.isArray(raw)) return null;
-  const needle = stringOf(query?.get('q')).slice(0, 100).toLocaleLowerCase();
+  const rawQuery = stringOf(query?.get('q')).slice(0, 100);
+  const needleFold = foldVietnamese(rawQuery);
+  const needleRaw = rawQuery.toLocaleLowerCase();
   const overdue = query?.get('overdue') === 'true';
   const limit = Math.min(100, Math.max(1, Number(query?.get('limit')) || 25));
   const offset = Math.max(0, Number(query?.get('offset')) || 0);
   const matching = raw.filter((row) => {
     if (!row || typeof row !== 'object') return false;
-    if (needle && ![row.student_full_name, row.student_code]
-      .some((field) => stringOf(field).toLocaleLowerCase().includes(needle))
-      && stringOf(row.student_id).toLocaleLowerCase() !== needle) return false;
+    if ((needleFold || needleRaw)
+      && !(needleFold && [row.student_full_name, row.student_code]
+        .some((field) => foldVietnamese(field).includes(needleFold)))
+      && stringOf(row.student_id).toLocaleLowerCase() !== needleRaw) return false;
     return !overdue || isWritingEssayOverdue(row, now);
   }).sort((left, right) => {
     const leftCreated = stringOf(left.created_at);
@@ -232,4 +236,52 @@ export function writingQueueDestination(row, filters) {
   const path = (row.status === 'pending' && !row.gradingSkippedAt) || row.status === 'grading'
     ? 'status' : 'grade';
   return writingNavigationHref(path, { ...filters, from: 'queue', essayId: row.id, mocklane: filters?.lane === 'mock' });
+}
+
+/**
+ * Mục 931 A2 · D-1205: summarize a bulk-deliver failure after reloading the queue.
+ * Never claims essays were "delivered" — only reports how many are no longer in Chờ trả.
+ */
+export function summarizePartialBulkDeliverFailure({
+  requestedIds,
+  reloadedPage,
+  isReviewedView,
+  isPageOne,
+  errorText,
+}) {
+  const ids = Array.isArray(requestedIds) ? requestedIds : [];
+  const n = ids.length;
+  const base = typeof errorText === 'string' && errorText.trim() ? errorText.trim() : 'Có lỗi khi trả bài.';
+  if (!reloadedPage) {
+    return {
+      text: `Chưa rõ kết quả trả ${n} bài vì không đọc lại được hàng chờ. Hãy tải lại trước khi thao tác tiếp. (${base})`,
+      remainingIds: null,
+      closeConfirm: true,
+    };
+  }
+  const present = new Set((reloadedPage.rows || []).map((row) => row.id));
+  const remainingIds = ids.filter((id) => present.has(id));
+  const canCount = Boolean(
+    isReviewedView
+    && isPageOne
+    && reloadedPage.totalComplete
+    && reloadedPage.malformedCount === 0
+    && reloadedPage.total === (reloadedPage.rows || []).length,
+  );
+  if (!canCount) {
+    return {
+      text: `Có lỗi khi trả bài, chưa đếm được số bài đã rời mục Chờ trả. Hãy tải lại trang để kiểm tra. (${base})`,
+      remainingIds,
+      closeConfirm: true,
+    };
+  }
+  const removed = n - remainingIds.length;
+  if (removed === 0) {
+    return { text: base, remainingIds, closeConfirm: false };
+  }
+  return {
+    text: `Có lỗi giữa chừng. ${removed} trong ${n} bài không còn ở mục Chờ trả; ${remainingIds.length} bài còn lại vẫn chọn sẵn, bấm lại để trả tiếp. (${base})`,
+    remainingIds,
+    closeConfirm: true,
+  };
 }

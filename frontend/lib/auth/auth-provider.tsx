@@ -31,11 +31,13 @@ import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { clearCoreOperationIntents } from '@/lib/core-operation-intent.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '@/lib/learner-tab-drafts.mjs';
-import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
+import { clearGrammarDrafts, clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
 import { SESSION_DISPLACED_EVENT } from '@/lib/auth/session-claim.mjs';
 import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
+import { clearUnsentGrammarAnswers } from '@/lib/grammar-lesson-unsent.mjs';
 import { getCurrentActiveStatus } from '@/lib/auth-api';
+import { keepSnapshotsOf } from '@/lib/learner-snapshot';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
 import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '@/lib/auth/learner-v2-hint.mjs';
 import {
@@ -45,6 +47,7 @@ import {
   rememberActive,
   requiresActivation,
 } from '@/lib/auth/activation-gate.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 
 // LEARNERCORE-0063 FR-092: loaded only when shown, so its styles never reach
 // an active learner's page.
@@ -77,17 +80,32 @@ const SUPABASE_POLL_INTERVAL_MS = 50;
 // A chrome logout whose '/' navigation has not unloaded the page by now (e.g.
 // a beforeunload guard was cancelled) falls back to the fail-closed state.
 const CHROME_SIGN_OUT_NAVIGATION_GRACE_MS = 10_000;
+// Item 1208: a check-active reply that never comes must not hold every learner
+// page in initial-loading; past this wait the page opens as on a network error.
+const ACTIVATION_PROBE_TIMEOUT_MS = 8_000;
 
-function waitForSupabase(): Promise<any | null> {
+// `signal` aborts the wait when the provider unmounts: the pending poll is
+// cleared and no further tick runs, so nothing reads `window` after teardown
+// (item 369; before, the 50 ms poll kept going for up to 10 s after unmount).
+function waitForSupabase(signal: AbortSignal): Promise<any | null> {
   return new Promise((resolve) => {
     const startedAt = performance.now();
+    let pending: ReturnType<typeof setTimeout> | null = null;
+    const stop = () => {
+      if (pending !== null) clearTimeout(pending);
+      pending = null;
+      resolve(null);
+    };
     const tick = () => {
+      pending = null;
+      if (signal.aborted) return stop();
       const getSb = (window as any).getSupabase;
       const sb = typeof getSb === 'function' ? getSb() : null;
-      if (sb) return resolve(sb);
-      if (performance.now() - startedAt > SUPABASE_READY_TIMEOUT_MS) return resolve(null);
-      setTimeout(tick, SUPABASE_POLL_INTERVAL_MS);
+      if (sb) { signal.removeEventListener('abort', stop); return resolve(sb); }
+      if (performance.now() - startedAt > SUPABASE_READY_TIMEOUT_MS) { signal.removeEventListener('abort', stop); return resolve(null); }
+      pending = setTimeout(tick, SUPABASE_POLL_INTERVAL_MS);
     };
+    signal.addEventListener('abort', stop, { once: true });
     tick();
   });
 }
@@ -98,13 +116,25 @@ function sessionStore(): Storage | null {
 
 // W-03 — ask the backend whether this account is activated, through the shared
 // authenticated transport (typed /auth/check-active consumer). Any failure —
-// transport missing, network, non-2xx, malformed reply — is 'unknown'.
-async function probeActivation() {
+// transport missing, network, non-2xx, malformed reply — is 'unknown', and so
+// is no reply in time. The request is not cancelled then: `onLate` gets the
+// decision of that same call if it still arrives.
+async function readActivation() {
   try {
     return activationDecision(true, await getCurrentActiveStatus());
   } catch {
     return activationDecision(false, null);
   }
+}
+
+type ActivationDecision = Awaited<ReturnType<typeof readActivation>>;
+
+function probeActivation(onLate: (decision: ActivationDecision) => void): Promise<ActivationDecision> {
+  const answer = readActivation(); // never rejects, so only the deadline can
+  return withDeadline<ActivationDecision>(answer, { timeoutMs: ACTIVATION_PROBE_TIMEOUT_MS }).catch(() => {
+    void answer.then(onLate);
+    return activationDecision(false, null);
+  });
 }
 
 function InactiveLearnerPage({ children }: { children: ReactNode }) {
@@ -163,6 +193,7 @@ export function AuthProvider({
     ++sessionReadRef.current; // A newer auth signal supersedes pending reads.
     const nextAccount = typeof session?.user?.id === 'string' ? session.user.id : null;
     setAuthMeAccount(nextAccount);
+    keepSnapshotsOf(nextAccount);
     const previousAccount = confirmedAccountRef.current;
     if (previousAccount && previousAccount !== nextAccount) clearLearnerTabDraftAccount(previousAccount);
     else if (!nextAccount) invalidateLearnerTabDraftOwner();
@@ -172,6 +203,7 @@ export function AuthProvider({
       setInactiveOpenAccount(null);
     }
     try { clearCoreOperationIntents(window.sessionStorage, session?.user?.id || null); } catch { /* auth must proceed */ }
+    clearUnsentGrammarAnswers(nextAccount);
     // EXAMROOM-0066 FR-035 (Scenario 6a): an account signing in drops every
     // exam-room local copy of another owner, decided from the key alone,
     // without reading it. A null session (expired, refresh failed) clears
@@ -180,6 +212,7 @@ export function AuthProvider({
       lastSignedInAccountRef.current = nextAccount;
       clearForeignLearnerV2Hints(nextAccount);
       try { clearForeignLocalCopies(window.localStorage, nextAccount); } catch { /* auth must proceed */ }
+      clearGrammarDrafts(nextAccount); // the same rule for grammar-lesson writing (612)
     }
     if (session && session.user) {
       const signedIn = { id: session.user.id, email: session.user.email ?? null };
@@ -196,7 +229,13 @@ export function AuthProvider({
         const store = sessionStore();
         setUser(null);
         setStatus('initial-loading');
-        void probeActivation().then((decision) => {
+        void probeActivation((late) => {
+          // The page is already open: a late "active" only spares this tab the
+          // next probe. Compared by account, not by session read, because token
+          // refreshes since then are normal. Any other late answer is ignored:
+          // the backend still refuses an inactive account.
+          if (late === 'active' && confirmedAccountRef.current === accountId) rememberActive(store, accountId);
+        }).then((decision) => {
           if (read !== sessionReadRef.current) return;
           if (decision === 'inactive') {
             // Stay in initial-loading: nothing private renders before /login.
@@ -209,6 +248,7 @@ export function AuthProvider({
             inactiveOpenRef.current = accountId;
             setInactiveOpenAccount(accountId);
           }
+          // Also after a timeout, or the next token refresh would unmount the page.
           activationSettledRef.current = accountId;
           setUser(signedIn);
           setStatus('signed-in');
@@ -231,9 +271,10 @@ export function AuthProvider({
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | null = null;
+    const supabaseWait = new AbortController();
 
     (async () => {
-      const sb = await waitForSupabase();
+      const sb = await waitForSupabase(supabaseWait.signal);
       if (disposed) return;
       if (!sb) {
         applySession(null); // fail-closed: auth stack unavailable
@@ -338,6 +379,7 @@ export function AuthProvider({
 
     return () => {
       disposed = true;
+      supabaseWait.abort();
       unsubscribe?.();
       clearChromeSignOut();
       document.removeEventListener('av-chrome-signing-out', onChromeSigningOut);
@@ -392,6 +434,7 @@ export function AuthProvider({
     // U-07: a failed revoke leaves the session persisted; never let the next
     // page boot it.
     clearPersistedAuthSession();
+    clearGrammarDrafts(null);
     document.dispatchEvent(
       new CustomEvent('av-chrome-signed-out', { bubbles: true, composed: true }),
     );

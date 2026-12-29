@@ -224,7 +224,7 @@ describe('RD-RESUME-BLOCK-1 /reading/test in-progress resume block', () => {
     expect(container.querySelector('#state-error')).toBeNull();
   });
 
-  it('omits the resume block with no new error notice when skill-hub fails', async () => {
+  it('says the resume block and history failed to load when skill-hub fails (D-419)', async () => {
     const getWith = vi.fn(async (path: string) => {
       if (path.startsWith('/api/reading/test')) return SAMPLE_TESTS;
       if (path.startsWith('/api/student/skill-hub')) {
@@ -237,9 +237,65 @@ describe('RD-RESUME-BLOCK-1 /reading/test in-progress resume block', () => {
     const { container } = render(<ReadingTestBehavior />);
     await waitFor(() => expect(container.querySelectorAll('#rv-grid .rv-card')).toHaveLength(1));
 
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toContain('Chưa tải được bài đang làm và lịch sử');
+    expect(within(notice).getByRole('button', { name: 'Thử lại' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Bài đang làm dở' })).toBeNull();
-    expect(container.querySelector('#reading-resume')).toBeNull();
-    expect(container.querySelector('#state-error')).toBeNull();
+    expect(container.querySelector('#state-error')).toBeNull(); // the test list itself loaded
     expect(screen.queryByText(/503/)).toBeNull();
   });
+
+  it('Thử lại refetches skill-hub and shows the resume card once it loads (D-419)', async () => {
+    let hubCalls = 0;
+    const getWith = vi.fn(async (path: string) => {
+      if (path.startsWith('/api/reading/test')) return SAMPLE_TESTS;
+      if (path.startsWith('/api/student/skill-hub')) {
+        hubCalls += 1;
+        if (hubCalls === 1) throw new Error('503 skill-hub unavailable');
+        return {
+          skill: 'reading',
+          resume: [{ kind: 'reading', title: 'Cambridge 19 Test 1', state: 'in_progress',
+            href: '/reading/exam-room?test_id=AVR-READ-001', updated_at: null }],
+          history: [], degraded: [],
+        };
+      }
+      return {};
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    render(<ReadingTestBehavior />);
+    const notice = await screen.findByRole('status');
+    within(notice).getByRole('button', { name: 'Thử lại' }).click();
+
+    expect(await screen.findByRole('heading', { name: 'Bài đang làm dở' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Làm tiếp/ }).getAttribute('href'))
+      .toBe('/reading/exam-room?test_id=AVR-READ-001');
+    await waitFor(() => expect(screen.queryByText(/Chưa tải được bài đang làm/)).toBeNull());
+    expect(hubCalls).toBe(2);
+  });
+
+  it('shows no error line when the skill-hub request is aborted on unmount (D-419)', async () => {
+    let rejectHub: ((reason: unknown) => void) | null = null;
+    const getWith = vi.fn((path: string, _init?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path.startsWith('/api/reading/test')) return Promise.resolve(SAMPLE_TESTS);
+      if (path.startsWith('/api/student/skill-hub')) {
+        return new Promise((_resolve, reject) => {
+          rejectHub = reject;
+          opts?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        });
+      }
+      return Promise.resolve({});
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+    const errors = vi.spyOn(console, 'error');
+
+    const { unmount, container } = render(<ReadingTestBehavior />);
+    await waitFor(() => expect(rejectHub).not.toBeNull());
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(container.querySelector('#reading-history-error')).toBeNull();
+    expect(errors.mock.calls.filter(([m]) => String(m).includes('not wrapped in act'))).toEqual([]);
+  });
+
 });

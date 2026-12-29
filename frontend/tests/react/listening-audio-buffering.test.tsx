@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-a', email: 'learner@example.test' } }),
 }));
@@ -51,7 +52,6 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
   localStorage.clear();
   sessionStorage.clear();
   testData = makeTestData();
@@ -104,6 +104,13 @@ async function startSession({ examRoom }: { examRoom: boolean }) {
   }
   const audio = rendered.container.querySelector('audio') as HTMLAudioElement;
   expect(audio).not.toBeNull();
+  // Item 369: the session loads on real timers (findBy* polls with them), and
+  // a strict fake clock takes over only now, before any buffering timer
+  // exists. The old `useFakeTimers({ shouldAdvanceTime: true })` let wall
+  // time leak into the fake clock: on a loaded runner the real time spent
+  // between `waiting` and the 999 ms check pushed the 1 s buffering timer past
+  // its boundary (#3444 CI, "Audio is loading" at the 999 ms assertion).
+  vi.useFakeTimers();
   return { ...rendered, audio };
 }
 

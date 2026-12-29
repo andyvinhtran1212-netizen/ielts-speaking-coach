@@ -1,0 +1,7 @@
+/* Chấm bài › Speaking /admin/speaking/grading (item 432, G09-T38 lát 1). v1 tokens only. */
+.sg-filter { display: flex; gap: var(--av-space-2); align-items: center; font-size: var(--av-fs-sm); }
+.sg-filter select { min-width: 220px; }
+.sg-chip-overdue { display: inline-block; padding: 0 var(--av-space-2); border-radius: var(--av-radius-pill); font-size: var(--av-fs-xs); color: var(--av-error); background: var(--av-error-soft); white-space: nowrap; }
+/* Contains the hidden header below, which otherwise widens the page on phones. */
+.cr-table-scroll { position: relative; }
+.sg-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

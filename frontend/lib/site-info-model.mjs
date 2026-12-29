@@ -8,8 +8,17 @@
 /**
  * @typedef {{ email: string | null, phone: string | null, zalo: string | null, reply_hours: string | null }} SiteContact
  * @typedef {{ office_hours: string | null, confirm_sla: string | null, escalate_after: string | null }} SiteEnroll
- * @typedef {{ contact: SiteContact, enroll: SiteEnroll, login_code_enabled: boolean, enroll_prelearn_chapter1: boolean, orders_open: boolean | null }} SiteInfo
+ * @typedef {{ name: string | null, address: string | null, reg_label: string | null, reg_no: string | null, phone: string | null, email: string | null }} SiteOperator
+ * @typedef {{ key: 'name' | 'address' | 'reg' | 'phone' | 'email', label: string, value: string }} OperatorRow
+ * @typedef {{ contact: SiteContact, enroll: SiteEnroll, operator: SiteOperator, login_code_enabled: boolean, enroll_prelearn_chapter1: boolean, orders_open: boolean | null }} SiteInfo
  */
+
+export const ALLOWED_OPERATOR_REG_LABELS = Object.freeze([
+  'MST',
+  'Số ĐKKD',
+  'Số GCN ĐKKD hộ kinh doanh',
+]);
+const ALLOWED_OPERATOR_REG_LABEL_SET = new Set(ALLOWED_OPERATOR_REG_LABELS);
 
 const PLACEHOLDER = /XXX/;
 // Single mailbox only: enforce strict local-part and DNS domain-label syntax
@@ -36,6 +45,25 @@ export function emptySiteInfo() {
   return normalizeSiteInfo(null);
 }
 
+/** @param {unknown} value @returns {string | null} */
+function operatorRegLabel(value) {
+  const label = siteText(value);
+  return label && ALLOWED_OPERATOR_REG_LABEL_SET.has(label) ? label : null;
+}
+
+/** @param {unknown} raw @returns {SiteOperator} */
+export function normalizeOperator(raw) {
+  const op = record(raw);
+  return {
+    name: siteText(op.name),
+    address: siteText(op.address),
+    reg_label: operatorRegLabel(op.reg_label),
+    reg_no: siteText(op.reg_no),
+    phone: siteText(op.phone),
+    email: siteText(op.email),
+  };
+}
+
 /** @param {unknown} raw @returns {SiteInfo} */
 export function normalizeSiteInfo(raw) {
   const body = record(raw);
@@ -53,10 +81,44 @@ export function normalizeSiteInfo(raw) {
       confirm_sla: siteText(enroll.confirm_sla),
       escalate_after: siteText(enroll.escalate_after),
     },
+    operator: normalizeOperator(body.operator),
     login_code_enabled: body.login_code_enabled === true,
     enroll_prelearn_chapter1: body.enroll_prelearn_chapter1 === true,
     orders_open: typeof body.orders_open === 'boolean' ? body.orders_open : null,
   };
+}
+
+/**
+ * Structured rows for the operator info block on `/contact`.
+ * Returns `[]` when `name` is missing/blank; hides both `reg_label` and
+ * `reg_no` unless `reg_label` is in the allowlist and `reg_no` is non-empty.
+ * @param {Partial<SiteOperator> | null | undefined} operator
+ * @returns {OperatorRow[]}
+ */
+export function operatorRows(operator) {
+  const op = normalizeOperator(operator);
+  if (!op.name) return [];
+  /** @type {OperatorRow[]} */
+  const rows = [{ key: 'name', label: 'Đơn vị cung cấp', value: op.name }];
+  if (op.address) rows.push({ key: 'address', label: 'Địa chỉ', value: op.address });
+  if (op.reg_label && op.reg_no) rows.push({ key: 'reg', label: op.reg_label, value: op.reg_no });
+  if (op.phone) rows.push({ key: 'phone', label: 'Điện thoại', value: op.phone });
+  if (op.email) rows.push({ key: 'email', label: 'Email', value: op.email });
+  return rows;
+}
+
+/**
+ * Single-line footer summary `{name} · {address} · {reg_label}: {reg_no} · {phone} · {email}`.
+ * Returns `null` when `name` is missing/blank; omits missing fields without dangling `·`.
+ * @param {Partial<SiteOperator> | null | undefined} operator
+ * @returns {string | null}
+ */
+export function formatOperatorLine(operator) {
+  const rows = operatorRows(operator);
+  if (!rows.length) return null;
+  return rows
+    .map((row) => (row.key === 'reg' ? `${row.label}: ${row.value}` : row.value))
+    .join(' · ');
 }
 
 /**

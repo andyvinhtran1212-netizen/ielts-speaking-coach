@@ -38,6 +38,12 @@
 .mrr-state { display: flex; align-items: center; justify-content: space-between; gap: var(--av-space-3); }
 .mrr-skips ul { margin: var(--av-space-2) 0 0; padding-left: var(--av-space-6); }
 .mrr-skips code, .mrr-detail code { font-family: var(--av-font-mono); }
+.mrr-skip-essays { display: grid; gap: var(--av-space-2); margin: var(--av-space-2) 0; padding: 0; list-style: none; }
+.mrr-skip-essays li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av-space-2); }
+.mrr-skip-error { color: var(--av-error); font-weight: 600; }
+.mrr-skip-confirm { margin-top: var(--av-space-3); padding: var(--av-space-3); border: 1px solid var(--av-warning); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); }
+.mrr-skip-confirm p { margin: 0 0 var(--av-space-2); }
+.mrr-skip-confirm-actions { display: flex; flex-wrap: wrap; gap: var(--av-space-2); }
 
 .mrr-summary { display: grid; grid-template-columns: repeat(6, minmax(110px, 1fr)); gap: var(--av-space-2); margin-bottom: var(--av-space-3); }
 .mrr-summary > div { min-width: 0; padding: var(--av-space-3); border: 1px solid var(--av-border-subtle); border-radius: var(--av-radius-lg); background: var(--av-surface-card); }

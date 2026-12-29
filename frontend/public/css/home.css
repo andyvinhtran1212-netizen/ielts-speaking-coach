@@ -741,6 +741,27 @@ html[data-lv2-hint="on"] .shell {
   display: none;
 }
 
+/* HOME-PREHYDRATE-SR-STATUS-1: the same words for screen readers. Hidden
+ * (out of the accessibility tree) without the attribute; with it, exposed as a
+ * role=status but visually hidden, since body::before already draws the text. */
+.lv2-hint-status {
+  display: none;
+}
+
+html[data-lv2-hint="on"] .lv2-hint-status {
+  display: block;
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 html[data-lv2-hint="on"] body::before {
   content: "Đang mở Hôm nay";
   position: fixed;

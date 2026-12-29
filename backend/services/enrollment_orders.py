@@ -273,9 +273,11 @@ async def confirm_order(order_id: str, *, admin_id: str, note: Optional[str], al
     """Confirm one order: RPC → read the order's user → close the previous
     term. Returns the raw RPC result (status ``confirmed`` or
     ``already_confirmed``). Raises ``InvalidArgument`` (22023, e.g. overpaid
-    without a note), ``OrdersUnavailable`` (RPC/read failure or an unknown
-    answer) or ``ConfirmRefused``. The lifecycle runs only on ``confirmed``,
-    for the user read back from the database, never from the caller."""
+    without a note), ``OrdersUnavailable`` (RPC failure or an unknown answer) or
+    ``ConfirmRefused`` (the RPC refused). The lifecycle runs only on
+    ``confirmed``, for the user read back from the database, never from the
+    caller. By then the confirm has committed, so a failure in that follow-up
+    is logged and the result still returned; the sweep closes the term later."""
     result = await arpc("fn_enrollment_order_confirm", {
         "p_admin_id": admin_id, "p_order_id": order_id, "p_note": note,
         "p_allow_expired": allow_expired,
@@ -288,10 +290,14 @@ async def confirm_order(order_id: str, *, admin_id: str, note: Optional[str], al
     if status not in ("confirmed", "already_confirmed"):
         raise OrdersUnavailable("unexpected_confirm_status")
     if status == "confirmed":
-        user_id = await asyncio.to_thread(_order_user_id, order_id)
-        if user_id is None:
-            raise ConfirmRefused("not_found")
-        await asyncio.to_thread(expire_entitlements_after_confirm, user_id)
+        try:
+            user_id = await asyncio.to_thread(_order_user_id, order_id)
+            if user_id is None:
+                logger.warning("[enroll] confirmed, lifecycle left to the sweep: order user not found")
+            else:
+                await asyncio.to_thread(expire_entitlements_after_confirm, user_id)
+        except Exception as exc:  # noqa: BLE001 - the confirm already committed
+            logger.warning("[enroll] confirmed, lifecycle left to the sweep: %s", type(exc).__name__)
     return result
 
 
@@ -343,12 +349,13 @@ def fetch_products(product_ids: Iterable[str]) -> dict[str, dict]:
     return {str(r["id"]): r for r in (res.data or [])}
 
 
-def fetch_entitlement_expiries(entitlement_ids: Iterable[str]) -> dict[str, Optional[str]]:
+def fetch_entitlement_windows(entitlement_ids: Iterable[str]) -> dict[str, tuple[Optional[str], Optional[str]]]:
+    """Map entitlement_id -> ``(starts_at, expires_at)`` in one batched read."""
     ids = sorted({str(i) for i in entitlement_ids if i})
     if not ids:
         return {}
-    res = supabase_admin.table("entitlements").select("id, expires_at").in_("id", ids).execute()
-    return {str(r["id"]): r.get("expires_at") for r in (res.data or [])}
+    res = supabase_admin.table("entitlements").select("id, starts_at, expires_at").in_("id", ids).execute()
+    return {str(r["id"]): (r.get("starts_at"), r.get("expires_at")) for r in (res.data or [])}
 
 
 def fetch_order_by_request_key(user_id: str, request_key: str) -> Optional[dict]:
@@ -444,7 +451,7 @@ def build_transfer(order: dict, cfg: EnrollmentConfig) -> Optional[dict]:
 
 
 def order_view(order: dict, *, product: Optional[dict], cfg: EnrollmentConfig,
-               entitlement_expires_at=None) -> dict:
+               entitlement_expires_at=None, entitlement_starts_at=None) -> dict:
     """The ``Order`` object of plan 5.9 from an ``enrollment_orders`` row."""
     status = order.get("status")
     tuition = int(order.get("tuition_vnd") or 0)
@@ -486,6 +493,7 @@ def order_view(order: dict, *, product: Optional[dict], cfg: EnrollmentConfig,
         "cancel_reason": cancel_reason,
         "cancel_note": cancel_note,
         "cancelled_at": iso(order.get("cancelled_at")),
+        "entitlement_starts_at": iso(entitlement_starts_at) if confirmed else None,
         "entitlement_expires_at": iso(entitlement_expires_at) if confirmed else None,
         # Credits added at confirmation (the RPC grants exactly ai_credits);
         # carried credits are read at /api/me/courses.
@@ -498,11 +506,16 @@ def order_views(orders: list[dict], cfg: Optional[EnrollmentConfig] = None) -> l
     """Order objects for many rows with two batched reads."""
     cfg = cfg or enrollment_config()
     products = fetch_products(o.get("product_id") for o in orders)
-    expiries = fetch_entitlement_expiries(o.get("entitlement_id") for o in orders
-                                          if o.get("status") == "confirmed")
+    windows = fetch_entitlement_windows(o.get("entitlement_id") for o in orders
+                                        if o.get("status") == "confirmed")
     return [
-        order_view(o, product=products.get(str(o.get("product_id"))), cfg=cfg,
-                   entitlement_expires_at=expiries.get(str(o.get("entitlement_id"))))
+        order_view(
+            o,
+            product=products.get(str(o.get("product_id"))),
+            cfg=cfg,
+            entitlement_starts_at=(windows.get(str(o.get("entitlement_id"))) or (None, None))[0],
+            entitlement_expires_at=(windows.get(str(o.get("entitlement_id"))) or (None, None))[1],
+        )
         for o in orders
     ]
 

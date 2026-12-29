@@ -222,3 +222,16 @@ export function answerForQuestion(question, answers) {
   const value = answers[question.qNum];
   return typeof value === 'string' ? value.trim() : '';
 }
+
+// D-466: a letter only Vietnamese writes (tone marks, ă â đ ê ô ơ ư).
+const VIETNAMESE_LETTER = /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/iu;
+
+/** True when a Reading explanation has text and no Vietnamese letter, so the
+ * page labels it "Giải thích (tiếng Anh)". A translated (or mixed) one has at
+ * least one such letter and keeps the plain form. */
+export function isEnglishOnlyExplanation(text) {
+  if (typeof text !== 'string' || !text.trim()) return false;
+  // NFC first: text pasted from Word/macOS can carry the marks as separate
+  // combining characters (NFD), which the class above would miss.
+  return !VIETNAMESE_LETTER.test(text.normalize('NFC'));
+}

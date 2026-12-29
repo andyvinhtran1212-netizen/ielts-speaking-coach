@@ -81,13 +81,13 @@ describe('ResultGradingSource', () => {
 });
 
 describe('ResultPendingReview', () => {
-  it('teacher waiting: ordered steps, the current one marked, and the notification sentence', () => {
+  it('teacher waiting: ordered steps, the current one marked, and the sentence that names the block on Hôm nay', () => {
     render(<ResultPendingReview status="graded" reviewMode="teacher_review" submittedAt="30/10/2026" backHref="/writing/dashboard" />);
     const list = screen.getByRole('list', { name: 'Tiến trình bài viết' });
     const items = within(list).getAllByRole('listitem');
     expect(items.map((li) => li.textContent)).toEqual(['Đã nộp', 'AI đã chấm', 'Giáo viên đang duyệt', 'Trả kết quả']);
     expect(items.map((li) => li.getAttribute('aria-current'))).toEqual([null, null, 'step', null]);
-    expect(screen.getByText('Bạn sẽ nhận thông báo khi có kết quả.')).toBeTruthy();
+    expect(screen.getByText('Kết quả sẽ hiện ở mục "Vừa có kết quả" trên trang Hôm nay.')).toBeTruthy();
     expect(screen.getByText('Đã nộp: 30/10/2026')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Quay lại' }).getAttribute('href')).toBe('/writing/dashboard');
   });
@@ -111,8 +111,10 @@ describe('ResultPendingReview', () => {
 
 describe('RetryCreditLine', () => {
   it('prints the FR-058 sentence', () => {
-    render(<RetryCreditLine units={1} balance={4} />);
-    expect(screen.getByText('Làm lại sẽ dùng 1 lượt chấm AI. Bạn còn 4 lượt, Writing và Speaking dùng chung.')).toBeTruthy();
+    const view = render(<RetryCreditLine units={1} balance={4} skillLabel="Writing" />);
+    expect(screen.getByText('Làm lại sẽ dùng 1 lượt chấm AI. Bạn còn 4 lượt chấm Writing.')).toBeTruthy();
+    view.rerender(<RetryCreditLine units={1} balance={4} />);
+    expect(screen.getByText('Làm lại sẽ dùng 1 lượt chấm AI. Bạn còn 4 lượt.')).toBeTruthy();
   });
 
   it.each([null, undefined])('renders nothing when the balance is %s', (balance) => {

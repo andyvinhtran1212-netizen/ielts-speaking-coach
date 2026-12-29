@@ -188,9 +188,10 @@ describe('HELP-BUYER-RULES-COPY-1 (D-367, Andy 20/12 09:27 VN): three buyer rule
       byId('gia-han-co-ly-do').a,
       'Khoá không tự tạm dừng. Nếu bạn ốm, đi thi hoặc bận việc gia đình, hãy nhắn cho chúng tôi, tốt nhất trước ngày hết hạn; mỗi khoá được gia hạn một lần, tối đa 14 ngày.',
     );
+    // Second sentence: item 756, awaiting Andy's line before production. Only Terms 4.1 states the 7 days.
     assert.equal(
       byId('doi-khoa').a,
-      'Hệ thống không đổi khoá trực tiếp. Trong 7 ngày kể từ khi đơn được xác nhận và khi bạn chưa nộp bài chấm AI nào, bạn có thể xin hoàn tiền theo Điều 4.1 rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
+      'Hệ thống không đổi khoá trực tiếp. Khi còn đủ điều kiện hoàn tiền ở Điều 4.1, bạn có thể xin hoàn tiền rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
     );
     assert.equal(
       byId('chuyen-nhuong').a,
@@ -220,6 +221,35 @@ describe('HELP-BUYER-RULES-COPY-1 (D-367, Andy 20/12 09:27 VN): three buyer rule
   }
 });
 
+describe('HELP-FAQ-REFUND-RENEW-1 answer (1) (D-316, after item 279): refund', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+
+  test('"hoan-tien" follows the three buyer rules (D-367), before "mua-cho-nguoi-khac" (D-322), with the approved wording', () => {
+    const ids = group.items.map((it) => it.id);
+    assert.deepEqual(ids.slice(-3), ['chuyen-nhuong', 'hoan-tien', 'mua-cho-nguoi-khac']);
+    const item = group.items.find((it) => it.id === 'hoan-tien');
+    assert.equal(item.q, 'Hoàn tiền thế nào?');
+    assert.equal(
+      item.a,
+      'Trong 7 ngày kể từ ngày đơn được xác nhận, nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Nếu bạn đăng ký lại khi khoá cũ còn hạn, 7 ngày và điều kiện chưa nộp bài được tính từ ngày kỳ mới bắt đầu. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc chính sách này. Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…); đừng gửi số tài khoản trong yêu cầu đầu tiên. Chi tiết xem Điều khoản, mục Hoàn tiền.',
+    );
+    assert.equal(item.href, '/terms#hoan-tien');
+    assert.equal(item.link, 'Đọc mục Hoàn tiền');
+  });
+
+  for (const query of ['hoàn tiền', 'hoan tien']) {
+    test(`searching "${query}" finds it`, () => {
+      const { groups } = filterHelp(HELP_GROUPS, query);
+      assert.ok(groups.some((g) => g.items.some((it) => it.id === 'hoan-tien')));
+    });
+  }
+
+  test('"hết lượt" still finds the credit-expiry answer', () => {
+    const { groups } = filterHelp(HELP_GROUPS, 'hết lượt');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-luot')));
+  });
+});
+
 describe('BUY-FOR-OTHERS-MINOR-CLASS-1 part A (D-322): registering a course for someone else', () => {
   const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
 
@@ -229,7 +259,7 @@ describe('BUY-FOR-OTHERS-MINOR-CLASS-1 part A (D-322): registering a course for 
     assert.equal(item.q, 'Đăng ký khoá cho người khác được không, ví dụ mua cho con hay mua hộ bạn?');
     assert.equal(
       item.a,
-      'Khoá được mở trên tài khoản tạo đơn, nên hãy để người học đăng nhập bằng tài khoản của chính họ rồi tạo đơn. Người học gửi hướng dẫn chuyển khoản trên trang đơn cho người trả tiền; ai chuyển cũng được, miễn ghi đúng nội dung là mã đơn. Bạn không tự chuyển khoá sang tài khoản khác được. Nếu lỡ tạo đơn bằng tài khoản khác, hãy liên hệ chúng tôi kèm mã đơn.',
+      'Khoá được mở trên tài khoản tạo đơn, nên hãy để người học đăng nhập bằng tài khoản của chính họ rồi tạo đơn. Người học gửi hướng dẫn chuyển khoản trên trang đơn cho người trả tiền; ai chuyển cũng được, miễn ghi đúng nội dung là mã đơn. Bạn không tự chuyển khoá sang tài khoản khác được. Nếu lỡ tạo đơn bằng tài khoản khác, hãy liên hệ chúng tôi kèm mã đơn. Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên; cha mẹ vẫn có thể chuyển khoản hộ, nhưng đơn phải tạo trên tài khoản của chính người học.',
     );
     assert.equal(item.link, 'Xem các khoá');
     assert.equal(item.href, '/courses');
@@ -237,7 +267,7 @@ describe('BUY-FOR-OTHERS-MINOR-CLASS-1 part A (D-322): registering a course for 
 
   // The search is a substring match over q + a, so the phrases a parent types
   // must be in the copy itself; "mua ho" is the unaccented form.
-  for (const query of ['mua cho con', 'người khác', 'mua hộ', 'mua ho']) {
+  for (const query of ['mua cho con', 'người khác', 'mua hộ', 'mua ho', '18 tuổi']) {
     test(`searching "${query}" finds it`, () => {
       const { groups } = filterHelp(HELP_GROUPS, query);
       assert.ok(groups.some((g) => g.items.some((it) => it.id === 'mua-cho-nguoi-khac')));

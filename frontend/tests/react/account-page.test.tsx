@@ -128,6 +128,37 @@ describe('/account', () => {
     expect(screen.getByText('Chưa có lượt nào được cộng hay dùng.')).toBeTruthy();
   });
 
+  const zero = { total: 0, by_kind: { online: 0, class: 0 } };
+  const membership = course({ course_code: null, title: 'Lớp sáng', kind: null, source: 'class_membership', can_renew: false, credits: null });
+  const oldCode = course({ course_code: null, title: null, kind: null, source: 'legacy_access_code', can_renew: false, credits: null });
+  const spent = course({ credits: { balance: 0, usable_from: null, usable_until: null, carry_balance: 0, carry_expires_at: null } });
+  const { kind: _kind, ...noKind } = membership;
+  it.each([
+    ['class membership only', [membership], null],
+    ['old code only', [oldCode], null],
+    ['membership and old code', [membership, oldCode], null],
+    ['a buyer with 10 left', [course({})], '10 lượt', { total: 10, by_kind: { online: 10, class: 0 } }],
+    ['a buyer who used everything', [spent], '0 lượt'],
+    ['a buyer whose course ended, still in a class', [{ ...spent, state: 'expired' }, membership], '0 lượt'],
+    ['a revoked online course, still in a class', [{ ...spent, state: 'revoked' }, membership], '0 lượt'],
+    ['class and online', [course({}), membership], '11 lượt', { total: 11, by_kind: { online: 11, class: 0 } }],
+    ['a class course with a product and 0 left', [{ ...spent, kind: 'class', source: 'access_code' }], '0 lượt'],
+    ['no course and no class', [], '0 lượt'],
+    ['a row without the kind field', [noKind], '0 lượt'],
+  ] as [string, object[], string | null, object?][])('item 1177: %s', async (_name, items, shown, credits = zero) => {
+    state.courses = coursesPayload({ items, credits });
+    state.credits = [{ balance: 0, items: [], next_cursor: null }];
+    await mount();
+    const block = screen.queryByRole('region', { name: 'Lượt chấm AI còn lại' });
+    if (shown === null) {
+      expect(block).toBeNull();
+      expect(document.body.textContent).not.toMatch(/\b0 lượt/);
+    } else {
+      expect(block?.textContent).toContain(`còn lại${shown}`);
+    }
+    expect(screen.getByRole('region', { name: 'Lịch sử lượt' })).toBeTruthy();
+  });
+
   it('a class course says "Mã do admin cấp" and never offers "Đăng ký lại", even with can_renew', async () => {
     state.courses = coursesPayload({ items: [course({ kind: 'class', title: 'Lớp IELTS tối 2-4-6', can_renew: true })] });
     state.credits = [{ balance: 6, items: [], next_cursor: null }];
@@ -254,7 +285,7 @@ describe('/account', () => {
   it('a failing /api/me/courses (503) says so instead of pretending there is no course', async () => {
     state.coursesStatus = 503;
     await mount();
-    expect(screen.getByText('Chưa tải được thông tin khoá. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(screen.getByText('Chưa tải được thông tin khoá.')).toBeTruthy();
     expect(screen.queryByText('Thông tin khoá online sẽ có khi bạn đăng ký.')).toBeNull();
   });
 
@@ -268,18 +299,74 @@ describe('/account', () => {
     expect(screen.getByText('Còn 8 ngày')).toBeTruthy();
   });
 
+  // COURSE-RENEW-PENDING-ORDER-1 (D-436): an open order wins over can_renew
+  // (active or expired) and never sits next to "Đăng ký lại".
+  it('renewal branches: (a) open order → "Xem đơn", (b) can renew → "Đăng ký lại", (c) expired and closed → a line, no button', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    try {
+      state.courses = coursesPayload({ items: [
+        course({ course_code: 'A1', title: 'Khoá còn hạn có đơn', can_renew: false, renew_order_code: 'AVER-ACT234' }),
+        course({ course_code: 'E1', title: 'Khoá hết hạn có đơn', state: 'expired', days_left: 0, can_renew: true, renew_order_code: 'AVER-ABC234' }),
+        course({ course_code: 'R1', title: 'Khoá gia hạn được', state: 'expired', days_left: 0, can_renew: true }),
+        course({ course_code: 'X1', title: 'Khoá đã đóng', state: 'expired', days_left: 0, can_renew: false }),
+      ] });
+      state.credits = [{ balance: 17, items: [], next_cursor: null }];
+      await mount();
+      const row = (title: string) => screen.getByText(title).closest('li') as HTMLElement;
+      for (const [title, code] of [['Khoá còn hạn có đơn', 'AVER-ACT234'], ['Khoá hết hạn có đơn', 'AVER-ABC234']]) {
+        expect(within(row(title)).getByText('Đơn gia hạn của bạn đang được xử lý.')).toBeTruthy();
+        expect(within(row(title)).getByRole('link', { name: 'Xem đơn' }).getAttribute('href')).toBe(`/enroll/${code}`);
+        expect(within(row(title)).queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+      }
+      expect(within(row('Khoá gia hạn được')).getByRole('link', { name: 'Đăng ký lại' }).getAttribute('href')).toBe('/courses');
+      expect(within(row('Khoá gia hạn được')).queryByText('Đơn gia hạn của bạn đang được xử lý.')).toBeNull();
+      expect(within(row('Khoá đã đóng')).getByText('Khoá này hiện chưa mở đăng ký lại.')).toBeTruthy();
+      expect(within(row('Khoá đã đóng')).queryByRole('link')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('when two terms of one online course are both expired, shows one row with "Đăng ký lại" and no closed copy (611)', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    try {
+      for (const slugs of [['writing-65', 'writing-65'], ['writing-v1', 'writing-v2']]) {
+        state.courses = coursesPayload({ items: [
+          course({
+            course_code: 'W65', product_slug: slugs[0], title: 'Writing 6.5 kỳ 1',
+            state: 'expired', days_left: 0, expires_at: '2026-09-14T00:00:00Z', can_renew: false,
+          }),
+          course({
+            course_code: 'W65', product_slug: slugs[1], title: 'Writing 6.5 kỳ 2',
+            state: 'expired', days_left: 0, expires_at: '2026-12-18T00:00:00Z', can_renew: true,
+          }),
+        ] });
+        state.credits = [{ balance: 0, items: [], next_cursor: null }];
+        await mount();
+        const online = screen.getByRole('region', { name: 'Khoá online' });
+        expect(within(online).getAllByRole('listitem')).toHaveLength(1);
+        expect(within(online).getByText('Writing 6.5 kỳ 2')).toBeTruthy();
+        expect(within(online).getByRole('link', { name: 'Đăng ký lại' })).toBeTruthy();
+        expect(within(online).queryByText('Khoá này hiện chưa mở đăng ký lại.')).toBeNull();
+        cleanup();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('G04 not there and the class read fails or is degraded: a warning, never "Bạn chưa ở lớp nào"', async () => {
     state.clsFails = true;
     await mount();
     let classes = screen.getByRole('region', { name: 'Khoá của lớp' });
-    expect(within(classes).getByText('Chưa tải đủ thông tin lớp của bạn. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(within(classes).getByText('Chưa tải đủ thông tin lớp của bạn.')).toBeTruthy();
     expect(within(classes).queryByText('Bạn chưa ở lớp nào.')).toBeNull();
     cleanup();
     state.clsFails = false;
     state.cls = { has_class: true, degraded: ['class'], classes: [{ id: 'k1', name: null }] };
     await mount();
     classes = screen.getByRole('region', { name: 'Khoá của lớp' });
-    expect(within(classes).getByText('Chưa tải đủ thông tin lớp của bạn. Tải lại trang để thử lại.')).toBeTruthy();
+    expect(within(classes).getByText('Chưa tải đủ thông tin lớp của bạn.')).toBeTruthy();
     expect(within(classes).queryByText('Bạn chưa ở lớp nào.')).toBeNull();
     cleanup();
     state.cls = { has_class: false };

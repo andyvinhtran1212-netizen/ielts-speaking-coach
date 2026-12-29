@@ -10,13 +10,53 @@
 // No activation gate: reading the Library never needs an activated account.
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { PublicShell } from '@/components/ui/shell/public-shell';
-import { LearnerShell } from '@/components/ui/shell/learner-shell';
+import { SessionShell } from '@/components/ui/shell/session-shell';
 import type { LearnerUser } from '@/components/ui/shell/account-menu';
 import { getCurrentUser } from '@/lib/auth-api';
-import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
+import { AuthProvider, useAuth, type AuthStatus } from '@/lib/auth/auth-provider';
+import type { SiteOperator } from '@/lib/site-info-model.mjs';
 
 type Profile = { accountId: string; displayName: string | null; isAdmin: boolean; isInstructor?: boolean; expired?: boolean };
+
+export type EpochState = {
+  epoch: number;
+  settled: 'none' | 'guest' | 'account';
+  accountId: string | null;
+};
+
+/**
+ * Keep the content DOM mounted across initial hydration (loading -> guest or
+ * signed-in), same-account refresh, and `/auth/me` 401. Bump immediately
+ * during render when leaving an account (even back to `initial-loading`),
+ * switching A -> B, or signing in after the frame already settled as guest
+ * (including when passing through `initial-loading` after guest).
+ */
+export function nextEpochState(prev: EpochState, status: AuthStatus, accountId: string | null): EpochState {
+  if (status === 'initial-loading') {
+    if (prev.settled === 'account') {
+      return { epoch: prev.epoch + 1, settled: 'guest', accountId: null };
+    }
+    return prev;
+  }
+
+  if (status === 'signed-out' || !accountId) {
+    if (prev.settled === 'account') {
+      return { epoch: prev.epoch + 1, settled: 'guest', accountId: null };
+    }
+    if (prev.settled === 'none') {
+      return { epoch: prev.epoch, settled: 'guest', accountId: null };
+    }
+    return prev;
+  }
+
+  if (prev.settled === 'none') {
+    return { epoch: prev.epoch, settled: 'account', accountId };
+  }
+  if (prev.settled === 'guest' || prev.accountId !== accountId) {
+    return { epoch: prev.epoch + 1, settled: 'account', accountId };
+  }
+  return prev;
+}
 
 /** Two initials from the name ("Vũ Thu Trang" → "VT"), else the email's first letter. */
 export function learnerInitials(name: string | null, email: string): string {
@@ -25,10 +65,27 @@ export function learnerInitials(name: string | null, email: string): string {
   return letters.toLocaleUpperCase('vi');
 }
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   const { status, user } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [epochState, setEpochState] = useState<EpochState>({
+    epoch: 0,
+    settled: 'none',
+    accountId: null,
+  });
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
+  const nextEpoch = nextEpochState(epochState, status, accountId);
+  if (nextEpoch !== epochState) {
+    setEpochState(nextEpoch);
+  }
 
   useEffect(() => {
     if (!accountId) return undefined;
@@ -64,22 +121,39 @@ function Frame({ children }: { children: ReactNode }) {
 
   // A profile read for another account (switch in another tab) is never shown.
   const own = accountId && profile?.accountId === accountId ? profile : null;
-  if (!accountId || !user || own?.expired) return <PublicShell active="library">{children}</PublicShell>;
+  const publicProps = { active: 'library' as const, operator, operatorSlot };
+  const learner = !accountId || !user || own?.expired
+    ? null
+    : (() => {
+      const email = user.email ?? '';
+      const name = own?.displayName?.trim() || email;
+      const learnerUser: LearnerUser = { name, email, initials: learnerInitials(own?.displayName ?? null, email) };
+      return {
+        user: learnerUser,
+        canSwitchToAdmin: own?.isAdmin ?? false,
+        canSwitchToInstructor: own?.isInstructor ?? false,
+      };
+    })();
 
-  const email = user.email ?? '';
-  const name = own?.displayName?.trim() || email;
-  const learner: LearnerUser = { name, email, initials: learnerInitials(own?.displayName ?? null, email) };
   return (
-    <LearnerShell user={learner} canSwitchToAdmin={own?.isAdmin ?? false} canSwitchToInstructor={own?.isInstructor ?? false}>
+    <SessionShell publicProps={publicProps} learner={learner} contentEpoch={nextEpoch.epoch}>
       {children}
-    </LearnerShell>
+    </SessionShell>
   );
 }
 
-export function LibraryFrame({ children }: { children: ReactNode }) {
+export function LibraryFrame({
+  operator,
+  operatorSlot,
+  children,
+}: {
+  operator?: SiteOperator | null;
+  operatorSlot?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <AuthProvider>
-      <Frame>{children}</Frame>
+      <Frame operator={operator} operatorSlot={operatorSlot}>{children}</Frame>
     </AuthProvider>
   );
 }

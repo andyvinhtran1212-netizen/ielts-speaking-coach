@@ -11,6 +11,7 @@ import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { quizHistoryBankDisplay } from '@/lib/quiz-history-display-model.mjs';
+import { formatVnDate } from '@/lib/account-model.mjs';
 import {
   quizProgressCopy,
   quizProgressMasteredPrefix,
@@ -25,7 +26,7 @@ interface ProgressTotals {
   avg_accuracy?: number | null;
 }
 
-interface ProgressBank {
+export interface ProgressBank {
   bank_id: string;
   code?: string | null;
   title?: string | null;
@@ -35,7 +36,7 @@ interface ProgressBank {
   in_progress: number;
 }
 
-interface ProgressSession {
+export interface ProgressSession {
   code?: string | null;
   accuracy?: number | null;
   words_mastered?: number | null;
@@ -44,13 +45,13 @@ interface ProgressSession {
   ended_by?: string | null;
 }
 
-interface QuizProgressPayload {
+export interface QuizProgressPayload {
   totals?: ProgressTotals;
   banks?: ProgressBank[];
   recent_sessions?: ProgressSession[];
 }
 
-interface MistakeQuestion {
+export interface MistakeQuestion {
   qid: string;
   prompt?: string | null;
   hint?: string | null;
@@ -61,7 +62,7 @@ interface MistakeQuestion {
   wrong_times?: number | null;
 }
 
-interface MistakeItem {
+export interface MistakeItem {
   bank_id: string;
   item_key: string;
   item_label?: string | null;
@@ -73,7 +74,7 @@ interface MistakeItem {
   questions: MistakeQuestion[];
 }
 
-interface MistakesPayload {
+export interface MistakesPayload {
   items?: MistakeItem[];
   attempts_scanned?: number;
   capped?: boolean;
@@ -83,7 +84,7 @@ function queryFor(skill: string) {
   return skill ? `?skill_area=${encodeURIComponent(skill)}` : '';
 }
 
-function formatPercent(value?: number | null) {
+export function formatPercent(value?: number | null) {
   return value == null ? '—' : `${Math.round(value * 100)}%`;
 }
 
@@ -96,7 +97,7 @@ function formatDuration(value?: number | null) {
   return `${seconds}s`;
 }
 
-function mistakeHeading(item: MistakeItem): string {
+export function mistakeHeading(item: MistakeItem): string {
   const label = (item.item_label || '').trim();
   if (label) return label;
   // Per-item skill_area check so unfiltered mixed lists never expose internal Grammar keys.
@@ -115,7 +116,7 @@ function mistakeHeading(item: MistakeItem): string {
 
 // Chỉ hỗ trợ đúng hai quy ước mà player dùng: **đậm** và _____. React tự
 // escape mọi chuỗi còn lại nên prompt từ kho nội dung không thể chèn HTML.
-function FormattedText({ value }: { value?: string | null }) {
+export function FormattedText({ value }: { value?: string | null }) {
   const parts = String(value ?? '').split(/(\*\*.+?\*\*|_{2,})/g);
   return parts.map((part, index): ReactNode => {
     if (part.startsWith('**') && part.endsWith('**')) {
@@ -146,7 +147,7 @@ function ExplanationInline({ value }: { value: string }) {
   });
 }
 
-function ExplanationBlocks({ value }: { value: string }) {
+export function ExplanationBlocks({ value }: { value: string }) {
   const blocks = parseCourseExplanation(value) as ExplanationBlock[];
   return (
     <div className="course-explain">
@@ -189,7 +190,7 @@ function StatCard({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function safeArticleUrl(value?: string | null) {
+export function safeArticleUrl(value?: string | null) {
   if (!value) return null;
   if (value.startsWith('/') && !value.startsWith('//')) return value;
   try {
@@ -243,7 +244,7 @@ interface RetryTarget {
   isCourse: boolean;
 }
 
-function practiceDestination(skill: string, items?: MistakeItem[], banks?: ProgressBank[]) {
+export function practiceDestination(skill: string, items?: MistakeItem[], banks?: ProgressBank[]) {
   const copy = quizProgressCopy(resolveQuizProgressSkillArea(skill, banks, items));
   return { href: copy.practiceHref, label: copy.practiceLabel };
 }
@@ -262,7 +263,7 @@ function safeQuizRetryHref(value?: string | null) {
   }
 }
 
-function retryTargetForItem(item: MistakeItem): RetryTarget | null {
+export function retryTargetForItem(item: MistakeItem): RetryTarget | null {
   if (item.skill_area === 'course') {
     return { href: '/course/assigned', label: 'Mở bài trong Lớp học', isCourse: true };
   }
@@ -393,6 +394,18 @@ function MistakesSection({ data, error, skill, banks, onRetry }: {
   );
 }
 
+// G02-T08: session rows carry only the bank code; name them from the same
+// response's banks (same skill) instead of showing the internal code.
+export function bankTitlesByCode(banks: ProgressBank[], skill: string): Map<string, string> {
+  const titles = new Map<string, string>();
+  for (const bank of banks) {
+    if (bank.code && bank.title && (!skill || bank.skill_area === skill) && !titles.has(bank.code)) {
+      titles.set(bank.code, bank.title);
+    }
+  }
+  return titles;
+}
+
 function ProgressContent({ progress, children, skill, copy }: {
   progress: QuizProgressPayload;
   children: ReactNode;
@@ -402,14 +415,7 @@ function ProgressContent({ progress, children, skill, copy }: {
   const totals = progress.totals || {};
   const banks = progress.banks || [];
   const sessions = progress.recent_sessions || [];
-  // G02-T08: session rows carry only the bank code; name them from the same
-  // response's banks (same skill) instead of showing the internal code.
-  const bankTitles = new Map<string, string>();
-  for (const bank of banks) {
-    if (bank.code && bank.title && (!skill || bank.skill_area === skill) && !bankTitles.has(bank.code)) {
-      bankTitles.set(bank.code, bank.title);
-    }
-  }
+  const bankTitles = bankTitlesByCode(banks, skill);
 
   return (
     <>
@@ -484,7 +490,7 @@ function ProgressContent({ progress, children, skill, copy }: {
                     <td data-label={copy.masteredColumn}>{session.words_mastered || 0}</td>
                     <td data-label="Thời gian">{session.duration_sec ? formatDuration(session.duration_sec) : '—'}</td>
                     <td data-label="Kết thúc">
-                      {(session.ended_at || '').slice(0, 10) || '—'}
+                      {formatVnDate(session.ended_at) ?? '—'}
                       {session.ended_by === 'paused' ? <>{' '}<span className="av-badge av-badge-warning">tạm dừng</span></> : null}
                     </td>
                   </tr>
@@ -525,7 +531,8 @@ export function QuizProgressLoading() {
   return <PageFrame copy={quizProgressCopy('mixed')}><p className="pg-empty">Đang tải…</p></PageFrame>;
 }
 
-export function QuizProgressBehavior() {
+/** Both reads of the page, their retries and the account guard; shared with `quiz-progress-v2.tsx`. */
+export function useQuizProgress() {
   const { status, user } = useAuth();
   const searchParams = useSearchParams();
   const skill = (searchParams?.get('skill_area') || '').trim().toLowerCase();
@@ -666,6 +673,20 @@ export function QuizProgressBehavior() {
   }, [requestKey, skill, mistakesReloadVersion]);
 
   const copy = quizProgressCopy(resolveQuizProgressSkillArea(skill, progress?.banks, mistakes?.items));
+
+  return {
+    status, skill, requestKey, copy,
+    progress, progressError, setReloadVersion,
+    mistakes, mistakesError, mistakesReloadVersion, setMistakesReloadVersion,
+  };
+}
+
+export function QuizProgressBehavior() {
+  const {
+    status, skill, requestKey, copy,
+    progress, progressError, setReloadVersion,
+    mistakes, mistakesError, mistakesReloadVersion, setMistakesReloadVersion,
+  } = useQuizProgress();
 
   useEffect(() => {
     const chrome = document.querySelector('aver-chrome');

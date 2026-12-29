@@ -18,6 +18,7 @@ that prefix would shadow these routes. Keep both surfaces reachable.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from uuid import UUID
 
@@ -57,13 +58,14 @@ async def list_topics(
     authorization: str | None = Header(None),
 ):
     await require_admin(authorization)
-    return topic_service.list_topics(skill_area=skill_area)
+    return await asyncio.to_thread(topic_service.list_topics, skill_area=skill_area)
 
 
 @router.post("", status_code=201)
 async def create_topic(body: TopicCreate, authorization: str | None = Header(None)):
     await require_admin(authorization)
-    return topic_service.create_topic(
+    return await asyncio.to_thread(
+        topic_service.create_topic,
         title=body.title,
         slug=body.slug,
         skill_area=body.skill_area,
@@ -77,7 +79,7 @@ async def create_topic(body: TopicCreate, authorization: str | None = Header(Non
 @router.get("/{topic_id}")
 async def get_topic(topic_id: UUID, authorization: str | None = Header(None)):
     await require_admin(authorization)
-    return topic_service.get_topic(str(topic_id))
+    return await asyncio.to_thread(topic_service.get_topic, str(topic_id))
 
 
 @router.patch("/{topic_id}")
@@ -87,16 +89,16 @@ async def update_topic(
     await require_admin(authorization)
     # Only forward fields the caller actually set (partial update).
     data = body.model_dump(exclude_unset=True)
-    return topic_service.update_topic(str(topic_id), data)
+    return await asyncio.to_thread(topic_service.update_topic, str(topic_id), data)
 
 
 @router.delete("/{topic_id}")
 async def delete_topic(topic_id: UUID, authorization: str | None = Header(None)):
     await require_admin(authorization)
-    return topic_service.delete_topic(str(topic_id))
+    return await asyncio.to_thread(topic_service.run_content_write, topic_service.delete_topic, str(topic_id))
 
 
 @router.get("/{topic_id}/bundle")
 async def get_topic_bundle(topic_id: UUID, authorization: str | None = Header(None)):
     await require_admin(authorization)
-    return topic_service.get_topic_bundle(str(topic_id))
+    return await asyncio.to_thread(topic_service.get_topic_bundle, str(topic_id))

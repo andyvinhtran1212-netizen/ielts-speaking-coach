@@ -40,5 +40,11 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
 export default async function CourseEnrollPage({ params }: Params) {
   const [course, site] = await Promise.all([courseOr404(params), getSiteInfo()]);
-  return <EnrollPage course={course} ordersOpen={site.orders_open} />;
+  return (
+    <EnrollPage
+      course={course}
+      ordersOpen={site.orders_open}
+      operatorName={site.operator.name}
+    />
+  );
 }

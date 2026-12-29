@@ -789,6 +789,54 @@ describe('partial grading notice (tính trên x/y câu)', () => {
     assert.deepEqual(purgedView.cards[2].bandPills, []);
   });
 
+  test('optional followup questions do not inflate total or trigger partial-grading warnings (mục 37)', () => {
+    const scored = { band_fc: 6, band_lr: 7, band_gra: 6, band_p: 7 };
+    const followupQ = { ...question('q-f'), question_type: 'followup' };
+    const skippedFollowup = buildSessionResult({
+      id: 's-followup-skipped',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2'), question('q3'), followupQ],
+      responses: [
+        response('q1', scored, { overall_band: 6.5 }),
+        response('q2', scored, { overall_band: 6.5 }),
+        response('q3', scored, { overall_band: 6.5 }),
+      ],
+    });
+    assert.equal(skippedFollowup.partialGrading, null);
+
+    const partialWithSkippedFollowup = buildSessionResult({
+      id: 's-followup-partial',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2'), question('q3'), followupQ],
+      responses: [
+        response('q1', scored, { overall_band: 6.5 }),
+        response('q2', scored, { overall_band: 6.5 }),
+        response('q3', null, { grading_status: 'failed', overall_band: null }),
+      ],
+    });
+    assert.equal(partialWithSkippedFollowup.partialGrading?.graded, 2);
+    assert.equal(partialWithSkippedFollowup.partialGrading?.total, 3);
+    assert.equal(partialWithSkippedFollowup.partialGrading?.notice, 'Phiên này mới chấm 2/3 câu — điểm đang tính trên 2/3 câu.');
+
+    const partialWithGradedFollowup = buildSessionResult({
+      id: 's-followup-graded-ignored',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2'), question('q3'), followupQ],
+      responses: [
+        response('q1', scored, { overall_band: 6.5 }),
+        response('q2', scored, { overall_band: 6.5 }),
+        response('q3', null, { grading_status: 'failed', overall_band: null }),
+        response('q-f', { band_fc: 7, band_lr: 7, band_gra: 7, band_p: 7 }, { overall_band: 7 }),
+      ],
+    });
+    assert.equal(partialWithGradedFollowup.partialGrading?.graded, 2);
+    assert.equal(partialWithGradedFollowup.partialGrading?.total, 3);
+    assert.equal(partialWithGradedFollowup.partialGrading?.notice, 'Phiên này mới chấm 2/3 câu — điểm đang tính trên 2/3 câu.');
+  });
+
   test('legacy rows without grading_status=completed do not synthesize canonical criterion bands', () => {
     const view = buildSessionResult({
       id: 'legacy-null-status',
@@ -864,7 +912,21 @@ describe('partial grading notice (tính trên x/y câu)', () => {
     assert.equal(purgedView.cards[0].speechRateText, null);
   });
 
-  test('buildPreviousSameTopicComparison builds arrows, omits missing criteria, and rejects ineligible sessions', () => {
+  test('the date of the earlier session carries its year once the year is over', (t) => {
+    const dateAt = (now) => {
+      t.mock.timers.setTime(Date.parse(now));
+      return buildSessionResult({
+        id: 's-curr', status: 'completed', mode: 'practice', overall_band: 6.0, questions: [], responses: [],
+        previous_same_topic: { session_id: 's-prev', completed_at: '2026-12-31T16:30:00Z', overall_band: 5.5 },
+      }).previousSameTopic.dateLabel;
+    };
+    t.mock.timers.enable({ apis: ['Date'] });
+    assert.equal(dateAt('2026-12-31T23:40:00+07:00'), '31/12');
+    assert.equal(dateAt('2027-01-01T00:10:00+07:00'), '31/12/2026');
+  });
+
+  test('buildPreviousSameTopicComparison builds arrows, omits missing criteria, and rejects ineligible sessions', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-26T03:00:00Z') });
     const prev = {
       session_id: 's-prev',
       completed_at: '2026-12-04T03:00:00Z',

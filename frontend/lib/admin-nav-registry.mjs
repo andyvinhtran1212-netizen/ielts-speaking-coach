@@ -51,7 +51,7 @@ export const ADMIN_NAV_GROUPS = Object.freeze([
   {
     id: 'grading', label: 'Chấm bài', icon: 'clipboard', items: [
       item('writing-queue', 'Writing', '/admin/writing/queue', { countKey: 'writing_review' }),
-      soon('speaking-grading', 'Speaking', { plannedHref: '/admin/speaking/grading', countKey: 'speaking_mock_pending' }),
+      item('speaking-grading', 'Speaking', '/admin/speaking/grading', { countKey: 'speaking_mock_pending' }),
       item('regrade', 'Yêu cầu chấm lại', '/admin/writing/regrade-requests', { countKey: 'regrade_new' }),
     ],
   },
@@ -93,7 +93,7 @@ const r = (pattern, kind, group, itemId, redirectTo) => (
 export const ADMIN_ROUTES = Object.freeze([
   r('/admin', 'nav', 'overview', 'todo'),
   r('/admin/dashboard/reading-attempts', 'context', 'reports', 'activity'),
-  r('/admin/users', 'redirect', 'learners', 'learners', '/admin/learners'),
+  r('/admin/users', 'context', 'learners', 'learners'),
   r('/admin/students', 'redirect', 'learners', 'learners', '/admin/learners'),
   r('/admin/classes', 'nav', 'learners', 'classes'),
   r('/admin/classes/[cohortId]', 'context', 'learners', 'classes'),

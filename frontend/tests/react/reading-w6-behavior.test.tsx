@@ -286,6 +286,9 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
       review: [{ q_num: 1, passage_order: 1, correct: false, user_answer: '', expected: 'A', prompt: 'Q1' }],
     });
 
+    // Item 421: the class is set in an effect after the data arrives, so wait
+    // for it (default timeout), and prove it was not already on the body.
+    expect(document.body.classList.contains('is-exam-preview')).toBe(false);
     const previewView = render(<ReadingReviewWorkspace />);
     expect(await screen.findByText('Admin Preview W6')).toBeTruthy();
     expect(apiGetWith).toHaveBeenCalledWith(
@@ -293,7 +296,7 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
       undefined,
       expect.objectContaining({ noRedirect: true, signal: expect.any(AbortSignal) }),
     );
-    expect(document.body.classList.contains('is-exam-preview')).toBe(true);
+    await waitFor(() => expect(document.body.classList.contains('is-exam-preview')).toBe(true));
     expect(screen.getByText(/XEM TRƯỚC/i)).toBeTruthy();
     expect(fb.mountSurvey).not.toHaveBeenCalled();
     expect(fb.attachCardFlag).not.toHaveBeenCalled();
@@ -498,7 +501,6 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
 
     // 1. New sitting created via POST /sittings (created: true): resumes must NOT increment.
     nav.params = new URLSearchParams('code=MOCK-NEW-W6');
-    apiPost.mockResolvedValueOnce({ id: 'sit-new-6', created: true });
     apiGetWith.mockResolvedValueOnce({
       sitting: { id: 'sit-new-6', user_id: 'learner-w6', status: 'registered' },
       exam: { reading_test_code: 'rt-1', reading_title: 'Mock New W6' },
@@ -506,12 +508,13 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     });
     apiPostWith.mockImplementation((path: string, body: any) => {
       if (path.endsWith('/integrity')) integrityCalls.push({ path, body });
-      return Promise.resolve({});
+      return Promise.resolve(path.endsWith('/MOCK-NEW-W6/sittings') ? { id: 'sit-new-6', created: true } : {});
     });
 
     const createdView = render(<MockExamRunner />);
     await waitFor(() => expect(debt.retryAll).toHaveBeenCalledTimes(1));
-    expect(apiPost).toHaveBeenCalledWith('/api/mock-exams/MOCK-NEW-W6/sittings', {});
+    // 1127: a signed-out answer must throw, never read as an opened sitting.
+    expect(apiPostWith).toHaveBeenCalledWith('/api/mock-exams/MOCK-NEW-W6/sittings', {}, undefined, { rejectUnauthorized: true });
     expect(integrityCalls).toHaveLength(0);
     expect(localStorage.getItem('mock-integrity:sit-new-6')).toBeNull();
     createdView.unmount();

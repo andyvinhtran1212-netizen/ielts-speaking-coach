@@ -51,6 +51,8 @@ export interface CourseLesson {
 }
 
 export interface CourseChapter {
+  /** Stage number (`course_lessons.stage_no`); absent from an older backend. */
+  no?: number | null;
   title: string;
   lessons: CourseLesson[];
 }
@@ -101,6 +103,7 @@ export interface Order {
   cancel_reason: 'learner' | 'admin' | null;
   cancel_note: string | null;
   cancelled_at: string | null;
+  entitlement_starts_at: string | null;
   entitlement_expires_at: string | null;
   credits_granted: number | null;
   transfer: OrderTransfer | null;

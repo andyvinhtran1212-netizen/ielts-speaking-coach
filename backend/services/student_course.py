@@ -15,11 +15,14 @@ a missing table or failed progress read hides progress without hiding the course
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from services import student_today
+from services.granted_courses import granted_courses
 
 logger = logging.getLogger(__name__)
 
@@ -202,65 +205,191 @@ def _progress_map(
     return {code: _normalize_progress(raw) for code, raw in raw_by_code.items()}
 
 
-def build_online(user_id: str, access: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Online rows (active first by days_left, then expired, newest expiry
-    first), the class re-practice grants, and the default selected course."""
+def _order_code_or_none(value: Any) -> Optional[str]:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _latest_expiry_item(rows: List[Dict[str, Any]]) -> Tuple[Optional[datetime], Dict[str, Any]]:
+    """Return ``(max_expires_dt_or_none_if_unlimited, representative_row)``."""
+    far = datetime.max.replace(tzinfo=timezone.utc)
+    floor = datetime.min.replace(tzinfo=timezone.utc)
+    best_row = rows[0]
+    best_key = (0, floor)
+    for row in rows:
+        exp = student_today._parse_ts(row.get("expires_at"))
+        key = (1, far) if exp is None else (0, exp)
+        if key >= best_key:
+            best_key = key
+            best_row = row
+    return (None if best_key[0] == 1 else (best_key[1] if best_key[1] != floor else None)), best_row
+
+
+def _sum_credits(rows: List[Dict[str, Any]]) -> Optional[int]:
+    """Sum integer ``credits.balance`` across rows; ``None`` if no row has one."""
+    values = [
+        _int_or_none((r.get("credits") or {}).get("balance"))
+        for r in rows
+        if isinstance(r.get("credits"), dict)
+    ]
+    present = [v for v in values if v is not None]
+    return sum(present) if present else None
+
+
+def build_online(
+    user_id: str,
+    access: Optional[Dict[str, Any]],
+    *,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Online rows merged to one row per course_code (running first by
+    days_left, then future-only by starts_at, then expired newest expiry first),
+    the class and re-practice grants via ``granted_courses``, and the default
+    selected course.
+
+    Credits note (mig 384/385): ``next_credits`` mirrors ``credits.balance`` of
+    the earliest future renewal term (the same number ``/account`` renders).
+    ``carry_over`` is only settled by the lifecycle RPC *after* the previous
+    term closes (``prev.credits_closed_at IS NOT NULL``), so before then a
+    future term's balance is its own grant only; once carried, both surfaces
+    reflect the carried credits."""
+    from services import entitlements as ent
+
+    clock = now if now is not None else datetime.now(timezone.utc)
     items = (access or {}).get("items") if isinstance(access, dict) else None
     if not isinstance(items, list):
         return {"online": [], "repractice": [], "selected": None}
-    online_codes = [
-        str(item["course_code"])
-        for item in items
-        if isinstance(item, dict)
-        and item.get("course_code")
-        and item.get("kind") == "online"
-        and item.get("state") in ("active", "expired")
-    ]
-    progress_by_code = _progress_map(user_id, online_codes)
-    active: List[Tuple[Tuple, Dict[str, Any], Optional[datetime]]] = []
-    expired: List[Tuple[Tuple, Dict[str, Any], Optional[datetime]]] = []
-    repractice: List[Dict[str, Any]] = []
+
+    online_groups: Dict[str, List[Dict[str, Any]]] = {}
     for item in items:
         if not isinstance(item, dict) or not item.get("course_code"):
             continue
         code = str(item["course_code"])
         state = item.get("state")
-        if item.get("kind") in ("class", "repractice"):
-            if state == "active":
-                repractice.append({"course_code": code, "title": item.get("title") or code})
-            continue
         if item.get("kind") != "online" or state not in ("active", "expired"):
             continue  # revoked or unknown: not shown
+        online_groups.setdefault(code, []).append(item)
+
+    progress_by_code = _progress_map(user_id, list(online_groups.keys()))
+    active: List[Tuple[Tuple, Dict[str, Any], Optional[datetime]]] = []
+    future_only: List[Tuple[Tuple, Dict[str, Any]]] = []
+    expired: List[Tuple[Tuple, Dict[str, Any]]] = []
+
+    for code, group in online_groups.items():
         progress, last_at = progress_by_code.get(code, (None, None))
-        credits = item.get("credits") if isinstance(item.get("credits"), dict) else {}
-        row = {
-            "course_code": code,
-            "product_slug": item.get("product_slug"),
-            "title": item.get("title") or code,
-            "state": state,
-            "days_left": _int_or_none(item.get("days_left")) if state == "active" else None,
-            "expires_at": item.get("expires_at"),
-            "can_renew": bool(item.get("can_renew")),
-            "progress": progress,
-            # This grant's own balance (0055 5.9), never the account total.
-            "credits_left": _int_or_none(credits.get("balance")),
-        }
-        if state == "active":
-            days = row["days_left"]
+        running = []
+        future = []
+        exp_rows = []
+        for item in group:
+            if item.get("state") == "expired":
+                exp_rows.append(item)
+                continue
+            starts = student_today._parse_ts(item.get("starts_at"))
+            if starts is not None and starts > clock:
+                future.append((starts, item))
+            else:
+                running.append(item)
+        future.sort(key=lambda pair: pair[0])
+        order_code = next(
+            (oc for item in group if (oc := _order_code_or_none(item.get("renew_order_code")))),
+            None,
+        )
+
+        # Every product of this course the learner holds: the link of a confirmed
+        # order (/course?product=<slug>) must find the merged row by any of them.
+        slugs = list(dict.fromkeys(
+            str(item["product_slug"]) for item in group if item.get("product_slug")))
+
+        if running:
+            max_exp, latest_row = _latest_expiry_item(running + [r for _s, r in future])
+            # Prefer a running row's title/slug; fall back to latest row.
+            primary = running[0]
+            days = ent.days_left(max_exp, clock) if max_exp is not None else None
+            next_starts_at: Optional[str] = None
+            next_credits: Optional[int] = None
+            if future:
+                next_row = future[0][1]
+                next_starts_at = next_row.get("starts_at")
+                raw_credits = next_row.get("credits") if isinstance(next_row.get("credits"), dict) else {}
+                next_credits = _int_or_none(raw_credits.get("balance"))
+            row = {
+                "course_code": code,
+                "product_slug": primary.get("product_slug") or latest_row.get("product_slug"),
+                "product_slugs": slugs,
+                "title": primary.get("title") or latest_row.get("title") or code,
+                "state": "active",
+                "starts_at": None,
+                "days_left": days,
+                "expires_at": latest_row.get("expires_at") if max_exp is not None else None,
+                "can_renew": any(bool(r.get("can_renew")) for r in group),
+                # COURSE-RENEW-PENDING-ORDER-1: an open renewal order on any term of this course.
+                "renew_order_code": order_code,
+                "progress": progress,
+                # Sum ONLY currently usable (started, active) online grants for this course.
+                "credits_left": _sum_credits(running),
+                "next_starts_at": next_starts_at,
+                "next_credits": next_credits,
+            }
             active.append(((days is None, days or 0, row["title"]), row, last_at))
+        elif future:
+            earliest_start, first_future = future[0]
+            max_exp, latest_row = _latest_expiry_item([r for _s, r in future])
+            row = {
+                "course_code": code,
+                "product_slug": first_future.get("product_slug"),
+                "product_slugs": slugs,
+                "title": first_future.get("title") or code,
+                "state": "active",
+                "starts_at": first_future.get("starts_at"),
+                "days_left": None,
+                "expires_at": latest_row.get("expires_at") if max_exp is not None else None,
+                "can_renew": False,
+                "renew_order_code": order_code,
+                "progress": progress,
+                "credits_left": None,
+                "next_starts_at": None,
+                "next_credits": None,
+            }
+            future_only.append(((earliest_start, row["title"]), row))
         else:
-            expires = student_today._parse_ts(row["expires_at"])
-            stamp = -expires.timestamp() if expires else 0.0
-            expired.append(((expires is None, stamp, row["title"]), row, last_at))
+            max_exp, latest_row = _latest_expiry_item(exp_rows)
+            raw_credits = latest_row.get("credits") if isinstance(latest_row.get("credits"), dict) else {}
+            row = {
+                "course_code": code,
+                "product_slug": latest_row.get("product_slug"),
+                "product_slugs": slugs,
+                "title": latest_row.get("title") or code,
+                "state": "expired",
+                "starts_at": None,
+                "days_left": None,
+                "expires_at": latest_row.get("expires_at"),
+                "can_renew": bool(latest_row.get("can_renew")),
+                "renew_order_code": order_code,
+                "progress": progress,
+                "credits_left": _int_or_none(raw_credits.get("balance")),
+                "next_starts_at": None,
+                "next_credits": None,
+            }
+            stamp = -max_exp.timestamp() if max_exp else 0.0
+            expired.append(((max_exp is None, stamp, row["title"]), row))
+
     active.sort(key=lambda entry: entry[0])
+    future_only.sort(key=lambda entry: entry[0])
     expired.sort(key=lambda entry: entry[0])
-    online = [row for _key, row, _at in active] + [row for _key, row, _at in expired]
+    online = (
+        [row for _key, row, _at in active]
+        + [row for _key, row in future_only]
+        + [row for _key, row in expired]
+    )
     studied = [(at, row["course_code"]) for _key, row, at in active if at is not None]
     if studied:
         selected = max(studied, key=lambda pair: pair[0])[1]
+    elif active:
+        selected = active[0][1]["course_code"]
+    elif expired:
+        selected = expired[0][1]["course_code"]
     else:
-        selected = online[0]["course_code"] if online else None
-    return {"online": online, "repractice": repractice, "selected": selected}
+        selected = None
+    return {"online": online, "repractice": granted_courses(items, clock), "selected": selected}
 
 
 def build_other_products(catalog: Optional[List[Dict[str, Any]]],
@@ -356,15 +485,32 @@ async def get_course_concurrent(user_id: str, *, account_name: str = "",
         "class": lambda: _class_for(user_id, account_name),
         "assigned_open": lambda: _assigned_open_for(user_id, account_name, now),
     }
-    outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
-                                    return_exceptions=True)
+    def _timed_part(part_name: str, fn: Callable[[], Any]) -> Any:
+        from services import server_timing
+        _t0 = perf_counter()
+        try:
+            return fn()
+        finally:
+            server_timing.record_detail(f"course_{part_name}", (perf_counter() - _t0) * 1000)
+
+    outcomes = await asyncio.gather(
+        *(asyncio.to_thread(contextvars.copy_context().run, _timed_part, pname, fn)
+          for pname, fn in parts.items()),
+        return_exceptions=True,
+    )
     for outcome in outcomes:
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome
-    return await asyncio.to_thread(assemble_course, dict(zip(parts, outcomes)), user_id=user_id)
+    return await asyncio.to_thread(assemble_course, dict(zip(parts, outcomes)), user_id=user_id, now=now)
 
 
-def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
+def assemble_course(
+    results: Dict[str, Any],
+    *,
+    user_id: str,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    clock = now or datetime.now(timezone.utc)
     degraded: List[str] = []
 
     def take(key: str, default: Any) -> Any:
@@ -375,9 +521,20 @@ def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
             return default
         return value
 
-    online = build_online(user_id, take("online", None))
-    other = build_other_products(take("other_products", None),
-                                 [row.get("product_slug") for row in online["online"]])
+    raw_online = take("online", None)
+    online = build_online(user_id, raw_online, now=clock)
+    owned_slugs = [row.get("product_slug") for row in online["online"]]
+    raw_items = raw_online.get("items") if isinstance(raw_online, dict) else None
+    if isinstance(raw_items, list):
+        owned_slugs.extend(
+            item.get("product_slug")
+            for item in raw_items
+            if isinstance(item, dict)
+            and item.get("kind") == "online"
+            and item.get("state") in ("active", "expired")
+            and item.get("product_slug")
+        )
+    other = build_other_products(take("other_products", None), owned_slugs)
     klass = take("class", None)
     if isinstance(klass, dict):
         klass = {**klass, "repractice": online["repractice"]}
@@ -388,6 +545,8 @@ def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
         "online": online["online"],
         "other_products": other,
         "class": klass,
+        # D-681: also here, because a learner can hold a grant without a class.
+        "repractice": online["repractice"],
         "assigned_open": assigned_open,
         "has_online": bool(online["online"]),
         "has_class": klass is not None,

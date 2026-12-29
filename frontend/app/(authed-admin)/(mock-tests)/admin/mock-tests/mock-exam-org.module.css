@@ -1,32 +1,8 @@
 /* MOCKORG-0086 T032: Kỳ thi list and "Tổ chức kỳ thi". Tokens only (--av2-*). */
-.page {
-  display: grid;
-  gap: var(--av2-space-5);
-  padding: var(--av2-space-6);
-  font-family: var(--av2-font-sans);
-  color: var(--av2-ink);
-}
+/* Item 679: the page frame and its header are AdminV2Page / AdminV2Header. */
+.v2.v2 { gap: var(--av2-space-6); }
 
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--av2-space-4);
-}
-
-.head h1 {
-  margin: 0;
-  font-family: var(--av2-font-serif);
-  font-size: var(--av2-fs-20);
-  line-height: var(--av2-lh-tight);
-}
-
-.head p {
-  margin: var(--av2-space-1) 0 0;
-  color: var(--av2-muted);
-  font-size: var(--av2-fs-14);
-}
+.tableBox { padding-inline: var(--av2-space-5); }
 
 .filters {
   display: flex;
@@ -35,8 +11,8 @@
 }
 
 .chip {
-  min-height: var(--av2-control-sm);
-  padding: 0 var(--av2-space-3);
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-4);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
   background: var(--av2-surface);
@@ -76,6 +52,8 @@
   text-align: left;
   vertical-align: top;
 }
+
+.actionCell { white-space: nowrap; }
 
 .table th {
   color: var(--av2-muted);
@@ -149,7 +127,7 @@
   background: var(--av2-surface);
 }
 
-.section h2 {
+.section.section h2 {
   margin: 0;
   font-size: var(--av2-fs-16);
 }
@@ -161,8 +139,8 @@
 }
 
 .skill {
-  min-height: var(--av2-control-sm);
-  padding: 0 var(--av2-space-3);
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-4);
   border: var(--av2-rule-w) solid var(--av2-rule);
   border-radius: var(--av2-radius);
   background: var(--av2-surface);
@@ -186,6 +164,15 @@
   flex-wrap: wrap;
   gap: var(--av2-space-3);
   align-items: flex-end;
+}
+
+.picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+
+.picker > [role='alert'] {
+  grid-column: 1 / -1;
 }
 
 .modes {
@@ -217,14 +204,18 @@
 .field {
   display: grid;
   gap: var(--av2-space-1);
+  min-width: 0;
   font-size: var(--av2-fs-14);
 }
 
 .field input,
 .field select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   min-height: var(--av2-control-md);
-  padding: 0 var(--av2-space-2);
-  border: var(--av2-rule-w) solid var(--av2-rule);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
   border-radius: var(--av2-radius);
   background: var(--av2-surface);
   color: var(--av2-ink);
@@ -271,10 +262,6 @@
 }
 
 @media (max-width: 1100px) {
-  .page {
-    padding: var(--av2-space-4);
-  }
-
   .hideNarrow {
     display: none;
   }
@@ -282,8 +269,15 @@
 
 @media (max-width: 767px) {
   .steps,
-  .modes {
+  .modes,
+  .picker {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tableBox.tableBox {
+    padding: 0;
+    border: 0;
+    background: transparent;
   }
 
   .table thead {
@@ -299,6 +293,12 @@
   .table td {
     padding: var(--av2-space-1) 0;
     border: 0;
+  }
+
+  .table td a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--av2-control-md);
   }
 
   .summary div {

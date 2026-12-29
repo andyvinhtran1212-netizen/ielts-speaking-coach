@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-import json
-from pathlib import Path
 import re
 from urllib.parse import quote
 
@@ -21,10 +19,13 @@ from ._common import (
     _assignment_item_for_review,
     _course_attempt_history,
     _is_course_quiz_question,
+    course_option_order,
+    course_question_as_shown,
     _recorded_next_action,
     _report_pages,
     course_completion_mode,
     course_required_sections,
+    course_writing_row_after_return,
     logger,
     mastery_config,
     near_pass_pct,
@@ -37,6 +38,7 @@ from .read_play import (
     single_attempt_answers_sealed,
     unavailable_course_admin_summary,
 )
+from .grammar_labels import _grammar_item_label
 from .sessions import (
     _course_bank_shape,
     grade_attempt,
@@ -44,45 +46,6 @@ from .sessions import (
 
 
 # ── Analytics (Pha 5a) ───────────────────────────────────────────────
-
-_GRAMMAR_LABELS_PATH = (
-    Path(__file__).resolve().parents[2] / "content" / "quiz" / "grammar_item_labels.json"
-)
-
-
-def _load_grammar_item_labels() -> tuple[dict[tuple[str, str], str], dict[str, str]]:
-    """Load precomputed grammar item labels once at import time (never per request)."""
-    by_bank_key: dict[tuple[str, str], str] = {}
-    by_key: dict[str, str] = {}
-    try:
-        raw = json.loads(_GRAMMAR_LABELS_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        logger.warning("[quiz] grammar item labels unavailable: %s", exc)
-        return by_bank_key, by_key
-    if not isinstance(raw, dict):
-        return by_bank_key, by_key
-    for bank_code, mapping in raw.items():
-        if not isinstance(bank_code, str) or not isinstance(mapping, dict):
-            continue
-        for item_key, label in mapping.items():
-            if isinstance(item_key, str) and isinstance(label, str) and label:
-                by_bank_key[(bank_code, item_key)] = label
-                by_key.setdefault(item_key, label)
-    return by_bank_key, by_key
-
-
-_GRAMMAR_ITEM_LABELS_BY_BANK, _GRAMMAR_ITEM_LABELS_BY_KEY = _load_grammar_item_labels()
-
-
-def _grammar_item_label(bank: dict, item_key: str) -> str | None:
-    if not item_key or bank.get("skill_area") != "grammar":
-        return None
-    bank_code = bank.get("grammar_canonical_code") or bank.get("code")
-    if isinstance(bank_code, str) and bank_code:
-        label = _GRAMMAR_ITEM_LABELS_BY_BANK.get((bank_code, item_key))
-        if label:
-            return label
-    return _GRAMMAR_ITEM_LABELS_BY_KEY.get(item_key)
 
 # Hai giới hạn KHÁC NHAU và cần cả hai: `_REPORT_PAGE` chặn số dòng trả về
 # (PostgREST cắt ở 1000 và không báo gì), `_REPORT_IDS` chặn số id gửi đi trong
@@ -370,6 +333,12 @@ def course_answer_report(*, user_id: str, bank_id: str,
         # dùng cờ đã lưu — thà giữ nguyên còn hơn kết luận bừa.
         graded_ok = grade_attempt(a.get("answer_given"), correct)
         ok = bool(a.get("is_correct")) if graded_ok is None else graded_ok
+        # Graded on authored indexes above; shown in the learner's order below.
+        order = course_option_order(q)
+        if order is not None:
+            q = course_question_as_shown(q)
+            opts, correct = q["options"], q["answer"]
+            picked = order.index(picked) if picked in order else picked
         rows.append({
             "qid":       q.get("qid"),
             "item_key":  q.get("item_key"),
@@ -591,6 +560,7 @@ def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
         out["stale"] = True
         return out
     item_ids = {i["id"] for i in items}
+    item_row_by_id = {i["id"]: i for i in items}
     item_of_student = {i["student_id"]: i["id"] for i in items if i.get("student_id")}
     item_row_of_student = {i["student_id"]: i for i in items if i.get("student_id")}
     if not item_ids:
@@ -622,11 +592,12 @@ def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
     if out["writing_total"]:
         try:
             for w in _report_pages(
-                "course_writing_submissions", "id, class_assignment_item_id",
+                "course_writing_submissions", "id, class_assignment_item_id, attempt_no",
                 lambda q: q.eq("bank_id", bank_id),
             ):
-                if w.get("class_assignment_item_id") in item_ids:
-                    submitted_writing.add(w["class_assignment_item_id"])
+                iid = w.get("class_assignment_item_id")
+                if iid in item_ids and course_writing_row_after_return(w, item_row_by_id.get(iid)):
+                    submitted_writing.add(iid)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[quiz] attempt-report writing failed: %s", exc)
             out["stale"] = True
@@ -795,6 +766,9 @@ def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
             "completed", latest_attempt.get("pct") is not None)
         if item_row.get("passed_at"):
             state = "done"
+        elif latest_complete and summary.get("state") == "in_progress":
+            # Giáo viên đã trả bài: lượt cũ đã chốt, lượt mới đang chờ học viên.
+            state = "doing"
         elif latest_complete:
             state = ("done" if summary.get("state") == "completed"
                      else "needs_retry")
@@ -1228,26 +1202,38 @@ def student_mistakes(user_id: str, skill_area: str | None = None) -> dict:
         else:
             slot["wrong_times"] += 1
 
-    # Resolve the questions themselves, one read per bank.
+    # Mục 857 · D-1091: batch-read quiz_questions in small bank chunks (20) with
+    # only the qids belonging to those banks (100/chunk) so URLs stay short and
+    # cross-product bloat is avoided, with full pagination and exact (bank_id, qid)
+    # filtering.
+    from services.supabase_paging import fetch_all
+
     questions: dict[tuple[str, str], dict] = {}
-    for bank_id in {k[0] for k in by_q}:
-        qids = [k[1] for k in by_q if k[0] == bank_id]
-        # Chunked: an in_() list goes into the QUERY STRING, so a few hundred qids
-        # would build a URL long enough for PostgREST/the proxy to reject.
-        for i in range(0, len(qids), 100):
+    wanted_pairs = set(by_q.keys())
+    all_bank_ids = sorted({k[0] for k in wanted_pairs})
+    for bi in range(0, len(all_bank_ids), 20):
+        b_chunk = all_bank_ids[bi:bi + 20]
+        b_set = set(b_chunk)
+        chunk_qids = sorted({q for b, q in wanted_pairs if b in b_set})
+        for qi in range(0, len(chunk_qids), 100):
+            q_chunk = chunk_qids[qi:qi + 100]
             try:
-                rows = (
-                    supabase_admin.table("quiz_questions")
-                    .select("bank_id, qid, item_key, prompt, hint, input, type, skill, "
-                            "options, segments, answer, accept, explain, "
-                            "grammar_article_slug")
-                    .eq("bank_id", bank_id).in_("qid", qids[i:i + 100]).execute()
-                ).data or []
+                rows = fetch_all(
+                    lambda b=b_chunk, q=q_chunk: (
+                        supabase_admin.table("quiz_questions")
+                        .select("bank_id, qid, item_key, prompt, hint, input, type, skill, "
+                                "options, segments, answer, accept, explain, "
+                                "grammar_article_slug")
+                        .in_("bank_id", b).in_("qid", q)
+                        .order("bank_id").order("qid")
+                    )
+                )
             except Exception as exc:  # noqa: BLE001
                 logger.error("[quiz] student mistakes questions failed: %s", exc, exc_info=True)
                 raise HTTPException(500, "Lỗi truy vấn câu hỏi. Vui lòng thử lại.") from None
-            _attach_article_urls(rows)
-            for r in rows:
+            matched = [r for r in rows if (r.get("bank_id"), r.get("qid")) in wanted_pairs]
+            _attach_article_urls(matched)
+            for r in matched:
                 questions[(r["bank_id"], r["qid"])] = r
 
     # Mastery state per word, so a word already fixed reads as fixed.

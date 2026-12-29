@@ -26,6 +26,7 @@ export const TERMS: LegalDocument = {
         { n: '2.2', title: 'Xác nhận và mở khoá' },
         { n: '2.3', title: 'Thời hạn truy cập' },
         { n: '2.4', title: 'Khoá của lớp offline và mã kích hoạt do admin cấp' },
+        { n: '2.5', title: 'Độ tuổi người học', body: 'Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).' },
       ],
     },
     {
@@ -42,7 +43,7 @@ export const TERMS: LegalDocument = {
       anchor: 'hoan-tien',
       about: 'Mục này nói về các trường hợp và cách yêu cầu hoàn tiền.',
       clauses: [
-        { n: '4.1', title: 'Điều kiện hoàn tiền', body: 'Trong 7 ngày kể từ ngày đơn được xác nhận (ngày bạn nhận thư báo đã mở khoá), nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm trên tài khoản kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Đã nộp từ 1 bài để chấm, hoặc đã quá 7 ngày, thì học phí không được hoàn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc điều này. Học phí không tự hoàn khi bạn xoá tài khoản; muốn được hoàn, hãy gửi yêu cầu theo mục 4.2 trước khi xoá.' },
+        { n: '4.1', title: 'Điều kiện hoàn tiền', body: 'Trong 7 ngày kể từ ngày đơn được xác nhận (ngày bạn nhận thư báo đã mở khoá), nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm trên tài khoản kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Đã nộp từ 1 bài để chấm, hoặc đã quá 7 ngày, thì học phí không được hoàn. Nếu bạn đăng ký lại khi khoá cũ còn hạn, 7 ngày và điều kiện chưa nộp bài được tính từ ngày kỳ mới bắt đầu. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc điều này. Học phí không tự hoàn khi bạn xoá tài khoản; muốn được hoàn, hãy gửi yêu cầu theo mục 4.2 trước khi xoá.' },
         { n: '4.2', title: 'Cách yêu cầu và thời gian xử lý', body: 'Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…). Không gửi số tài khoản trong yêu cầu đầu tiên. Chúng tôi trả lời trong 3 ngày làm việc; nếu đồng ý hoàn, chúng tôi hỏi số tài khoản nhận tiền trong thư trả lời và chuyển khoản trong 7 ngày làm việc kể từ khi nhận được số tài khoản. Khi hoàn tiền, quyền học khoá và các lượt chấm đi kèm chấm dứt.' },
       ],
     },
@@ -107,7 +108,7 @@ export const PRIVACY: LegalDocument = {
       about: 'Mục này nói về thời gian lưu từng loại dữ liệu và khi nào dữ liệu bị xoá.',
       clauses: [
         { n: '4.1', title: 'Bài viết và bản ghi âm', body: 'Bản ghi âm Speaking giữ tối đa 60 ngày kể từ lúc nộp rồi xoá. Bài làm: giữ 45 ngày sau khi khoá hết hạn.' },
-        { n: '4.2', title: 'Thông tin tài khoản', body: 'Khi bạn xoá tài khoản, chúng tôi xoá tên, email, ảnh đại diện, số điện thoại, thông tin đăng nhập và thư thông báo của bạn, cùng bài làm, bản ghi âm, nhận xét và ghi chú của bạn. Đơn đăng ký và lịch sử xử lý đơn, quyền học và sổ lượt chấm được giữ 10 năm làm chứng từ, gắn với một mã tài khoản đã ẩn danh, không còn tên hay email của bạn.' },
+        { n: '4.2', title: 'Thông tin tài khoản' },
       ],
     },
     {

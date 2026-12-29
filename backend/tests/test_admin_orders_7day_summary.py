@@ -290,7 +290,11 @@ def test_window_summary_vn_bounds_funnel_wait_learning_and_hide_test():
     assert summary["start_day"] == "2026-12-15"
     assert summary["end_day"] == "2026-12-21"
     assert summary["channels"] is None
-    assert "chưa có sự kiện" in summary["channels_note"]
+    # ADMIN-ORDERS-7DAY-COPY-1: plain wording, no internal ids, and never
+    # "no data in the window" (channels are not counted at all yet).
+    assert summary["channels_note"] == "thẻ này chưa tính nguồn khách."
+    for internal in ("H10", "mục 280", "chưa có dữ liệu"):
+        assert internal not in summary["channels_note"]
 
     # Block 1: by_course excludes o-before (23:30 VN Dec 14) and o-test.
     assert summary["by_course_error"] is False
@@ -453,3 +457,9 @@ def test_window_by_course_groups_by_product_id_across_renames_and_duplicate_titl
         {"product_id": "prod-dup-1", "product_title": "Same Title", "count": 1},
         {"product_id": "prod-dup-2", "product_title": "Same Title", "count": 1},
     ]
+
+
+def test_window_summary_model_default_channels_note_is_plain():
+    model = admin_commerce.AdminEnrollmentOrdersWindowSummary(days=7, start_day="2026-12-15", end_day="2026-12-21")
+    assert model.channels is None
+    assert model.channels_note == "thẻ này chưa tính nguồn khách."

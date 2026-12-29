@@ -83,9 +83,11 @@ Yêu cầu chấm lại Writing hiện là một ô chữ 50–500 ký tự, xư
     - Speaking thi thử chấm từ bản ghi → "Giáo viên chấm".
 
   Dòng có kèm nguồn quyền ("khoá online" hoặc "lớp", từ `credit_source` hoặc quyền dùng để chấm). Câu "Đây là điểm ước lượng để luyện tập, không phải điểm thi." chỉ hiện khi band là của AI (`band_source = 'ai'`, hoặc Speaking luyện tập). Speaking luyện tập luôn là "AI chấm, trả ngay", kể cả bài của lớp. `band_source = 'unknown'` thì không hiện dòng.
-- **FR-052:** Bài Writing đang chờ giáo viên duyệt (`status != 'delivered'` và `review_mode = 'teacher_review'`, hoặc bài của lớp theo luồng duyệt hiện có) không hiện band, tiêu chí hay nhận xét. Phiếu hiện tiến trình 4 bước: Đã nộp · AI đã chấm · Giáo viên đang duyệt · Trả kết quả, đánh dấu đúng bước hiện tại. Kèm câu "Bạn sẽ nhận thông báo khi có kết quả."
+- **FR-052:** Bài Writing đang chờ giáo viên duyệt (`status != 'delivered'` và `review_mode = 'teacher_review'`, hoặc bài của lớp theo luồng duyệt hiện có) không hiện band, tiêu chí hay nhận xét. Phiếu hiện tiến trình 4 bước: Đã nộp · AI đã chấm · Giáo viên đang duyệt · Trả kết quả, đánh dấu đúng bước hiện tại. Kèm câu: Kết quả sẽ hiện ở mục "Vừa có kết quả" trên trang Hôm nay. Ngoại lệ: bài thi thử không được chấm nữa (đoạn cuối của FR-052) không hiện tiến trình và câu này; bài thi thử đã trả rồi đang được chấm lại vẫn hiện tiến trình nhưng không kèm câu này, vì mục đó không lấy bài thi thử.
 
-  Bài AI đang chấm (`status` ∈ `pending`, `grading`) cũng không hiện band, tiêu chí hay nhận xét, với mọi `review_mode`. Bước hiện tại là "AI đang chấm" (`teacher_review`/`NULL`: 4 bước như trên; `ai_instant`: 3 bước Đã nộp · AI đang chấm · Trả kết quả), kèm câu "AI đang chấm bài, thường xong trong vài phút." Chấm lỗi thì dùng trạng thái lỗi hiện có của phiếu. Speaking không có trạng thái chờ duyệt.
+  Bài AI đang chấm (`status` ∈ `pending`, `grading`) cũng không hiện band, tiêu chí hay nhận xét, với mọi `review_mode`. Bước hiện tại là "AI đang chấm" (`teacher_review`/`NULL`: 4 bước như trên; `ai_instant`: 3 bước Đã nộp · AI đang chấm · Trả kết quả), kèm câu "AI đang chấm bài, thường xong trong vài phút." Ngoại lệ: bài thi thử không được chấm nữa (đoạn dưới). Chấm lỗi thì dùng trạng thái lỗi hiện có của phiếu. Speaking không có trạng thái chờ duyệt.
+
+  **Bài thi thử không được chấm nữa:** bài thuộc một lượt thi thử đã công bố kết quả, `status` ∈ `pending`, `grading`, `graded`, `reviewed`, và chưa trả lần nào (`delivered_at` trống). Phiếu không vẽ tiến trình, không nói đang chấm: tiêu đề "Bài thi thử này chưa có phần chữa", câu "Kỳ thi đã công bố kết quả. Bạn xem kết quả từng phần ở phiếu kết quả thi thử.", nút "Mở phiếu kết quả thi thử". Danh sách bài viết và trang Tiến độ ghi "Chưa có phần chữa", và bài không tính vào nhóm đang chờ. API chỉ trả mã lượt thi (`mock_sitting_id`) khi kỳ đã công bố; còn niêm phong hoặc không đọc được thì để trống; không trả lý do, giờ hay người bỏ chấm. Bài `failed` và bài bị đánh dấu giữ câu hiện có.
 - **FR-053:** Yêu cầu chấm lại Writing:
   - Học viên chọn một trong 5 lý do theo tờ KetQuaWriting:
     - `score_lower` "Điểm thấp hơn mình nghĩ"
@@ -116,11 +118,13 @@ Yêu cầu chấm lại Writing hiện là một ô chữ 50–500 ký tự, xư
   - `scope = 'not_sampled'`: hiện câu máy chủ trả, không hiện band phát âm cho câu đó.
 
   Khi trường này chưa có thì không hiện dòng. Bản ghi đã quá hạn giữ thì vẫn hiện dòng chữ nhưng ẩn nút nghe.
-- **FR-058:** Dòng lượt ở lối "Làm lại": "sẽ dùng <k> lượt chấm AI. Bạn còn X lượt, Writing và Speaking dùng chung." Đơn vị theo G04:
+- **FR-058:** Dòng lượt ở lối "Làm lại": "sẽ dùng <k> lượt chấm AI. Bạn còn X lượt chấm Writing." (tên kỹ năng theo phiếu; thiếu số riêng của kỹ năng thì "Bạn còn X lượt."). Đơn vị theo G04:
   - Writing: 1 bài = 1.
   - Speaking: 1 bài Part 2, hoặc 1 cụm Part 1/Part 3 = 1.
   - Full test Speaking = 3.
   - Full test Writing = 2.
+
+  Ghi chú (mục 447, D-509): lượt chỉ dùng cho kỹ năng có trong khoá đã cấp lượt, theo Điều khoản 3.1. Vì vậy X là số lượt dùng được cho kỹ năng của phiếu, và dòng không nói Writing và Speaking dùng chung.
 
   X lấy từ số dư của G04. Học viên lớp dùng mã cũ không đo lượt thì không hiện dòng. Số dư lỗi thì không hiện dòng và không đoán số.
 
@@ -149,6 +153,12 @@ Yêu cầu chấm lại Writing hiện là một ô chữ 50–500 ký tự, xư
 - **Given** bài Writing của lớp ở `status = 'graded'` (AI đã chấm, chờ giáo viên)
 - **When** mở phiếu
 - **Then** không có band, tiêu chí, nhận xét trong DOM; tiến trình ở bước "Giáo viên đang duyệt"
+
+### Bài thi thử không được chấm nữa
+
+- **Given** kỳ thi thử đã công bố, bài Writing ngắn bị bỏ chấm nên còn ở `status = 'pending'`, `delivered_at` trống
+- **When** mở danh sách bài viết rồi mở phiếu
+- **Then** danh sách ghi "Chưa có phần chữa"; phiếu ghi "Bài thi thử này chưa có phần chữa", không có tiến trình, và nút mở đúng phiếu kết quả của lượt thi đó
 
 ### Overall
 

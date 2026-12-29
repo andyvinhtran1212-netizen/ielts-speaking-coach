@@ -5,10 +5,12 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
+import { AttemptsHistoryNotice, LISTENING_HISTORY_UNAVAILABLE_CTA, attemptsLookupFailedFor, noteAttemptsLookup, withoutAttemptHistory } from '../attempts-history-notice';
+
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
 
-const TABS = [
+export const TABS = [
   {
     key: 'trap',
     label: 'Theo bẫy',
@@ -26,7 +28,7 @@ const TABS = [
   },
 ] as const;
 
-type TabKey = typeof TABS[number]['key'];
+export type TabKey = typeof TABS[number]['key'];
 
 interface RawPracticeTest {
   id?: unknown;
@@ -36,9 +38,10 @@ interface RawPracticeTest {
   user_best_score?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
+  user_has_resumable_attempt?: unknown;
 }
 
-interface PracticeTest {
+export interface PracticeTest {
   key: string;
   id: string;
   title: string;
@@ -46,6 +49,7 @@ interface PracticeTest {
   bestScore: string | null;
   attemptCount: number;
   submittedAttemptCount: number;
+  hasResumableAttempt: boolean;
 }
 
 interface PracticeGroup {
@@ -80,7 +84,7 @@ function positiveCount(value: unknown): number {
   return Number.isFinite(number) && number > 0 ? Math.trunc(number) : 0;
 }
 
-function normalizeCounts(payload: unknown): Record<TabKey, number> {
+export function normalizeCounts(payload: unknown): Record<TabKey, number> {
   const groups = payload && typeof payload === 'object'
     ? (payload as { practice_groups?: unknown }).practice_groups
     : null;
@@ -94,7 +98,7 @@ function normalizeCounts(payload: unknown): Record<TabKey, number> {
   };
 }
 
-function normalizeTests(items: unknown[]): PracticeTest[] {
+export function normalizeTests(items: unknown[]): PracticeTest[] {
   return items.flatMap((value, index) => {
     const raw: RawPracticeTest = value && typeof value === 'object' ? value : {};
     const id = textValue(raw.id);
@@ -108,6 +112,7 @@ function normalizeTests(items: unknown[]): PracticeTest[] {
       bestScore: raw.user_best_score == null ? null : displayValue(raw.user_best_score),
       attemptCount: positiveCount(raw.user_attempt_count),
       submittedAttemptCount: positiveCount(raw.user_submitted_attempt_count),
+      hasResumableAttempt: raw.user_has_resumable_attempt === true,
     }];
   });
 }
@@ -126,7 +131,7 @@ function groupTests(groupKey: TabKey, items: PracticeTest[]): PracticeGroup[] {
     .map(([title, tests]) => ({ title, items: tests }));
 }
 
-async function fetchAllTests(groupKey: TabKey, signal: AbortSignal): Promise<unknown[]> {
+export async function fetchAllTests(groupKey: TabKey, signal: AbortSignal): Promise<unknown[]> {
   const all: unknown[] = [];
   let offset = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -141,6 +146,8 @@ async function fetchAllTests(groupKey: TabKey, signal: AbortSignal): Promise<unk
       : null;
     const pageItems = Array.isArray(items) ? items : [];
     all.push(...pageItems);
+    // One page without history makes the whole list unknown until the page is reloaded.
+    noteAttemptsLookup(signal, payload);
     if (pageItems.length < PAGE_LIMIT) return all;
     offset += PAGE_LIMIT;
   }
@@ -202,6 +209,7 @@ function ListeningPracticeLibrary({ accountKey }: { accountKey: string | null })
   const [overview, setOverview] = useState<OverviewState>({ status: 'loading' });
   const [active, setActive] = useState<TabKey | null>(null);
   const [cache, setCache] = useState<Partial<Record<TabKey, PracticeTest[]>>>({});
+  const [historyUnavailableTabs, setHistoryUnavailableTabs] = useState<Partial<Record<TabKey, true>>>({});
   const [tabState, setTabState] = useState<TabState>({ status: 'idle' });
   const [overviewRetry, setOverviewRetry] = useState(0);
   const [tabRetry, setTabRetry] = useState(0);
@@ -284,9 +292,12 @@ function ListeningPracticeLibrary({ accountKey }: { accountKey: string | null })
         return;
       }
       try {
-        const items = await fetchAllTests(active, controller.signal);
+        const fetched = await fetchAllTests(active, controller.signal);
+        const historyUnavailable = attemptsLookupFailedFor(controller.signal);
+        const items = withoutAttemptHistory(fetched, historyUnavailable);
         if (disposed) return;
         setCache((current) => ({ ...current, [active]: normalizeTests(items) }));
+        if (historyUnavailable) setHistoryUnavailableTabs((current) => ({ ...current, [active]: true }));
         setTabState({ status: 'ready' });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
@@ -337,6 +348,7 @@ function ListeningPracticeLibrary({ accountKey }: { accountKey: string | null })
   const activeTab = TABS.find((tab) => tab.key === active) || null;
   const activeItems = active && hasTab(cache, active) ? cache[active] || [] : [];
   const groups = active ? groupTests(active, activeItems) : [];
+  const historyUnavailable = !!active && historyUnavailableTabs[active] === true;
   const total = TABS.reduce((sum, tab) => sum + overview.counts[tab.key], 0);
 
   return (
@@ -361,6 +373,7 @@ function ListeningPracticeLibrary({ accountKey }: { accountKey: string | null })
                   <div><p className="lp-eyebrow">{activeTab.label}</p><h2>{activeTab.lede}</h2></div>
                   <span>{activeItems.length} bài</span>
                 </div>
+                {historyUnavailable ? <AttemptsHistoryNotice /> : null}
                 {!activeItems.length ? (
                   <div className="empty-state" id="state-tab-empty" role="status">
                     Nhóm này hiện chưa có bài luyện khả dụng.
@@ -385,21 +398,23 @@ function ListeningPracticeLibrary({ accountKey }: { accountKey: string | null })
                             key={test.key}
                           >
                             <div className="lt-card-head">
-                              <span>{completed ? 'Đã hoàn thành' : 'Chưa bắt đầu'}</span>
+                              {historyUnavailable ? <span /> : <span>{completed ? 'Đã hoàn thành' : 'Chưa bắt đầu'}</span>}
                               {test.trap ? <small>{test.trap}</small> : null}
                             </div>
                             <h4 className="lt-card-title">{test.title}</h4>
-                            <div className="lt-card-stats">
-                              {test.bestScore != null ? (
-                                <>Tốt nhất <strong>{test.bestScore}</strong> · </>
-                              ) : null}
-                              {test.attemptCount > 0 ? <>đã mở {test.attemptCount} lượt</> : 'chưa làm'}
-                            </div>
+                            {historyUnavailable ? null : (
+                              <div className="lt-card-stats">
+                                {test.bestScore != null ? (
+                                  <>Tốt nhất <strong>{test.bestScore}</strong> · </>
+                                ) : null}
+                                {test.attemptCount > 0 ? <>đã mở {test.attemptCount} lượt</> : 'chưa làm'}
+                              </div>
+                            )}
                             <a
                               className={completed ? 'lt-card-cta secondary' : 'lt-card-cta'}
                               href={`/listening/practice-run?id=${encodeURIComponent(test.id)}`}
                             >
-                              {completed ? 'Làm lại' : 'Bắt đầu'}
+                              {historyUnavailable ? LISTENING_HISTORY_UNAVAILABLE_CTA : completed ? 'Làm lại' : 'Bắt đầu'}
                             </a>
                           </article>
                         );

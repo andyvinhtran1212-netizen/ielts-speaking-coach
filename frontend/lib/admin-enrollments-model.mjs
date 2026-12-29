@@ -787,7 +787,7 @@ export function buildSevenDayCardView(counts) {
         ? `Trung vị: ${formatHours(w.median_hours)} · Lâu nhất: ${formatHours(w.max_hours)} · Quá 12 giờ: ${w.over_12h} đơn`
         : 'Chưa có đơn báo chuyển lần đầu trong cửa sổ.',
       countLine: `Tổng: ${w.count} đơn (đang mở: ${w.open_count})`,
-      definition: 'Tính theo giờ lịch từ lần báo chuyển đầu tiên (event report_transfer đầu tiên) trong cửa sổ đến lúc xác nhận, hoặc đến hiện tại nếu đơn còn mở.',
+      definition: 'Tính theo giờ lịch, từ lần đầu học viên báo đã chuyển khoản trong cửa sổ đến lúc xác nhận, hoặc đến hiện tại nếu đơn còn mở.',
     };
   }
 
@@ -814,6 +814,6 @@ export function buildSevenDayCardView(counts) {
     learningStart,
     channelsNote: typeof raw.channels_note === 'string' && raw.channels_note.trim()
       ? `Kênh: ${raw.channels_note}`
-      : 'Kênh: chưa có sự kiện, chờ H10/mục 280.',
+      : 'Kênh: thẻ này chưa tính nguồn khách.',
   };
 }

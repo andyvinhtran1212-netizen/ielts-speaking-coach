@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 
 import { Breadcrumb } from '@/components/ui';
+import { SiteOperatorFooterSlot } from '@/components/ui/shell/site-operator-footer-slot';
 
 import styles from './legal.module.css';
 import { PublicV2Frame } from './public-frame';
@@ -20,7 +21,7 @@ export function LegalPage({ title, lead, meta, aside, children }: {
   children: ReactNode;
 }) {
   return (
-    <PublicV2Frame>
+    <PublicV2Frame operatorSlot={<Suspense fallback={null}><SiteOperatorFooterSlot /></Suspense>}>
       <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: title }]} className={styles.crumbs} />
       <div className={styles.column}>
         <div className={aside ? styles.headWithAside : undefined}>

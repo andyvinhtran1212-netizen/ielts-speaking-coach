@@ -259,6 +259,8 @@ export function normalizeListeningReview(payload) {
     classAssignmentItemId: text(payload.class_assignment_item_id || payload.class_task?.item_id) || null,
     status: 'submitted',
     testId: text(payload.test_id),
+    // The paper's UUID (attempt.test_id); dictation admission is keyed by it.
+    formId: text(payload.form_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Listening',
     preview,
     scoringPolicy: text(payload.scoring_policy) || 'diagnostic',
@@ -750,4 +752,25 @@ export function listeningReviewNearMiss(item) {
     .filter((value) => text(value));
   if (!expectedList.length) return null;
   return nearMissSpelling(item.user_answer, expectedList, { item });
+}
+
+/**
+ * LIS-REVIEW-DICTATION-LINK-1 (D-399): the section that holds the most
+ * near-miss answers, the smaller number on a tie. Null when no near-miss
+ * names a section of this paper (whole number ≥ 1), so the link then opens the test without
+ * `section` and the dictation page asks the learner to choose.
+ */
+export function listeningReviewDictationSection(review, sections) {
+  const known = new Set((Array.isArray(sections) ? sections : []).map((row) => row?.section_num));
+  const counts = new Map();
+  for (const item of Array.isArray(review) ? review : []) {
+    if (!listeningReviewNearMiss(item)) continue;
+    const section = listeningReviewSection(item);
+    if (section && known.has(section)) counts.set(section, (counts.get(section) || 0) + 1);
+  }
+  let best = null;
+  for (const [section, count] of counts) {
+    if (best === null || count > counts.get(best) || (count === counts.get(best) && section < best)) best = section;
+  }
+  return best;
 }

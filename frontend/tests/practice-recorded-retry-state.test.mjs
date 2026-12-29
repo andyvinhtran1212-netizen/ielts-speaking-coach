@@ -27,9 +27,10 @@ function slice(start, end) {
 }
 
 const SOURCE = [
-  slice('  function showState(name) {', '  function showError(msg) {'),
-  slice('  async function _uploadAndGrade(', '  // A server 200 whose payload has NO response_id'),
-  slice('  function _handlePersistFailure(detail) {', '  // audit #3.4'),
+  'var _nextPartRetry = null;',
+  slice('  function showState(name) {', '  // `nextPartRetry` ('),
+  slice('  function _retrySubmitLabel(', '  // A server 200 whose payload has NO response_id'),
+  slice('  function _handlePersistFailure(detail, options) {', '  // audit #3.4'),
   slice('  function _handleAudioTooShort(detail) {', '  // ── STATE: Feedback'),
 ].join('\n');
 
@@ -122,7 +123,7 @@ for (const native of [true, false]) {
     assert.deepEqual(active(), ['state-prep']);
     assert.deepEqual(calls.find((c) => c[0] === 'sub'), ['sub', 'recorded']);
     assert.ok(calls.some((c) => c[0] === 'playback'));
-    assert.ok(calls.some((c) => c[0] === 'error' && /Gửi/.test(c[1])));
+    assert.ok(calls.some((c) => c[0] === 'error' && /“Nộp để chấm điểm”/.test(c[1])));
   });
 
   test(`${label}: 422 too short on Part 3 returns to the recorder with the take`, () => {
@@ -163,7 +164,7 @@ for (const part of [1, 2]) {
       },
     });
     for (const [serverErr, expected] of [
-      [classErr, 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi vẫn còn trên máy này.'],
+      [classErr, 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.'],
       [noEntErr, 'Tài khoản chưa có khoá học dùng được cho phần này.'],
     ]) {
       const box = sandbox({ native: true, part, upload: async () => { throw serverErr; } });
@@ -171,7 +172,7 @@ for (const part of [1, 2]) {
       const event = box.calls.find((c) => c[0] === (part === 2 ? 'p2retry' : 'error'));
       assert.ok(event, `expected ${part === 2 ? 'p2retry' : 'error'} call`);
       assert.equal(event[1], expected);
-      assert.equal(event[1].includes('bấm “Gửi”'), false);
+      assert.equal(event[1].includes(part === 2 ? '“Gửi lại bản ghi”' : '“Nộp để chấm điểm”'), false);
     }
 
     const ambiguousBox = sandbox({
@@ -181,6 +182,34 @@ for (const part of [1, 2]) {
     });
     await ambiguousBox.api.uploadAndGrade({}, 'q1');
     const ambiguousEvent = ambiguousBox.calls.find((c) => c[0] === (part === 2 ? 'p2retry' : 'error'));
-    assert.ok(ambiguousEvent && ambiguousEvent[1].includes('bấm “Gửi”'));
+    assert.ok(ambiguousEvent && ambiguousEvent[1].includes(part === 2 ? 'bấm “Gửi lại bản ghi”' : 'bấm “Nộp để chấm điểm”'));
   });
+}
+
+// SPEAKING-TAKE-ONLY-IN-PAGE-1 (mục 883): the take lives only in the open page,
+// so no failure message may say it is safe "on this device".
+for (const part of [1, 2]) {
+  const button = part === 2 ? 'Gửi lại bản ghi' : 'Nộp để chấm điểm';
+  const http = (status, detail) => Object.assign(new Error(`HTTP ${status}`), { status, detail });
+  const LOST_ON_RELOAD = 'Bản ghi chỉ còn ở trang này; tải lại hay đóng trang là mất.';
+  for (const [name, error, expected] of [
+    ['unconfirmed save', http(503, { error_code: 'credits_unavailable' }),
+      `Chưa thể xác nhận bản ghi đã được lưu. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “${button}” để kiểm tra và thử lại.`],
+    ['rejected take', http(415, 'Unsupported media type'),
+      `Máy chủ chưa nhận bản ghi này. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “${button}” để thử lại.`],
+    ['online credits used up', http(402, { error_code: 'insufficient_credits', credit_source: 'online', balance: 0 }),
+      `Bạn đã hết lượt chấm AI. Mở Tài khoản ở thẻ khác để xem khoá học và lượt AI. ${LOST_ON_RELOAD}`],
+    ['class credits used up', http(402, { error_code: 'insufficient_credits', credit_source: 'class', balance: 0 }),
+      `Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. ${LOST_ON_RELOAD}`],
+    ['daily limit', http(429, { error: 'rate_limit_exceeded', message: 'Đã đạt giới hạn trong ngày.' }),
+      `Đã đạt giới hạn trong ngày. ${LOST_ON_RELOAD}`],
+  ]) {
+    test(`Part ${part}, ${name}: the message says the take is lost on reload`, async () => {
+      const box = sandbox({ native: true, part, upload: async () => { throw error; } });
+      await box.api.uploadAndGrade({}, 'q1');
+      const shown = box.calls.find((c) => c[0] === (part === 2 ? 'p2retry' : 'error'));
+      assert.equal(shown?.[1], expected);
+      assert.ok(!shown[1].includes('trên máy này'));
+    });
+  }
 }

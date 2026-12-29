@@ -10,6 +10,8 @@ vi.mock('@/lib/site-info', async () => {
     getFallbackContactEmail: vi.fn(async () => AVER_FALLBACK_CONTACT_EMAIL),
   };
 });
+vi.mock('@/components/ui/shell/site-operator-footer-slot', () => ({ SiteOperatorFooterSlot: () => null }));
+vi.mock('@/app/(public-v2)/contact/contact-operator-section', () => ({ ContactOperatorSection: () => null }));
 
 import AboutPage, { metadata as aboutMeta } from '@/app/(public-v2)/about/page';
 import ContactPage, { metadata as contactMeta } from '@/app/(public-v2)/contact/page';
@@ -206,11 +208,12 @@ it('/terms clause 3.1 scopes credits per course skill and defers expiry and carr
 
 // REFUND-TERMS-A5-1 (D-302/D-304): Article 4 "Hoàn tiền" clauses 4.1 and 4.2
 // and clause 7.1 carry the approved wording verbatim.
+// TERMS-4-1-EARLY-RENEW-1 (D-919): 4.1 also says when the 7 days start for an early renewal.
 it('/terms#hoan-tien shows the approved refund wording in 4.1, 4.2 and 7.1', () => {
   const { container } = render(<TermsPage />);
   const refund = container.querySelector('#dieu-4')?.textContent ?? '';
   expect(refund).toContain(
-    'Trong 7 ngày kể từ ngày đơn được xác nhận (ngày bạn nhận thư báo đã mở khoá), nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm trên tài khoản kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Đã nộp từ 1 bài để chấm, hoặc đã quá 7 ngày, thì học phí không được hoàn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc điều này. Học phí không tự hoàn khi bạn xoá tài khoản; muốn được hoàn, hãy gửi yêu cầu theo mục 4.2 trước khi xoá.',
+    'Trong 7 ngày kể từ ngày đơn được xác nhận (ngày bạn nhận thư báo đã mở khoá), nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm trên tài khoản kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Đã nộp từ 1 bài để chấm, hoặc đã quá 7 ngày, thì học phí không được hoàn. Nếu bạn đăng ký lại khi khoá cũ còn hạn, 7 ngày và điều kiện chưa nộp bài được tính từ ngày kỳ mới bắt đầu. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc điều này. Học phí không tự hoàn khi bạn xoá tài khoản; muốn được hoàn, hãy gửi yêu cầu theo mục 4.2 trước khi xoá.',
   );
   expect(refund).toContain(
     'Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…). Không gửi số tài khoản trong yêu cầu đầu tiên. Chúng tôi trả lời trong 3 ngày làm việc; nếu đồng ý hoàn, chúng tôi hỏi số tài khoản nhận tiền trong thư trả lời và chuyển khoản trong 7 ngày làm việc kể từ khi nhận được số tài khoản. Khi hoàn tiền, quyền học khoá và các lượt chấm đi kèm chấm dứt.',
@@ -223,6 +226,18 @@ it('/terms#hoan-tien shows the approved refund wording in 4.1, 4.2 and 7.1', () 
   expect(refund).not.toContain('Chính sách chưa chốt.');
   // The whole page is still marked as a draft until legal review.
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
+});
+
+// AGE-18-ONLINE (D-336): clause 2.5 states the 18+ rule for online courses,
+// verbatim from chu-18-tuoi-20261220.md (sha 79340aaf), approved 21/12.
+it('/terms clause 2.5 shows the approved 18+ wording after 2.4, without renumbering', () => {
+  const { container } = render(<TermsPage />);
+  const article = container.querySelector('#dieu-2')?.textContent ?? '';
+  expect(article).toContain('2.5');
+  expect(article).toContain('Độ tuổi người học.');
+  expect(article).toContain('Khoá học online hiện chỉ dành cho người học từ đủ 18 tuổi trở lên. Điều này không áp dụng cho khoá của lớp offline (mục 2.4).');
+  expect(article.indexOf('2.4')).toBeLessThan(article.indexOf('2.5'));
+  expect(container.querySelector('#dieu-4')?.textContent ?? '').toContain('4.1');
 });
 
 // ORDER-SOURCE-UTM-1 (D-306): clause 1.4 of /privacy carries the approved
@@ -239,15 +254,20 @@ it('/privacy clause 1.4 shows the approved usage-data and 13-month retention wor
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
 });
 
-// PRIVACY-4-2-RETENTION-COPY-1 (D-336 câu 5): clause 4.2 of /privacy carries
-// the approved 10-year anonymised transaction-record retention wording verbatim.
-it('/privacy clause 4.2 shows the approved account deletion and 10-year retention wording', () => {
+// PRIVACY-42-HOLD-1 (D-425): the 4.2 wording from 1a6be042e (D-336 câu 5) may
+// reach prod only after its 3 conditions; the 23/12 release is cut from
+// staging, so clause 4.2 of /privacy is back to a title-only clause like the
+// other clauses still being written. The wording is kept in PR text for later.
+it('/privacy clause 4.2 is title-only, like the other clauses without wording yet', () => {
   const { container } = render(<PrivacyPage />);
-  const retention = container.querySelector('#dieu-4')?.textContent ?? '';
-  expect(retention).toContain('4.2');
-  expect(retention).toContain('Thông tin tài khoản');
-  expect(retention).toContain(
-    'Khi bạn xoá tài khoản, chúng tôi xoá tên, email, ảnh đại diện, số điện thoại, thông tin đăng nhập và thư thông báo của bạn, cùng bài làm, bản ghi âm, nhận xét và ghi chú của bạn. Đơn đăng ký và lịch sử xử lý đơn, quyền học và sổ lượt chấm được giữ 10 năm làm chứng từ, gắn với một mã tài khoản đã ẩn danh, không còn tên hay email của bạn.',
+  const clauses = Array.from(container.querySelectorAll('#dieu-4 li'));
+  const clause42 = clauses.find((li) => li.querySelector('span')?.textContent === '4.2');
+  expect(clause42?.querySelector('p')?.textContent).toBe('Thông tin tài khoản.');
+  expect(container.textContent ?? '').not.toContain('giữ 10 năm làm chứng từ');
+  // 4.1 next to it keeps its wording.
+  const clause41 = clauses.find((li) => li.querySelector('span')?.textContent === '4.1');
+  expect(clause41?.querySelector('p')?.textContent).toBe(
+    'Bài viết và bản ghi âm. Bản ghi âm Speaking giữ tối đa 60 ngày kể từ lúc nộp rồi xoá. Bài làm: giữ 45 ngày sau khi khoá hết hạn.',
   );
   // The whole page is still marked as a draft until legal review.
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');

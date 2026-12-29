@@ -30,6 +30,10 @@ function renderGate() {
 }
 
 beforeEach(() => {
+  // jsdom 26 has no HTMLDialogElement.showModal/close (AdminStepUpDialog uses AdminV2Dialog).
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
   window.sessionStorage.clear();
   (window as unknown as { api: unknown }).api = { get: vi.fn() };
   Object.defineProperty(window, 'location', {
@@ -96,8 +100,16 @@ describe('AdminAccessGate assurance', () => {
       expect(await screen.findByText('ADMIN DATA')).toBeTruthy();
       expect(document.getElementById('admin-mfa-report-only')).toBeNull();
       const resolve = vi.fn();
-      act(() => {
-        window.dispatchEvent(new CustomEvent(ADMIN_STEP_UP_EVENT, { detail: { resolve }, cancelable: true }));
+      // The gate claims the event from a passive effect that runs after the
+      // commit showing ADMIN DATA; dispatching before it flushes reaches no
+      // listener and nothing opens (item 369). The gate claims the event with
+      // preventDefault, so dispatch until it is claimed, as the transport sees it.
+      await waitFor(() => {
+        let claimed = false;
+        act(() => {
+          claimed = !window.dispatchEvent(new CustomEvent(ADMIN_STEP_UP_EVENT, { detail: { resolve }, cancelable: true }));
+        });
+        expect(claimed).toBe(true);
       });
       expect(await screen.findByRole('dialog')).toBeTruthy();
     } finally {

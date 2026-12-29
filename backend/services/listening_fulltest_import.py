@@ -45,6 +45,10 @@ _WINDOW_TOLERANCE_S = 0.1
 _EXPECTED_QUESTIONS = 40
 _EXPECTED_SECTIONS = 4
 
+# Stored when a package ships no transcript at all. Readers that need the real
+# words (test-linked dictation) must treat it as "no transcript".
+TRANSCRIPT_PLACEHOLDER = "(Transcript chi tiết theo từng câu — xem bài chữa.)"
+
 _AUDIO_RE = re.compile(r"audio://[^\s)\"']+")
 _QBLOCK_RE = re.compile(r"^###\s+Q(\d+)\b(.*?)(?=^###\s+Q\d+\b|\Z)", re.MULTILINE | re.DOTALL)
 # A field label at line start: **<label>:**  (value may be inline OR multi-line
@@ -737,7 +741,7 @@ def build_section_persistence(res: "FullTestParseResult", qp_text: str) -> list[
             script_bits = [by_q[q]["solution"].get("script")
                            for q in sorted(by_q) if by_q[q]["section_num"] == section_num]
             transcript = "\n\n".join(s for s in script_bits if s) \
-                or "(Transcript chi tiết theo từng câu — xem bài chữa.)"
+                or TRANSCRIPT_PLACEHOLDER
         theme = topic.get(sec_id.lower()) or topic.get(f"s{section_num}") or ""
         theme_slug = re.sub(r"[^a-z0-9]+", "-", theme.lower()).strip("-")
 

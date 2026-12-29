@@ -115,6 +115,11 @@ class PromptUpdate(BaseModel):
         None,
         description="Dành riêng cho kỳ thi thử — ẩn khỏi ngân hàng đề của học viên (mig 170)",
     )
+    expected_prompt_text:   Optional[str]       = Field(
+        None,
+        max_length=5000,
+        description="Mục 1260: bản prompt_text lúc mở hộp; khác bản hiện tại sẽ trả 409.",
+    )
 
 
 class UploadImageResponse(BaseModel):
@@ -461,8 +466,11 @@ def _update_prompt_sync(
     # other fields reject null rather than silently pretending no change was
     # requested.
     patch = body.model_dump(exclude_unset=True)
+    has_expected_text = "expected_prompt_text" in patch
+    expected_prompt_text = patch.pop("expected_prompt_text", None)
     if not patch:
         raise HTTPException(400, "No fields to update")
+    check_prompt_text = has_expected_text and "prompt_text" in patch and expected_prompt_text is not None
     if "prompt_image_url" in patch:
         patch["prompt_image_url"] = canonical_image_ref(patch["prompt_image_url"])
     invalid_nulls = sorted(
@@ -483,69 +491,98 @@ def _update_prompt_sync(
         except mock_exam_service.MockExamError as e:
             raise HTTPException(503, str(e))
 
-    old_public_id = None
-    image_changed = False
+    conflict_msg = "Nội dung này vừa được sửa ở nơi khác. Chép phần bạn đang viết rồi mở lại để xem bản mới."
+    base_patch = dict(patch)
     image_contract_touched = bool({
         "task_type", "prompt_image_url", "prompt_image_public_id",
-    } & patch.keys())
-    if image_contract_touched:
-        existing = (
-            supabase_admin.table("writing_prompts")
-            .select(
-                "id, task_type, prompt_image_url, prompt_image_public_id, "
-                "prompt_image_analysis_public_id"
+    } & base_patch.keys())
+    max_attempts = 2 if check_prompt_text else 1
+    r = None
+    image_changed = False
+    first_image_identity = None
+    for attempt in range(max_attempts):
+        patch = dict(base_patch)
+        old_public_id = None
+        current = None
+        server_updated_at = None
+        if image_contract_touched or check_prompt_text:
+            cols = "id, task_type, prompt_image_url, prompt_image_public_id, prompt_image_analysis_public_id"
+            if check_prompt_text:
+                cols += ", prompt_text, updated_at"
+            existing = (
+                supabase_admin.table("writing_prompts")
+                .select(cols)
+                .eq("id", str(prompt_id))
+                .limit(1)
+                .execute()
             )
-            .eq("id", str(prompt_id))
-            .limit(1)
-            .execute()
-        )
-        if not existing.data:
-            raise HTTPException(404, "Prompt not found")
-        current = existing.data[0]
-        old_public_id = current.get("prompt_image_public_id")
-        next_task_type = patch.get("task_type", current.get("task_type"))
-        next_image_url = patch.get("prompt_image_url", current.get("prompt_image_url"))
-        next_public_id = patch.get(
-            "prompt_image_public_id", current.get("prompt_image_public_id")
-        )
+            if not existing.data:
+                raise HTTPException(404, "Prompt not found")
+            current = existing.data[0]
+            if check_prompt_text:
+                # The admin page trims the text it loads, so blank edges are not a change.
+                if (current.get("prompt_text") or "").strip() != expected_prompt_text.strip():
+                    raise HTTPException(409, conflict_msg)
+                server_updated_at = current.get("updated_at")
+            if image_contract_touched:
+                old_public_id = current.get("prompt_image_public_id")
+                image_identity = (current.get("task_type"), old_public_id)
+                if attempt == 0:
+                    first_image_identity = image_identity
+                elif image_identity != first_image_identity:
+                    # The retry is for unrelated writes (visibility, analysis), never
+                    # for a chart another admin replaced in between.
+                    raise HTTPException(409, "Prompt changed; reload before saving")
+                next_task_type = patch.get("task_type", current.get("task_type"))
+                next_image_url = patch.get("prompt_image_url", current.get("prompt_image_url"))
+                next_public_id = patch.get(
+                    "prompt_image_public_id", current.get("prompt_image_public_id")
+                )
 
-        # Images are meaningful only for Task 1 Academic and the URL/storage
-        # path must move as one pair. Switching task type intentionally clears
-        # the old asset instead of retaining a hidden chart.
-        if next_task_type != "task1_academic":
-            next_image_url = None
-            next_public_id = None
-            patch["prompt_image_url"] = None
-            patch["prompt_image_public_id"] = None
-        elif bool(next_image_url) != bool(next_public_id):
-            raise HTTPException(
-                422,
-                "prompt_image_url and prompt_image_public_id must both be set or both be null",
-            )
+                # Images are meaningful only for Task 1 Academic and the URL/storage
+                # path must move as one pair. Switching task type intentionally clears
+                # the old asset instead of retaining a hidden chart.
+                if next_task_type != "task1_academic":
+                    next_image_url = None
+                    next_public_id = None
+                    patch["prompt_image_url"] = None
+                    patch["prompt_image_public_id"] = None
+                elif bool(next_image_url) != bool(next_public_id):
+                    raise HTTPException(
+                        422,
+                        "prompt_image_url and prompt_image_public_id must both be set or both be null",
+                    )
 
-        image_changed = (
-            canonical_image_ref(next_image_url)
-            != canonical_image_ref(current.get("prompt_image_url"))
-            or next_public_id != old_public_id
-            or next_task_type != current.get("task_type")
-        )
-        if image_changed:
-            patch.update(_ANALYSIS_CLEAR_PATCH)
+                image_changed = (
+                    canonical_image_ref(next_image_url)
+                    != canonical_image_ref(current.get("prompt_image_url"))
+                    or next_public_id != old_public_id
+                    or next_task_type != current.get("task_type")
+                )
+                if image_changed:
+                    patch.update(_ANALYSIS_CLEAR_PATCH)
 
-    update_query = (
-        supabase_admin.table("writing_prompts")
-        .update(patch)
-        .eq("id", str(prompt_id))
-    )
-    if image_contract_touched:
-        update_query = update_query.eq("task_type", current.get("task_type"))
         update_query = (
-            update_query.is_("prompt_image_public_id", "null")
-            if old_public_id is None
-            else update_query.eq("prompt_image_public_id", old_public_id)
+            supabase_admin.table("writing_prompts")
+            .update(patch)
+            .eq("id", str(prompt_id))
         )
-    r = update_query.execute()
-    if not r.data:
+        if image_contract_touched and current is not None:
+            update_query = update_query.eq("task_type", current.get("task_type"))
+            update_query = (
+                update_query.is_("prompt_image_public_id", "null")
+                if old_public_id is None
+                else update_query.eq("prompt_image_public_id", old_public_id)
+            )
+        if check_prompt_text and server_updated_at is not None:
+            update_query = update_query.eq("updated_at", server_updated_at)
+        r = update_query.execute()
+        if r.data:
+            break
+        if attempt + 1 < max_attempts:
+            continue
+        if check_prompt_text:
+            raise HTTPException(409, conflict_msg)
         if image_contract_touched:
             raise HTTPException(409, "Prompt changed; reload before saving")
         raise HTTPException(404, "Prompt not found")
@@ -689,51 +726,25 @@ async def soft_delete_prompt(
     prompt_id: UUID,
     authorization: str | None = Header(None),
 ):
-    """Soft delete — flips `is_active` to false rather than removing
-    the row, so old assignments / submissions referencing this prompt
-    keep their context.  PATCH with is_active=true to restore.
+    """Soft delete — flips `is_active` to false rather than removing the row.
 
-    The prompt's image columns and analysis are cleared, but a published
-    Storage object is retained as immutable evidence for historical essays
-    and in-flight submissions that snapshot its public URL. If restored,
-    the admin can attach a new image."""
+    Archiving only hides the prompt from the assignment library; its chart
+    image and reviewed answer key remain intact so in-flight assignments and
+    mock exam sittings keep working. PATCH with is_active=true to restore for
+    immediate reuse."""
     await require_admin(authorization)
 
     return await asyncio.to_thread(_soft_delete_prompt_sync, prompt_id)
 
 
 def _soft_delete_prompt_sync(prompt_id: UUID):
-    # Read the existing public_id for optimistic concurrency. The object itself
-    # is intentionally retained for historical essay snapshots.
-    existing = (
+    r = (
         supabase_admin.table("writing_prompts")
-        .select("prompt_image_url, prompt_image_public_id")
+        .update({"is_active": False})
         .eq("id", str(prompt_id))
-        .limit(1)
         .execute()
     )
-    if not existing.data:
-        raise HTTPException(404, "Prompt not found")
-
-    public_id = existing.data[0].get("prompt_image_public_id")
-
-    update_query = (
-        supabase_admin.table("writing_prompts")
-        .update({
-            "is_active":              False,
-            "prompt_image_url":       None,
-            "prompt_image_public_id": None,
-            **_ANALYSIS_CLEAR_PATCH,
-        })
-        .eq("id", str(prompt_id))
-    )
-    update_query = (
-        update_query.is_("prompt_image_public_id", "null")
-        if public_id is None
-        else update_query.eq("prompt_image_public_id", public_id)
-    )
-    r = update_query.execute()
     if not r.data:
-        raise HTTPException(409, "Prompt changed; reload before archiving")
+        raise HTTPException(404, "Prompt not found")
 
     return {"message": "Prompt deactivated", "prompt_id": str(prompt_id)}

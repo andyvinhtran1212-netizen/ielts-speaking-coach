@@ -12,6 +12,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import {
   correctAnswerText,
   displayItemKey,
+  displayPointLabel,
   givenAnswerText,
   normalizeQuizBank,
   normalizeQuizQuery,
@@ -37,11 +38,13 @@ import {
 } from '@/lib/quiz-player-model.mjs';
 import { QuizProgressOutbox } from '@/lib/quiz-progress-outbox.mjs';
 import { quizPlayerApi } from '@/lib/quiz-player-api';
+import { isSaveTimeout, sendWithDeadline } from '@/lib/send-with-deadline.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { createEngine } from '../../../public/js/quiz-engine.js';
 import { buildReviewList } from '../../../public/js/quiz-review.js';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
+import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
 
@@ -136,9 +139,8 @@ export function QuizPlayer() {
   // as the same account resumes it, another account starts over (answers dropped).
   const heldKeyRef = useRef<string | null>(null);
   const requestKey = status === 'signed-in' && user?.id ? `${user.id}:${querySource}` : status === 'signed-out' ? heldKeyRef.current : null;
-  // Read once on the client: the room flag never changes during a page load.
-  const [drill, setDrill] = useState<boolean | null>(null);
-  useEffect(() => { setDrill(examRoomEnabled('drill')); }, []);
+  // null until the runtime config has loaded; never changes after that.
+  const drill = useExamRoomFlag('drill');
   const [session, setSession] = useState<'active' | 'expired'>('active');
   const sessionStateRef = useRef(session);
   sessionStateRef.current = session;
@@ -214,6 +216,8 @@ export function QuizPlayer() {
   const returnTo = useMemo(() => quizReturnTo(querySource), [querySource]);
   const courseLessonId = useMemo(() => quizCourseLessonId(querySource), [querySource]);
   const area = useMemo(() => quizAreaModel(bank, returnTo), [bank, returnTo]);
+  // Grammar points read as the bank names them, never the raw key (EXAMDRILL-0073 FR-011); vocab keys are the word.
+  const pointLabel = (key: string) => (area.grammar ? displayPointLabel(bank, key) : displayItemKey(key, false));
   if (status !== 'signed-out') heldKeyRef.current = drill && (phase === 'play' || phase === 'finishing') ? requestKey : null;
   const syncUnsaved = useCallback(() => { setUnsaved(Math.max(0, answeredRef.current - ackedRef.current)); }, []);
   const fresh = ownerKey === requestKey;
@@ -267,7 +271,8 @@ export function QuizPlayer() {
     try {
       let progressSaved = await outbox.flush(true);
       if (!isCurrentScope(scope) || outbox.blockedReason) return;
-      if (!progressSaved && !admitted.bank.managed) progressSaved = await outbox.flush(true);
+      // A save that timed out is not sent again by itself: the learner gets the button instead.
+      if (!progressSaved && !admitted.bank.managed && !outbox.timedOut) progressSaved = await outbox.flush(true);
       if (!isCurrentScope(scope) || outbox.blockedReason) return;
       const summary = engine.summary();
       const duration = Math.round((Date.now() - startedAtRef.current) / 1000);
@@ -277,12 +282,14 @@ export function QuizPlayer() {
       let finalized = false;
       if (payload) {
         try {
+          const end = () => sendWithDeadline((signal) => scope.api.end(admitted.sessionId, payload, signal), { parent: scope.controller.signal });
           let ended;
           try {
-            ended = await scope.api.end(admitted.sessionId, payload);
-          } catch {
+            ended = await end();
+          } catch (error) {
             if (!isCurrentScope(scope)) return;
-            ended = await scope.api.end(admitted.sessionId, payload);
+            if (isSaveTimeout(error)) throw error;
+            ended = await end();
           }
           if (!isCurrentScope(scope)) return;
           finalized = validQuizEnd(ended, admitted.sessionId, admitted.bank, 'completed');
@@ -325,7 +332,7 @@ export function QuizPlayer() {
       if (!nextProgressSaved && pending.scope.outbox) {
         nextProgressSaved = await pending.scope.outbox.flush(true);
         if (!isCurrentScope(pending.scope) || pending.scope.outbox.blockedReason) return;
-        if (!nextProgressSaved && !pending.bank.managed) {
+        if (!nextProgressSaved && !pending.bank.managed && !pending.scope.outbox.timedOut) {
           nextProgressSaved = await pending.scope.outbox.flush(true);
           if (!isCurrentScope(pending.scope) || pending.scope.outbox.blockedReason) return;
         }
@@ -334,7 +341,7 @@ export function QuizPlayer() {
       const nextPayload = quizEndPayload(persistedSummary, pending.duration, true);
       pendingEndRef.current = { ...pending, progressSaved: nextProgressSaved, payload: nextPayload };
       if (!nextProgressSaved) return;
-      const ended = await pending.scope.api.end(pending.sessionId, nextPayload);
+      const ended = await sendWithDeadline((signal) => pending.scope.api.end(pending.sessionId, nextPayload, signal), { parent: pending.scope.controller.signal });
       if (!isCurrentScope(pending.scope)) return;
       const finalized = validQuizEnd(ended, pending.sessionId, pending.bank, 'completed');
       if (finalized) {
@@ -389,8 +396,8 @@ export function QuizPlayer() {
       const engine = createEngine(quizEngineBank(selectedBank), { resume: startResume, seed: sessionId });
       const admitted = { scope, bank: selectedBank, review, sessionId };
       const outbox = new QuizProgressOutbox({
-        api: { post: (_path: string, body: any) => { sentRef.current = Array.isArray(body?.attempts) ? body.attempts.length : 0; return scope.api.progress(sessionId, body); } },
-        engine, sessionId, review,
+        api: { post: (_path: string, body: any, signal: AbortSignal) => { sentRef.current = Array.isArray(body?.attempts) ? body.attempts.length : 0; return scope.api.progress(sessionId, body, signal); } },
+        engine, sessionId, review, signal: scope.controller.signal,
         isActive: () => isCurrentScope(scope) && admissionRef.current === admitted,
         validateAck: selectedBank.managed ? (value: unknown, payload: any) => validQuizProgress(value, selectedBank.managed, payload) : null,
         onBlocked: () => unavailable(scope, 'Tiến độ của lượt này đã được làm lại. Hãy mở lại bài trước khi tiếp tục.'),
@@ -714,6 +721,7 @@ export function QuizPlayer() {
         questionNo={questionNo}
         progress={progress}
         result={result}
+        cumulative={cumulative}
         reviewRows={reviewRows}
         review={Boolean(admissionRef.current?.review)}
         masteryRetained={masteryRetained}
@@ -815,8 +823,9 @@ export function QuizPlayer() {
                 </div>
               ) : null}
               {question.input === 'text' ? (
-                <div className="qz-text-answer"><input ref={textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" autoComplete="off" value={textAnswer} disabled={Boolean(feedback)} onChange={(event) => setTextAnswer(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && textAnswer.trim() && !feedback) { enterSubmitRef.current = true; submitAnswer(textAnswer); } }} /><button type="button" className="av-button av-button-primary" disabled={!textAnswer.trim() || Boolean(feedback)} onClick={() => submitAnswer(textAnswer)}>Kiểm tra</button></div>
+                <div className="qz-text-answer"><input {...(acceptsVietnameseAnswer(question.accept) ? VIETNAMESE_ANSWER_INPUT_PROPS : EXAM_TEXT_INPUT_PROPS)} ref={textInputRef} aria-label="Đáp án của bạn" className={`qz-input${feedback ? feedback.correct ? ' is-correct' : ' is-wrong' : ''}`} type="text" value={textAnswer} disabled={Boolean(feedback)} onChange={(event) => setTextAnswer(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && textAnswer.trim() && !feedback) { enterSubmitRef.current = true; submitAnswer(textAnswer); } }} /><button type="button" className="av-button av-button-primary" disabled={!textAnswer.trim() || Boolean(feedback)} onClick={() => submitAnswer(textAnswer)}>Kiểm tra</button></div>
               ) : null}
+              {question.input === 'text' && !acceptsVietnameseAnswer(question.accept) ? <p className="lr-telex-hint" role="status">{hasVietnameseLetters(textAnswer) ? TELEX_WARNING_TEXT : ''}</p> : null}
 
               {feedback ? (
                 <div className={`qz-feedback ${feedback.correct ? 'ok' : 'no'}`} role="status">
@@ -841,8 +850,8 @@ export function QuizPlayer() {
             <p className="qz-eyebrow">Quick Check · Kết quả phiên</p>
             <h1 ref={summaryHeadingRef} tabIndex={-1} id="qz-summary-title">🎉 Hoàn tất phiên!</h1>
             <div className="qz-result-tiles"><div><span>⏱ Thời gian</span><strong>{formatDuration(result.durationSeconds)}</strong></div><div><span>Số câu đã làm</span><strong>{result.totalQuestions}</strong></div><div><span>{area.masteredNoun}</span><strong>{result.mastered}<small>/{result.total}</small></strong></div></div>
-            <article className="av-card qz-card"><h2>{cumulative ? 'Lượt này' : 'Hiệu suất'}</h2><div className="qz-result-row"><span>Độ chính xác</span><strong>{result.accuracy}%</strong></div><div className="qz-track"><div className="qz-bar" style={{ width: `${result.accuracy}%` }} /></div><div className="qz-result-row"><span>Đúng / Sai</span><span><b className="is-success">{result.totalCorrect}</b> · <b className="is-error">{result.totalWrong}</b></span></div>{cumulative ? <p className="qz-muted">Tính cả các lần trước trong bài này: đúng {cumulative.correct}, sai {cumulative.wrong}</p> : null}{result.hardest?.key && result.hardest.attempts > 1 ? <div className="qz-result-row"><span>{area.hardestNoun}</span><b>{displayItemKey(result.hardest.key, area.grammar)} · {result.hardest.attempts} lần</b></div> : null}</article>
-            {result.carriedKeys.length ? <article className="av-card qz-card"><h2>Cần ôn lại ({result.carriedKeys.length})</h2><div className="qz-chips">{result.carriedKeys.map((key: string) => { const normalized = key.toLowerCase(); const hasCard = Boolean(bank?.word_cards?.[normalized]); return hasCard ? <button type="button" className="qz-chip qz-res-chip" key={key} onClick={(event) => openCard(normalized, event.currentTarget)}>{displayItemKey(key, area.grammar)}</button> : <span className="qz-chip" key={key}>{displayItemKey(key, area.grammar)}</span>; })}</div></article> : null}
+            <article className="av-card qz-card"><h2>{cumulative ? 'Lượt này' : 'Hiệu suất'}</h2><div className="qz-result-row"><span>Độ chính xác</span><strong>{result.accuracy}%</strong></div><div className="qz-track"><div className="qz-bar" style={{ width: `${result.accuracy}%` }} /></div><div className="qz-result-row"><span>Đúng / Sai</span><span><b className="is-success">{result.totalCorrect}</b> · <b className="is-error">{result.totalWrong}</b></span></div>{cumulative ? <p className="qz-muted">Tính cả các lần trước trong bài này: đúng {cumulative.correct}, sai {cumulative.wrong}</p> : null}{result.hardest?.key && result.hardest.attempts > 1 ? <div className="qz-result-row"><span>{area.hardestNoun}</span><b>{pointLabel(result.hardest.key)} · {result.hardest.attempts} lần</b></div> : null}</article>
+            {result.carriedKeys.length ? <article className="av-card qz-card"><h2>Cần ôn lại ({result.carriedKeys.length})</h2><div className="qz-chips">{result.carriedKeys.map((key: string) => { const normalized = key.toLowerCase(); const hasCard = Boolean(bank?.word_cards?.[normalized]); return hasCard ? <button type="button" className="qz-chip qz-res-chip" key={key} onClick={(event) => openCard(normalized, event.currentTarget)}>{pointLabel(key)}</button> : <span className="qz-chip" key={key}>{pointLabel(key)}</span>; })}</div></article> : null}
             {reviewRows.length ? <article className="av-card qz-card"><div className="qz-review-head"><h2>Xem lại bài làm</h2><button type="button" className="av-button av-button-secondary av-button-sm" onClick={() => setWrongOnly((value) => !value)}>{wrongOnly ? `Hiện tất cả (${reviewRows.length})` : `Chỉ câu sai (${reviewRows.filter((row) => row.wrongCount > 0).length})`}</button></div>{visibleReviews.length ? visibleReviews.map((row) => <div className={`qz-review-item ${!row.correct ? 'is-wrong' : row.wrongCount ? 'is-fixed' : 'is-right'}`} key={row.qid}><strong><FormattedText value={row.prompt} /></strong>{row.hint ? <p>💡 <FormattedText value={row.hint} /></p> : null}{row.wrongCount > 0 && row.correct && row.wrongGiven != null ? <p>Từng trả lời sai: <b className="is-error"><FormattedText value={row.wrongGiven} /></b> ✗{row.wrongCount > 1 ? ` (sai ${row.wrongCount} lần)` : ''}</p> : null}<p>{row.wrongCount > 0 && row.correct ? 'Sau đó trả lời đúng' : 'Bạn trả lời'}: <b className={row.correct ? 'is-success' : 'is-error'}><FormattedText value={row.given} /></b> {row.correct ? '✓' : '✗'}</p>{!row.correct && row.correctText ? <p>Đáp án đúng: <b className="is-success"><FormattedText value={row.correctText} /></b></p> : null}{row.explain ? <p><FormattedText value={row.explain} /></p> : null}{safeQuizLink(row.article_url) ? <p><a href={safeQuizLink(row.article_url)!} target="_blank" rel="noopener noreferrer">📖 Ôn lại bài</a></p> : null}</div>) : <p className="qz-muted">🎉 Không sai câu nào trong phiên này.</p>}</article> : null}
             {!result.saved ? (
               <div className="qz-save-warning" role="alert">

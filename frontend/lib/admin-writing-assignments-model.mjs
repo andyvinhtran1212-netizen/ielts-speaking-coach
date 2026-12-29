@@ -1,3 +1,4 @@
+import { foldVietnamese } from './vi-fold.mjs';
 import { promptCourses } from './writing-prompt-courses.mjs';
 
 const STATUSES = new Set(['pending', 'in_progress', 'submitted', 'graded', 'delivered']);
@@ -204,6 +205,7 @@ export function assignmentPrefill(raw = {}) {
 
 export function assignmentHref(filters, prefill = {}) {
   const normalized = assignmentFilters(filters); const params = new URLSearchParams();
+  if (textOf(filters?.view) === 'so-giao') params.set('view', 'so-giao');
   if (normalized.status !== 'all') params.set('status', normalized.status);
   if (normalized.cohort) params.set('cohort', normalized.cohort);
   if (normalized.q) params.set('q', normalized.q);
@@ -215,9 +217,24 @@ export function assignmentHref(filters, prefill = {}) {
 }
 
 export function assignmentMatches(row, query) {
-  const needle = textOf(query).toLocaleLowerCase('vi');
+  const needle = foldVietnamese(textOf(query));
   if (!needle) return true;
-  return [row.name, row.promptTitle, row.studentName, row.studentCode].filter(Boolean).join(' ').toLocaleLowerCase('vi').includes(needle);
+  return foldVietnamese([row.name, row.promptTitle, row.studentName, row.studentCode].filter(Boolean).join(' ')).includes(needle);
+}
+
+export function filterAssignmentPrompts(prompts, promptCourse, promptQuery) {
+  const needle = foldVietnamese(promptQuery);
+  return (Array.isArray(prompts) ? prompts : []).filter((item) => (
+    (!promptCourse || (promptCourse === 'unassigned' ? !item.courses.length : item.courses.includes(promptCourse)))
+    && (!needle || foldVietnamese(`${item.title} ${item.taskType}`).includes(needle))
+  ));
+}
+
+export function filterAssignmentStudents(students, studentQuery) {
+  const needle = foldVietnamese(studentQuery);
+  return (Array.isArray(students) ? students : []).filter((item) => (
+    !needle || foldVietnamese(`${item.name || ''} ${item.code || ''}`).includes(needle)
+  ));
 }
 
 export function groupAssignments(rows) {
