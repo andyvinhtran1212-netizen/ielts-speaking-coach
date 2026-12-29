@@ -239,6 +239,14 @@ def _sitting_state_sync(sitting_id: str, user_id) -> dict:
             speaking_resume = svc.sitting_speaking_resume_summary(sitting_id, user_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[mock-exams] speaking_resume lookup failed sitting=%s: %s", sitting_id, exc)
+        if (speaking_resume or {}).get("already_submitted"):
+            # The summary just recorded the submitted Speaking on this sitting.
+            # Return the row as it is now, not the copy read above, or the room
+            # keeps offering Start Speaking.
+            try:
+                sitting = svc.get_sitting(sitting_id) or sitting
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[mock-exams] sitting re-read failed sitting=%s: %s", sitting_id, exc)
     return {
         "sitting": sitting,
         "exam": content,
