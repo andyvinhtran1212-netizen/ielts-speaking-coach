@@ -50,7 +50,7 @@ _cache: dict[str, tuple[bool | None, float]] = {}
 
 # Separate from ``_cache`` so ``is_enabled_strict`` keeps its exact contract
 # (FLAG-LAST-KNOWN-1, D-1728):
-#   _last_known: key -> (stored_value_or_None, recorded_at_monotonic)
+#   _last_known: key -> (stored_value_or_None, read_started_at_monotonic)
 #   _error_until: key -> monotonic timestamp until which retries are skipped
 #   _write_seq: key -> monotonic counter bumped after set_flag() succeeds so an
 #               in-flight read started before the write cannot overwrite state
@@ -122,12 +122,16 @@ def _read_preflight(
     return (None, gen)
 
 
-def _record_success(key: str, gen: int, stored: bool | None, done_at: float) -> None:
+def _record_success(key: str, gen: int, stored: bool | None, started_at: float) -> None:
+    """Both ages count from when the read STARTED: the value can be that old, so
+    a slow read never stretches the flip latency past one TTL window."""
     with _lock:
         if _write_seq.get(key, 0) != gen:
             return
-        _cache[key] = (stored, done_at + _TTL_SECONDS)
-        _last_known[key] = (stored, done_at)
+        _cache[key] = (stored, started_at + _TTL_SECONDS)
+        newest = _last_known.get(key)
+        if newest is None or newest[1] <= started_at:  # a slower, older read never wins
+            _last_known[key] = (stored, started_at)
         _error_until.pop(key, None)
 
 
@@ -179,7 +183,7 @@ def is_enabled(
     except Exception as exc:  # see module docstring
         return _handle_error(key, gen, exc, default, on_error, last_known_for)
 
-    _record_success(key, gen, stored, time.monotonic())
+    _record_success(key, gen, stored, now)
     return default if stored is None else stored
 
 
@@ -230,7 +234,7 @@ async def ais_enabled(
     except Exception as exc:  # see module docstring
         return _handle_error(key, gen, exc, default, on_error, last_known_for)
 
-    _record_success(key, gen, stored, time.monotonic())
+    _record_success(key, gen, stored, now)
     return default if stored is None else stored
 
 
