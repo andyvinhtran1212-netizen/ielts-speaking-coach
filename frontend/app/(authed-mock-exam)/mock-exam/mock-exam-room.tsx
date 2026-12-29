@@ -409,7 +409,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
       </Screen>
     );
   }
-  const examName = state.exam.readingTitle || props.code || 'IELTS';
+  const examName = state.exam.examTitle || state.exam.readingTitle || props.code || 'IELTS';
   const sp = selfPacedView(state);
   const closedUnconfirmed = outcome?.outcome === 'closed_unconfirmed';
 
@@ -511,7 +511,11 @@ export function MockExamRoom(props: MockExamRoomProps) {
           <p className={styles.text}>{body.en}<Vi>{body.vi}</Vi></p>
           {speakingPending ? (
             <>
-              <p className={styles.text}>{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></p>
+              <p className={styles.text}>
+                {state.speakingResume?.expiredRestart
+                  ? <>Your previous Speaking attempt expired after 24 hours. Starting again will begin a new attempt.<Vi>Phần Speaking trước đã hết hạn sau 24 giờ. Bấm lại sẽ bắt đầu lượt mới từ đầu.</Vi></>
+                  : <>{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></>}
+              </p>
               <MicCheck copy={MOCK_ROOM_COPY.micCheck} cancelRef={micCancelRef} cancelSignal={micCancelSignal} />
               <Button
                 disabled={props.openingSpeaking}
@@ -523,7 +527,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
                   props.onSpeaking();
                 }}
               >
-                Start Speaking →
+                {state.speakingResume?.hasInProgress ? 'Continue Speaking →' : 'Start Speaking →'}
               </Button>
             </>
           ) : <p className={styles.text}>{MOCK_ROOM_COPY.awaitingReview.en}<Vi>{MOCK_ROOM_COPY.awaitingReview.vi}</Vi></p>}
