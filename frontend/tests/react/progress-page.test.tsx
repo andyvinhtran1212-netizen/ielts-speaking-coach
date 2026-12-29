@@ -431,6 +431,37 @@ describe('/progress', () => {
     expect(screen.queryByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeNull();
   });
 
+  // Item 1154: "30/12/26" is the year 0026 to a date box, and a valid value.
+  it.each(['0026-12-30', '2005-06-01'])('typed %s: nothing is sent, not even the band; a full year saves', async (typed) => {
+    await mount();
+    const input = screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement;
+    fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '7.0' } });
+    fireEvent.change(input, { target: { value: typed } });
+    expect(screen.queryByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([]);
+    expect(screen.getByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeTruthy();
+    expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+    fireEvent.change(input, { target: { value: '2027-12-30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ target_band: 7, exam_date: '2027-12-30' }]);
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+  });
+
+  it.each(['0026-12-30', '2005-06-01'])('saved %s: the box is empty; saving a new band keeps the band and clears the date', async (saved) => {
+    state.profile.exam_date = saved;
+    state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: saved } } as any;
+    await mount();
+    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('');
+    fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '7.0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ target_band: 7, exam_date: null }]);
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+  });
+
   it('saved but the reload failed: says it saved, never "Chưa lưu được"', async () => {
     state.profileFails = true;
     await mount();
@@ -476,6 +507,15 @@ describe('/progress', () => {
       'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.',
     );
     expect(screen.getByText('6.5').getAttribute('aria-describedby')).toBe(hint.id);
+  });
+
+  it('read-only view of a saved year 0026 says no date is set (item 1154)', async () => {
+    state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: '0026-12-30' } } as any;
+    state.patchError = Object.assign(new Error('HTTP 503'), { status: 503, detail: { error_code: 'feature_disabled', flag: 'profile_update' } });
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByText('Ngày thi dự kiến').nextElementSibling?.textContent).toBe('Chưa đặt');
   });
 
   it('another save failure keeps the form with a retry message', async () => {
