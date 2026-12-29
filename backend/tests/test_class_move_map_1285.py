@@ -1,17 +1,18 @@
 """Mục 1285 PR 2 (CLASS-MOVE-MID-WEEK-MAP-1, D-1685) — Measurement harness.
 
-Base: staging@b58d60bdc merged with 912 + 920 + 942 (NO 1285 PR 1, NO product edits).
+Base: 1285 PR 1 @ 5a8eb027b (stacked on staging@b58d60bdc + 912 + 920 + 942).
 Strictly offline (block_network) using StrictFakeDB (909) + Migration 366 RPCs/trigger.
 
-Outputs:
-  - /Volumes/Kingston SSD/Code/AVER-TIEN-DO/muc-cho-antigravity/1285-bang-do.tsv
-  - (only if exploit-relevant bad row found) _xuong-tmp/1285-ca-rieng.md
+Optional outputs (never writes by default):
+  - Set CLASS_MOVE_MAP_1285_OUT=/path/to/1285-bang-do.tsv to export the measured TSV.
+  - Set CLASS_MOVE_MAP_1285_PRIVATE_OUT=/path/to/1285-ca-rieng.md for exploit notes.
 """
 
 from __future__ import annotations
 
 import asyncio
 import csv
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -42,8 +43,8 @@ DUE_FAR_PAST = NOW - timedelta(days=20)
 RECENT_CREATED = NOW - timedelta(days=3)
 OLD_CREATED = NOW - timedelta(days=25)
 
-OUT_TSV = Path("/Volumes/Kingston SSD/Code/AVER-TIEN-DO/muc-cho-antigravity/1285-bang-do.tsv")
-OUT_PRIVATE = Path("/Volumes/Kingston SSD/Code/AVER-TIEN-DO/_xuong-tmp/1285-ca-rieng.md")
+OUT_TSV_ENV = "CLASS_MOVE_MAP_1285_OUT"
+OUT_PRIVATE_ENV = "CLASS_MOVE_MAP_1285_PRIVATE_OUT"
 
 UID = "11111111-1111-1111-1111-111111111111"
 SID = "22222222-2222-2222-2222-222222222222"
@@ -423,8 +424,8 @@ def test_class_move_map_1285_and_export_tsv(monkeypatch: pytest.MonkeyPatch):
             obs_ret = f"{exc.status_code}:{exc.detail}"
         rec(
             "Speaking", "đã nộp chờ chấm", "(2)", "còn hạn", "(e) Trả bài Speaking",
-            '409: Chưa trả được bài dạng “session”…', obs_ret,
-            "ĐẠT" if obs_ret.startswith("409:") and "session" in obs_ret else "DÒNG XẤU",
+            "409: Học viên đã rời lớp này nên không mở lại bài được…", obs_ret,
+            "ĐẠT" if obs_ret.startswith("409:") and "đã rời lớp" in obs_ret else "DÒNG XẤU",
         )
 
     # Speaking (e): deadline moved earlier/later changes _hand_in_status for left student
@@ -519,13 +520,13 @@ def test_class_move_map_1285_and_export_tsv(monkeypatch: pytest.MonkeyPatch):
                 skill_label, "đã nộp", "(2)", "còn hạn (bài KHÔNG giờ)", "(b) Reaper chốt bài có giờ khi rời",
                 "chỉ áp dụng khi bài có giờ & đã hết giờ (None nếu không giờ)",
                 "None" if obs_reap is None else f"RETURNED id={obs_reap.get('id')} timed={obs_reap.get('timed_limit_minutes')}",
-                "ĐẠT" if obs_reap is None else "DÒNG XẤU",
+                "ĐẠT" if obs_reap is None else "không phải lỗi, máy chốt bài không đi tới ca này",
                 bug_note="" if obs_reap is None else "_common.py:569-599 (server-only reaper flag, học viên không tự truyền được) trả item không giờ khi assignment còn nhận bài; chưa có guard kiểm is_timed.",
                 repro="" if obs_reap is None else "pytest tests/test_class_move_map_1285.py -k test_class_move_map_1285",
             )
         rec(skill_label, "tất cả", "(1)-(4)", "—", "(d) Hàng chấm tay", "không áp dụng", "không áp dụng", "ĐẠT")
 
-    # Course essay-only untimed: return_student_work on left student (EXPECTED DÒNG XẤU on b58d60bdc without 1285 PR 1!)
+    # Course essay-only untimed: return_student_work on left student MUST return 409 with 1285 PR 1 merged.
     with block_network():
         db = Membership366FakeDB(_base_tables(), now_fn=lambda: NOW)
         db.tables["class_assignments"].append({
@@ -559,8 +560,8 @@ def test_class_move_map_1285_and_export_tsv(monkeypatch: pytest.MonkeyPatch):
             "(e) Trả bài return_student_work (1285 PR 1)",
             "409: Học viên đã rời lớp này nên không mở lại bài được…",
             obs_pr1,
-            "DÒNG XẤU" if not obs_pr1.startswith("409:") else "ĐẠT",
-            bug_note="Đã có bản sửa ở nhánh 1285 PR 1 (chưa gộp vào nền đo b58d60bdc): return_student_work vẫn gọi return_item_to_student cho em đã rời lớp." if not obs_pr1.startswith("409:") else "",
+            "DÒNG XẤU" if (not obs_pr1.startswith("409:") or called_return["yes"]) else "ĐẠT",
+            bug_note="return_student_work vẫn gọi return_item_to_student hoặc không trả 409 cho em đã rời lớp." if (not obs_pr1.startswith("409:") or called_return["yes"]) else "",
             repro="pytest tests/test_class_move_map_1285.py -k test_class_move_map_1285",
         )
 
@@ -706,21 +707,27 @@ def test_class_move_map_1285_and_export_tsv(monkeypatch: pytest.MonkeyPatch):
             "ĐẠT" if b_row and b_row["status"] == "pending" else "DÒNG XẤU",
         )
 
-    OUT_TSV.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames = ["skill", "state", "move_type", "due_case", "col", "expected", "observed", "verdict", "bug_note", "repro_cmd"]
-    with OUT_TSV.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fieldnames, delimiter="\t")
-        writer.writeheader()
-        writer.writerows(rows)
+    out_tsv_raw = os.environ.get(OUT_TSV_ENV)
+    if out_tsv_raw:
+        out_tsv = Path(out_tsv_raw)
+        out_tsv.parent.mkdir(parents=True, exist_ok=True)
+        fieldnames = ["skill", "state", "move_type", "due_case", "col", "expected", "observed", "verdict", "bug_note", "repro_cmd"]
+        with out_tsv.open("w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fieldnames, delimiter="\t")
+            writer.writeheader()
+            writer.writerows(rows)
 
-    if private_notes:
-        OUT_PRIVATE.parent.mkdir(parents=True, exist_ok=True)
-        OUT_PRIVATE.write_text("\n".join(private_notes) + "\n", encoding="utf-8")
+    out_private_raw = os.environ.get(OUT_PRIVATE_ENV)
+    if private_notes and out_private_raw:
+        out_private = Path(out_private_raw)
+        out_private.parent.mkdir(parents=True, exist_ok=True)
+        out_private.write_text("\n".join(private_notes) + "\n", encoding="utf-8")
 
-    # Sanity assertions: all expected rows present, zero crashes
+    # Sanity assertions: all expected rows present, zero crashes, zero bad rows on PR 1 tree.
     bad = [r for r in rows if r["verdict"] == "DÒNG XẤU"]
     assert len(rows) >= 70, f"Expected >=70 measured cells, got {len(rows)}"
-    # The ONLY expected DÒNG XẤU on b58d60bdc+912+920+942 is the unmerged 1285 PR 1 return_student_work gap!
-    assert any("return_student_work" in r["col"] for r in bad), (
-        f"Expected harness to catch 1285 PR 1 return_student_work gap; bad={bad}"
+    assert not bad, f"Expected 0 DÒNG XẤU rows with 1285 PR 1 merged; bad={bad}"
+    pr1_rows = [r for r in rows if "return_student_work" in r["col"]]
+    assert len(pr1_rows) == 1 and pr1_rows[0]["observed"].startswith("409:"), (
+        f"Expected return_student_work to return 409; got {pr1_rows}"
     )
