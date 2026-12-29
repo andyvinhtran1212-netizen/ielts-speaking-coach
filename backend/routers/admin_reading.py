@@ -922,6 +922,12 @@ def _lookup_existing_l3_time_limit(test_id: str) -> int | None:
 _L3_DRAFT_LEFT_NOTICE = (
     "Đề đang ở bản nháp, chưa mở cho học viên. Nhập lại tệp này để hoàn tất."
 )
+# The central handler replaces a plain-text 5xx detail with a generic sentence and
+# keeps a dict that has an error_code. Fixed text only: nothing from the failure.
+_L3_DRAFT_LEFT_500 = {
+    "error_code": "reading_import_left_draft",
+    "message": f"Không lưu được test. {_L3_DRAFT_LEFT_NOTICE}",
+}
 
 
 def _finalize_l3_test_status(test_uuid: str, target_status: str) -> list[dict]:
@@ -1267,6 +1273,12 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             and isinstance(exc.detail, str)
             and _L3_DRAFT_LEFT_NOTICE not in exc.detail
         ):
+            if exc.status_code >= 500:
+                logger.error("import_reading_content L3 left draft test_id=%s: %s",
+                             parsed.test_id, exc.detail)
+                raise HTTPException(
+                    exc.status_code, dict(_L3_DRAFT_LEFT_500), headers=exc.headers,
+                ) from exc
             raise HTTPException(
                 exc.status_code,
                 f"{exc.detail} {_L3_DRAFT_LEFT_NOTICE}",
@@ -1276,10 +1288,9 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
     except Exception as exc:
         logger.error("import_reading_content L3 commit failed test_id=%s: %s",
                      parsed.test_id, exc)
-        detail = "Không lưu được test. Vui lòng thử lại."
         if held_as_draft and test_uuid is not None:
-            detail = f"{detail} {_L3_DRAFT_LEFT_NOTICE}"
-        raise HTTPException(500, detail)
+            raise HTTPException(500, dict(_L3_DRAFT_LEFT_500))
+        raise HTTPException(500, "Không lưu được test. Vui lòng thử lại.")
     finally:
         lock.release()
 
