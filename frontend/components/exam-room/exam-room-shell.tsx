@@ -272,8 +272,10 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     online: !offline,
     submitting: submitting || outcome === 'submitting',
     unsaved: pendingSaves,
-    // A failed save the room is still re-sending by itself reads "Retrying…" on the save line, so here too.
-    notSaved: saveStatus.state === 'failed' ? (saveStatus.stopped === false ? 'retrying' : 'failed') : saveStatus.state === 'retrying' ? 'retrying' : null,
+    // "Press Retry" only when the bar has that button. A failed save the room is
+    // still re-sending by itself reads "Retrying…" on the save line, so here too.
+    notSaved: saveStatus.state === 'failed' && saveStatus.onRetry && saveStatus.stopped !== false ? 'failed'
+      : saveStatus.state === 'failed' || saveStatus.state === 'retrying' ? 'retrying' : null,
     opening: guardWait,
     readOnly: !canWrite,
     strings,
