@@ -11,6 +11,7 @@ module (see __init__.py).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -22,6 +23,7 @@ from fastapi import HTTPException
 
 from config import settings
 from services.maintenance_guard import block_new_work_unless_resuming
+from services.supabase_paging import fetch_all
 from services.class_assignment_service import (
     assignment_timer_state,
     is_accepting_submissions,
@@ -904,6 +906,59 @@ def course_hand_in_score(*, has_mcq: bool, clean, total) -> float | None:
     return round(int(clean or 0) / int(total) * 100, 1)
 
 
+def prefetch_banks_have_writing(
+    bank_ids: Iterable[str | None],
+    memo: dict[str, bool | None],
+    *,
+    db=None,
+    chunk_size: int = 100,
+    page_size: int = 1000,
+) -> None:
+    """Batch-populate ``memo[bank_id]`` for whether each bank has a ``type='writing'`` question.
+
+    Paginates so >1000 matching rows never truncate a bank near the end.
+    On ANY error, fills NOTHING into ``memo`` so ``bank_has_writing`` falls back
+    to per-bank reads (preserving ``None`` -> ``homework_stale``).
+    NEVER cached across requests (see ``bank_has_writing`` docstring).
+    """
+    missing = sorted({str(bid) for bid in bank_ids if bid and str(bid) not in memo})
+    if not missing:
+        return
+    client = db or supabase_admin
+    found: set[str] = set()
+    try:
+        for i in range(0, len(missing), chunk_size):
+            chunk = missing[i:i + chunk_size]
+            start = 0
+            while True:
+                q = (
+                    client.table("quiz_questions")
+                    .select("bank_id")
+                    .in_("bank_id", chunk)
+                    .eq("type", "writing")
+                    .order("id")  # stable pages: an unordered range can skip a bank
+                )
+                if hasattr(q, "range"):
+                    rows = list(q.range(start, start + page_size - 1).execute().data or [])
+                else:
+                    rows = list(q.execute().data or [])
+                for row in rows:
+                    bid = row.get("bank_id")
+                    if bid:
+                        found.add(str(bid))
+                if not hasattr(q, "range") or len(rows) < page_size:
+                    break
+                start += page_size
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "[quiz] prefetch bank_has_writing failed (%d banks): %s — falling back to per-bank reads",
+            len(missing), exc,
+        )
+        return
+    for bid in missing:
+        memo[bid] = bid in found
+
+
 def bank_has_writing(bank_id: str | None, *, memo: dict | None = None) -> bool | None:
     """Bộ đề này có câu TỰ LUẬN không; ``None`` khi chưa đọc được.
 
@@ -1021,9 +1076,16 @@ def _course_live_required_sections(bank_id: str) -> list[str]:
     try:
         bank_rows = (supabase_admin.table("quiz_banks").select("meta")
                      .eq("id", bank_id).limit(1).execute().data) or []
-        questions = (supabase_admin.table("quiz_questions")
-                     .select("id, type, counts_toward_mastery")
-                     .eq("bank_id", bank_id).limit(2000).execute().data) or []
+        questions = fetch_all(
+            lambda: supabase_admin.table("quiz_questions")
+            .select("id, type, counts_toward_mastery")
+            .eq("bank_id", bank_id)
+            .order("id"),
+            max_pages=11,
+            label="quiz_questions_structure",
+        )
+        if len(questions) > 10_000:
+            raise RuntimeError("quiz_questions exceeded 10000-row safety cap")
         pronunciation_sets = (supabase_admin.table("course_pronunciation_sets")
                               .select("id").eq("bank_id", bank_id)
                               .eq("is_active", True).limit(1).execute().data) or []

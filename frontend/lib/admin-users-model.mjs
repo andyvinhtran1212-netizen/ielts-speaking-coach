@@ -133,7 +133,12 @@ export function normalizeUser(value) {
     created_at: text(row.created_at) || null,
     is_active: row.is_active !== false,
     role: ROLES.has(role) ? role : 'student',
-    sessions_today: Math.max(0, finite(row.sessions_today)),
+    sessions_today: (() => {
+      if (row.sessions_today_lookup_failed || row.sessions_today == null) return null;
+      const count = optionalFinite(row.sessions_today);
+      return count == null ? null : Math.max(0, count);
+    })(),
+    sessions_today_lookup_failed: Boolean(row.sessions_today_lookup_failed),
     cohort_name: text(row.cohort_name) || null,
     cohort_names: cohortNames,
     cohort_lookup_failed: Boolean(row.cohort_lookup_failed),
@@ -143,6 +148,7 @@ export function normalizeUser(value) {
       code_type: CODE_TYPES.has(summary.code_type) ? summary.code_type : text(summary.code_type) || null,
       permissions: normalizePermissions(summary.permissions),
       has_active_code: Boolean(summary.has_active_code),
+      lookup_failed: summary.lookup_failed === true,
     },
   };
 }
@@ -211,7 +217,10 @@ function userSortValue(user, field) {
   if (field === 'role') return user.role;
   if (field === 'cohort_name') return (user.cohort_names.join(' ') || user.cohort_name || '').toLocaleLowerCase('vi');
   if (field === 'code_type') return user.code_summary.code_type || '';
-  if (field === 'code_status') return user.code_summary.has_active_code ? 0 : 1;
+  if (field === 'code_status') {
+    if (user.code_summary.lookup_failed) return 2;
+    return user.code_summary.has_active_code ? 0 : 1;
+  }
   return user.created_at || '';
 }
 

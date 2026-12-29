@@ -20,11 +20,13 @@ functions below: each returns the empty value until its package wires it.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import math
 import re
 import threading
 from datetime import date, datetime, timedelta, timezone
+from time import perf_counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
@@ -108,15 +110,21 @@ def _visible_assignments_for(user_id: str, account_name: str, now: datetime,
     Today may reconcile the class ledger under FR-078. With `read_only`,
     existing hand-ins are reflected in the reply without updating the ledger."""
     from routers.class_student import _due_sort_key, _student_for_user, _visible_assignments, _visible_writing_gives
+    from services import server_timing
     from services.class_membership_service import active_cohort_ids_for_student
     from database import supabase_admin
 
+    _t_stu = perf_counter()
     student = _student_for_user(user_id, account_name)
     if not student:
+        server_timing.record_detail("assigned_student", (perf_counter() - _t_stu) * 1000)
         return False, [], False
     cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
+    server_timing.record_detail("assigned_student", (perf_counter() - _t_stu) * 1000)
     # Writing given to the learner personally belongs to no class.
+    _t_w = perf_counter()
     personal, personal_stale = _visible_writing_gives(student["id"], None, now)
+    server_timing.record_detail("assigned_writing_personal", (perf_counter() - _t_w) * 1000)
     if not cohort_ids:
         return False, sorted(personal, key=_due_sort_key), personal_stale
     options = {"reconcile_student_only": True} if reconcile_student_only else {}
@@ -963,6 +971,8 @@ def _has_online_lesson_progress(sb: Any, user_id: str, course_ids: List[str]) ->
                 .or_("opened_at.not.is.null,completed_at.not.is.null")
             )
             if hasattr(q, "range"):
+                if hasattr(q, "order"):
+                    q = q.order("user_id").order("lesson_id")
                 batch = list(q.range(start, start + page - 1).execute().data or [])
                 progress_rows.extend(batch)
                 if len(batch) < page:
@@ -1485,8 +1495,20 @@ async def get_today_concurrent(
             ),
             "returning": lambda: build_returning(make_sb(), user_id, now),
         })
-    outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
-                                    return_exceptions=True)
+    def _timed_part(part_name: str, fn: Callable[[], Any]) -> Any:
+        from services import server_timing
+        _t0 = perf_counter()
+        try:
+            return fn()
+        finally:
+            server_timing.record_detail(f"today_{part_name}", (perf_counter() - _t0) * 1000)
+
+    # Each worker gets its own copy_context() (never share one Context across threads).
+    outcomes = await asyncio.gather(
+        *(asyncio.to_thread(contextvars.copy_context().run, _timed_part, pname, fn)
+          for pname, fn in parts.items()),
+        return_exceptions=True,
+    )
     for outcome in outcomes:
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome

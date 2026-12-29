@@ -113,6 +113,31 @@ describe('AdminIncidents', () => {
     });
   });
 
+  it('shows Làm nốt on list when dismiss_failed is non-empty and resends only matching errors/feedback groups without note', async () => {
+    api.getWith.mockResolvedValue(page({
+      items: [
+        group(FP1, { source: 'errors', title: 'Lỗi 1' }),
+        group(FP2, { source: 'grading', title: 'Chấm 2' }),
+      ],
+    }));
+    api.post
+      .mockResolvedValueOnce({ changed: 2, conflicts: [], dismiss_failed: [FP1, FP2] })
+      .mockResolvedValueOnce({ changed: 0, conflicts: [], dismiss_failed: [] });
+    render(<AdminIncidents />);
+    await screen.findByText('Lỗi 1');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn tất cả nhóm trên trang' }));
+    fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'Đánh dấu đã xử lý' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' })); });
+    expect(await screen.findByText(/Một số dòng lỗi cũ chưa được đánh dấu\./)).toBeTruthy();
+    const callsBefore = api.post.mock.calls.length;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Làm nốt' })); });
+    expect(api.post.mock.calls.length).toBe(callsBefore + 1);
+    expect(api.post).toHaveBeenLastCalledWith('/admin/incidents/groups/bulk', {
+      action: 'resolve',
+      groups: [{ source: 'errors', fingerprint: FP1, expected_count: 4, expected_last_at: '2026-11-16T02:58:00Z' }],
+    });
+  });
+
   it('keeps a visible error and a reload button when the list fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     api.getWith.mockRejectedValue(new Error('Chưa tải được trạng thái sự cố.'));
@@ -174,6 +199,27 @@ describe('AdminIncidentDetail', () => {
     expect(api.post).toHaveBeenCalledWith('/admin/incidents/groups/bulk', expect.objectContaining({
       action: 'reopen', note: 'Lỗi quay lại',
     }));
+  });
+
+  it('shows Làm nốt on detail when dismiss_failed is non-empty and resends exact action with no note', async () => {
+    api.getWith.mockResolvedValue({ ...detail, source: 'feedback', status: 'new' });
+    api.post
+      .mockResolvedValueOnce({ changed: 1, conflicts: [], dismiss_failed: [FP1] })
+      .mockResolvedValueOnce({ changed: 0, conflicts: [], dismiss_failed: [] });
+    render(<AdminIncidentDetail source="feedback" fingerprint={FP1} />);
+    await screen.findByText(detail.description);
+    fireEvent.change(screen.getByLabelText('Ghi chú kèm thao tác (không bắt buộc)'), { target: { value: 'Bỏ qua phản hồi trùng' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Bỏ qua' })); });
+    expect(await screen.findByText(/Một số dòng lỗi cũ chưa được đánh dấu\./)).toBeTruthy();
+    // Even if admin types another note before clicking Làm nốt, retry never sends a note.
+    fireEvent.change(screen.getByLabelText('Ghi chú kèm thao tác (không bắt buộc)'), { target: { value: 'Không gửi ghi chú này' } });
+    const callsBefore = api.post.mock.calls.length;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Làm nốt' })); });
+    expect(api.post.mock.calls.length).toBe(callsBefore + 1);
+    expect(api.post).toHaveBeenLastCalledWith('/admin/incidents/groups/bulk', {
+      action: 'ignore',
+      groups: [{ source: 'feedback', fingerprint: FP1, expected_count: 4, expected_last_at: '2026-11-16T02:58:00Z' }],
+    });
   });
 
   it('says plainly when the group is gone', async () => {
