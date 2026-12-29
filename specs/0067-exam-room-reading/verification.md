@@ -61,5 +61,10 @@
   - Sửa một lỗi FR-014: phòng chưa ghi bản sao cục bộ khi `pagehide`, nên câu gõ lúc mất mạng bị mất khi tải lại. Bỏ bản sửa thì hai ca tải lại trượt.
   - Sửa READING-ROOM-OPTIONS-GAP-1, phần cỡ chữ: lựa chọn Text size có tác dụng trở lại (16/17/19 px như phòng cũ), kể cả đề đủ 3 phần và thi thử. Nhãn có px cứng ở phòng cũ (hướng dẫn 16 px, số câu 14 px) giữ nguyên.
   - FR-018, phần Note: chưa có trong phòng mới, để sau, chưa đạt.
+- Bổ sung 23/12/2026 (mục 560, READING-ROOM-NOTE-1), bản build production cục bộ, API giả lập:
+  - FR-018, phần Note: đã có trong phòng mới. `tests/react/reading-room-notes.test.tsx` và `tests/reading-native/exam-room-notes.spec.js` (1720, 1280, 768, 640, 390, 320, khung thi thử).
+  - Khác FR-032 gốc (30 ngày): tô chữ và ghi chú của phòng Reading ở trong phiên, xoá khi nộp; câu này đã thêm vào FR-032.
+  - Thiếu CSS Highlight API (Safari trước 17.2): vẫn ghi chú được, chỗ ghi chú có số nhỏ. Tô chữ bằng `<mark>` theo FR-030 chưa làm, là phần còn nợ từ trước.
+  - Chưa kiểm: chọn chữ và bàn phím trên iPhone thật, Safari, trình đọc màn hình, staging.
 - Staging SHA and checks: PENDING (chờ bật cờ `exam_room=on` cho `reading` và chạy `NT` trên staging).
 - Production verification: PENDING (chỉ sau khi anh Andy cho bật).

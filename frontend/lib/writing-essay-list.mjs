@@ -1,6 +1,8 @@
 // What one row of "Bài viết của tôi" (552) says and offers. Pure, so every
 // status has one tested answer.
 
+import { mockWithoutFeedback } from './result-pending-model.mjs';
+
 export const ESSAY_FILTERS = ['all', 'delivered', 'pending', 'flagged'];
 
 const WAITING = ['pending', 'submitted', 'grading'];
@@ -51,7 +53,7 @@ export function withEssayFilter(search, filter) {
 /** A flagged essay is listed both under its status and under "Bị đánh dấu", as before. */
 export function filterEssays(essays, filter) {
   if (filter === 'delivered') return essays.filter((e) => e.status === 'delivered' && !sealed(e));
-  if (filter === 'pending') return essays.filter((e) => WAITING.includes(e.status) || REVIEWING.includes(e.status) || sealed(e));
+  if (filter === 'pending') return essays.filter((e) => !mockWithoutFeedback(e) && (WAITING.includes(e.status) || REVIEWING.includes(e.status) || sealed(e)));
   if (filter === 'flagged') return essays.filter((e) => Boolean(e.is_flagged));
   return essays;
 }
@@ -83,6 +85,7 @@ export function essayRow(essay) {
       download: true,
     };
   }
+  if (mockWithoutFeedback(essay)) return { ...row, status: 'Chưa có phần chữa', view: 'Xem bài' };
   if (REVIEWING.includes(essay.status)) return { ...row, status: 'Đang duyệt', view: 'Xem bài' };
   if (essay.status === 'failed') {
     const own = Boolean(essay.is_self_practice);

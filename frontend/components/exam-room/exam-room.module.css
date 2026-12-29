@@ -25,7 +25,7 @@
 /* Per-pane lock: disables answer fields only, never the pane tabs. */
 .lock { margin: 0; padding: 0; border: 0; min-width: 0; }
 
-/* Banners sit above the work and never cover an answer field (FR-014). */
+/* Notices of the room sit above the work; the connection strip stands at its foot (.connection, FR-014). */
 .banners {
   display: flex;
   flex-direction: column;
@@ -87,7 +87,7 @@ main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
 .pinned { flex: 0 0 auto; min-width: 0; margin: 0; padding: 0; border: 0; }
 .root[data-pinned] .single { min-width: 0; overscroll-behavior: contain; scroll-padding-block: var(--av2-space-4); }
 .root[data-pinned] .single:focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
-.root[data-pinned] .embedStrip { position: static; flex: 0 0 auto; }
+.root[data-pinned] .embedFoot { position: static; flex: 0 0 auto; }
 /* A result or a choice stands above the player: the room scrolls as one, from its top. */
 .root[data-result] { overflow-y: auto; }
 .root[data-result] > .head { max-height: none; overflow: visible; }
@@ -126,13 +126,27 @@ main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
 .tabsLayout > .pane { flex: 1 1 auto; }
 .tabsLayout > .pane[hidden] { display: none; }
 .single { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--av2-space-7); }
+/* fill: the body stretches to the space left instead of ending where its content ends. */
+.fill { display: flex; flex-direction: column; min-width: 0; padding: 0; }
+/* Edge to edge also while the page scrolls: a low window, or a result above the body. */
+main:has(> .root .fill) { gap: 0; padding: 0; }
 
 /* ---- top bar bits (FR-013, FR-018) -------------------------------- */
 .barRight { display: inline-flex; align-items: center; gap: var(--av2-space-6); }
 .saveStatus { display: inline-flex; align-items: center; gap: var(--av2-space-3); }
-.saveStatus[data-tone='warning'] { color: var(--av2-danger); }
+/* The warning takes the bar's colour. On a phone it stands on the muted line under the bar and must not look like
+   the quiet "Saving…" there, so it takes the page's own ink. */
+.saveStatus[data-tone='warning'] > span { color: inherit; font-weight: var(--av2-fw-strong); }
+@media (max-width: 767px) {
+  .saveStatus[data-tone='warning'] { color: var(--av2-ink); }
+}
+.saveIcon { flex-shrink: 0; }
+/* A 44px target that takes less room than its height, so the line around it stays low. */
 .textButton {
-  padding: 0;
+  min-width: var(--av2-control-md);
+  min-height: var(--av2-control-md);
+  margin-block: calc(-1 * var(--av2-space-3));
+  padding: 0 var(--av2-space-2);
   border: 0;
   background: none;
   color: inherit;
@@ -141,8 +155,26 @@ main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
   text-decoration: underline;
   cursor: pointer;
 }
-.textButton:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
-.fiveLeft { font-weight: var(--av2-fw-strong); }
+.textButton:focus-visible { outline: var(--av2-focus); outline-color: currentColor; outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+.fiveLeft, .offlineLabel { font-weight: var(--av2-fw-strong); }
+/* The top bar on a phone has no room for every label: the clock always stays, "Offline" goes before
+   "5 minutes left", and that one, which the live region has said, leaves the narrowest bars. */
+@media (max-width: 767px) {
+  .topBar[data-offline] .fiveLeft { display: none; }
+}
+/* A tablet held upright: disconnected with an answer not saved is the fullest bar; the icon goes, the words stay. */
+@media (max-width: 843px) {
+  .topBar[data-offline] .saveIcon { display: none; }
+}
+@media (max-width: 399px) {
+  .topBar .fiveLeft { display: none; }
+}
+/* A 320px bar holds the exit, the room's tool, "Offline" and the clock only when they stand closer. */
+@media (max-width: 359px) {
+  div:has(> main > .root.root) > header { padding-inline: var(--av2-space-6); }
+  .topBar { gap: var(--av2-space-2); }
+  .barRight.topBar [role='timer'] { padding-inline: var(--av2-space-2); }
+}
 .srOnly {
   position: absolute;
   width: 1px;
@@ -151,6 +183,13 @@ main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* ---- connection strip, right above the bottom bar (FR-014) --------- */
+.connection { min-width: 0; }
+/* The page's sticky bottom strip: the bar keeps the width it has without the strip above it. */
+.bottomStack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--av2-space-3); flex: 1 1 auto; min-width: 0; }
+.bottomStack > .bottomBar { justify-self: start; max-width: 100%; }
+.bareFoot { position: sticky; bottom: 0; z-index: 5; }
 
 /* ---- bottom strip: navigator + submit (FR-006–FR-008) -------------- */
 .bottomBar {
@@ -279,10 +318,8 @@ main:has(> .root[data-pinned]) { gap: 0; padding: 0; min-width: 0; }
 
 /* embeddedNavigator: the strip stays at the bottom of the mock-test frame while the paper
    scrolls; it takes its own space, so the last question is never under it. */
+.embedFoot { position: sticky; bottom: 0; z-index: 5; min-width: 0; }
 .embedStrip {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
   display: flex;
   align-items: center;
   gap: var(--av2-space-4);
