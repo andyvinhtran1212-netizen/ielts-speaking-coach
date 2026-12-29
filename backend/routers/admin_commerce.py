@@ -128,6 +128,46 @@ class AdminOrderEmail(BaseModel):
     next_attempt_at: Optional[str] = None
 
 
+class AdminOrderRefundEntitlement(BaseModel):
+    id: str
+    status: Optional[str] = None
+    starts_at: Optional[str] = None
+    expires_at: Optional[str] = None
+    renews_entitlement_id: Optional[str] = None
+    revoked_at: Optional[str] = None
+    revoke_reason: Optional[str] = None
+
+
+class AdminOrderRefundSourceStatus(BaseModel):
+    status: Literal["ok", "error"]
+    count: Optional[int] = None
+    first_at: Optional[str] = None
+    error: Optional[str] = None
+
+
+class AdminOrderRefundCheck(BaseModel):
+    anchor_at: Optional[str] = None
+    anchor_source: Literal["confirmed_at", "entitlement_starts_at"] = "confirmed_at"
+    anchor_vn_date: Optional[str] = None
+    renewal_starts_later: bool = False
+    deadline_at: Optional[str] = None
+    deadline_vn_date: Optional[str] = None
+    past_deadline: bool = False
+    received_vnd: Optional[int] = None
+    received_vnd_missing: bool = False
+    entitlement: Optional[AdminOrderRefundEntitlement] = None
+    entitlement_lookup_failed: bool = False
+    first_submission_status: Literal["found", "none", "needs_manual_review", "unavailable"]
+    first_submission_at: Optional[str] = None
+    first_submission_source: Optional[Literal["writing", "speaking"]] = None
+    writing: AdminOrderRefundSourceStatus
+    speaking: AdminOrderRefundSourceStatus
+    ai_usage_logs: AdminOrderRefundSourceStatus
+    course_writing: AdminOrderRefundSourceStatus
+    course_pronunciation: AdminOrderRefundSourceStatus
+    course_activity_note: str = "người bán tự quyết"
+
+
 class AdminEnrollmentOrderDetailResponse(BaseModel):
     id: str
     order_code: Optional[str] = None
@@ -153,6 +193,8 @@ class AdminEnrollmentOrderDetailResponse(BaseModel):
     cancelled_at: Optional[str] = None
     entitlement_starts_at: Optional[str] = None
     entitlement_expires_at: Optional[str] = None
+    entitlement_revoked_at: Optional[str] = None
+    entitlement_revoke_reason: Optional[str] = None
     credits_granted: Optional[int] = None
     transfer: Optional[AdminOrderTransfer] = None
     learner_note: Optional[str] = None
@@ -161,6 +203,8 @@ class AdminEnrollmentOrderDetailResponse(BaseModel):
     other_open_order_code: Optional[str] = None
     emails: Optional[list[AdminOrderEmail]] = None
     emails_lookup_failed: bool = False
+    refund_check: Optional[AdminOrderRefundCheck] = None
+    refund_check_lookup_failed: bool = False
 
 
 class AdminEnrollmentOrdersTodaySummary(BaseModel):
@@ -914,14 +958,42 @@ def fetch_other_open_order(order: dict) -> Optional[str]:
     return rows[0]["order_code"] if rows else None
 
 
+def _entitlement_revocations(entitlement_ids) -> dict[str, tuple[Optional[str], Optional[str]]]:
+    """Batched read of revocation timestamp & reason for confirmed orders (1266)."""
+    ids = sorted({str(i) for i in entitlement_ids if i})
+    if not ids:
+        return {}
+    out: dict[str, tuple[Optional[str], Optional[str]]] = {}
+    for offset in range(0, len(ids), _ALERT_ID_CHUNK):
+        chunk = ids[offset:offset + _ALERT_ID_CHUNK]
+        for row in _paged_rows(
+            lambda c=chunk: supabase_admin.table("entitlements")
+            .select("id, revoked_at, revoke_reason")
+            .in_("id", c)
+            .order("id")
+        ):
+            out[str(row["id"])] = (eo.iso(row.get("revoked_at")), row.get("revoke_reason"))
+    return out
+
+
 def _admin_views(orders: list[dict]) -> list[dict]:
     views = eo.order_views(orders)
     users = _users(o.get("user_id") for o in orders)
+    revocations = _entitlement_revocations(
+        o.get("entitlement_id") for o in orders if o.get("status") == "confirmed"
+    )
     for order, view in zip(orders, views):
         view["id"] = str(order["id"])
         view["learner_note"] = order.get("learner_note")
         view["user"] = users.get(str(order.get("user_id"))) or {"id": str(order.get("user_id")),
                                                                   "email": None, "display_name": None}
+        revoked_at, revoke_reason = (
+            revocations.get(str(order.get("entitlement_id")), (None, None))
+            if order.get("status") == "confirmed"
+            else (None, None)
+        )
+        view["entitlement_revoked_at"] = revoked_at
+        view["entitlement_revoke_reason"] = revoke_reason
     return views
 
 
@@ -949,6 +1021,264 @@ def fetch_order_emails(order_id: str) -> list[dict]:
     ]
 
 
+_REFUND_AI_FEATURES = ("speaking_grading", "writing_grading")
+_SOURCE_UNREADABLE = "chưa đọc được"
+
+
+def _source_ok(rows: list[dict], ts_col: str, after_dt: datetime) -> dict:
+    earliest: Optional[datetime] = None
+    count = 0
+    for row in rows:
+        ts = eo.ent.parse_ts(row.get(ts_col))
+        if ts is None or ts < after_dt:
+            continue
+        count += 1
+        if earliest is None or ts < earliest:
+            earliest = ts
+    return {"status": "ok", "count": count, "first_at": eo.iso(earliest), "error": None}
+
+
+def _source_error(message: str = _SOURCE_UNREADABLE) -> dict:
+    return {"status": "error", "count": None, "first_at": None, "error": message}
+
+
+def _fetch_order_entitlement(entitlement_id: str) -> Optional[dict]:
+    res = (
+        supabase_admin.table("entitlements")
+        .select("id, status, starts_at, expires_at, renews_entitlement_id, revoked_at, revoke_reason")
+        .eq("id", entitlement_id)
+        .limit(1)
+        .execute()
+    )
+    rows = list(res.data or [])
+    if not rows:
+        return None
+    r = rows[0]
+    return {
+        "id": str(r["id"]),
+        "status": r.get("status"),
+        "starts_at": eo.iso(r.get("starts_at")),
+        "expires_at": eo.iso(r.get("expires_at")),
+        "renews_entitlement_id": str(r["renews_entitlement_id"]) if r.get("renews_entitlement_id") else None,
+        "revoked_at": eo.iso(r.get("revoked_at")),
+        "revoke_reason": r.get("revoke_reason"),
+    }
+
+
+def _read_refund_writing(user_id: str, anchor_iso: str, anchor_dt: datetime) -> dict:
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    try:
+        rows = _paged_rows(
+            lambda: supabase_admin.table("writing_essays")
+            # Learner route stamps submitted_by_admin = user_id (do not filter NULL);
+            # include soft-deleted rows (no deleted_at filter).
+            .select("id, created_at, self_practice_committed")
+            .eq("submitted_by_admin", user_id)
+            .gte("created_at", anchor_iso)
+            .order("id")
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        rows = _paged_rows(
+            lambda: supabase_admin.table("writing_essays")
+            .select("id, created_at")
+            .eq("submitted_by_admin", user_id)
+            .gte("created_at", anchor_iso)
+            .order("id")
+        )
+    return _source_ok(filter_committed_essays(rows), "created_at", anchor_dt)
+
+
+def _read_refund_speaking(user_id: str, anchor_iso: str, anchor_dt: datetime) -> dict:
+    sessions = _paged_rows(
+        lambda: supabase_admin.table("sessions")
+        .select("id")
+        .eq("user_id", user_id)
+        .order("id")
+    )
+    session_ids = sorted({str(r["id"]) for r in sessions if r.get("id")})
+    if not session_ids:
+        return {"status": "ok", "count": 0, "first_at": None, "error": None}
+    responses: list[dict] = []
+    for offset in range(0, len(session_ids), _ALERT_ID_CHUNK):
+        chunk = session_ids[offset:offset + _ALERT_ID_CHUNK]
+        responses.extend(
+            _paged_rows(
+                lambda c=chunk: supabase_admin.table("responses")
+                .select("id, persisted_at")
+                .in_("session_id", c)
+                .gte("persisted_at", anchor_iso)
+                .order("id")
+            )
+        )
+    return _source_ok(responses, "persisted_at", anchor_dt)
+
+
+def _read_refund_ai_usage(user_id: str, anchor_iso: str, anchor_dt: datetime) -> dict:
+    rows = _paged_rows(
+        lambda: supabase_admin.table("ai_usage_logs")
+        .select("id, feature, created_at")
+        .eq("user_id", user_id)
+        .in_("feature", list(_REFUND_AI_FEATURES))
+        .gte("created_at", anchor_iso)
+        .order("id")
+    )
+    return _source_ok(rows, "created_at", anchor_dt)
+
+
+def _read_refund_course_table(table: str, user_id: str, anchor_iso: str, anchor_dt: datetime) -> dict:
+    rows = _paged_rows(
+        lambda: supabase_admin.table(table)
+        .select("id, created_at")
+        .eq("user_id", user_id)
+        .gte("created_at", anchor_iso)
+        .order("id")
+    )
+    return _source_ok(rows, "created_at", anchor_dt)
+
+
+def fetch_refund_check(order: dict, *, now: Optional[datetime] = None) -> dict:
+    """Read-only Điều 4.1 refund-check evidence for a confirmed order (D-1661).
+
+    Never decides eligibility from page-open time, never triggers refunds or
+    revocation, and never turns a read failure into "no submission".
+    """
+    current = now if now is not None else datetime.now(timezone.utc)
+    user_id = str(order.get("user_id") or "")
+    received_vnd = order.get("received_vnd")
+    received_val = received_vnd if isinstance(received_vnd, int) and not isinstance(received_vnd, bool) else None
+    confirmed_dt = eo.ent.parse_ts(order.get("confirmed_at"))
+
+    entitlement: Optional[dict] = None
+    entitlement_lookup_failed = False
+    ent_id = order.get("entitlement_id")
+    if ent_id:
+        try:
+            entitlement = _fetch_order_entitlement(str(ent_id))
+        except Exception as exc:  # noqa: BLE001 — keep detail 200 and mark anchor/check unavailable
+            logger.warning("[admin-enroll] refund entitlement read failed: %s", type(exc).__name__)
+            entitlement_lookup_failed = True
+
+    anchor_dt = confirmed_dt
+    anchor_source: Literal["confirmed_at", "entitlement_starts_at"] = "confirmed_at"
+    renewal_starts_later = False
+    if (
+        entitlement is not None
+        and entitlement.get("renews_entitlement_id")
+        and confirmed_dt is not None
+    ):
+        starts_dt = eo.ent.parse_ts(entitlement.get("starts_at"))
+        if starts_dt is not None and starts_dt > confirmed_dt:
+            anchor_dt = starts_dt
+            anchor_source = "entitlement_starts_at"
+            renewal_starts_later = True
+
+    # A renewal starts where the previous term ends, 23:59:59.999999 VN since
+    # migration 518, so its first day is the next one. Same one-second shift as
+    # the confirmation letter (learner_email._format_renewal_start).
+    day_shift = timedelta(seconds=1) if renewal_starts_later else timedelta(0)
+    anchor_vn_day = (anchor_dt + day_shift).astimezone(VN_TZ).date() if anchor_dt is not None else None
+    deadline_vn_day = (anchor_vn_day + timedelta(days=7)) if anchor_vn_day is not None else None
+    deadline_dt = (
+        datetime.combine(deadline_vn_day, time(23, 59, 59, 999999), VN_TZ).astimezone(timezone.utc)
+        if deadline_vn_day is not None
+        else None
+    )
+    past_deadline = bool(deadline_dt is not None and current > deadline_dt)
+
+    if anchor_dt is None or not user_id or entitlement_lookup_failed:
+        err = _source_error()
+        return {
+            "anchor_at": eo.iso(anchor_dt) if not entitlement_lookup_failed else None,
+            "anchor_source": anchor_source,
+            "anchor_vn_date": anchor_vn_day.isoformat() if (anchor_vn_day and not entitlement_lookup_failed) else None,
+            "renewal_starts_later": renewal_starts_later,
+            "deadline_at": eo.iso(deadline_dt) if (deadline_dt and not entitlement_lookup_failed) else None,
+            "deadline_vn_date": deadline_vn_day.isoformat() if (deadline_vn_day and not entitlement_lookup_failed) else None,
+            "past_deadline": past_deadline if not entitlement_lookup_failed else False,
+            "received_vnd": received_val,
+            "received_vnd_missing": received_val is None,
+            "entitlement": entitlement,
+            "entitlement_lookup_failed": entitlement_lookup_failed,
+            "first_submission_status": "unavailable",
+            "first_submission_at": None,
+            "first_submission_source": None,
+            "writing": err,
+            "speaking": err,
+            "ai_usage_logs": err,
+            "course_writing": err,
+            "course_pronunciation": err,
+            "course_activity_note": "người bán tự quyết",
+        }
+
+    anchor_iso = eo.iso(anchor_dt) or anchor_dt.astimezone(timezone.utc).isoformat()
+
+    def _safe(label: str, fn) -> dict:
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 — isolate source failure
+            logger.warning("[admin-enroll] refund source %s failed: %s", label, type(exc).__name__)
+            return _source_error()
+
+    writing = _safe("writing", lambda: _read_refund_writing(user_id, anchor_iso, anchor_dt))
+    speaking = _safe("speaking", lambda: _read_refund_speaking(user_id, anchor_iso, anchor_dt))
+    ai_usage = _safe("ai_usage_logs", lambda: _read_refund_ai_usage(user_id, anchor_iso, anchor_dt))
+    course_writing = _safe(
+        "course_writing",
+        lambda: _read_refund_course_table("course_writing_submissions", user_id, anchor_iso, anchor_dt),
+    )
+    course_pron = _safe(
+        "course_pronunciation",
+        lambda: _read_refund_course_table("course_pronunciation_submissions", user_id, anchor_iso, anchor_dt),
+    )
+
+    candidates: list[tuple[datetime, str]] = []
+    for source_name, payload in (("writing", writing), ("speaking", speaking)):
+        if payload["status"] == "ok" and payload["first_at"]:
+            parsed = eo.ent.parse_ts(payload["first_at"])
+            if parsed is not None:
+                candidates.append((parsed, source_name))
+
+    first_submission_at: Optional[str] = None
+    first_submission_source: Optional[str] = None
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        first_submission_at = eo.iso(candidates[0][0])
+        first_submission_source = candidates[0][1]
+        first_submission_status = "found"
+    elif writing["status"] == "error" or speaking["status"] == "error" or ai_usage["status"] == "error":
+        first_submission_status = "unavailable"
+    elif (ai_usage["count"] or 0) > 0:
+        first_submission_status = "needs_manual_review"
+    else:
+        first_submission_status = "none"
+
+    return {
+        "anchor_at": eo.iso(anchor_dt),
+        "anchor_source": anchor_source,
+        "anchor_vn_date": anchor_vn_day.isoformat() if anchor_vn_day else None,
+        "renewal_starts_later": renewal_starts_later,
+        "deadline_at": eo.iso(deadline_dt),
+        "deadline_vn_date": deadline_vn_day.isoformat() if deadline_vn_day else None,
+        "past_deadline": past_deadline,
+        "received_vnd": received_val,
+        "received_vnd_missing": received_val is None,
+        "entitlement": entitlement,
+        "entitlement_lookup_failed": False,
+        "first_submission_status": first_submission_status,
+        "first_submission_at": first_submission_at,
+        "first_submission_source": first_submission_source,
+        "writing": writing,
+        "speaking": speaking,
+        "ai_usage_logs": ai_usage,
+        "course_writing": course_writing,
+        "course_pronunciation": course_pron,
+        "course_activity_note": "người bán tự quyết",
+    }
+
+
 def _detail(order: dict) -> dict:
     view = _admin_views([order])[0]
     view["events"] = [{
@@ -964,6 +1294,14 @@ def _detail(order: dict) -> dict:
         logger.warning("[admin-enroll] order emails lookup failed: %s", type(exc).__name__)
         view["emails"] = None
         view["emails_lookup_failed"] = True
+    if order.get("status") == "confirmed":
+        try:
+            view["refund_check"] = fetch_refund_check(order)
+            view["refund_check_lookup_failed"] = False
+        except Exception as exc:  # noqa: BLE001 — detail stays 200 when refund check fails (D-1661)
+            logger.warning("[admin-enroll] order refund check failed: %s", type(exc).__name__)
+            view["refund_check"] = None
+            view["refund_check_lookup_failed"] = True
     return view
 
 
