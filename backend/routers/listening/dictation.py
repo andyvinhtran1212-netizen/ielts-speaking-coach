@@ -329,6 +329,35 @@ async def grade_listening_test_dictation(
 # ── Dictation completion report (persisted) + content flags ──────────
 
 
+def _dictation_test_for_owned_attempt(
+    attempt: dict,
+    user_id=None,
+    *,
+    allow_completed: bool = False,
+) -> dict:
+    """Paper of a save, completion, or wrong-sentence practice on an owned attempt.
+
+    Mục 996 · D-1279: allows self-practice attempts with a frozen ``units_snapshot``
+    to finish (or re-practice after completion) even when the paper was later archived
+    or hidden (``is_public=False``). Keeps ``exam_only``, Black Eye, draft, class-item,
+    expiry, and active-Cambridge-cohort checks intact; intentionally skips
+    ``reserved_test_ids`` so finished mock exams never strand a learner mid-attempt.
+    """
+    class_item = attempt.get("class_assignment_item_id")
+    owner_ok = bool(user_id) and str(attempt.get("user_id") or "") == str(user_id)
+    state_ok = (attempt.get("status") == "completed") if allow_completed else is_resume_active(attempt)
+    if owner_ok and not class_item and attempt.get("units_snapshot") and state_ok:
+        rows = (
+            supabase_admin.table("listening_tests")
+            .select("id,test_id,title,status,exam_only,is_public,public_practice_enabled,programme_id,metadata")
+            .eq("id", attempt["test_id"]).in_("status", ["archived", "published"]).limit(1).execute()
+        ).data or []
+        if rows and not rows[0].get("exam_only") and not blackeye.is_blackeye(rows[0]):
+            cambridge_access_gate.require_active_cohort_for_cambridge(supabase_admin, rows[0], user_id)
+            return rows[0]
+    return _published_test_for_dictation(attempt["test_id"], user_id, class_item)
+
+
 def _published_test_for_dictation(test_id: str, user_id=None, class_item: str | None = None) -> dict:
     """Fetch a published test row (id, test_id, title) or 404 — and enforce the
     exam_only reservation and live assignment dictation configuration.
@@ -854,9 +883,7 @@ def _grade_and_save_dictation_attempt_sentence_sync(
         _validate_class_dictation_section(
             user_id, class_item, attempt["test_id"], attempt["section_num"],
         )
-    _published_test_for_dictation(
-        attempt["test_id"], user_id, attempt.get("class_assignment_item_id"),
-    )
+    _dictation_test_for_owned_attempt(attempt, user_id)
     units = attempt.get("units_snapshot") or []
     if not units:
         raise HTTPException(409, "Lượt làm bài thiếu snapshot nội dung; vui lòng bắt đầu lại.")
@@ -967,10 +994,7 @@ async def practice_dictation_attempt_sentence(
             attempt["section_num"],
         )
     await run_in_threadpool(
-        _published_test_for_dictation,
-        attempt["test_id"],
-        user.get("id"),
-        attempt.get("class_assignment_item_id"),
+        lambda: _dictation_test_for_owned_attempt(attempt, user.get("id"), allow_completed=True),
     )
     units = attempt.get("units_snapshot") or []
     if not units:
@@ -1129,8 +1153,10 @@ def _submit_dictation_finalize_sync(
         raise HTTPException(409, {"error_code": "dictation_versioned_attempt_required",
                                  "message": "Chính sách mới cần một lượt Dictation đã lưu; hãy tải lại."})
 
-    test = _published_test_for_dictation(
-        body.test_id, user_id, (attempt or {}).get("class_assignment_item_id"),
+    test = (
+        _dictation_test_for_owned_attempt(attempt, user_id)
+        if attempt
+        else _published_test_for_dictation(body.test_id, user_id)
     )
     sec_res = (
         supabase_admin.table("listening_content")
