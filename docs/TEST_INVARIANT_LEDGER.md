@@ -113,7 +113,6 @@ In `506eacdd6`, `frontend/tests/login-signout-touch-target.test.mjs` was deleted
 | `backend/tests/test_staff_guard_inventory.py` | Updated `test_admin_checks_outside_staff_paths_are_the_known_soft_checks` to follow module-local `to_thread`/`run_in_threadpool` helpers; replaced `inspect.getsource(create_session)` check in `test_soft_checks_go_through_the_staff_guard` per `TESTPOLICY-0057`. | Real `await sessions_router.create_session(...)` calls proving `holds_admin_privilege=True` bypasses quota and `holds_admin_privilege=False` raises HTTP `429`. |
 | `backend/tests/test_class_assignment_service.py` | Replaced `inspect.getsource(mod.create_session)` in `test_a_valid_assignment_entitles_its_own_mode` per `TESTPOLICY-0057`. | Real `await mod.create_session(...)` calls proving a valid `class_assignment_item_id` enters its mode while a missing assignment is blocked by `_require_permission` with HTTP `403`. |
 
-
 ## Mục 662 (D-799 / PR #3600) — Round 2 test retirements — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -1857,7 +1856,6 @@ Changing a due date or reopening an assignment now combines the audit-log warnin
 |---|---|
 | `frontend/tests/admin-action-log.test.mjs` (`admin-class-homework.tsx` `audit_logged === false` banner regex) | "keeps both audit-log warning and missing-student notice in the single banner when both occur" |
 | `frontend/tests/admin-due-date-edit.test.mjs` (`saveDue` `setDueEditor(null); await canonicalMutation(...)` regex) | "closes dialog, reloads list, shows missing count, and opens backfill dialog to submit POST /backfill" & "shows normal success copy when missing_students is 0" |
-
 
 ## Admin mock-exam pages on the v2 admin UI — 2026-12-23 (item 679 / D-799)
 
