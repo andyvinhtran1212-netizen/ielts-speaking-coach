@@ -1806,6 +1806,12 @@ The admin Reading preview reads its rows off the event loop (items 819 and 820),
 |---|---|
 | `frontend/tests/sprint-20-15-admin-reading-mgmt.test.mjs` "admin GET /tests/{test_id} returns answer keys (NOT stripped)" (source regex over the selected columns) | `backend/tests/test_reading_admin_mgmt.py::test_admin_preview_returns_test_with_answer_keys`: calls the route with a fake that returns only the selected columns, and checks both the answer and the explanation |
 
+## Old Listening pages: the way back to the hub loads the page (D-1719, item 1303)
+
+| Retired source check | Replacement |
+|---|---|
+| `frontend/tests/hub-navigation-next.test.mjs`: the Listening practice, browse, analytics and skills shells import `next/link` and hold no plain link to an internal page | `frontend/tests/react/listening-classic-back-1303.test.tsx`: renders the four shells and clicks. The five links to `/listening` are left to the browser on purpose, because a router navigation keeps the hub on the old look; "Mở kho bài nghe" and "Xem tiến độ" still go through the router |
+
 ## Mock review desk for short exams (D-1630, item 1241) — "Không áp dụng" checked by rendering
 
 | Retired source check | Replacement |
