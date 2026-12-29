@@ -82,6 +82,12 @@ def _return_student_work(mp):
         [{"id": _ASSIGNMENT, "cohort_id": _COHORT, "status": "published"}],
         [{"id": _ID, "artifact_kind": "session", "artifact_id": None}],
     ))
+    mp.setattr(assignments, "_require_cohort", lambda _cid: {
+        "id": _COHORT, "is_active": True, "archived_at": None,
+    })
+    mp.setattr(assignments, "active_memberships_for_student", lambda _db, _sid: [
+        {"id": "m-1", "student_id": _sid, "cohort_id": _COHORT, "joined_at": None},
+    ])
     mp.setattr(assignments, "is_accepting_submissions", lambda _asg: True)
     mp.setattr(assignments, "return_item_to_student", _raise)
     return assignments, assignments.return_student_work, {
