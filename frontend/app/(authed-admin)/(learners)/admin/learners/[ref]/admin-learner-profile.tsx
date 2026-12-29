@@ -8,9 +8,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import {
+  AdminV2Page,
+  AdminV2StatusBanner,
+  adminV2MessageOf,
+  type AdminV2Banner,
+} from '@/components/admin/v2';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { LearnerSummary } from '@/components/admin/learner-summary';
+import { cx } from '@/components/ui/cx';
+import {
+  getUserAccess as getUserCreditsAccess,
+  getUserCredits,
+  type UserAccessWire,
+  type UserCreditsWire,
+} from '@/lib/admin-credits-api';
 import {
   getLearnerDetail,
   getLearnerOverview,
@@ -32,6 +44,7 @@ import {
   goalErrorText,
   goalSeen,
   goalView,
+  learnerCreditsSide,
   notifyOneHref,
   parseTab,
   scoresView,
@@ -40,11 +53,33 @@ import {
 } from '@/lib/admin-learner-profile-model.mjs';
 import { NOTIFY_HANDOFF_KEY, notifyHandoff } from '@/lib/admin-learners-model.mjs';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 
-import { LearnerAccessTab } from './learner-access-tab';
+import { LearnerArchivedStrip, type RecordDone } from '@/components/admin/learner-record-actions';
+
+import { LearnerAccessTab, accessContext } from './learner-access-tab';
+import { LearnerAttemptsTab } from './learner-attempts-tab';
+import { LearnerCareNotesTab } from './learner-care-notes-tab';
+import { LearnerLogTab } from './learner-log-tab';
 import { PracticeGrantForm } from '@/components/admin/practice-grant-form';
+import styles from './admin-learner-profile.module.css';
 
-type Banner = { kind: 'success' | 'error'; text: string } | null;
+type Banner = AdminV2Banner | null;
+
+type CreditsSideState =
+  | { key: string; kind: 'loading' }
+  | { key: string; kind: 'ready'; access: UserAccessWire; credits: UserCreditsWire }
+  | { key: string; kind: 'error'; message: string };
+
+function isAbortError(caught: unknown): boolean {
+  if (caught instanceof DOMException && caught.name === 'AbortError') return true;
+  return Boolean(
+    caught
+    && typeof caught === 'object'
+    && 'name' in caught
+    && (caught as { name?: unknown }).name === 'AbortError',
+  );
+}
 
 function Block({ title, failed, onReload, children }: {
   title: string; failed: boolean; onReload: () => void; children: React.ReactNode;
@@ -101,6 +136,11 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const [grantFor, setGrantFor] = useState<{ pair: string; name: string } | null>(null);
   // Bumped after a grant so the "Khoá và quyền" tab reads access again (Codex).
   const [accessReload, setAccessReload] = useState(0);
+  // Bumped by the side panel "Tải lại" button (mục 136 · D-474).
+  const [creditsTick, setCreditsTick] = useState(0);
+  const [creditsState, setCreditsState] = useState<CreditsSideState | null>(null);
+  // Bumped by the top "Thêm ghi chú" button so the Care Notes tab focuses the body input.
+  const [careNoteFocus, setCareNoteFocus] = useState(0);
   const overviewSeq = useRef(0);
   // Read through refs: the router object and the query are not stable across renders.
   const routerRef = useRef(router);
@@ -108,7 +148,11 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   const queryRef = useRef(query);
   queryRef.current = query;
 
-  const loadDetail = useCallback(async () => {
+  // `keepOnError`: a failed reload leaves the profile on screen (the care-notes
+  // tab may hold unsent text) and only says the summary was not refreshed.
+  // `quiet` says nothing on a failed reload: the caller words it with its result.
+  // Answers the profile read, null when the read failed, undefined when it was dropped.
+  const loadDetail = useCallback(async ({ keepOnError = false, quiet = false }: { keepOnError?: boolean; quiet?: boolean } = {}): Promise<LearnerDetailWire | null | undefined> => {
     // Only the newest read is shown: an older answer (another profile, or a
     // reload overtaken by a later one) is dropped.
     // A reload asked for by the previous profile (an old write's answer) starts
@@ -123,12 +167,18 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
       const canonical = canonicalHref(learnerRef, out.canonical_ref, queryRef.current);
       if (canonical) { routerRef.current.replace(canonical); return; }
       setDetailFor({ ref: learnerRef, detail: out });
+      return out;
     } catch (caught) {
       if (id !== detailSeq.current || learnerRef !== learnerRefNow.current) return;
       console.warn('[admin-learner-profile] detail load failed', caught);
-      setErrorFor({ ref: learnerRef, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : messageOf(caught) });
+      if (quiet) return null;
+      if (keepOnError) {
+        setBanner({ kind: 'error', text: 'Chưa đọc lại được phần tóm tắt ở đầu hồ sơ. Tải lại trang để xem bản mới.' });
+        return;
+      }
+      setErrorFor({ ref: learnerRef, text: (caught as { status?: number })?.status === 404 ? 'Không tìm thấy học viên này.' : adminV2MessageOf(caught) });
     }
-  }, [learnerRef]);
+  }, [learnerRef, setBanner]);
 
   const loadOverview = useCallback(async () => {
     if (learnerRef !== learnerRefNow.current) return;
@@ -140,7 +190,7 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
     } catch (caught) {
       if (id !== overviewSeq.current) return;
       console.warn('[admin-learner-profile] overview load failed', caught);
-      setOverviewFor({ ref: learnerRef, overview: null, error: messageOf(caught) });
+      setOverviewFor({ ref: learnerRef, overview: null, error: adminV2MessageOf(caught) });
     }
   }, [learnerRef]);
 
@@ -187,6 +237,54 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
   pairRef.current = pair;
   useEffect(() => { setGrantFor((g) => (g && g.pair !== pair ? null : g)); }, [pair]);
 
+  // Edit, archive and restore of the learner profile (mục 1093). The result
+  // belongs to the profile and the admin the dialog was opened on.
+  const recordCtx = detail ? accessContext(admin.id, learnerRef, detail) : '';
+  const recordCtxRef = useRef(recordCtx);
+  recordCtxRef.current = recordCtx;
+  const onRecordDone: RecordDone = async (ctx, result) => {
+    if (recordCtxRef.current !== ctx) return;
+    setBanner(null);
+    // The write is done: a read that never answers must not hold back its result.
+    const fresh = await withDeadline(loadDetail({ quiet: true })).catch(() => null);
+    if (fresh === undefined || learnerRefNow.current !== learnerRef) return;
+    setBanner(result(fresh));
+    if (fresh && parseTab(queryRef.current) === 'tong-quan') void loadOverview();
+  };
+
+  const userId = detail?.account?.user_id ?? null;
+  useEffect(() => {
+    if (tab !== 'tong-quan' || !userId) return;
+    const controller = new AbortController();
+    let disposed = false;
+    setCreditsState({ key: pair, kind: 'loading' });
+
+    void (async () => {
+      try {
+        const [access, credits] = await Promise.all([
+          getUserCreditsAccess(userId, controller.signal),
+          getUserCredits(userId, 1, undefined, controller.signal),
+        ]);
+        if (disposed || controller.signal.aborted) return;
+        setCreditsState({ key: pair, kind: 'ready', access, credits });
+      } catch (caught) {
+        if (disposed || controller.signal.aborted || isAbortError(caught)) return;
+        console.warn('[admin-learner-profile] credits side load failed', caught);
+        setCreditsState({ key: pair, kind: 'error', message: adminV2MessageOf(caught) });
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [tab, userId, pair, creditsTick, accessReload]);
+
+  const activeCredits = creditsState && creditsState.key === pair ? creditsState : null;
+  const creditsSide = activeCredits?.kind === 'ready'
+    ? learnerCreditsSide(activeCredits.access, activeCredits.credits, learnerRef, userId)
+    : null;
+
   const grantUsers = useMemo(
     () => (detail?.account?.user_id ? [{ id: detail.account.user_id, name: detail.summary.name }] : []),
     [detail?.account?.user_id, detail?.summary.name],
@@ -194,36 +292,58 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
 
   if (detailError) {
     return (
-      <main className="la-shell lp-shell">
-        <p><a href="/admin/learners">← Học viên</a></p>
+      <AdminV2Page className={cx('la-shell lp-shell', styles.shell)}>
+        <p className={cx('lp-crumb', styles.crumb)}><a href="/admin/learners">← Học viên</a></p>
         <div className="la-warning" role="alert">
           Chưa tải được hồ sơ: {detailError}{' '}
           <button type="button" className="adm-btn-secondary" onClick={() => void loadDetail()}>Tải lại</button>
         </div>
-      </main>
+      </AdminV2Page>
     );
   }
-  if (!detail) return <main className="la-shell lp-shell"><p className="la-empty" role="status">Đang tải…</p></main>;
+  if (!detail) return <AdminV2Page className={cx('la-shell lp-shell', styles.shell)}><p className="la-empty" role="status">Đang tải…</p></AdminV2Page>;
+
+  // Admin detail only: a teacher's answer has no date, and gets no record actions.
+  const archivedAt = detail.student_id ? detail.student_archived_at ?? null : null;
+  const archivedTitle = 'Hồ sơ đã lưu trữ; khôi phục trước khi dùng nút này';
 
   return (
-    <main className="la-shell lp-shell">
-      <p className="lp-crumb"><a href="/admin/learners">Học viên</a> › {detail.summary.name}</p>
-      <LearnerSummary summary={detail.summary} sourcesFailed={detail.sources_failed} />
+    <AdminV2Page className={cx('la-shell lp-shell', styles.shell)}>
+      <p className={cx('lp-crumb', styles.crumb)}><a href="/admin/learners">Học viên</a> › {detail.summary.name}</p>
+      <LearnerSummary summary={detail.summary} sourcesFailed={detail.sources_failed} asHeading />
       <div className="lp-actions">
-        <a className="adm-btn-secondary" href={tabHref(learnerRef, 'ghi-chu')} onClick={go('ghi-chu')}>Thêm ghi chú</a>
+        <a
+          className="adm-btn-secondary"
+          href={tabHref(learnerRef, 'ghi-chu')}
+          onClick={(e) => {
+            e.preventDefault();
+            setCareNoteFocus((n) => n + 1);
+            router.push(tabHref(learnerRef, 'ghi-chu'));
+          }}
+        >
+          Thêm ghi chú
+        </a>
         {/* Hidden until the notifications page is live (GOI-11), so it never links to a 404. */}
         {liveHref({ href: '/admin/notifications', today: null })
           ? <a className="adm-btn-secondary" href={notifyOneHref(learnerRef)} onClick={remind}>Gửi nhắc</a>
           : null}
-        <a className="adm-btn-secondary" href={assignmentHref({}, detail.student_id ? { studentId: detail.student_id } : {})}>Giao bài</a>
-        {detail.account?.user_id ? (
+        {archivedAt
+          ? <button type="button" className="adm-btn-secondary" disabled title={archivedTitle}>Giao bài</button>
+          : <a className="adm-btn-secondary" href={assignmentHref({}, detail.student_id ? { studentId: detail.student_id } : {})}>Giao bài</a>}
+        {archivedAt ? (
+          <button type="button" className="adm-btn-secondary" disabled title={archivedTitle}>Cấp quyền luyện lại</button>
+        ) : detail.account?.user_id ? (
           <button type="button" className="adm-btn-secondary" onClick={() => setGrantFor({ pair, name: detail.summary.name })}>Cấp quyền luyện lại</button>
         ) : (
           <button type="button" className="adm-btn-secondary" disabled title="Người này chưa có tài khoản đăng nhập">Cấp quyền luyện lại</button>
         )}
       </div>
 
-      {grantFor && grantFor.pair === pair && grantUsers.length ? (
+      {archivedAt && detail.student_id ? (
+        <LearnerArchivedStrip key={recordCtx} ctx={recordCtx} studentId={detail.student_id} archivedAt={archivedAt} onDone={onRecordDone} />
+      ) : null}
+
+      {grantFor && grantFor.pair === pair && grantUsers.length && !archivedAt ? (
         <PracticeGrantForm
           open
           users={grantUsers}
@@ -244,10 +364,19 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
         ))}
       </nav>
 
-      <StatusBanner banner={banner} />
+      <AdminV2StatusBanner banner={banner} className={banner ? `is-${banner.kind}` : undefined} />
 
       {tab === 'khoa-va-quyen' ? (
-        <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
+        <LearnerAccessTab learnerRef={learnerRef} detail={detail} reloadKey={accessReload} onRecordDone={onRecordDone} onChanged={async (next) => { if (next) setBanner(next); await loadDetail(); }} />
+      ) : tab === 'hoc-tap' ? (
+        <LearnerAttemptsTab
+          learnerRef={learnerRef}
+          showSpeakingProgress4w={admin?.role !== 'instructor'}
+        />
+      ) : tab === 'ghi-chu' ? (
+        <LearnerCareNotesTab key={learnerRef} learnerRef={learnerRef} focusSignal={careNoteFocus} onChanged={async () => { await loadDetail({ keepOnError: true }); }} />
+      ) : tab === 'nhat-ky' ? (
+        <LearnerLogTab learnerRef={learnerRef} />
       ) : tab !== 'tong-quan' ? (
         <section className="lp-pending" aria-label={PROFILE_TABS.find((t) => t.id === tab)?.label}>
           <p className="la-note" role="status">Chưa mở. {TAB_PENDING[tab]}</p>
@@ -374,18 +503,51 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
               {side.dueNotes ? <p className="la-note">{side.dueNotes}</p> : null}
               {side.notes.length ? <ul>{side.notes.map((n, i) => <li key={i}>{n.body ?? ''}</li>)}</ul> : null}
             </section>
-            <section className="lp-block">
+            <section className="lp-block" aria-label="Khoá và hạn">
               <h2>Khoá và hạn</h2>
-              <p>{side.courses}</p>
+              {!userId ? (
+                <p className="la-note">Chưa có tài khoản</p>
+              ) : !activeCredits || activeCredits.kind === 'loading' ? (
+                <p className="la-note" role="status">Đang tải…</p>
+              ) : activeCredits.kind === 'error' ? (
+                <p className="la-warning" role="alert">
+                  Chưa đọc được{' '}
+                  <button type="button" className="adm-btn-secondary" onClick={() => setCreditsTick((n) => n + 1)}>Tải lại</button>
+                </p>
+              ) : creditsSide && creditsSide.courses.length ? (
+                <ul>
+                  {creditsSide.courses.map((course) => (
+                    <li key={course.key}>
+                      {course.text}{course.balance === null ? ' · Không có kho lượt' : ''}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>{creditsSide?.emptyCoursesText ?? 'Không có khoá'}</p>
+              )}
             </section>
-            <section className="lp-block">
+            <section className="lp-block" aria-label="Lượt chấm còn">
               <h2>Lượt chấm còn</h2>
-              <p>{side.credits}</p>
-              {side.carried ? <p className="la-note">{side.carried}</p> : null}
+              {!userId ? (
+                <p className="la-note">Chưa có tài khoản</p>
+              ) : !activeCredits || activeCredits.kind === 'loading' ? (
+                <p className="la-note" role="status">Đang tải…</p>
+              ) : activeCredits.kind === 'error' ? (
+                <p className="la-warning" role="alert">
+                  Chưa đọc được{' '}
+                  <button type="button" className="adm-btn-secondary" onClick={() => setCreditsTick((n) => n + 1)}>Tải lại</button>
+                </p>
+              ) : creditsSide ? (
+                <>
+                  <p>{creditsSide.creditsText}</p>
+                  {creditsSide.carried.map((line, i) => <p key={i} className="la-note">{line}</p>)}
+                  {creditsSide.creditsHref ? <p><a href={creditsSide.creditsHref}>Xem chi tiết lượt chấm</a></p> : null}
+                </>
+              ) : null}
             </section>
           </aside>
         </div>
       )}
-    </main>
+    </AdminV2Page>
   );
 }

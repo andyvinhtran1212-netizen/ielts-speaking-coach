@@ -246,7 +246,7 @@ def test_both_write_paths_hand_the_log_their_own_change_time():
     """Chốt ở ĐƯỜNG, không chỉ ở hàm: hai nơi gọi phải THẬT SỰ truyền mốc."""
     import inspect
     import routers.admin_class_assignments as r
-    for fn in (r.update_assignment_due, r.return_student_work):
+    for fn in (r._update_assignment_due_sync, r._return_student_work_sync):
         src = inspect.getsource(fn)
         assert 'at=out.get("changed_at")' in src, fn.__name__
 

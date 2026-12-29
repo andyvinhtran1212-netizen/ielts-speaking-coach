@@ -223,6 +223,28 @@ def test_a_reading_or_listening_task_must_name_a_paper():
         mod.AssignmentCreate(skill="reading", title="x", due_date="2026-08-10")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("skill", ["reading", "listening"])
+@pytest.mark.parametrize("choice", [{}, {"delivery_mode": "standard"}])
+async def test_a_public_paper_given_the_default_way_admits_the_class_attempt(skill, choice):
+    """CLASS-GIVE-STANDARD-UNSTARTABLE-1: the database admits a class-linked
+    attempt only when the give says `assigned_practice`."""
+    captured = {}
+    await _create(_playable(is_public=True), skill, capture=captured, **choice)
+    assert captured["content_config"]["delivery_mode"] == "assigned_practice"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("skill", ["reading", "listening"])
+async def test_the_default_way_still_refuses_a_locked_paper(skill):
+    captured = {}
+    with pytest.raises(HTTPException) as exc:
+        await _create(_playable(is_public=False), skill, capture=captured,
+                      delivery_mode="standard")
+    assert exc.value.status_code == 400
+    assert captured == {}
+
+
 # ── đề nghe: xuất bản chưa chắc bật lên nghe được ───────────────────────
 
 
@@ -294,6 +316,19 @@ class _RpcDB:
         self.calls.append(f"table:{name}")
         return _Table([self._assignment] if name == "class_assignments" else [])
 
+    def table(self, name):
+        self.calls.append(f"table:{name}")
+        rows = [{"id": "asg-1"}] if name == "class_assignments" else []
+        q = type("_Q", (), {
+            "select": lambda s, *_a: s,
+            "eq": lambda s, *_a: s,
+            "order": lambda s, *_a: s,
+            "range": lambda s, *_a: s,
+            "limit": lambda s, *_a: s,
+            "execute": lambda s: _Resp(rows),
+        })()
+        return q
+
     def rpc(self, fn, _params):
         self.calls.append(f"rpc:{fn}")
         return type("R", (), {"execute": lambda _s: _Resp(True)})()
@@ -301,11 +336,8 @@ class _RpcDB:
 
 @pytest.mark.asyncio
 async def test_delete_asks_the_locking_rpc_and_nothing_else():
-    """The guard reads the attempt link itself, inside the same transaction as
-    the DELETE (mig 181). An earlier design needed a best-effort repair pass
-    here first, because the ledger could be stale in a way only a scan could
-    fix — following a foreign key under a row lock removes that need, and with
-    it the window between the two calls where a hand-in could still be lost."""
+    """The mid-attempt pre-check (Mục 946) verifies no active Reading, Listening,
+    or Speaking work exists before delegating to the locking RPC (mig 181)."""
     from routers import admin_class_assignments as m
 
     db = _RpcDB({"id": "asg-1", "cohort_id": "c1", "skill": "reading",
@@ -314,7 +346,11 @@ async def test_delete_asks_the_locking_rpc_and_nothing_else():
          patch.object(m, "supabase_admin", db):
         await m.delete_assignment("c1", "asg-1", None)
 
-    assert db.calls == ["rpc:fn_delete_class_assignment_if_unsubmitted"]
+    assert db.calls == [
+        "table:class_assignments",
+        "table:class_assignment_items",
+        "rpc:fn_delete_class_assignment_if_unsubmitted",
+    ]
 
 
 @pytest.mark.asyncio
@@ -325,6 +361,17 @@ async def test_delete_partial_advanced_vocab_evidence_returns_conflict():
 
     class _GuardedRpcDB:
         def __init__(self): self.calls = []
+        def table(self, name):
+            self.calls.append(f"table:{name}")
+            rows = [{"id": "asg-1"}] if name == "class_assignments" else []
+            return type("_Q", (), {
+                "select": lambda s, *_a: s,
+                "eq": lambda s, *_a: s,
+                "order": lambda s, *_a: s,
+                "range": lambda s, *_a: s,
+                "limit": lambda s, *_a: s,
+                "execute": lambda s: _Resp(rows),
+            })()
         def rpc(self, fn, _params):
             self.calls.append(f"rpc:{fn}")
             return self
@@ -341,16 +388,31 @@ async def test_delete_partial_advanced_vocab_evidence_returns_conflict():
 
     assert exc.value.status_code == 409
     assert "không xoá được" in exc.value.detail
-    assert db.calls == ["rpc:fn_delete_class_assignment_if_unsubmitted"]
+    assert db.calls == [
+        "table:class_assignments",
+        "table:class_assignment_items",
+        "rpc:fn_delete_class_assignment_if_unsubmitted",
+    ]
 
 
 class _CaptureTable:
-    def __init__(self, store):
+    def __init__(self, store, name="class_assignments"):
         self._store = store
+        self._name = name
+        self._op = "update"
 
-    def update(self, patch): self._store.append(dict(patch)); return self
+    def select(self, *_a): self._op = "select"; return self
+    def update(self, patch): self._op = "update"; self._store.append(dict(patch)); return self
     def eq(self, *_a): return self
-    def execute(self): return _Resp([{"id": "asg-1"}])
+    def limit(self, *_a): return self
+    def order(self, *_a, **_kw): return self
+    def range(self, *_a): return self
+    def execute(self):
+        if self._op == "select":
+            if self._name == "class_assignment_items":
+                return _Resp([])
+            return _Resp([{"id": "asg-1", "cohort_id": "c1", "status": "published", "skill": "course", "due_at": None}])
+        return _Resp([{"id": "asg-1"}])
 
 
 async def _patch_status(new_status):
@@ -358,7 +420,7 @@ async def _patch_status(new_status):
 
     seen: list[dict] = []
     db = type("DB", (), {})()
-    db.table = lambda _n: _CaptureTable(seen)
+    db.table = lambda n: _CaptureTable(seen, n)
     with patch.object(m, "require_admin", AsyncMock(return_value={"id": "adm"})), \
          patch.object(m, "supabase_admin", db):
         await m.update_assignment("c1", "asg-1",

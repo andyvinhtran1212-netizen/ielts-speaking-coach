@@ -4,10 +4,10 @@ import { AdminMockReviews } from '@/app/(authed-admin)/(mock-reviews)/admin/mock
 
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-a' }) }));
 
-// PC-J28: the red "Backend không xác nhận cờ test lại vừa chọn." banner must only
+// PC-J28: the red "Hệ thống không xác nhận cờ test lại vừa chọn." banner must only
 // mean the backend really did not keep the flag — never a superseded/failed
 // readback, never an unticked skill being absent — and "↻ Tải lại" clears it.
-const REFUSED = 'Backend không xác nhận cờ test lại vừa chọn.';
+const REFUSED = 'Hệ thống không xác nhận cờ test lại vừa chọn.';
 const EXAM = 'exam-a';
 const rosterRow = (flags: Record<string, boolean>) => ({
   sitting_id: 'sitting-a', review_id: 'review-a', student_name: 'E2E student mock0016', sitting_status: 'submitted',
@@ -78,7 +78,7 @@ it('falls back to the backend write ACK when the roster readback cannot be read'
 it('shows the refusal banner when the backend drops the flag, and Tải lại clears it', async () => {
   render(<AdminMockReviews examId={EXAM} embedded={false} />);
   fireEvent.click(await checkbox('S'));
-  expect((await screen.findByRole('alert')).textContent).toBe(REFUSED);
+  expect((await screen.findByRole('alert')).textContent).toBe(`Lỗi${REFUSED}`);
   expect((await checkbox('S')).checked).toBe(false);
   const rosterReads = get.mock.calls.filter(([path]) => path.endsWith('/roster')).length;
   fireEvent.click(screen.getByRole('button', { name: '↻ Tải lại' }));

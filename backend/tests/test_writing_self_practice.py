@@ -1052,8 +1052,12 @@ def test_isolation_my_essays_retry_fallback_and_pre515_safety(env):
 
     # /my-essays & /my-essays/{id} retry resolution (without mutating class assignment!)
     with TestClient(app) as client:
-        lst = client.get("/api/writing/my-essays", headers=_AUTH).json()["essays"]
-        by_id = {x["id"]: x for x in lst}
+        listed = client.get("/api/writing/my-essays", headers=_AUTH).json()
+        by_id = {x["id"]: x for x in listed["essays"]}
+        # The prompt bank reads which prompts were answered; class work is not one of them.
+        assert listed["self_practice_prompts_known"] is True
+        assert by_id[e_sp]["self_practice_prompt_id"] == P_OK
+        assert by_id[e_class]["self_practice_prompt_id"] is None
         assert by_id[e_sp]["is_self_practice"] is True and by_id[e_class]["is_self_practice"] is False
 
         d_class = client.get(f"/api/writing/my-essays/{e_class}", headers=_AUTH).json()["essay"]
@@ -1076,7 +1080,11 @@ def test_isolation_my_essays_retry_fallback_and_pre515_safety(env):
     })
     assert instructor_access.instructor_owned_essay_ids("inst-1")
     with TestClient(app) as client:
-        assert client.get("/api/writing/my-essays", headers=_AUTH).status_code == 200
+        pre515 = client.get("/api/writing/my-essays", headers=_AUTH)
+        assert pre515.status_code == 200
+        # Not readable is said as such, never as "no prompt was answered".
+        assert pre515.json()["self_practice_prompts_known"] is False
+        assert all(x["self_practice_prompt_id"] is None for x in pre515.json()["essays"])
     essay_service._settle_writing_credit_after_grade(e_pre515)
     assert next(e for e in env.store.tables["writing_essays"] if e["id"] == e_pre515)["status"] == "delivered"
 
@@ -2177,14 +2185,21 @@ def test_r5_pre515_head_limit_filter_feedback_terminal_cas(env):
     assert fb_state["essay_writes"] == [{"status": "grading"}]
     assert fb_state["writing_essays"][0]["current_version"] == 1
 
-    # 4a) [M2-terminal-cas] Exception on final writing_jobs write -> zero premature credit/quota release;
-    #     reaper reconciles interrupted terminal essay ('failed' + stuck job) and settles credit + quota once.
+    # 4a) [M2-terminal-cas] Exception on final writing_jobs write -> credit and quota were already returned (item 874:
+    #     refund BEFORE closing the job) and the job stays open; the reaper settles again (both releases are
+    #     idempotent in the database) and closes it.
     fb_state["writing_essays"][0]["status"] = "grading"
     fb_state["writing_jobs"][0].update({"status": "running", "attempt_count": 3, "started_at": "2026-12-04T00:00:00+00:00"})
     fb_state["fail_final_job_update"] = True
     rel_calls: list[tuple] = []
+
+    def _release(*args):
+        rel_calls.append(args)
+        return "released" if len(rel_calls) == 1 else "no_hold"
+
+    quota = ["fn_writing_self_practice_release"]
     with patch.object(essay_service, "supabase_admin", db_r5), \
-         patch.object(credits, "release_for_resource", side_effect=lambda *a, **k: rel_calls.append(a)):
+         patch.object(credits, "release_for_resource_verified", side_effect=_release):
         ok_term = essay_service._mark_failed(
             e_fb, j_fb, RuntimeError("boom"), kind="UnexpectedError",
             expected_job_status="running", expected_attempt_count=3,
@@ -2193,35 +2208,35 @@ def test_r5_pre515_head_limit_filter_feedback_terminal_cas(env):
     assert ok_term is False
     assert fb_state["writing_essays"][0]["status"] == "failed"
     assert fb_state["writing_jobs"][0]["status"] == "running"
-    assert rel_calls == []
-    assert db_r5.rpcs == []
+    assert len(rel_calls) == 1
+    assert [fn for fn, _ in db_r5.rpcs] == quota
 
     fb_state["fail_final_job_update"] = False
     with patch.object(essay_service, "supabase_admin", db_r5), \
          patch.object(essay_service, "observe_writing_batch", new=AsyncMock()), \
-         patch.object(credits, "release_for_resource", side_effect=lambda *a, **k: rel_calls.append(a)):
+         patch.object(credits, "release_for_resource_verified", side_effect=_release):
         rec_r5 = asyncio.run(essay_service.reap_stuck_grading_jobs(now=datetime.now(timezone.utc) + timedelta(hours=1)))
     assert rec_r5["failed"] == 1
     assert fb_state["writing_jobs"][0]["status"] == "failed"
-    assert len(rel_calls) == 1
-    assert [fn for fn, _ in db_r5.rpcs if fn == "fn_writing_self_practice_release"] == ["fn_writing_self_practice_release"]
+    assert len(rel_calls) == 2
+    assert [fn for fn, _ in db_r5.rpcs if fn == quota[0]] == quota * 2
 
-    # 4b) [M2-terminal-cas] 0-row final_q response (CAS lost between fence and final) -> zero settlement!
+    # 4b) [M2-terminal-cas] 0-row final_q response (job closed by someone else between fence and final) -> False, settled once.
     fb_state["writing_essays"][0]["status"] = "grading"
     fb_state["writing_jobs"][0].update({"status": "running", "attempt_count": 3, "started_at": "2026-12-04T00:00:00+00:00"})
     fb_state["zero_final_job_update"] = True
     rel_calls.clear()
     db_r5.rpcs.clear()
     with patch.object(essay_service, "supabase_admin", db_r5), \
-         patch.object(credits, "release_for_resource", side_effect=lambda *a, **k: rel_calls.append(a)):
+         patch.object(credits, "release_for_resource_verified", side_effect=_release):
         ok_zero = essay_service._mark_failed(
             e_fb, j_fb, RuntimeError("boom"), kind="UnexpectedError",
             expected_job_status="running", expected_attempt_count=3,
             expected_started_at="2026-12-04T00:00:00+00:00", enforce_cas=True,
         )
     assert ok_zero is False
-    assert rel_calls == []
-    assert db_r5.rpcs == []
+    assert len(rel_calls) == 1
+    assert [fn for fn, _ in db_r5.rpcs] == quota
 
 
 def test_k_d20d_r5_followups_overview_probe_reaper_release_and_completion_cas(env):
@@ -2448,7 +2463,19 @@ def test_k_d20d_r5_followups_overview_probe_reaper_release_and_completion_cas(en
             return True
         def execute(self):
             rows = comp_state.get(self._t, [])
-            if self._t == "writing_jobs" and self._op == "update" and (self._p or {}).get("status") == "completed":
+            # 1231 (D-1601): ownership loss is now caught at Step 1's started_at
+            # fence after current_version is written, before any side effect.
+            if (
+                self._t == "writing_jobs"
+                and self._op == "update"
+                and (
+                    (self._p or {}).get("status") == "completed"
+                    or (
+                        "started_at" in (self._p or {})
+                        and comp_state["writing_essays"][0].get("current_version") == 1
+                    )
+                )
+            ):
                 return SimpleNamespace(data=[])
             if self._op == "insert":
                 rec = dict(self._p); rows.append(rec); return SimpleNamespace(data=[rec])
@@ -2491,8 +2518,8 @@ def test_k_d20d_r5_followups_overview_probe_reaper_release_and_completion_cas(en
          patch.object(essay_service, "get_grader", return_value=_GraderOk()), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "get_band_trajectory", return_value=None), \
-         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", side_effect=lambda *a: side_effects.append("assign")), \
-         patch.object(essay_service, "_settle_writing_credit_after_grade", side_effect=lambda *a, **k: side_effects.append("credit")), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", side_effect=lambda *a: side_effects.append("assign") or True), \
+         patch.object(essay_service, "_settle_writing_credit_after_grade", side_effect=lambda *a, **k: side_effects.append("credit") or True), \
          patch.object(instructor_workflow, "create_review", side_effect=lambda *a: side_effects.append("review")), \
          patch.object(essay_service, "observe_writing_background", new=AsyncMock()):
         asyncio.run(essay_service._bg_grade_essay(e_comp, j_comp, cas_queued=True))

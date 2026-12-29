@@ -30,6 +30,7 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   /** @param {string} t */
   savedAt: (t) => `Đã lưu lúc ${t}`,
   notSaved: 'Chưa lưu được, đang thử lại',
+  notSavedStopped: 'Chưa lưu được',
   retry: 'Thử lưu lại',
 
   /** @param {number} n @param {number} total */
@@ -72,6 +73,7 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   waitingConnection: 'Chờ kết nối',
   submitBusySaving: 'Đang lưu bài…',
   submitBusySubmitting: 'Đang nộp…',
+  submitOpening: 'Đang mở bài…',
   submitReadOnly: 'Bài này đang mở ở tab khác',
 
   /** @param {string | null} t */

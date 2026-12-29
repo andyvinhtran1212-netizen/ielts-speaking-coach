@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const TEXT = (value) => typeof value === 'string' ? value.trim() : '';
 const STATUS = new Set(['draft', 'published', 'archived']);
 const MODE = new Set(['sequential', 'retake']);
@@ -31,6 +33,7 @@ export function normalizeExam(raw) {
     examMode,
     isOpen: raw.is_open === true,
     activeSection,
+    writingStartedAt: TEXT(raw.writing_started_at) || null,
     cohortId: TEXT(raw.cohort_id) || null,
     listeningTestId: TEXT(raw.listening_test_id) || null,
     readingTestId: TEXT(raw.reading_test_id) || null,
@@ -68,12 +71,23 @@ export function normalizePickerList(raw, keys = []) {
   return source.filter((row) => row && typeof row === 'object' && TEXT(row.id));
 }
 
+/**
+ * Same rule as exam_has_writing() in mock_exam_service.py: a custom exam without
+ * a Writing prompt has no Writing step, unless the room already opened one.
+ */
+function examHasWriting(exam) {
+  return Boolean(exam?.writingTask1PromptId || exam?.writingTask2PromptId
+    || exam?.writingStartedAt || exam?.activeSection === 'writing'
+    || (!exam?.listeningTestId && !exam?.readingTestId));
+}
+
 export function configuredSections(exam) {
   if (!exam) return ['not_started', 'done'];
   const out = ['not_started'];
   if (exam.listeningTestId) out.push('listening');
   if (exam.readingTestId) out.push('reading');
-  out.push('writing', 'done');
+  if (examHasWriting(exam)) out.push('writing');
+  out.push('done');
   return out;
 }
 
@@ -87,13 +101,62 @@ export function retakeServableSkills(exam) {
   const out = [];
   if (exam?.listeningTestId) out.push('listening');
   if (exam?.readingTestId) out.push('reading');
+  // Always: a make-up test is mostly Writing, and the room shows "No question
+  // available" when the prompt is missing.
   out.push('writing');
   return out;
 }
 
-function positiveInteger(value, fallback) {
-  const parsed = Number.parseInt(String(value ?? ''), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+const TASK_TYPE_LABEL = Object.freeze({
+  task1_academic: 'Task 1 Academic', task1_general: 'Task 1 General Training', task2: 'Task 2',
+});
+
+/** What a create-form option adds after the paper's title: size of a short paper, type of a Writing prompt. */
+export function pickerRowDetail(row) {
+  if (row?.task_type) return TASK_TYPE_LABEL[row.task_type] || row.task_type;
+  if (row?.test_type !== 'mini') return '';
+  const size = [
+    Number.isInteger(row.passage_count) && `${row.passage_count} passage`,
+    Number.isInteger(row.total_questions) && `${row.total_questions} câu`,
+  ].filter(Boolean).join(', ');
+  return size ? `đề ngắn (${size})` : 'đề ngắn';
+}
+
+/**
+ * What the teacher should know when the picked papers are not the full IELTS
+ * format. Information only: every combination can be saved and published.
+ * Each argument is the picked row (null = slot not used).
+ * @typedef {{ test_type?: string | null, task_type?: string | null }} PickedPaper
+ * @param {{ listening?: PickedPaper | null, reading?: PickedPaper | null, writing1?: PickedPaper | null, writing2?: PickedPaper | null }} picked
+ */
+export function customExamNotes({ listening = null, reading = null, writing1 = null, writing2 = null }) {
+  if (!listening && !reading && !writing1 && !writing2) return [];
+  const notes = [];
+  const short = [listening?.test_type === 'mini' && 'Listening', reading?.test_type === 'mini' && 'Reading'].filter(Boolean);
+  if (short.length) notes.push(`${short.join(' và ')} là đề ngắn: học viên nhận số câu đúng, không quy đổi band.`);
+  const tasks = [writing1, writing2].filter(Boolean);
+  const kinds = new Set(tasks.map((row) => String(row.task_type || '').startsWith('task1') ? 'task1' : 'task2'));
+  if (tasks.length && kinds.size < 2) {
+    notes.push(`Writing chỉ có ${kinds.has('task1') ? 'Task 1' : 'Task 2'}: hệ thống không tự tính band Writing, giám khảo nhập band khi duyệt.`);
+  }
+  const absent = [!listening && 'Listening', !reading && 'Reading', !tasks.length && 'Writing'].filter(Boolean);
+  if (absent.length) notes.push(`Không có phần ${absent.join(', ')}; phòng thi bỏ qua phần này.`);
+  return notes;
+}
+
+export const EXAM_MINUTES_ERROR = 'Nhập số phút từ 1 đến 180.';
+export const SHORT_PAPER_MINUTES_NOTE = 'Đề ngắn: kiểm lại số phút, web không tự đổi.';
+
+/** Strict integer minutes in [1, 180], or null for blank, 0, negative, fractional, or > 180. */
+export function parseExamMinutes(value) {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 1 && value <= 180 ? value : null;
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 180 ? parsed : null;
 }
 
 export function buildExamCreatePayload(form) {
@@ -105,15 +168,21 @@ export function buildExamCreatePayload(form) {
   if (examMode === 'sequential' && !cohortId) {
     return { ok: false, error: 'Chọn lớp tham gia cho đề sequential.' };
   }
+  const readingMinutes = parseExamMinutes(form?.readingMinutes);
+  const writingMinutes = parseExamMinutes(form?.writingMinutes);
+  const totalMinutes = parseExamMinutes(form?.totalMinutes);
+  if (readingMinutes === null || writingMinutes === null || totalMinutes === null) {
+    return { ok: false, error: EXAM_MINUTES_ERROR };
+  }
   return {
     ok: true,
     value: {
       code,
       title,
       exam_mode: examMode,
-      total_minutes: positiveInteger(form?.totalMinutes, 150),
-      reading_minutes: positiveInteger(form?.readingMinutes, 60),
-      writing_minutes: positiveInteger(form?.writingMinutes, 60),
+      total_minutes: totalMinutes,
+      reading_minutes: readingMinutes,
+      writing_minutes: writingMinutes,
       listening_test_id: TEXT(form?.listeningTestId) || null,
       reading_test_id: TEXT(form?.readingTestId) || null,
       private_content_copy: true,
@@ -243,7 +312,7 @@ export function normalizeExamContent(raw) {
 
 export function legacyExamContentPage(raw, query) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
-  const needle = TEXT(query?.get('q')).slice(0, 100).toLocaleLowerCase();
+  const needle = foldVietnamese(TEXT(query?.get('q')).slice(0, 100));
   const attention = TEXT(query?.get('attention')) || 'all';
   const limit = Math.min(100, Math.max(1, Number(query?.get('limit')) || 25));
   const offset = Math.max(0, Number(query?.get('offset')) || 0);
@@ -251,7 +320,7 @@ export function legacyExamContentPage(raw, query) {
   const matches = raw.items.filter((row) => {
     if (!row || typeof row !== 'object') return false;
     if (needle && ![row.id, row.code, row.title, row.course_level]
-      .some((field) => String(field || '').toLocaleLowerCase().includes(needle))) return false;
+      .some((field) => foldVietnamese(field).includes(needle))) return false;
     const level = TEXT(row.course_level);
     const status = TEXT(row.status);
     if (attention === 'no-level') return !level;

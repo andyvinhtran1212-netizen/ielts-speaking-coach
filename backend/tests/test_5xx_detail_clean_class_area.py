@@ -128,7 +128,10 @@ def _update_assignment_due(mp):
 
 
 def _delete_assignment(mp):
-    _admin_router(mp, assignments)
+    _admin_router(mp, assignments, rows_before_error=([{"id": _ASSIGNMENT}], []))
+    assignments.supabase_admin.table.return_value.range.return_value = (
+        assignments.supabase_admin.table.return_value
+    )
     return assignments, assignments.delete_assignment, {
         "cohort_id": _COHORT, "assignment_id": _ASSIGNMENT}
 

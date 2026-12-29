@@ -3,6 +3,14 @@
 
 .warn { font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); color: var(--av2-mark); }
 
+/* 44 px tall for a finger; the margin takes back a little of the row height. */
+.resultLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  margin-block: calc(var(--av2-space-1) * -1);
+}
+
 .score { flex: none; max-width: 45%; text-align: right; font-variant-numeric: tabular-nums; }
 
 .badge {

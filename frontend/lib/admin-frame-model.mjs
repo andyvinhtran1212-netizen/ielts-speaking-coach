@@ -57,7 +57,30 @@ export function attentionCounts(body) {
   if (!queues || typeof queues !== 'object') return out;
   for (const [key, queue] of Object.entries(queues)) {
     const count = queue && typeof queue === 'object' ? queue.count : null;
-    out[key] = Number.isInteger(count) && count >= 0 && !queue.error && !queue.unavailable ? count : null;
+    const atLeast = Boolean(queue && typeof queue === 'object' && queue.at_least === true);
+    out[key] = Number.isInteger(count) && count >= 0 && !queue.error && !queue.unavailable && !(atLeast && count === 0)
+      ? count
+      : null;
+  }
+  return out;
+}
+
+/**
+ * `{ countKey: boolean }` for queues whose count is a lower bound (`at_least: true`).
+ *
+ * @param {unknown} body
+ * @returns {Record<string, boolean>}
+ */
+export function attentionAtLeast(body) {
+  const queues = body && typeof body === 'object' ? body.queues : null;
+  /** @type {Record<string, boolean>} */
+  const out = {};
+  if (!queues || typeof queues !== 'object') return out;
+  for (const [key, queue] of Object.entries(queues)) {
+    const count = queue && typeof queue === 'object' ? queue.count : null;
+    if (Number.isInteger(count) && count > 0 && !queue.error && !queue.unavailable && queue.at_least === true) {
+      out[key] = true;
+    }
   }
   return out;
 }
@@ -68,19 +91,27 @@ export function attentionCounts(body) {
  * An unavailable item never shows a number (FR-012).
  *
  * @param {Record<string, number | null>} [counts]
+ * @param {typeof ADMIN_NAV_GROUPS} [groups]
+ * @param {Record<string, boolean>} [atLeast]
  * @returns {import('../components/ui/shell/staff-nav').StaffNavGroup[]}
  */
-export function adminStaffNav(counts = {}, groups = ADMIN_NAV_GROUPS) {
+export function adminStaffNav(counts = {}, groups = ADMIN_NAV_GROUPS, atLeast = {}) {
   return groups.map((group) => ({
     id: group.id,
     label: group.label,
     icon: group.icon,
-    items: group.items.map((item) => ({
-      label: item.label,
-      href: item.href,
-      available: item.available,
-      count: item.available && item.countKey ? (counts[item.countKey] ?? null) : null,
-    })),
+    items: group.items.map((item) => {
+      const count = item.available && item.countKey ? (counts[item.countKey] ?? null) : null;
+      return {
+        label: item.label,
+        href: item.href,
+        available: item.available,
+        count,
+        ...(item.available && item.countKey && count != null && count > 0 && atLeast[item.countKey]
+          ? { countAtLeast: true }
+          : {}),
+      };
+    }),
   }));
 }
 

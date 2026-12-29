@@ -26,6 +26,7 @@ from services.core_attempt_observation import (
 )
 from services.core_attempt_outcomes import observe_speaking_background
 from services import activation_gate
+from services import speaking_followup
 from services import speaking_progress
 from services import staff_guard
 from services.recording_audio import attach_playback_urls, PLAYBACK_TTL
@@ -110,11 +111,13 @@ def _compute_session_bands(session_id: str) -> dict:
     """
     r_res = (
         supabase_admin.table("responses")
-        .select("overall_band, final_band_p, final_overall_band, feedback")
+        .select("question_id, overall_band, final_band_p, final_overall_band, feedback")
         .eq("session_id", session_id)
         .execute()
     )
-    responses = r_res.data or []
+    responses = speaking_followup.filter_followup_responses(
+        supabase_admin, r_res.data or []
+    )
 
     fc_vals, lr_vals, gra_vals, p_vals, r_bands = [], [], [], [], []
     for r in responses:
@@ -374,6 +377,95 @@ def _require_active(user_id: str) -> None:
         raise HTTPException(status_code=403, detail="Tài khoản chưa được kích hoạt")
 
 
+def _prepare_mock_speaking_create_sync(
+    user_id: str,
+    sitting_id: str,
+    part: int,
+    requested_topic: str | None = None,
+) -> dict:
+    """Validate mock sitting admission, resolve topic, and decide Part 1 action off-loop."""
+    from services import mock_exam_service
+
+    mock_sitting = mock_exam_service.validate_sitting_for_speaking(sitting_id, user_id)
+    mock_exam = mock_exam_service.get_published_exam_by_id(mock_sitting["mock_exam_id"])
+    server_topic = mock_exam_service.resolve_mock_speaking_topic(mock_exam, part)
+    if part == 2 and not server_topic and (requested_topic or "").strip().lower() in ("", "general"):
+        # An older exam without a Part 2 topic. The learner has already recorded
+        # Part 1 and the admin can no longer edit a sat exam, so never stop here:
+        # use the first Part 1 topic, as before 847.
+        part1_topic = mock_exam_service.resolve_mock_speaking_topic(mock_exam, 1)
+        if not part1_topic:
+            raise mock_exam_service.SittingConflictError(
+                "Đề thi thử chưa có chủ đề Speaking Part 2."
+            )
+        server_topic = part1_topic.split("|||")[0]
+        logger.warning(
+            "[mock-exam] exam has no Speaking Part 2 topic; using its first Part 1 topic exam_id=%s sitting=%s",
+            (mock_exam or {}).get("id"), sitting_id,
+        )
+    decision = mock_exam_service.resolve_mock_speaking_action(sitting_id, user_id)
+    if decision["action"] == "already_submitted":
+        try:
+            mock_exam_service.record_speaking(
+                sitting_id, user_id, list(decision["submitted_session_ids"]),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[sessions] failed reconciling submitted speaking sitting=%s: %s",
+                sitting_id, exc,
+            )
+        raise mock_exam_service.SittingConflictError(
+            "Phần thi Speaking đã được nộp. Không thể tạo lượt mới."
+        )
+    active_p1 = None
+    mock_session_id = None
+    if part == 1:
+        if decision["action"] == "resume":
+            active_p1 = decision["active_part1"]
+        else:
+            mock_session_id = mock_exam_service.deterministic_mock_speaking_session_id(
+                sitting_id, user_id, decision["expired_count"]
+            )
+    return {
+        "server_topic": server_topic,
+        "active_part1": active_p1,
+        "mock_session_id": mock_session_id,
+    }
+
+
+def _check_mock_preseed_safe_sync(session_id: str) -> bool:
+    """Return True iff the orphan session has persisted responses (must reject)."""
+    existing_resp = (
+        supabase_admin.table("responses")
+        .select("id")
+        .eq("session_id", session_id)
+        .limit(1)
+        .execute()
+    )
+    return bool(existing_resp.data)
+
+
+def _mock_sitting_entitles_speaking(
+    user_id: str,
+    sitting_id: str | None,
+    mode: str | None,
+) -> bool:
+    """True only when a verified mock sitting exempts test_full permission/quota."""
+    if not sitting_id or mode != "test_full":
+        return False
+    from services import mock_exam_service
+
+    try:
+        mock_exam_service.validate_sitting_for_speaking(str(sitting_id), str(user_id))
+        return True
+    except (
+        mock_exam_service.NotFoundError,
+        PermissionError,
+        mock_exam_service.SittingConflictError,
+    ):
+        return False
+
+
 def require_speaking_entitlement(user_id: str, session: dict | None) -> None:
     """Re-check create_session's admission on every paid Speaking step.
 
@@ -400,6 +492,10 @@ def require_speaking_entitlement(user_id: str, session: dict | None) -> None:
             )
         return
     if session.get("class_assignment_item_id"):
+        return
+    if _mock_sitting_entitles_speaking(
+        user_id, session.get("sitting_id"), session.get("mode")
+    ):
         return
     _require_permission(user_id, session.get("mode") or "practice")
 
@@ -551,7 +647,6 @@ def _find_replayable_full_test_part(
     payload_matches = (
         session.get("mode") == "test_full"
         and session.get("part") == body.part
-        and session.get("topic") == body.topic
         and session.get("status") == "in_progress"
         and sitting_matches
         and session.get("class_assignment_item_id") == body.class_assignment_item_id
@@ -579,27 +674,11 @@ def _bind_session_to_mock_if_requested(
         raise HTTPException(status_code=400, detail=f"Không gắn được session vào kỳ thi: {exc}")
 
 
-# ── POST /sessions ─────────────────────────────────────────────────────────────
-
-@router.post("", responses=MAINTENANCE_RESPONSES)
-@observe_operation("speaking", "start", correlate_by=("body",))
-async def create_session(
+def _create_session_preflight_sync(
+    user_id: str,
     body: CreateSessionBody,
-    authorization: str | None = Header(default=None),
-):
-    """
-    Tạo session mới. Yêu cầu tài khoản đã được kích hoạt (is_active=true).
-    Giới hạn MAX_SESSIONS_PER_USER_PER_DAY session mỗi ngày.
-    """
-    auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
-
-    if body.client_session_id and (body.sitting_id or body.class_assignment_item_id):
-        raise HTTPException(
-            status_code=400,
-            detail="client_session_id chỉ dùng cho phiên luyện không gắn bài lớp/kỳ thi",
-        )
-
+) -> tuple[str | None, dict | None, bool, str | None, str]:
+    """Block 1 of create_session: active/class/permission checks and replay lookup."""
     _require_active(user_id)
 
     # GĐ 2 — validate the class assignment FIRST, for two reasons.
@@ -629,7 +708,40 @@ async def create_session(
         except (ItemNotFoundError, TaskMismatchError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
-    if not entitled_by_assignment:
+    entitled_by_mock = False
+    mock_session_id: str | None = None
+    effective_topic = body.topic
+    if body.sitting_id and body.mode == "test_full":
+        from services import mock_exam_service
+
+        try:
+            mock_prep = _prepare_mock_speaking_create_sync(
+                user_id,
+                body.sitting_id,
+                body.part,
+                body.topic,
+            )
+        except mock_exam_service.NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except mock_exam_service.SittingConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except RuntimeError as exc:
+            if "mock_speaking_session_secret_missing" in str(exc):
+                raise HTTPException(
+                    status_code=503,
+                    detail="Hệ thống tạm thời chưa sẵn sàng để tạo phiên thi Speaking.",
+                ) from None
+            raise
+        entitled_by_mock = True
+        if mock_prep["server_topic"]:
+            effective_topic = mock_prep["server_topic"]
+        if mock_prep["active_part1"]:
+            return None, mock_prep["active_part1"], entitled_by_mock, None, effective_topic
+        mock_session_id = mock_prep["mock_session_id"]
+
+    if not entitled_by_assignment and not entitled_by_mock:
         _require_permission(user_id, body.mode)
 
     # Resolve this before consuming a daily slot. Part 2/3 membership comes
@@ -641,6 +753,242 @@ async def create_session(
         _bind_session_to_mock_if_requested(
             replay_session["id"], user_id, body.sitting_id,
         )
+        return full_test_attempt_id, replay_session, entitled_by_mock, mock_session_id, effective_topic
+    return full_test_attempt_id, None, entitled_by_mock, mock_session_id, effective_topic
+
+
+def _create_session_quota_sync(
+    auth_user: dict,
+    authorization: str | None,
+    user_id: str,
+    entitled_by_mock: bool = False,
+) -> bool:
+    """Block 2 of create_session: soft admin check and per-code lifetime quota."""
+    # Admin bypass — admins không bị giới hạn quota. Soft check through the
+    # staff guard (ADMINAAL2-0032 Q7): an admin without a satisfied second
+    # factor under ADMIN_AAL2_ENFORCE, or a failed lookup, gets the learner quota.
+    is_admin = staff_guard.holds_admin_privilege(auth_user, authorization, db=supabase_admin)
+
+    # Per-code lifetime quota (Sprint 5.2 wish #1), via the canonical quota so
+    # admin display and enforcement agree. session_limit = total lượt a code
+    # grants (NULL = unlimited); multi-code = SUM of live codes' limits.
+    # "used" counts ONLY COMPLETED sessions — abandoned in_progress sessions
+    # do NOT consume a lượt (counting them locked students out unfairly).
+    # SEPARATE from the daily cap below — both must pass. Kept in Python because
+    # it counts completed sessions, so it is NOT raceable at creation time.
+    if not is_admin and not entitled_by_mock:
+        try:
+            quota = get_user_session_quota(user_id)
+        except Exception as e:
+            logger.error("[sessions] quota lookup failed: %s", e, exc_info=True)
+            raise HTTPException(status_code=500, detail="Lỗi khi kiểm tra quota. Vui lòng thử lại.") from None
+
+        if not quota["unlimited"] and quota["used"] >= quota["limit"]:
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"Bạn đã dùng hết {quota['limit']} lượt của mã kích hoạt. "
+                    f"Liên hệ quản trị viên để được cấp thêm lượt."
+                ),
+            )
+    return is_admin
+
+
+def _create_session_write_sync(
+    user_id: str,
+    body: CreateSessionBody,
+    full_test_attempt_id: str | None,
+    rpc_name: str,
+    rpc_params: dict,
+    legacy_rpc_name: str,
+    legacy_rpc_params: dict,
+    creation_receipt_enabled: bool,
+    mock_session_id: UUID | None = None,
+) -> tuple[dict, bool, bool]:
+    """Block 3 of create_session: atomic RPC through class/mock binding in one worker."""
+    try:
+        try:
+            result = supabase_admin.rpc(rpc_name, rpc_params).execute()
+        except Exception as rpc_error:
+            # Only a structured PostgREST schema-cache miss proves v4 never
+            # ran. NEVER fall back on timeout, auth/permission or SQL errors:
+            # the original write may already have committed or been rejected.
+            if (not creation_receipt_enabled or getattr(rpc_error, "code", None) != "PGRST202"
+                    or "fn_create_session_daily_capped_v4" not in str(getattr(rpc_error, "message", ""))):
+                raise
+            logger.error("[create_session] creation_receipt_rpc_missing; legacy path used; evidence incomplete")
+            creation_receipt_enabled = False
+            result = supabase_admin.rpc(legacy_rpc_name, legacy_rpc_params).execute()
+    except Exception as e:
+        if "daily_quota_exceeded" in str(e):
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"Bạn đã đạt giới hạn {settings.MAX_SESSIONS_PER_USER_PER_DAY} "
+                    f"sessions hôm nay. Hãy thử lại vào ngày mai."
+                ),
+            )
+        if "session_id_conflict" in str(e):
+            raise HTTPException(status_code=409, detail="Mã tạo phiên đã được dùng cho yêu cầu khác")
+        logger.error("[sessions] create failed: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="Không thể tạo session. Vui lòng thử lại.") from None
+
+    rows = result.data or []
+    if not rows:
+        raise HTTPException(status_code=500, detail="Không thể tạo session")
+    s = rows[0]
+    created = body.client_session_id is None
+    if creation_receipt_enabled:
+        if (len(rows) != 1 or not isinstance(s, dict)
+                or not isinstance(s.get("session_data"), dict) or type(s.get("created")) is not bool):
+            logger.error("[create_session] invalid atomic creation receipt")
+            raise HTTPException(status_code=503, detail="Không thể xác nhận lượt làm bài. Vui lòng thử lại.")
+        created, s = s["created"], s["session_data"]
+
+    # Mục 847 (anti-preseed & orphan self-heal): if a deterministic mock Part 1
+    # session ID matched an existing row that was NOT bound to this sitting,
+    # reject it when it already holds responses (pre-seeded practice exploit).
+    # If it has 0 responses, it is an orphan from a failed bind_session_to_sitting
+    # and we safely proceed to re-bind it below.
+    if mock_session_id and body.sitting_id:
+        existing_sitting = s.get("sitting_id")
+        if existing_sitting and str(existing_sitting) != str(body.sitting_id):
+            raise HTTPException(status_code=409, detail="Phiên đã thuộc về một kỳ thi khác.")
+        if not existing_sitting:
+            try:
+                has_responses = _check_mock_preseed_safe_sync(s["id"])
+            except Exception as exc:
+                logger.error("[create_session] mock preseed check failed session=%s: %s", s["id"], exc)
+                raise HTTPException(status_code=500, detail="Không thể kiểm tra phiên thi. Vui lòng thử lại.") from None
+            if has_responses:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Phiên Speaking đã có câu trả lời và không thể gắn vào kỳ thi.",
+                )
+
+    # Migration 200's trigger creates Part 1's canonical id atomically with the
+    # row. Later parts inherit the id resolved above. The partial unique index on
+    # (attempt, part) closes double-click/replay races at the database boundary.
+    if body.mode == "test_full":
+        if body.part == 1:
+            if not s.get("full_test_attempt_id"):
+                _rollback_unstarted_session(s["id"])
+                raise HTTPException(
+                    status_code=503,
+                    detail="Full Test đang được cập nhật. Vui lòng thử lại sau.",
+                )
+        else:
+            try:
+                supabase_admin.table("sessions").update({
+                    "full_test_attempt_id": full_test_attempt_id,
+                }).eq("id", s["id"]).eq("user_id", user_id).execute()
+            except Exception as e:
+                _rollback_unstarted_session(s["id"])
+                conflict = (
+                    "uq_sessions_full_test_attempt_part" in str(e)
+                    or "duplicate key" in str(e).lower()
+                )
+                if conflict:
+                    replay_session = _find_replayable_full_test_part(
+                        user_id, full_test_attempt_id, body,
+                    )
+                    if replay_session:
+                        _bind_session_to_mock_if_requested(
+                            replay_session["id"], user_id, body.sitting_id,
+                        )
+                        return replay_session, False, True
+                raise HTTPException(
+                    status_code=409 if conflict else 500,
+                    detail=(
+                        "Part này của Full Test đã được tạo. Hãy mở lại bài đang làm."
+                        if conflict else "Không nối được phần tiếp theo của Full Test. Hãy thử lại."
+                    ),
+                )
+            s["full_test_attempt_id"] = full_test_attempt_id
+
+    # GĐ 2 — class assignment: write the link so PATCH /complete can record the
+    # hand-in. Validation already happened BEFORE the session was created (see
+    # above), so the only thing that can fail here is the UPDATE itself.
+    #
+    # If it does, the session is deleted rather than returned. A session returned
+    # without the link is worse than no session: the student records their answer,
+    # completes it, and the teacher still sees "chưa nộp" with nothing to point at
+    # — and it would also have consumed one of their daily slots. Nothing has been
+    # recorded against it yet, so removing it loses no work.
+    if body.class_assignment_item_id:
+        linked = False
+        try:
+            linked = attach_session_to_class_item(
+                supabase_admin, s["id"], user_id, body.class_assignment_item_id
+            )
+        except Exception as e:
+            logger.warning(
+                "[create_session] class item link failed session=%s item=%s: %s",
+                s["id"], body.class_assignment_item_id, e,
+            )
+        if not linked:
+            try:
+                supabase_admin.table("sessions").delete().eq("id", s["id"]).execute()
+            except Exception as e:
+                logger.warning("[create_session] could not roll back session=%s: %s", s["id"], e)
+            raise HTTPException(
+                status_code=500,
+                detail="Không gắn được phiên vào bài tập của lớp. Hãy thử lại.",
+            )
+
+    # Mock sitting: link the session AT CREATION (before any response can be
+    # graded) so per-response speaking grading is sealed. Validated inside.
+    # Mục 656 (D-790): clean up ONLY a session newly created by this request
+    # (and only when sitting_id is still NULL, so a committed-but-lost-response
+    # bind keeps the session intact), then re-raise the exact original error.
+    try:
+        _bind_session_to_mock_if_requested(s["id"], user_id, body.sitting_id)
+    except Exception:
+        if created:
+            try:
+                (
+                    supabase_admin.table("sessions")
+                    .delete()
+                    .eq("id", s["id"])
+                    .eq("user_id", user_id)
+                    .is_("sitting_id", "null")
+                    .execute()
+                )
+            except Exception as del_exc:
+                logger.warning(
+                    "[create_session] could not roll back unlinked mock session=%s: %s",
+                    s["id"],
+                    del_exc,
+                )
+        raise
+    return s, created, False
+
+
+# ── POST /sessions ─────────────────────────────────────────────────────────────
+
+@router.post("", responses=MAINTENANCE_RESPONSES)
+@observe_operation("speaking", "start", correlate_by=("body",))
+async def create_session(
+    body: CreateSessionBody,
+    authorization: str | None = Header(default=None),
+):
+    """
+    Tạo session mới. Yêu cầu tài khoản đã được kích hoạt (is_active=true).
+    Không giới hạn số session mỗi ngày, trừ khi MAX_SESSIONS_PER_USER_PER_DAY > 0.
+    """
+    auth_user = await get_supabase_user(authorization)
+    user_id = auth_user["id"]
+
+    if body.client_session_id and (body.sitting_id or body.class_assignment_item_id):
+        raise HTTPException(
+            status_code=400,
+            detail="client_session_id chỉ dùng cho phiên luyện không gắn bài lớp/kỳ thi",
+        )
+
+    full_test_attempt_id, replay_session, entitled_by_mock, mock_session_id, effective_topic = await run_in_threadpool(
+        _create_session_preflight_sync, user_id, body,
+    )
+    if replay_session:
         bind_owned_attempt(replay_session)
         return _session_create_payload(replay_session)
 
@@ -656,10 +1004,9 @@ async def create_session(
             lambda: bool(body.client_session_id) and _owned_session_exists(user_id, body.client_session_id)
         )
 
-    # Admin bypass — admins không bị giới hạn quota. Soft check through the
-    # staff guard (ADMINAAL2-0032 Q7): an admin without a satisfied second
-    # factor under ADMIN_AAL2_ENFORCE, or a failed lookup, gets the learner quota.
-    is_admin = staff_guard.holds_admin_privilege(auth_user, authorization, db=supabase_admin)
+    is_admin = await run_in_threadpool(
+        _create_session_quota_sync, auth_user, authorization, user_id, entitled_by_mock,
+    )
 
     # Vietnam study-day start (00:00 Asia/Ho_Chi_Minh in UTC). Computed here
     # (not in SQL) so the day-boundary logic stays in one place and resets
@@ -667,29 +1014,6 @@ async def create_session(
     from services.study_day import vn_day_start_utc
 
     today_start = vn_day_start_utc().isoformat()
-
-    # Per-code lifetime quota (Sprint 5.2 wish #1), via the canonical quota so
-    # admin display and enforcement agree. session_limit = total lượt a code
-    # grants (NULL = unlimited); multi-code = SUM of live codes' limits.
-    # "used" counts ONLY COMPLETED sessions — abandoned in_progress sessions
-    # do NOT consume a lượt (counting them locked students out unfairly).
-    # SEPARATE from the daily cap below — both must pass. Kept in Python because
-    # it counts completed sessions, so it is NOT raceable at creation time.
-    if not is_admin:
-        try:
-            quota = get_user_session_quota(user_id)
-        except Exception as e:
-            logger.error("[sessions] quota lookup failed: %s", e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Lỗi khi kiểm tra quota. Vui lòng thử lại.") from None
-
-        if not quota["unlimited"] and quota["used"] >= quota["limit"]:
-            raise HTTPException(
-                status_code=429,
-                detail=(
-                    f"Bạn đã dùng hết {quota['limit']} lượt của mã kích hoạt. "
-                    f"Liên hệ quản trị viên để được cấp thêm lượt."
-                ),
-            )
 
     # Check Full Test Speaking credits before consuming daily quota or calling RPC.
     # C6: check existing client_session_id BEFORE checking credit balance; fail-open on read error.
@@ -749,13 +1073,18 @@ async def create_session(
     # Create session — L7: the daily-cap count-then-insert is done atomically in
     # fn_create_session_daily_capped (migration 126) under a per-user advisory
     # lock, so concurrent POST /sessions can't both slip under the daily cap.
-    # Admins bypass the cap via an effectively-unlimited ceiling.
-    max_daily = 2_000_000_000 if is_admin else settings.MAX_SESSIONS_PER_USER_PER_DAY
+    # The RPC needs a ceiling, so "no cap" (setting <= 0, the default) and the
+    # admin bypass both pass an effectively-unlimited one.
+    daily_cap = settings.MAX_SESSIONS_PER_USER_PER_DAY
+    max_daily = 2_000_000_000 if is_admin or daily_cap <= 0 else daily_cap
     affinity_aware = body.renderer_affinity_protocol == "claim-v1"
     new_session_affinity = None if affinity_aware else "legacy"
+    # Mục 847: mock Full Test parts MUST always use v3 or v4 (never v1) so
+    # p_session_id deduplicates concurrent clicks and heals failed sitting_id binds.
+    force_v3_for_mock = bool(mock_session_id or (body.sitting_id and body.mode == "test_full"))
     rpc_name = (
         "fn_create_session_daily_capped_v3"
-        if affinity_aware
+        if (affinity_aware or force_v3_for_mock)
         else (
             "fn_create_session_daily_capped_v2"
             if body.client_session_id
@@ -766,15 +1095,13 @@ async def create_session(
         "p_user_id":   user_id,
         "p_mode":      body.mode,
         "p_part":      body.part,
-        "p_topic":     body.topic,
+        "p_topic":     effective_topic,
         "p_day_start": today_start,
         "p_max_daily": max_daily,
     }
-    if affinity_aware:
-        # v3 explicitly inserts NULL. Migration 216 gives every legacy/v1/v2
-        # insert a database default of Legacy, including requests handled by an
-        # N-1 backend instance during a rolling deployment.
-        rpc_params["p_session_id"] = str(body.client_session_id or uuid4())
+    if affinity_aware or force_v3_for_mock:
+        # v3 explicitly inserts NULL (or "legacy" for non-claim-v1 mock starts).
+        rpc_params["p_session_id"] = str(mock_session_id or body.client_session_id or uuid4())
         rpc_params["p_renderer_affinity"] = new_session_affinity
     elif body.client_session_id:
         rpc_params["p_session_id"] = str(body.client_session_id)
@@ -787,123 +1114,25 @@ async def create_session(
         # atomic created-vs-replay fact. Legacy and first-claim affinities keep
         # exactly the same values as the flag-off v1/v2/v3 paths above.
         rpc_name = "fn_create_session_daily_capped_v4"
-        rpc_params.setdefault("p_session_id", str(body.client_session_id or uuid4()))
+        rpc_params.setdefault("p_session_id", str(mock_session_id or body.client_session_id or uuid4()))
         rpc_params.setdefault("p_renderer_affinity", new_session_affinity)
 
     admit_start(attempt_kind="speaking_full_test" if body.mode == "test_full" else "speaking_session")
-    try:
-        try:
-            result = supabase_admin.rpc(rpc_name, rpc_params).execute()
-        except Exception as rpc_error:
-            # Only a structured PostgREST schema-cache miss proves v4 never
-            # ran. NEVER fall back on timeout, auth/permission or SQL errors:
-            # the original write may already have committed or been rejected.
-            if (not creation_receipt_enabled or getattr(rpc_error, "code", None) != "PGRST202"
-                    or "fn_create_session_daily_capped_v4" not in str(getattr(rpc_error, "message", ""))):
-                raise
-            logger.error("[create_session] creation_receipt_rpc_missing; legacy path used; evidence incomplete")
-            creation_receipt_enabled = False
-            result = supabase_admin.rpc(legacy_rpc_name, legacy_rpc_params).execute()
-    except Exception as e:
-        if "daily_quota_exceeded" in str(e):
-            raise HTTPException(
-                status_code=429,
-                detail=(
-                    f"Bạn đã đạt giới hạn {settings.MAX_SESSIONS_PER_USER_PER_DAY} "
-                    f"sessions hôm nay. Hãy thử lại vào ngày mai."
-                ),
-            )
-        if "session_id_conflict" in str(e):
-            raise HTTPException(status_code=409, detail="Mã tạo phiên đã được dùng cho yêu cầu khác")
-        logger.error("[sessions] create failed: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Không thể tạo session. Vui lòng thử lại.") from None
-
-    rows = result.data or []
-    if not rows:
-        raise HTTPException(status_code=500, detail="Không thể tạo session")
-    s = rows[0]
-    created = body.client_session_id is None
-    if creation_receipt_enabled:
-        if (len(rows) != 1 or not isinstance(s, dict)
-                or not isinstance(s.get("session_data"), dict) or type(s.get("created")) is not bool):
-            logger.error("[create_session] invalid atomic creation receipt")
-            raise HTTPException(status_code=503, detail="Không thể xác nhận lượt làm bài. Vui lòng thử lại.")
-        created, s = s["created"], s["session_data"]
-
-    # Migration 200's trigger creates Part 1's canonical id atomically with the
-    # row. Later parts inherit the id resolved above. The partial unique index on
-    # (attempt, part) closes double-click/replay races at the database boundary.
-    if body.mode == "test_full":
-        if body.part == 1:
-            if not s.get("full_test_attempt_id"):
-                _rollback_unstarted_session(s["id"])
-                raise HTTPException(
-                    status_code=503,
-                    detail="Full Test đang được cập nhật. Vui lòng thử lại sau.",
-                )
-        else:
-            try:
-                supabase_admin.table("sessions").update({
-                    "full_test_attempt_id": full_test_attempt_id,
-                }).eq("id", s["id"]).eq("user_id", user_id).execute()
-            except Exception as e:
-                _rollback_unstarted_session(s["id"])
-                conflict = (
-                    "uq_sessions_full_test_attempt_part" in str(e)
-                    or "duplicate key" in str(e).lower()
-                )
-                if conflict:
-                    replay_session = _find_replayable_full_test_part(
-                        user_id, full_test_attempt_id, body,
-                    )
-                    if replay_session:
-                        _bind_session_to_mock_if_requested(
-                            replay_session["id"], user_id, body.sitting_id,
-                        )
-                        bind_owned_attempt(replay_session)
-                        return _session_create_payload(replay_session)
-                raise HTTPException(
-                    status_code=409 if conflict else 500,
-                    detail=(
-                        "Part này của Full Test đã được tạo. Hãy mở lại bài đang làm."
-                        if conflict else "Không nối được phần tiếp theo của Full Test. Hãy thử lại."
-                    ),
-                )
-            s["full_test_attempt_id"] = full_test_attempt_id
-
-    # GĐ 2 — class assignment: write the link so PATCH /complete can record the
-    # hand-in. Validation already happened BEFORE the session was created (see
-    # above), so the only thing that can fail here is the UPDATE itself.
-    #
-    # If it does, the session is deleted rather than returned. A session returned
-    # without the link is worse than no session: the student records their answer,
-    # completes it, and the teacher still sees "chưa nộp" with nothing to point at
-    # — and it would also have consumed one of their daily slots. Nothing has been
-    # recorded against it yet, so removing it loses no work.
-    if body.class_assignment_item_id:
-        linked = False
-        try:
-            linked = attach_session_to_class_item(
-                supabase_admin, s["id"], user_id, body.class_assignment_item_id
-            )
-        except Exception as e:
-            logger.warning(
-                "[create_session] class item link failed session=%s item=%s: %s",
-                s["id"], body.class_assignment_item_id, e,
-            )
-        if not linked:
-            try:
-                supabase_admin.table("sessions").delete().eq("id", s["id"]).execute()
-            except Exception as e:
-                logger.warning("[create_session] could not roll back session=%s: %s", s["id"], e)
-            raise HTTPException(
-                status_code=500,
-                detail="Không gắn được phiên vào bài tập của lớp. Hãy thử lại.",
-            )
-
-    # Mock sitting: link the session AT CREATION (before any response can be
-    # graded) so per-response speaking grading is sealed. Validated inside.
-    _bind_session_to_mock_if_requested(s["id"], user_id, body.sitting_id)
+    s, created, is_replay = await run_in_threadpool(
+        _create_session_write_sync,
+        user_id,
+        body,
+        full_test_attempt_id,
+        rpc_name,
+        rpc_params,
+        legacy_rpc_name,
+        legacy_rpc_params,
+        creation_receipt_enabled,
+        mock_session_id,
+    )
+    if is_replay:
+        bind_owned_attempt(s)
+        return _session_create_payload(s)
     # Full-test parts share one canonical ID; only a newly created Part 1
     # starts an attempt. A client-UUID replay is never another learner start.
     bind_owned_attempt(s, started=created)
@@ -936,6 +1165,184 @@ _SORT_FIELD = {
     "score_desc": ("overall_band", True),
     "score_asc":  ("overall_band", False),
 }
+
+
+def _apply_session_list_filters(
+    q,
+    *,
+    user_id: str,
+    status: Optional[str],
+    part: Optional[int],
+    search: Optional[str],
+    gte_at: Optional[str],
+    lt_at: Optional[str],
+    lte_at: Optional[str],
+    include_hidden: bool,
+    window,
+    now: datetime,
+):
+    """Apply the shared ``GET /sessions`` filter predicate to any partition."""
+    q = q.eq("user_id", user_id)
+    if status is not None:
+        q = q.eq("status", status)
+    else:
+        # A1 (audit) — exclude bare in_progress from the DEFAULT history list
+        # so the `total` count and the rendered rows agree. The frontend
+        # already drops in_progress client-side; counting them server-side
+        # made the paginated header over-report (e.g. "25 sessions" with only
+        # 20 completed rows shown). An explicit ?status=in_progress still
+        # returns them.
+        q = q.neq("status", "in_progress")
+    if part is not None:
+        q = q.eq("part", part)
+    if search and search.strip():
+        q = q.ilike("topic", f"%{search.strip()}%")
+    if gte_at:
+        q = q.gte("started_at", gte_at)
+    if lt_at:
+        q = q.lt("started_at", lt_at)
+    if lte_at:
+        q = q.lte("started_at", lte_at)
+    if not include_hidden:
+        q = _apply_history_visibility_filter(q, window, now=now)
+    return q
+
+
+def _unsealed_sitting_or_filter(sealed_sorted: list[str]) -> str:
+    """PostgREST OR filter keeping practice rows (``sitting_id IS NULL``) and
+    unsealed sittings in the normal score-sorted partition.
+
+    In SQL/PostgREST, ``NULL NOT IN (...)`` evaluates to UNKNOWN (dropped), so
+    ``sitting_id.is.null`` is required explicitly.
+    """
+    ids_csv = ",".join(
+        f'"{sid}"' if any(ch in sid for ch in ',()"\\ ') else sid
+        for sid in sealed_sorted
+    )
+    return f"sitting_id.is.null,sitting_id.not.in.({ids_csv})"
+
+
+def _load_score_sorted_sessions_sync(
+    *,
+    filter_kwargs: dict,
+    sort_col: str,
+    sort_desc: bool,
+    offset: int,
+    page_size: int,
+) -> tuple[list[dict], int, set[str] | None, set[str]]:
+    """Run in a worker thread when ``sort`` is ``score_desc`` / ``score_asc``.
+
+    Prevents leaking the real ``overall_band`` of sealed 4-skill mock sittings
+    via their position among unsealed scores:
+      1. Page through all matching non-null ``sitting_id``s under the exact same
+         filters as the list query.
+      2. Check ``mock_exam_service.sealed_sitting_ids`` ONCE (fail-closed: any
+         lookup error treats all linked sittings as sealed).
+      3. If none are sealed, return ``(rows, total, set())`` so the caller keeps
+         its normal path; caller passes ``sealed_sittings`` back into redaction
+         without re-querying.
+      4. If any are sealed, partition into:
+           - normal (``sitting_id IS NULL`` OR not sealed): sorted by
+             ``(sort_col, id)`` with ``nullsfirst=False``.
+           - sealed (``sitting_id IN sealed``): always placed LAST in BOTH sort
+             directions, sorted by ``(started_at DESC, id ASC)``.
+         Count each partition with ``head=True`` before slicing with ``range()``
+         so a sealed-only final page or beyond-end page never triggers PostgREST
+         416 -> HTTP 500.
+    """
+    from services import mock_exam_service
+
+    def _base_q(cols: str = "*", *, count: str | None = None, head: bool = False):
+        sel_kw: dict = {}
+        if count is not None:
+            sel_kw["count"] = count
+        if head:
+            sel_kw["head"] = True
+        q = supabase_admin.table("sessions").select(cols, **sel_kw)
+        return _apply_session_list_filters(q, **filter_kwargs)
+
+    # 1. Collect ALL matching non-null sitting_ids (paged at 1,000 rows).
+    seen_sittings: set[str] = set()
+    scan_start = 0
+    page_chunk = 1000
+    while True:
+        scan_q = _base_q("sitting_id")
+        if hasattr(scan_q, "not_"):
+            scan_q = scan_q.not_.is_("sitting_id", "null")
+        scan_res = scan_q.order("id", desc=False).range(scan_start, scan_start + page_chunk - 1).execute()
+        batch = scan_res.data or []
+        for row in batch:
+            sid = row.get("sitting_id") if isinstance(row, dict) else None
+            if sid:
+                seen_sittings.add(str(sid))
+        if len(batch) < page_chunk:
+            break
+        scan_start += page_chunk
+
+    sitting_ids = sorted(seen_sittings)
+    sealed_sittings: set[str] = set()
+    if sitting_ids:
+        try:
+            sealed_sittings = set(
+                mock_exam_service.resolve_sealed_sitting_ids_fail_closed(sitting_ids, db=supabase_admin)
+            )
+        except Exception as exc:
+            logger.warning("[sessions] sealed_sitting_ids failed closed in score sort: %s", exc)
+            sealed_sittings = set(sitting_ids)
+
+    # No sealed sittings -> single query, legacy score ordering plus ``id`` so ties never
+    # repeat or drop a session between pages.
+    if not sealed_sittings:
+        res = (
+            _base_q("*", count="exact")
+            .order(sort_col, desc=sort_desc, nullsfirst=False)
+            .order("id", desc=False)
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+        return (res.data or []), int(res.count or 0), set(), seen_sittings
+
+    sealed_sorted = sorted(sealed_sittings)
+    unsealed_or = _unsealed_sitting_or_filter(sealed_sorted)
+
+    # 2. Count normal partition first; slice only if the page overlaps it.
+    normal_total = int(
+        (_base_q("id", count="exact", head=True).or_(unsealed_or).execute()).count or 0
+    )
+    normal_rows: list[dict] = []
+    if offset < normal_total:
+        n_end = min(offset + page_size, normal_total) - 1
+        n_res = (
+            _base_q("*")
+            .or_(unsealed_or)
+            .order(sort_col, desc=sort_desc, nullsfirst=False)
+            .order("id", desc=False)
+            .range(offset, n_end)
+            .execute()
+        )
+        normal_rows = n_res.data or []
+
+    # 3. Count sealed partition with head=True before slicing (avoids 416 -> 500).
+    sealed_total = int(
+        (_base_q("id", count="exact", head=True).in_("sitting_id", sealed_sorted).execute()).count or 0
+    )
+    sealed_rows: list[dict] = []
+    need = page_size - len(normal_rows)
+    if need > 0 and sealed_total > 0:
+        s_offset = max(0, offset - normal_total)
+        if s_offset < sealed_total:
+            s_end = min(s_offset + need, sealed_total) - 1
+            s_res = (
+                _base_q("*")
+                .in_("sitting_id", sealed_sorted)
+                .order("started_at", desc=True)
+                .order("id", desc=False)
+                .range(s_offset, s_end)
+                .execute()
+            )
+            sealed_rows = s_res.data or []
+
+    return normal_rows + sealed_rows, normal_total + sealed_total, sealed_sittings, seen_sittings
 
 
 @router.get("", response_model=SessionListResponse)
@@ -981,60 +1388,61 @@ async def list_sessions(
         or date_to is not None
         or sort != "newest"
     )
+    filter_kwargs = {
+        "user_id": user_id,
+        "status": status,
+        "part": part,
+        "search": search,
+        "gte_at": gte_at,
+        "lt_at": lt_at,
+        "lte_at": lte_at,
+        "include_hidden": include_hidden,
+        "window": window,
+        "now": now,
+    }
+    sort_col, sort_desc = _SORT_FIELD[sort]
+    precomputed_sealed: set[str] | None = None
+    seen_sittings: set[str] = set()
 
     try:
-        # `count="exact"` only when the caller wants pagination — it's a
-        # noticeable extra cost on large tables.  For the legacy list mode
-        # we skip it so behaviour is identical to before.
-        select_kwargs = {"count": "exact"} if paginated else {}
-        q = (
-            supabase_admin.table("sessions")
-            .select("*", **select_kwargs)
-            .eq("user_id", user_id)
-        )
-        if status is not None:
-            q = q.eq("status", status)
-        else:
-            # A1 (audit) — exclude bare in_progress from the DEFAULT history list
-            # so the `total` count and the rendered rows agree. The frontend
-            # already drops in_progress client-side; counting them server-side
-            # made the paginated header over-report (e.g. "25 sessions" with only
-            # 20 completed rows shown). An explicit ?status=in_progress still
-            # returns them.
-            q = q.neq("status", "in_progress")
-        if part is not None:
-            q = q.eq("part", part)
-        if search and search.strip():
-            q = q.ilike("topic", f"%{search.strip()}%")
-        if gte_at:
-            q = q.gte("started_at", gte_at)
-        if lt_at:
-            q = q.lt("started_at", lt_at)
-        if lte_at:
-            q = q.lte("started_at", lte_at)
-
-        if not include_hidden:
-            q = _apply_history_visibility_filter(q, window, now=now)
-
-        sort_col, sort_desc = _SORT_FIELD[sort]
-        # nullsfirst=False keeps NULL bands (in-progress sessions) at the
-        # bottom regardless of sort direction — otherwise score_desc would
-        # surface unfinished sessions at the top.
-        q = q.order(sort_col, desc=sort_desc, nullsfirst=False)
-
-        if paginated:
+        if sort in ("score_desc", "score_asc"):
             effective_page = page or 1
             offset = (effective_page - 1) * page_size
-            q = q.range(offset, offset + page_size - 1)
+            rows, total, precomputed_sealed, seen_sittings = await asyncio.to_thread(
+                _load_score_sorted_sessions_sync,
+                filter_kwargs=filter_kwargs,
+                sort_col=sort_col,
+                sort_desc=sort_desc,
+                offset=offset,
+                page_size=page_size,
+            )
         else:
-            q = q.limit(limit)
+            # `count="exact"` only when the caller wants pagination — it's a
+            # noticeable extra cost on large tables.  For the legacy list mode
+            # we skip it so behaviour is identical to before.
+            select_kwargs = {"count": "exact"} if paginated else {}
+            q = _apply_session_list_filters(
+                supabase_admin.table("sessions").select("*", **select_kwargs),
+                **filter_kwargs,
+            )
+            # nullsfirst=False keeps NULL bands (in-progress sessions) at the
+            # bottom regardless of sort direction — otherwise score_desc would
+            # surface unfinished sessions at the top.
+            q = q.order(sort_col, desc=sort_desc, nullsfirst=False)
 
-        result = q.execute()
+            if paginated:
+                effective_page = page or 1
+                offset = (effective_page - 1) * page_size
+                q = q.range(offset, offset + page_size - 1)
+            else:
+                q = q.limit(limit)
+
+            result = await asyncio.to_thread(q.execute)
+            rows = result.data or []
+            total = int(result.count or 0)
     except Exception as e:
         logger.error("[sessions] list failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Không thể tải sessions. Vui lòng thử lại.") from None
-
-    rows = result.data or []
     # Sprint 16.2.1 (model v2) — augment each row with read-time retention info
     # (days_until_audio_purge/content_purge, is_audio_purged/is_content_purged,
     # is_hidden) so the warning UI can render countdowns without recomputing
@@ -1058,13 +1466,24 @@ async def list_sessions(
             logger.warning("[sessions] full_test_p1_id lookup failed: %s", e)
 
     # Respect sealed 4-skill mock sitting gates in history using one batched
-    # fail-closed lookup instead of N sequential is_sealed() reads.
+    # fail-closed lookup instead of N sequential is_sealed() reads. When
+    # score-sorting already resolved the seal set, reuse it without re-querying.
     sitting_ids = sorted({str(row["sitting_id"]) for row in rows if row.get("sitting_id")})
-    sealed_sittings: set[str] = set()
     if sitting_ids:
         from services import mock_exam_service
 
-        sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
+        if precomputed_sealed is not None:
+            sealed_sittings = set(precomputed_sealed)
+            unseen_sittings = [sid for sid in sitting_ids if sid not in seen_sittings]
+            if unseen_sittings:
+                extra_sealed = await asyncio.to_thread(
+                    mock_exam_service.resolve_sealed_sitting_ids_fail_closed,
+                    unseen_sittings,
+                    db=supabase_admin,
+                )
+                sealed_sittings.update(extra_sealed)
+        else:
+            sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
         mock_exam_service.redact_sealed_session_rows(rows, sealed_sittings)
 
     for row in rows:
@@ -1078,7 +1497,6 @@ async def list_sessions(
     if not paginated:
         return rows
 
-    total = int(result.count or 0)
     effective_page = page or 1
     total_pages = (total + page_size - 1) // page_size if total else 0
     return {
@@ -1106,14 +1524,14 @@ async def get_session_stats(
 
     # Recent completed sessions for chart / last_topic
     try:
-        s_res = (
+        s_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("id, started_at, mode, part, topic, sitting_id, band_fc, band_lr, band_gra, band_p, overall_band, status")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .order("started_at", desc=True)
             .limit(limit)
-            .execute()
+            .execute
         )
         sessions = s_res.data or []
     except Exception as e:
@@ -1122,11 +1540,11 @@ async def get_session_stats(
 
     # total_sessions (all statuses)
     try:
-        total_res = (
+        total_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("id", count="exact")
             .eq("user_id", user_id)
-            .execute()
+            .execute
         )
         total_sessions = total_res.count if total_res.count is not None else len(total_res.data or [])
     except Exception:
@@ -1138,13 +1556,13 @@ async def get_session_stats(
     band_lookup_ok = False
     try:
         thirty_ago = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
-        band_res = (
+        band_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .gte("started_at", thirty_ago)
-            .execute()
+            .execute
         )
         band_rows = band_res.data or []
         band_lookup_ok = True
@@ -1225,14 +1643,14 @@ async def claim_renderer_affinity(
     """Claim the stable renderer on first player boot; never move it later."""
     auth_user = await get_supabase_user(authorization)
     try:
-        result = supabase_admin.rpc(
+        result = await asyncio.to_thread(supabase_admin.rpc(
             "fn_claim_session_renderer_affinity",
             {
                 "p_session_id": str(session_id),
                 "p_user_id": auth_user["id"],
                 "p_renderer_affinity": body.renderer_affinity,
             },
-        ).execute()
+        ).execute)
     except Exception as exc:
         logger.error(
             "[renderer-affinity] claim failed session=%s renderer=%s: %s",
@@ -1279,6 +1697,43 @@ async def get_full_test_credits(authorization: str | None = Header(default=None)
         return {"metered": False}
 
 
+def _load_full_test_parts_sync(owner_id: str, attempt_id: str) -> tuple[list[dict], bool]:
+    """Return every Full Test Part row for (owner_id, attempt_id) without status/expiry filters.
+
+    Only returns id, part, status, and resume_expires_at (no score, topic, or
+    content) so sealed mock sittings can safely expose the chain for resume.
+    """
+    try:
+        result = (
+            supabase_admin.table("sessions")
+            .select("id, part, status, resume_expires_at")
+            .eq("user_id", owner_id)
+            .eq("full_test_attempt_id", attempt_id)
+            .eq("mode", "test_full")
+            .execute()
+        )
+    except Exception as exc:
+        logger.error(
+            "[get_session] full_test_parts query FAILED for attempt=%s: %s",
+            attempt_id,
+            exc,
+        )
+        return [], True
+
+    rows = [
+        {
+            "id": str(row["id"]),
+            "part": row.get("part"),
+            "status": row.get("status"),
+            "resume_expires_at": row.get("resume_expires_at"),
+        }
+        for row in (result.data or [])
+        if row.get("id")
+    ]
+    rows.sort(key=lambda r: (r["part"] if r["part"] is not None else 999, r["id"]))
+    return rows, False
+
+
 @router.get("/{session_id}", response_model=SessionDetailResponse)
 async def get_session(
     session_id: str,
@@ -1291,13 +1746,13 @@ async def get_session(
 
     # Fetch session (ownership enforced by eq user_id)
     try:
-        s_result = (
+        s_result = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("*")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] get failed: %s", e, exc_info=True)
@@ -1316,12 +1771,12 @@ async def get_session(
     # empty session so result clients never present missing data as canonical.
     question_lookup_failed = False
     try:
-        q_result = (
+        q_result = await asyncio.to_thread(
             supabase_admin.table("questions")
             .select("*")
             .eq("session_id", session_id)
             .order("order_num")
-            .execute()
+            .execute
         )
         # Đây là đường trang gọi ĐẦU TIÊN. Không lọc ở đây thì chữ đã nằm
         # trong phản hồi mạng trước khi bất kỳ bộ lọc nào khác kịp chạy — và
@@ -1335,11 +1790,11 @@ async def get_session(
     # Responses for this session
     response_lookup_failed = False
     try:
-        r_result = (
+        r_result = await asyncio.to_thread(
             supabase_admin.table("responses")
             .select("*")
             .eq("session_id", session_id)
-            .execute()
+            .execute
         )
         responses = r_result.data or []
         logger.info("[get_session] %s responses loaded for session=%s", len(responses), session_id)
@@ -1383,7 +1838,7 @@ async def get_session(
     results_sealed = False
     if session.get("sitting_id"):
         from services import mock_exam_service
-        results_sealed = mock_exam_service.is_sealed(session["sitting_id"])
+        results_sealed = await asyncio.to_thread(mock_exam_service.is_sealed, session["sitting_id"])
         if results_sealed:
             responses = []
             mock_exam_service.redact_sealed_session_rows(
@@ -1394,6 +1849,17 @@ async def get_session(
 
     owner_id = session.get("user_id") or user_id
     window = await asyncio.to_thread(retention_policy.content_window, owner_id)
+
+    full_test_parts = None
+    full_test_parts_lookup_failed = False
+    if session.get("mode") == "test_full" and session.get("full_test_attempt_id"):
+        parts, full_test_parts_lookup_failed = await asyncio.to_thread(
+            _load_full_test_parts_sync,
+            owner_id,
+            str(session["full_test_attempt_id"]),
+        )
+        if not full_test_parts_lookup_failed:
+            full_test_parts = parts
 
     out = {
         **session,
@@ -1406,13 +1872,19 @@ async def get_session(
         "question_lookup_failed": question_lookup_failed,
         "response_lookup_failed": response_lookup_failed,
         "results_sealed": results_sealed,
+        "followup_enabled": (
+            bool(settings.SPEAKING_FOLLOWUP_ENABLED)
+            and speaking_followup.is_followup_eligible_session(session)
+        ),
+        "full_test_parts": full_test_parts,
+        "full_test_parts_lookup_failed": full_test_parts_lookup_failed,
         "previous_same_topic": (
             await run_in_threadpool(_previous_same_topic, session, owner_id, window)
             if _eligible_for_previous_same_topic(session)
             else None
         ),
     }
-    task = _class_task_state(session)
+    task = await asyncio.to_thread(_class_task_state, session)
     if task:
         out["class_task"] = task
     return out
@@ -1442,7 +1914,7 @@ def _apply_history_visibility_filter(q, window, now: Optional[datetime] = None):
     effective_window = window or DEFAULT_WINDOW
     now = now or datetime.now(timezone.utc)
     q = q.is_("content_purged_at", "null")
-    if effective_window.mode == "default":
+    if effective_window.mode in ("default", "unknown"):
         cutoff = content_purge_cutoff(now=now)
         q = q.or_(f"started_at.gte.{cutoff},last_accessed_at.gte.{cutoff}")
     elif retention_policy.window_closed(effective_window, now=now):
@@ -1556,13 +2028,13 @@ async def get_session_audio_urls(
 
     # Ownership check
     try:
-        s_res = (
+        s_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("id")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] audio-urls session lookup failed: %s", e, exc_info=True)
@@ -1573,11 +2045,11 @@ async def get_session_audio_urls(
 
     # Fetch responses — select only what we need (no full feedback blob)
     try:
-        r_res = (
+        r_res = await asyncio.to_thread(
             supabase_admin.table("responses")
             .select("id, question_id, audio_storage_path, audio_url")
             .eq("session_id", session_id)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] audio-urls responses lookup failed: %s", e, exc_info=True)
@@ -1690,8 +2162,21 @@ async def get_full_test_summary(
     the containing mock sitting is not sealed.
     """
     auth_user = await get_supabase_user(authorization)
-    user_id = auth_user["id"]
+    return await asyncio.to_thread(
+        _get_full_test_summary_sync,
+        session_id,
+        auth_user["id"],
+        p2_id,
+        p3_id,
+    )
 
+
+def _get_full_test_summary_sync(
+    session_id: str,
+    user_id: str,
+    p2_id: Optional[str],
+    p3_id: Optional[str],
+) -> dict:
     try:
         p1_res = (
             supabase_admin.table("sessions")
@@ -2173,7 +2658,7 @@ async def finalize_full_test(
 
     # Ownership check — all sessions must belong to this user
     try:
-        s_res = (
+        s_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select(
                 "id, mode, part, status, sitting_id, full_test_attempt_id, "
@@ -2181,7 +2666,7 @@ async def finalize_full_test(
             )
             .in_("id", all_ids)
             .eq("user_id", user_id)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] finalize-full-test sessions lookup failed: %s", e, exc_info=True)
@@ -2216,11 +2701,11 @@ async def finalize_full_test(
     # short set immediately instead of accepting it, waiting 210 seconds and
     # silently aggregating a non-canonical 9/1/5 exam.
     try:
-        q_res = (
+        q_res = await asyncio.to_thread(
             supabase_admin.table("questions")
             .select("id, session_id")
             .in_("session_id", all_ids)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] finalize-full-test questions lookup failed: %s", e, exc_info=True)
@@ -2232,11 +2717,11 @@ async def finalize_full_test(
     # write would schedule a background finalizer for an unsubmitted/expired
     # player and make the client believe the hand-in was durable.
     try:
-        submitted = (
+        submitted = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .update({"status": "submitted"})
             .in_("id", all_ids)
-            .execute()
+            .execute
         )
     except Exception as e:
         if is_active_player_expired_error(e):
@@ -2394,13 +2879,13 @@ async def complete_session(
     user_id = auth_user["id"]
 
     try:
-        s_result = (
+        s_result = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("*")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] complete lookup failed: %s", e, exc_info=True)
@@ -2427,7 +2912,7 @@ async def complete_session(
         # it a transient failure would leave the teacher seeing the homework as
         # never handed in, permanently. _record_class_submission is a no-op once
         # the item already carries a submitted_at.
-        _record_class_submission(session)
+        await asyncio.to_thread(lambda: _record_class_submission(session))
         return await _finalize_complete_session_response(session)
     if session["status"] == "completed":
         # Already completed but band is null (e.g. prior DB save failure) — fall through to recompute.
@@ -2435,7 +2920,7 @@ async def complete_session(
 
     # Compute canonical bands from responses (prefers final_band_p when available)
     try:
-        bands = _compute_session_bands(session_id)
+        bands = await asyncio.to_thread(_compute_session_bands, session_id)
     except Exception as e:
         logger.warning("[complete_session] band compute failed session=%s: %s", session_id, e)
         raise HTTPException(
@@ -2460,29 +2945,39 @@ async def complete_session(
     # một sự thật đọc được; một lệnh nộp không bao giờ thành công thì không.
     all_band_vals = [overall_band] + list(criteria_bands.values())
     if all(v is None for v in all_band_vals):
-        try:
-            saved = (
-                supabase_admin.table("responses").select("id", count="exact")
-                .eq("session_id", session_id).limit(1).execute()
-            ).count or 0
-        except Exception as exc:  # noqa: BLE001
-            # Đọc hỏng thì giữ nguyên hành vi cũ — chặt hơn là an toàn hơn.
-            logger.warning("[complete_session] đếm responses hỏng session=%s: %s",
-                           session_id, exc)
-            saved = 0
+        followup_ids: set[str] = set()
         # ĐỦ CÂU mới cho qua. Chỉ hỏi "có bài nào không" thì một client cũ hoặc
         # một lần thử lại tay gọi /complete sớm sẽ chốt cả bài 12 câu bằng đúng
         # MỘT dòng hỏng — và sổ của giáo viên ghi "đã nộp" cho một bài làm dở
-        # (codex #942).
+        # (codex #942). Câu hỏi nối tiếp (SPK-FOLLOWUP-1) không bắt buộc nên
+        # bị loại khỏi cả asked lẫn saved để bỏ qua hoặc chấm lỗi không chặn hoàn tất.
         try:
-            asked = (
-                supabase_admin.table("questions").select("id", count="exact")
-                .eq("session_id", session_id).limit(1).execute()
-            ).count or 0
+            q_rows = (await asyncio.to_thread(
+                supabase_admin.table("questions").select("id, question_type")
+                .eq("session_id", session_id).execute
+            )).data or []
+            followup_ids = {
+                str(q["id"]) for q in q_rows
+                if q.get("id") and q.get("question_type") == speaking_followup.FOLLOWUP_QUESTION_TYPE
+            }
+            asked = sum(
+                1 for q in q_rows
+                if q.get("question_type") != speaking_followup.FOLLOWUP_QUESTION_TYPE
+            )
+            r_rows = (await asyncio.to_thread(
+                supabase_admin.table("responses").select("id, question_id", count="exact")
+                .eq("session_id", session_id).execute
+            )).data or []
+            saved = sum(
+                1 for r in r_rows
+                if str(r.get("question_id") or "") not in followup_ids
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[complete_session] đếm questions hỏng session=%s: %s",
+            # Đọc hỏng thì giữ nguyên hành vi cũ — chặt hơn là an toàn hơn.
+            logger.warning("[complete_session] đếm questions/responses hỏng session=%s: %s",
                            session_id, exc)
             asked = 0
+            saved = 0
         if not saved or (asked and saved < asked):
             raise HTTPException(
                 status_code=422,
@@ -2516,30 +3011,30 @@ async def complete_session(
                 .eq("status", "in_progress")
                 .gt("resume_expires_at", datetime.now(timezone.utc).isoformat())
             )
-        result = update_query.execute()
+        result = await asyncio.to_thread(update_query.execute)
     except Exception as e:
         logger.error("[sessions] complete update failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Không thể hoàn thành session. Vui lòng thử lại.") from None
 
     if not result.data:
-        fresh_result = (
+        fresh_result = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("*")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
         if not fresh_result.data:
             raise HTTPException(status_code=404, detail="Session không tồn tại")
         fresh = fresh_result.data[0]
         if fresh.get("status") == "completed":
-            _record_class_submission(fresh)
+            await asyncio.to_thread(lambda: _record_class_submission(fresh))
             return await _finalize_complete_session_response(fresh)
         if fresh.get("status") == "in_progress":
             require_resume_active(fresh)
         raise HTTPException(409, "Session đã thay đổi; hãy tải lại trạng thái.")
 
     completed = result.data[0]
-    _record_class_submission(completed)
+    await asyncio.to_thread(lambda: _record_class_submission(completed))
     return await _finalize_complete_session_response(completed)
