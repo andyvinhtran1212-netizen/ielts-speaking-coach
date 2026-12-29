@@ -69,7 +69,6 @@ is_safe_skip_path() {
     specs/README.md|\
     specs/_meta/*|\
     specs/_templates/*|\
-    specs/0019-grammar-audit-remediation/source-scope.json|\
     specs/0032-admin-aal2-staff-guard/rollout.md)
       return 1
       ;;
@@ -94,7 +93,7 @@ is_safe_skip_path() {
     specs/*/*.md)
       return 0
       ;;
-    docs/TEST_INVARIANT_LEDGER.md)
+    docs/TEST_INVARIANT_LEDGER.md|docs/test-invariants/*.md)
       return 0
       ;;
   esac

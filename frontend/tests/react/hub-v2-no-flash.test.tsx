@@ -17,7 +17,8 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({
   whenGlobalReady: async () => true,
 }));
 
-import { HUB_HINT_WAIT_MS, SkillHubSwitch } from '@/components/learner/skill-hub/skill-hub-switch';
+import { SkillHubSwitch } from '@/components/learner/skill-hub/skill-hub-switch';
+import { LEARNER_V2_ACCOUNT_WAIT_MS } from '@/components/learner/skill-hub/use-learner-v2';
 import { LEARNER_V2_HINT_PREFIX, useLearnerV2Hint } from '@/components/learner/skill-hub/use-learner-v2';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
@@ -347,17 +348,19 @@ it('HUB-V2-NO-FLASH-1: hard refresh via SSR + hydrateRoot holds loading shell ac
       await Promise.resolve();
     });
     await waitFor(() => expect(authMeSpy).toHaveBeenCalledTimes(1));
-    expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+    // The remembered hint opens the hub at once; its data does not wait for /auth/me.
+    await screen.findByRole('region', { name: 'Lịch sử và kết quả gần đây' });
     expect(classicRenderCount).toBe(0);
     expect(classicMountCount).toBe(0);
 
-    // Phase 4: /auth/me confirms v2 -> SkillHub renders, classic never mounted or painted.
+    // Phase 4: /auth/me confirms v2 -> the same hub stays, classic never mounted or painted.
     await act(async () => {
       resolveAuthMe(makeProfile(true));
     });
     await screen.findByRole('region', { name: 'Lịch sử và kết quả gần đây' });
     expect(classicRenderCount).toBe(0);
     expect(classicMountCount).toBe(0);
+    expect(authMeSpy).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('classic speaking')).toBeNull();
     expect(errorSpy).not.toHaveBeenCalled();
   } finally {
@@ -428,7 +431,7 @@ it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, opens an 
   }
   window.history.replaceState(null, '', '/speaking');
 
-  // 3. Stalled initial-loading falls back to classic after HUB_HINT_WAIT_MS
+  // 3. Stalled initial-loading falls back to classic after the longer wait for an unknown account (item 1224)
   vi.useFakeTimers();
   render(
     <AuthProvider>
@@ -440,6 +443,6 @@ it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, opens an 
   expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
   expect(screen.queryByText('classic speaking')).toBeNull();
 
-  await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 10); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(LEARNER_V2_ACCOUNT_WAIT_MS + 10); });
   expect(screen.getByText('classic speaking')).toBeTruthy();
 });

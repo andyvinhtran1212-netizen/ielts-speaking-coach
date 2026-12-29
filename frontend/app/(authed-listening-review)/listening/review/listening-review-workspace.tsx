@@ -344,7 +344,11 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
       {!preview ? <div className="lr-card__ans is-user"><span>Bạn:</span> <code>{item.user_answer || '—'}</code>
         <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context} answer={item.user_answer} /></div> : null}
       {retryHidden ? null : <div className={`lr-card__ans${neutral ? '' : ' is-correct'}`}><span>{neutral ? 'Đáp án tham khảo:' : 'Đáp án:'}</span> <code>{webExplanation ? 'Mở theo các bước sửa bài bên dưới' : item.unordered_answer_group ? `{${item.unordered_answer_group.accepted_answers.join(', ')}}` : item.expected || '—'}</code>
-        {neutral && item.alternatives?.length ? <small>{item.alternatives.join(' / ')}</small> : null}
+        {(() => {
+          if (!neutral || webExplanation || item.unordered_answer_group || !item.expected) return null;
+          const alts = [...new Set<string>((item.alternatives ?? []).filter((alt: string) => Boolean(alt) && alt !== item.expected))];
+          return alts.length ? <>{' hoặc '}<small>{alts.join(' hoặc ')}</small></> : null;
+        })()}
         {!webExplanation ? <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context}
           answer={item.unordered_answer_group ? item.unordered_answer_group.accepted_answers.join(', ') : item.expected} /> : null}</div>}
     </div>
@@ -806,9 +810,11 @@ export function ListeningReviewWorkspace() {
     setCurrentQuestion(item.q_num);
     setPane('questions');
     setExpanded((previous) => new Set(previous).add(item.q_num));
+    // An open card is taller than the screen can spare: centred, its number and
+    // result end up above the top edge. The v2 page leaves room for `start`.
     requestAnimationFrame(() => document.getElementById(`listening-review-q-${item.q_num}`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
-  }, [filter]);
+      ?.scrollIntoView({ behavior: 'smooth', block: v2 ? 'start' : 'center' }));
+  }, [filter, v2]);
 
   const filterGroup = data && !data.preview ? <div className="lr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
             ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],

@@ -76,11 +76,13 @@ function normalizeQuota(value) {
   const row = object(value);
   if (!Object.keys(row).length) return null;
   const limit = optionalFinite(row.limit);
-  const used = Math.max(0, finite(row.used));
+  const usedRaw = optionalFinite(row.used);
+  const used = usedRaw == null ? null : Math.max(0, usedRaw);
+  const remainingRaw = optionalFinite(row.remaining);
   return {
     used,
     limit,
-    remaining: limit == null ? null : Math.max(0, optionalFinite(row.remaining) ?? limit - used),
+    remaining: limit == null || used == null ? null : Math.max(0, remainingRaw ?? limit - used),
     limit_type: text(row.limit_type) || (limit == null ? 'unlimited' : 'per_user_via_code'),
   };
 }
@@ -131,7 +133,10 @@ export function normalizeUser(value) {
     created_at: text(row.created_at) || null,
     is_active: row.is_active !== false,
     role: ROLES.has(role) ? role : 'student',
-    sessions_today: Math.max(0, finite(row.sessions_today)),
+    sessions_today: (() => {
+      const count = optionalFinite(row.sessions_today);
+      return count == null ? null : Math.max(0, count);
+    })(),
     cohort_name: text(row.cohort_name) || null,
     cohort_names: cohortNames,
     cohort_lookup_failed: Boolean(row.cohort_lookup_failed),
@@ -141,6 +146,7 @@ export function normalizeUser(value) {
       code_type: CODE_TYPES.has(summary.code_type) ? summary.code_type : text(summary.code_type) || null,
       permissions: normalizePermissions(summary.permissions),
       has_active_code: Boolean(summary.has_active_code),
+      lookup_failed: summary.lookup_failed === true,
     },
   };
 }
@@ -171,6 +177,7 @@ export function normalizeAccessCode(value) {
     code_type: CODE_TYPES.has(row.code_type) ? row.code_type : 'mass',
     cohort_id: text(row.cohort_id) || null,
     cohort_name: text(row.cohort_name) || null,
+    cohort_lookup_failed: Boolean(row.cohort_lookup_failed),
     notes: text(row.notes) || null,
     assigned_user_count: Math.max(assignedUsers.length, finite(row.assigned_user_count)),
     assigned_users: assignedUsers,
@@ -208,7 +215,10 @@ function userSortValue(user, field) {
   if (field === 'role') return user.role;
   if (field === 'cohort_name') return (user.cohort_names.join(' ') || user.cohort_name || '').toLocaleLowerCase('vi');
   if (field === 'code_type') return user.code_summary.code_type || '';
-  if (field === 'code_status') return user.code_summary.has_active_code ? 0 : 1;
+  if (field === 'code_status') {
+    if (user.code_summary.lookup_failed) return 2;
+    return user.code_summary.has_active_code ? 0 : 1;
+  }
   return user.created_at || '';
 }
 
@@ -236,6 +246,7 @@ export function codeStatusRank(code) {
 
 export function quotaLabel(quota) {
   if (!quota) return '';
+  if (quota.used == null) return 'Chưa đọc được';
   if (quota.limit == null || quota.limit_type === 'unlimited') return `${quota.used} / ∞`;
   return `${quota.used}/${quota.limit} · còn ${quota.remaining ?? Math.max(0, quota.limit - quota.used)}`;
 }

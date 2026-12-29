@@ -185,6 +185,40 @@ def _split_frontmatter(text: str) -> tuple[dict, str]:
     return fm, (body or "").strip()
 
 
+def written_frontmatter(text: str) -> dict:
+    """Cùng khối YAML nhưng mọi giá trị giữ nguyên chữ trong tệp (BaseLoader không đổi kiểu)."""
+    m = _FRONTMATTER_RE.match(text or "")
+    raw = yaml.load(m.group(1), Loader=yaml.BaseLoader) if m else {}  # noqa: S506 - BaseLoader chỉ tạo str/list/dict
+    return raw if isinstance(raw, dict) else {}
+
+
+def text_drift(value: Any, raw: Any) -> Optional[str]:
+    """Câu báo khi YAML đã đổi ô chữ thành thứ khác với chữ tác giả viết; None = còn nguyên.
+
+    `9:30` thành 570, `1.50` thành 1.5, `no` thành False. Số nguyên viết thường
+    (`1990`) đổi lại đúng chữ cũ nên vẫn hợp lệ.
+    """
+    if isinstance(value, str):
+        return None
+    if isinstance(value, (dict, list)):
+        return "bị đọc thành một nhóm, không phải chữ. Đặt cả câu trong dấu nháy"
+    written = "" if raw is None else str(raw).strip()
+    if value is None and not written:
+        return None                         # ô trống: các luật "thiếu ..." lo
+    if type(value) in (int, float) and str(value) == written:
+        return None
+    return f'viết là {written} nhưng bị đọc thành {value}. Đặt trong dấu nháy: "{written}"'
+
+
+def _published_error(fm: dict) -> list[dict]:
+    """`published: "false"` là chuỗi khác rỗng, bool() biến nó thành ĐĂNG."""
+    value = fm.get("published")
+    if value is None or isinstance(value, bool):
+        return []
+    return [{"field": "published", "message":
+             f"published phải là true hoặc false, không đặt trong dấu nháy; nhận {value!r}."}]
+
+
 def parse_markdown_with_frontmatter(text: str) -> ParsedContent:
     """Split frontmatter + body, then route type-specific keys into
     type_data. Raises FrontmatterError when no frontmatter block exists."""
@@ -214,6 +248,7 @@ def validate_content(p: ParsedContent) -> list[dict]:
         errors.append({"field": fieldname, "message": message})
 
     # ── Common fields ──
+    errors.extend(_published_error(p.raw_frontmatter))
     if p.content_type not in CONTENT_TYPES:
         err("content_type", f"Phải là một trong: {', '.join(CONTENT_TYPES)}.")
     if not p.title or len(p.title) < 2:
@@ -306,6 +341,7 @@ class ParsedReadingPassage:
     grammar_focus:     list = field(default_factory=list)
     questions:         list = field(default_factory=list)
     raw_frontmatter:   dict = field(default_factory=dict)
+    written_frontmatter: dict = field(default_factory=dict)   # chữ gốc trong tệp
 
     @property
     def library(self) -> Optional[str]:
@@ -363,6 +399,7 @@ def parse_reading_passage(text: str) -> ParsedReadingPassage:
         grammar_focus     = _as_grammar_focus(fm.get("grammar_focus")),
         questions         = raw_questions if isinstance(raw_questions, list) else [],
         raw_frontmatter   = fm,
+        written_frontmatter = written_frontmatter(text),
     )
 
 
@@ -373,6 +410,7 @@ def validate_reading_passage(p: ParsedReadingPassage) -> list[dict]:
     def err(fieldname: str, message: str) -> None:
         errors.append({"field": fieldname, "message": message})
 
+    errors.extend(_published_error(p.raw_frontmatter))
     if p.content_type not in READING_CONTENT_TYPES:
         err("content_type", f"Phải là một trong: {', '.join(READING_CONTENT_TYPES)}.")
     if not p.title or len(p.title) < 2:
@@ -415,10 +453,13 @@ def validate_reading_passage(p: ParsedReadingPassage) -> list[dict]:
                 if not isinstance(item, dict) or not item.get("term") or not item.get("definition"):
                     err("glossary", f"Mục glossary #{i + 1} cần 'term' và 'definition'.")
 
+            errors.extend(_glossary_drift(raw_glossary, p.written_frontmatter.get("glossary")))
+
     # Light comprehension questions (optional). Read raw so a non-list is flagged.
     raw_questions = p.raw_frontmatter.get("questions")
     if raw_questions is not None:
         errors.extend(validate_reading_questions(raw_questions))
+        errors.extend(reading_question_drift(raw_questions, p.written_frontmatter.get("questions")))
 
     return errors
 
@@ -460,7 +501,257 @@ def _reading_option_signature(opts: list[dict]) -> list[tuple[str, str]]:
     ]
 
 
-def validate_reading_questions(questions: Any) -> list[dict]:
+_GROUPED_COUNT_WORD_RE = re.compile(r"\b(TWO|THREE)\b", flags=re.IGNORECASE)
+_CHOOSE_COUNT_INSTR_RE = re.compile(r"\bchoose\s+(?:two|three)\b", flags=re.IGNORECASE)
+_NON_WORD_RE = re.compile(r"[\W_]+", flags=re.UNICODE)
+
+
+def _normalize_grouped_prompt(prompt: str) -> str:
+    return _NON_WORD_RE.sub("", prompt.casefold())
+
+
+def _has_nonempty_options(fingerprint: tuple[tuple[str, str], ...]) -> bool:
+    return bool(fingerprint) and any(lbl or txt for lbl, txt in fingerprint)
+
+
+def _validate_grouped_reading_mcq(questions: list, err) -> None:
+    """Rules 2 & 3 (READING-CHOOSE-KEY-GATE-1 / D-1298, full-test only).
+
+    Converts flat author rows into the DB row shape expected by
+    ``reading_test_grader.collect_answer_key`` so grouping detection reuses
+    the grader's exact rule without duplicating it.
+    """
+    from services.reading_test_grader import collect_answer_key
+
+    db_rows: list[dict[str, Any]] = []
+    by_qnum: dict[int, dict[str, Any]] = {}
+    for q in questions:
+        if not isinstance(q, dict):
+            continue
+        qn = q.get("q_num")
+        if not isinstance(qn, int) or isinstance(qn, bool) or qn <= 0:
+            continue
+        if qn in by_qnum:
+            continue
+        opts = q.get("options")
+        ans = q.get("answer")
+        alts = q.get("alternatives")
+        payload = {"options": opts} if isinstance(opts, list) else {}
+        if isinstance(ans, dict):
+            answer_blob: dict[str, Any] = {}
+        else:
+            answer_blob = {
+                "answer": ans,
+                "alternatives": alts if isinstance(alts, list) else [],
+            }
+        by_qnum[qn] = q
+        db_rows.append({
+            "q_num": qn,
+            "passage_id": "_validate_passage",
+            "question_type": q.get("question_type"),
+            "prompt": q.get("prompt") if isinstance(q.get("prompt"), str) else "",
+            "payload": payload,
+            "answer": answer_blob,
+            "skill_tag": q.get("skill_tag"),
+            "explanation": q.get("explanation"),
+        })
+
+    if not db_rows:
+        return
+
+    ordered = sorted(collect_answer_key(db_rows), key=lambda item: item["q_num"])
+
+    # Rule 3: grouped mcq_single runs must not have duplicate normalized keys.
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for item in ordered:
+        gk = item.get("group_key")
+        if gk:
+            groups.setdefault(gk, []).append(item)
+
+    for items in groups.values():
+        qnums = [item["q_num"] for item in items]
+        seen_norm: set[str] = set()
+        dup_display: list[str] = []
+        for item in items:
+            raw_ans = item.get("answer")
+            if not isinstance(raw_ans, str):
+                continue
+            norm = normalize_answer(raw_ans)
+            if not norm:
+                continue
+            if norm in seen_norm:
+                dup_display.append(raw_ans.strip())
+            else:
+                seen_norm.add(norm)
+        if dup_display:
+            dup_str = ", ".join(dict.fromkeys(dup_display))
+            err(
+                f"Câu {qnums[0]}–{qnums[-1]}: nhóm câu chọn nhiều (mcq_single gộp) bị trùng "
+                f"đáp án ({dup_str}); mỗi câu trong nhóm phải có một đáp án khác nhau."
+            )
+
+    def _prompt_of(qn: int) -> str:
+        raw = by_qnum[qn].get("prompt")
+        return raw if isinstance(raw, str) else ""
+
+    def _instr_of(qn: int) -> str:
+        raw = by_qnum[qn].get("instruction")
+        return raw if isinstance(raw, str) else ""
+
+    shown_instr: dict[int, str] = {}
+
+    def _pair_flagged(a: dict[str, Any], b: dict[str, Any]) -> bool:
+        prompt_a = _prompt_of(a["q_num"])
+        prompt_b = _prompt_of(b["q_num"])
+        instr_a = _instr_of(a["q_num"])
+        instr_b = _instr_of(b["q_num"])
+        norm_a = _normalize_grouped_prompt(prompt_a)
+        norm_b = _normalize_grouped_prompt(prompt_b)
+        same_prompt_with_count = (
+            bool(norm_a)
+            and norm_a == norm_b
+            and bool(_GROUPED_COUNT_WORD_RE.search(f"{prompt_a} {prompt_b} {instr_a} {instr_b}"))
+        )
+        choose_in_instr = (
+            bool(_CHOOSE_COUNT_INSTR_RE.search(shown_instr[a["q_num"]]))
+            and bool(_CHOOSE_COUNT_INSTR_RE.search(shown_instr[b["q_num"]]))
+        )
+        return same_prompt_with_count or choose_in_instr
+
+    # Rule 2: ungrouped consecutive mcq_single rows sharing identical options
+    # that carry TWO/THREE grouping signals.
+    idx = 0
+    while idx < len(ordered):
+        first = ordered[idx]
+        if (
+            first.get("question_type") != "mcq_single"
+            or first.get("group_key")
+            or not _has_nonempty_options(first.get("_options") or ())
+        ):
+            idx += 1
+            continue
+        end = idx + 1
+        while end < len(ordered):
+            cur = ordered[end]
+            prev = ordered[end - 1]
+            if (
+                cur.get("question_type") != "mcq_single"
+                or cur.get("group_key")
+                or cur.get("q_num") != prev["q_num"] + 1
+                or cur.get("_options") != first.get("_options")
+            ):
+                break
+            end += 1
+        run = ordered[idx:end]
+        idx = end
+        if len(run) < 2:
+            continue
+
+        # The exam room shows a row without its own instruction under the one
+        # above it (readingDisplayQuestionRuns), so it carries down the run.
+        current = ""
+        for item in run:
+            current = _instr_of(item["q_num"]).strip() or current
+            shown_instr[item["q_num"]] = current
+
+        pos = 0
+        while pos < len(run) - 1:
+            if not _pair_flagged(run[pos], run[pos + 1]):
+                pos += 1
+                continue
+            sub_end = pos + 1
+            while sub_end < len(run) - 1 and _pair_flagged(run[sub_end], run[sub_end + 1]):
+                sub_end += 1
+            sub = run[pos : sub_end + 1]
+            q_first = sub[0]["q_num"]
+            q_last = sub[-1]["q_num"]
+            combined_text = " ".join(
+                f"{_prompt_of(item['q_num'])} {_instr_of(item['q_num'])}"
+                for item in sub
+            )
+            word_match = _GROUPED_COUNT_WORD_RE.search(combined_text)
+            count_word = word_match.group(1).upper() if word_match else "TWO"
+            err(
+                f"Câu {q_first}–{q_last}: các câu mcq_single cùng lựa chọn chưa được gộp nhóm "
+                f"chọn nhiều khi chấm; hãy ghi chữ {count_word} vào câu hỏi và để các câu giống hệt nhau "
+                f"(hoặc chuyển sang mcq_multi với 'template.choose' và đáp án dạng danh sách)."
+            )
+            pos = sub_end + 1
+
+
+# Ô chữ học viên nhìn thấy, hoặc được đem so với chữ học viên gõ.
+_READING_TEXT_FIELDS = ("prompt", "answer", "instruction", "word_limit", "explanation")
+
+
+def _nested_cells(value: Any, raw: Any, path: str):
+    """(đường dẫn, giá trị, chữ gốc) của từng ô trong một khối lồng nhau."""
+    if isinstance(value, dict) and isinstance(raw, dict):
+        for key, item in value.items():
+            if str(key) in raw:
+                yield from _nested_cells(item, raw[str(key)], f"{path}.{key}")
+    elif isinstance(value, list) and isinstance(raw, list):
+        for j, (item, written) in enumerate(zip(value, raw), 1):
+            yield from _nested_cells(item, written, f"{path}, ô thứ {j}")
+    elif value is not None and not (isinstance(value, bool) and raw in ("true", "false")):
+        yield path, value, raw
+
+
+def _glossary_drift(glossary: list, written: Any) -> list[dict]:
+    errors: list[dict] = []
+    if not isinstance(written, list):
+        return errors
+    for i, (item, raw) in enumerate(zip(glossary, written), 1):
+        if not isinstance(item, dict) or not isinstance(raw, dict):
+            continue
+        for name in ("term", "definition"):
+            if name in item and (problem := text_drift(item[name], raw.get(name))):
+                errors.append({"field": "glossary", "message": f"Mục glossary #{i}: '{name}' {problem}."})
+    return errors
+
+
+def reading_question_drift(questions: Any, written: Any) -> list[dict]:
+    """Mọi ô chữ của câu hỏi mà YAML đã đổi khác chữ tác giả viết.
+
+    Đáp án bị đổi thì học viên gõ đúng vẫn bị chấm sai, nên phải báo lúc nhập.
+    ``written`` là cùng danh sách đọc bằng BaseLoader; không có thì bỏ qua.
+    """
+    errors: list[dict] = []
+    if not isinstance(questions, list) or not isinstance(written, list):
+        return errors
+
+    def check(label: str, name: str, value: Any, raw: Any) -> None:
+        if problem := text_drift(value, raw):
+            errors.append({"field": "questions", "message": f"{label}: '{name}' {problem}."})
+
+    for i, (q, raw) in enumerate(zip(questions, written), 1):
+        if not isinstance(q, dict) or not isinstance(raw, dict):
+            continue
+        qn = q.get("q_num")
+        label = f"Câu {qn}" if type(qn) is int and qn > 0 else f"Câu hỏi #{i}"
+        for name in _READING_TEXT_FIELDS:
+            # Danh sách (mcq_multi) xét từng mục bên dưới; dict đã có lỗi riêng.
+            # Ô để `null` là ô trống: luật "thiếu ..." lo, đừng khuyên viết "null".
+            if q.get(name) is not None and not (name == "answer" and isinstance(q[name], (list, dict))):
+                check(label, name, q[name], raw.get(name))
+        for name in ("template", "solution"):   # bảng, đoạn tóm tắt, lời giải: học viên đọc
+            for path, value, written_value in _nested_cells(q.get(name), raw.get(name), name):
+                check(label, path, value, written_value)
+        for name in ("answer", "alternatives"):
+            values, raws = q.get(name), raw.get(name)
+            if isinstance(values, list) and isinstance(raws, list):
+                for j, (value, written_value) in enumerate(zip(values, raws), 1):
+                    check(label, f"{name}, ô thứ {j}", value, written_value)
+        options, raw_options = q.get("options"), raw.get("options")
+        if isinstance(options, list) and isinstance(raw_options, list):
+            for j, (option, raw_option) in enumerate(zip(options, raw_options), 1):
+                if isinstance(option, dict) and isinstance(raw_option, dict):
+                    for name in ("label", "text"):
+                        if name in option:
+                            check(label, f"options, ô thứ {j}, {name}", option[name], raw_option.get(name))
+    return errors
+
+
+def validate_reading_questions(questions: Any, *, full_test: bool = False) -> list[dict]:
     """Validate the `questions` block (L1 comprehension Qs, L2 exercises, L3
     per-passage Qs all share this validator). Each item must follow the FLAT
     author shape — see reading_content_format_v2.md §4. Empty list = valid
@@ -686,6 +977,41 @@ def validate_reading_questions(questions: Any) -> list[dict]:
                     f"{', '.join(allowed_trio)} (vd: answer: \"{allowed_trio[0]}\", viết đầy đủ "
                     f"\"NOT GIVEN\", không viết tắt \"NG\"); nhận {ans!r}.")
 
+        q_label = (
+            f"Câu {qn}"
+            if isinstance(qn, int) and not isinstance(qn, bool) and qn > 0
+            else label
+        )
+
+        # READING-CHOOSE-KEY-GATE-1 (D-1298) Rule 1: mcq_multi with positive int
+        # template.choose must have exactly that many distinct normalized answers
+        # (and no duplicates). Applies to both single passages and full tests.
+        raw_choose = tmpl.get("choose") if isinstance(tmpl, dict) else None
+        if (
+            qtype == "mcq_multi"
+            and not ans_missing_or_nested
+            and isinstance(ans, list)
+            and isinstance(raw_choose, int)
+            and not isinstance(raw_choose, bool)
+            and raw_choose > 0
+        ):
+            norm_keys = [
+                norm for item in ans
+                if isinstance(item, str) and (norm := normalize_answer(item))
+            ]
+            distinct_keys = set(norm_keys)
+            if len(distinct_keys) != raw_choose:
+                err(
+                    f"{q_label}: câu chọn nhiều có template.choose = {raw_choose} nhưng có "
+                    f"{len(distinct_keys)} đáp án khác nhau; hãy sửa 'answer:' hoặc "
+                    f"'template.choose' để khớp đúng {raw_choose} đáp án không trùng nhau."
+                )
+            elif len(norm_keys) != len(distinct_keys):
+                err(
+                    f"{q_label}: 'answer:' có đáp án bị trùng; hãy bỏ đáp án lặp lại để giữ đúng "
+                    f"{raw_choose} đáp án khác nhau."
+                )
+
         if q.get("skill_tag") not in SKILL_TAGS:
             err(f"{label}: 'skill_tag' phải là một trong "
                 f"{', '.join(SKILL_TAGS)}.")
@@ -701,11 +1027,6 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         # READING-CONTENT-VALIDATE-INTERNAL-TAGS-1 (#423 / D-459): reject
         # internal authoring tags and doubled single-quote artifacts in new
         # explanations and any string field inside payload.solution.
-        q_label = (
-            f"Câu {qn}"
-            if isinstance(qn, int) and not isinstance(qn, bool) and qn > 0
-            else label
-        )
         explanation_hits = reading_explanation_lint.find_internal_markup(q.get("explanation"))
         if explanation_hits:
             joined = ", ".join(explanation_hits)
@@ -714,6 +1035,9 @@ def validate_reading_questions(questions: Any) -> list[dict]:
             for field_path, hits in reading_explanation_lint.lint_solution_fields(q["solution"]):
                 joined = ", ".join(hits)
                 err(f"{q_label}: trường '{field_path}' còn nhãn nội bộ ({joined}), sửa trước khi nhập.")
+
+    if full_test:
+        _validate_grouped_reading_mcq(questions, err)
 
     return errors
 
@@ -925,6 +1249,8 @@ class ParsedReadingTest:
     published:          bool
     passages:           list                       # list of raw passage dicts
     raw_frontmatter:    dict = field(default_factory=dict)
+    # Chữ gốc trong tệp; rỗng khi đề đến từ đường nhập khác (drill, prose).
+    written_frontmatter: dict = field(default_factory=dict)
     # P1/W-0 — non-fatal import warnings (e.g. unrecognised answer-type label
     # → row dropped). Surfaced to the admin preview as a red banner so nothing
     # is ever dropped/graded silently.
@@ -1021,6 +1347,7 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         published          = bool(fm.get("published", False)),
         passages           = passages,
         raw_frontmatter    = fm,
+        written_frontmatter = written_frontmatter(text),
         time_limit_minutes_explicit = raw_time_limit is not None,
     )
 
@@ -1037,6 +1364,7 @@ def validate_reading_test(p: ParsedReadingTest) -> list[dict]:
     def err(fieldname: str, message: str) -> None:
         errors.append({"field": fieldname, "message": message})
 
+    errors.extend(_published_error(p.raw_frontmatter))
     if p.content_type != "reading_full_test":
         err("content_type", "L3 phải dùng content_type=reading_full_test.")
     if not p.test_id or not _TEST_ID_RE.match(p.test_id):
@@ -1100,8 +1428,13 @@ def validate_reading_test(p: ParsedReadingTest) -> list[dict]:
         if not qs:
             err("passages", f"{label}: 'questions' phải là danh sách câu hỏi.")
             continue
-        # Reuse the L1 per-question validator (type/skill_tag/answer shape).
-        q_errs = validate_reading_questions(qs)
+        # Reuse the L1 per-question validator (type/skill_tag/answer shape)
+        # plus L3-only grouped mcq_single checks (READING-CHOOSE-KEY-GATE-1).
+        written_passages = p.written_frontmatter.get("passages")
+        written_pas = (written_passages[i] if isinstance(written_passages, list)
+                       and i < len(written_passages) else None)
+        q_errs = validate_reading_questions(qs, full_test=True) + reading_question_drift(
+            qs, written_pas.get("questions") if isinstance(written_pas, dict) else None)
         for e in q_errs:
             errors.append({"field": "passages", "message": f"{label} → {e['message']}"})
         for q in qs:
