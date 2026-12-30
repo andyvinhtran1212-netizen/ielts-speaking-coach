@@ -25,6 +25,7 @@ let own: Record<string, unknown> | null;
 let other: Record<string, unknown> | undefined;
 let refusal: unknown;
 let created: string[];
+let agreed: unknown[];
 let elsewhere: Record<string, unknown> | null;
 const attempt = (id: string, extra = {}) => ({ attempt_id: id, started_at: new Date().toISOString(), time_limit_minutes: 60,
   answers: [{ q_num: 1, user_answer: 'dog' }], renderer_affinity: 'next', attempt_purpose: 'practice', ...extra });
@@ -44,12 +45,12 @@ beforeAll(() => {
 });
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear();
-  own = null; other = undefined; refusal = null; created = []; elsewhere = null;
+  own = null; other = undefined; refusal = null; created = []; agreed = []; elsewhere = null;
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
   Object.assign(window, { renderMarkdown: (text: string) => `<p>${text}</p>`, MockHook: undefined, api: {
     get: vi.fn(read), getWith: vi.fn(read), post: vi.fn(async () => ({ renderer_affinity: 'next' })),
-    postWith: vi.fn(async (path: string) => {
+    postWith: vi.fn(async (path: string, body?: any) => {
       if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
       if (!path.includes('/attempts')) return {};
       if (path.endsWith('/write-lease')) return { lease_token: 'tok-1', expires_in_seconds: 60 };
@@ -57,8 +58,8 @@ beforeEach(() => {
         own = null; other = { source: 'class', answered: 6, updated_at: null, closable: true, class_item: 'ci-2' };
         return { attempt_id: 'old', score: 1, max_score: 1, band_estimate: null, per_question: [{ q_num: 1, correct: true, user_answer: 'dog' }] };
       }
-      created.push(path);
-      if (refusal) throw refusal;
+      created.push(path); agreed.push(body?.agreed_to_close);
+      if (refusal) { const error = refusal; if ((error as any).once) refusal = null; throw error; }
       own = attempt('new', { answers: [] }); other = undefined;
       return { attempt_id: 'new' };
     }),
@@ -230,4 +231,78 @@ it.each(['Listening', 'Reading'] as Skill[])('%s: "Làm lại đề này" stays 
   expect(created).toEqual([]);
   expect(await press(button, false, 'yes')).toContain('in a class assignment (6 questions answered)');
   await started();
+});
+
+/** The server's own check at the start (HOLD on #4072): it refuses to close more than the learner agreed to. */
+const closes = (...rows: Array<[string, number]>) => rows.map(([attempt_id, answered]) => ({ attempt_id, source: 'self', answered }));
+const refuseOnce = (field: Record<string, unknown>) => Object.assign(new Error('refused'), {
+  status: 409, once: true, detail: { reason: 'other_attempt_open', other_open_attempt: { updated_at: null, closable: true, ...field } },
+});
+const CHANGED = 'Nothing was started or closed. Your saved work is not what this page showed, so please check again.';
+
+/** The question that opens by itself after a refusal, answered with `answer`; returns its text. */
+async function asked(room: boolean, confirm: ReturnType<typeof vi.fn>, answer: string | RegExp) {
+  if (!room) { await waitFor(() => expect(confirm).toHaveBeenCalled()); return String(confirm.mock.calls.at(-1)?.[0]); }
+  await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain(CHANGED));
+  const box = screen.getByRole('alertdialog');
+  const text = box.textContent || '';
+  fireEvent.click(within(box).getByRole('button', { name: answer }));
+  return text;
+}
+
+describe.each(both)('%s, room %s: the server checks again', (skill, room) => {
+  it('sends what the learner agreed to close', async () => {
+    other = { source: 'self', answered: 25, updated_at: null, closable: true, closes: closes(['a', 25], ['b', 0]) };
+    await press(await openPage(skill, room, CLASS), room, 'Start class work');
+    await started();
+    expect(agreed).toEqual([[{ attempt_id: 'a', answered: 25 }, { attempt_id: 'b', answered: 0 }]]);
+  });
+
+  it('the page could not read the attempt: an empty list is sent, the refusal asks, and going back closes nothing', async () => {
+    refusal = refuseOnce({ source: 'self', answered: 25, closes: closes(['a', 25]) });
+    const confirm = vi.fn(() => false);
+    Object.assign(window, { confirm });
+    fireEvent.click(await openPage(skill, room, CLASS));
+    const text = await asked(room, confirm, 'Go back');
+    expect(text).toContain(`${CHANGED} ${SELF}`);
+    await settled();
+    expect(agreed).toEqual([[]]);
+    expect(screen.getByRole('button', { name: 'Start test' })).toBeTruthy();
+  });
+
+  it('confirming the second question starts, with the attempts it named', async () => {
+    refusal = refuseOnce({ source: 'self', answered: 25, closes: closes(['a', 25]) });
+    const confirm = vi.fn(() => true);
+    Object.assign(window, { confirm });
+    fireEvent.click(await openPage(skill, room, CLASS));
+    await asked(room, confirm, 'Start class work');
+    await waitFor(() => expect(created).toHaveLength(2));
+    expect(agreed).toEqual([[], [{ attempt_id: 'a', answered: 25 }]]);
+    await settled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('two attempts with answers are both named', async () => {
+    other = { source: 'self', answered: 7, updated_at: null, closable: true, closes: closes(['a', 7], ['b', 3], ['c', 0]) };
+    const text = await press(await openPage(skill, room, CLASS), room, 'Start class work');
+    expect(text).toContain('You have 2 unfinished attempts at this test (10 questions answered). Starting the class work will close them, and they cannot be opened again.');
+    await started();
+  });
+
+  it('starting over: answers added in another tab are shown before the attempt can be closed', async () => {
+    own = attempt('old', { source: 'self', answers: [{ q_num: 1, user_answer: 'dog' }, { q_num: 2, user_answer: ' ' }] });
+    refusal = refuseOnce({ source: 'self', answered: 2, closes: closes(['old', 2]) });
+    const button = await openPage(skill, room);
+    own = attempt('old', { source: 'self', answers: [{ q_num: 1, user_answer: 'dog' }, { q_num: 2, user_answer: 'cat' }] });
+    const confirm = vi.fn(() => true);
+    Object.assign(window, { confirm });
+    fireEvent.click(button);
+    if (room) fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Start (a )?new attempt$/ }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    const text = await asked(room, confirm, /^Start (a )?new attempt$/);
+    await waitFor(() => expect(created).toHaveLength(2));
+    expect(text).toContain(CHANGED);
+    expect(text).not.toContain('also close');
+    expect(agreed).toEqual([[{ attempt_id: 'old', answered: 1 }], [{ attempt_id: 'old', answered: 2 }]]);
+  });
 });

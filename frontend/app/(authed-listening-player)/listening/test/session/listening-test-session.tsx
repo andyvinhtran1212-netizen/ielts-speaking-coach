@@ -44,7 +44,7 @@ import {
   normalizeListeningTest,
   validListeningQNum,
 } from '@/lib/listening-test-controller.mjs';
-import { otherOpenAttempt, startOverWarning, startPlan, type OtherOpenAttempt } from '@/lib/other-open-attempt.mjs';
+import { agreedToClose, answeredRows, otherOpenAttempt, refusedStart, startOverWarning, startPlan, type OtherOpenAttempt } from '@/lib/other-open-attempt.mjs';
 import { boundedExamFlush } from '@/lib/exam-save-deadline.mjs';
 import { reconcileReadingReload } from '@/lib/reading-exam-controller.mjs';
 import { clockOffsetMs } from '@/lib/server-clock.mjs';
@@ -670,6 +670,8 @@ export function ListeningTestSession() {
   const previousGoneRef = useRef<'discarded' | 'expired' | null>(null);
   const startingRef = useRef<{ owner: string | undefined } | null>(null);
   const [otherAttempt, setOtherAttempt] = useState<OtherOpenAttempt | null>(null);
+  /** Not 0: the server has just refused a start that would close more than the learner agreed to; ask again. */
+  const [askAgain, setAskAgain] = useState(0);
   const ownerIdRef = useRef(user?.id);
   useLayoutEffect(() => { ownerIdRef.current = user?.id; }, [user?.id]);
   const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
@@ -1021,7 +1023,7 @@ export function ListeningTestSession() {
   }, [claimNextRenderer, examRoom, params, resumePath, user?.id]);
 
   const bootWithRecovery = useCallback(async () => {
-    setPhase('loading'); setError(''); setErrorLinks(null); setStartNotice(''); setOtherAttempt(null); previousGoneRef.current = null;
+    setPhase('loading'); setError(''); setErrorLinks(null); setStartNotice(''); setOtherAttempt(null); setAskAgain(0); previousGoneRef.current = null;
     setCambridgeBlocked(false); setRetiredAttempt(false);
     try {
       return await boot();
@@ -1596,11 +1598,14 @@ export function ListeningTestSession() {
 
   // D-1245: another open attempt at this test, which a start closes or is refused for.
   const planStart = useCallback((other: OtherOpenAttempt | null) => startPlan(other, {
-    classItem: params?.classItem,
+    classItem: params?.classItem, changed: askAgain > 0,
     attemptHref: (classItem) => withQuery('/listening/test/session', [['id', params?.testId || null], ['class_item', classItem]]),
-  }), [params?.classItem, params?.testId]);
+  }), [askAgain, params?.classItem, params?.testId]);
   const plan = useMemo(() => planStart(otherAttempt), [otherAttempt, planStart]);
-  const startWarning = startOverWarning(resumeAvailable ? attempt : null, params?.classItem, plan);
+  const startWarning = startOverWarning(resumeAvailable ? attempt : null, params?.classItem, plan, askAgain > 0);
+  // What the start screen shows of the attempt it offers to continue.
+  const resumedWork = useMemo(() => (resumeAvailable && attempt
+    ? { attempt_id: attempt.attempt_id, answered: answeredRows(attempt.answers) } : null), [attempt, resumeAvailable]);
   const showBlocked = useCallback((message: string, link?: { href: string; label: string }) => {
     const back = { href: params?.classItem ? '/course/assigned' : listeningLibraryHref(params?.from, params?.sittingId), label: '← Back' };
     setError(message); setErrorLinks(link ? [link, back] : [back]); setPhase('error');
@@ -1643,7 +1648,7 @@ export function ListeningTestSession() {
     startingRef.current = run;
     const stale = () => leaseUnmountedRef.current || startingRef.current !== run || ownerIdRef.current !== run.owner;
     stopSampleCheck();
-    setStartNotice(''); setErrorLinks(null);
+    setStartNotice(''); setErrorLinks(null); setAskAgain(0);
     setPhase('loading');
     let created = false;
     try {
@@ -1670,7 +1675,8 @@ export function ListeningTestSession() {
       // After closing the old attempt no step may hang: the learner has nothing to go back to.
       const limited = <T,>(send: (signal?: AbortSignal) => Promise<T>) => (previousGoneRef.current ? boundedRequest(send) : send());
       const path = withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}/attempts`, [['class_item', params.classItem]]);
-      const body = { renderer_affinity_protocol: 'claim-v1', purpose: params.sittingId || admissionRequired ? 'mock_delivery' : params.classItem ? 'assigned_practice' : 'practice', ...(params.sittingId ? { mock_sitting_id: params.sittingId } : {}) };
+      const body = { renderer_affinity_protocol: 'claim-v1', purpose: params.sittingId || admissionRequired ? 'mock_delivery' : params.classItem ? 'assigned_practice' : 'practice', ...(params.sittingId ? { mock_sitting_id: params.sittingId } : {}),
+        ...(params.sittingId || admissionRequired ? {} : { agreed_to_close: agreedToClose(otherAttempt, resumedWork) }) };
       const started: any = await limited((signal) => coreOperationRequest({
         accountId: user?.id, method: 'POST', path, input: body, fresh: opts?.forceFresh === true || resumeAvailable,
         acknowledged: (reply: any) => typeof reply?.attempt_id === 'string' && !!reply.attempt_id,
@@ -1703,6 +1709,17 @@ export function ListeningTestSession() {
     } catch (caught: any) {
       if (stale()) return;
       if (caught?.status === 409 && caught?.detail?.reason === 'attempt_guarded') { await showBlockingAttempt(stale); return; }
+      if (refusedStart(caught, null)) {
+        try {
+          const live = await boot();
+          if (stale()) return;
+          previousGoneRef.current = null;
+          const more = refusedStart(caught, live?.inProgress?.attempt_id)?.other;
+          if (more) setOtherAttempt(more);
+          setAskAgain(1);
+          return;
+        } catch { if (stale()) return; /* the error screen below reads the server again on Retry */ }
+      }
       // Past the deadline of the class item: a plain sentence of the server's. Every other 409 carries an object.
       if (params.classItem && caught?.status === 409 && typeof caught.detail === 'string' && caught.detail.trim()) {
         setError(caught.detail); setErrorLinks([{ href: '/course/assigned', label: '← Về Bài được giao' }]); setPhase('error');
@@ -1714,7 +1731,7 @@ export function ListeningTestSession() {
     } finally {
       if (startingRef.current === run) startingRef.current = null;
     }
-  }, [abandonRequest, admissionRequired, attempt, claimNextRenderer, enterAttempt, guardedReplaceable, leaseRequest, params, resumePath, resumeAvailable, showBlockingAttempt, stopSampleCheck, user?.id]);
+  }, [abandonRequest, admissionRequired, attempt, boot, claimNextRenderer, enterAttempt, guardedReplaceable, leaseRequest, otherAttempt, params, resumePath, resumeAvailable, resumedWork, showBlockingAttempt, stopSampleCheck, user?.id]);
 
   const startFreshIfAllowed = useCallback((opts?: { forceFresh?: boolean }) => {
     if (isFullListeningEntry && !allowNarrowSectionEntry) return Promise.resolve();
@@ -1722,6 +1739,17 @@ export function ListeningTestSession() {
     if (plan?.kind === 'blocked') { stopSampleCheck(); showBlocked(plan.message, plan.link); return Promise.resolve(); }
     return startFresh(opts);
   }, [allowNarrowSectionEntry, isFullListeningEntry, plan, showBlocked, startFresh, stopSampleCheck]);
+
+  // The old page asks with the browser's own box; the room has a box of its own.
+  const askThenStart = (onlyIfAsked = false) => {
+    const question = plan?.kind === 'blocked' ? ''
+      : resumeAvailable ? `Your current attempt will be discarded and replaced. ${startWarning ? `${startWarning} ` : ''}Start a new attempt?`
+        : plan ? `${plan.body} ${plan.title}` : '';
+    if (question ? window.confirm(question) : !onlyIfAsked) void startFreshIfAllowed();
+  };
+  const askThenStartRef = useRef(askThenStart);
+  askThenStartRef.current = askThenStart;
+  useEffect(() => { if (askAgain && !examRoom) askThenStartRef.current(true); }, [askAgain, examRoom]);
 
   const retryFromResult = useCallback(async () => {
     const loaded = await bootWithRecovery();
@@ -2777,6 +2805,7 @@ export function ListeningTestSession() {
       startNotice={startNotice}
       startQuestion={plan?.kind === 'ask' ? plan : null}
       startWarning={startWarning}
+      askAgain={askAgain}
       startBlocked={plan?.kind === 'blocked'}
       title={testData?.title || 'Listening Test'}
       practice={practice}
@@ -2971,12 +3000,7 @@ export function ListeningTestSession() {
             <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
               {resumeAvailable ? <button className="ft-control-btn" id="ft-resume-btn" type="button" onClick={resume}>Resume test</button> : null}
               {!(isFullListeningEntry && !allowNarrowSectionEntry) ? (
-                <button className="ft-control-btn ghost" id="btn-start" type="button" onClick={() => {
-                  const question = plan?.kind === 'blocked' ? ''
-                    : resumeAvailable ? `Your current attempt will be discarded and replaced. ${startWarning ? `${startWarning} ` : ''}Start a new attempt?`
-                      : plan ? `${plan.body} ${plan.title}` : '';
-                  if (!question || window.confirm(question)) void startFreshIfAllowed();
-                }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
+                <button className="ft-control-btn ghost" id="btn-start" type="button" onClick={() => askThenStart()}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
               ) : null}
             </div>
           </section>

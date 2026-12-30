@@ -770,6 +770,9 @@ async def start_listening_test_attempt(
             raise _lease_conflict("attempt_guarded")
         abandon_query = _open_scope(
             supabase_admin.table("listening_test_attempts").update({"status": "abandoned"}))
+        if body is not None and body.agreed_to_close is not None:
+            abandon_query = abandon_query.in_(
+                "id", _agreed_open_attempts(_open_scope, test_id, body.agreed_to_close))
         if column_known:
             abandon_query = abandon_query.is_("write_guard_at", "null")
         abandoned_result = abandon_query.execute()
@@ -1186,10 +1189,28 @@ def _other_open_listening_attempt(user_id: str, test_id: str, resumed_id: str | 
     rows = [row for row in rows if str(row.get("id")) != resumed_id and is_resume_active(row)]
     if not rows:
         return None
-    row = max(rows, key=lambda r: (_attempt_is_guarded(r), str(r.get("updated_at") or "")))
-    return other_open_attempt.describe(
-        row, answered=other_open_attempt.count_answered(row.get("answers")),
-        closable=not _attempt_is_guarded(row))
+    guarded = [row for row in rows if _attempt_is_guarded(row)]
+    if guarded:
+        row = max(guarded, key=lambda r: str(r.get("updated_at") or ""))
+        return other_open_attempt.describe(
+            row, answered=other_open_attempt.count_answered(row.get("answers")), closable=False)
+    return other_open_attempt.describe_closing(
+        [(row, other_open_attempt.count_answered(row.get("answers"))) for row in rows])
+
+
+def _agreed_open_attempts(scope, test_id: str, agreed: list) -> list[str]:
+    """D-1245: the open attempts in ``scope`` that this start may close: 409 when one
+    holds more than the learner agreed to give up, 503 when they cannot be read.
+
+    An answer saved between this read and the close, a moment later, is not seen."""
+    from services.mock_paper_policy import unavailable
+    try:
+        rows = scope(supabase_admin.table("listening_test_attempts").select("*")).execute().data or []
+    except Exception as exc:
+        raise unavailable("start", "listening", test_id) from exc
+    return other_open_attempt.ids_to_close(
+        [row for row in rows if not _attempt_is_guarded(row)],
+        lambda row: other_open_attempt.count_answered(row.get("answers")), agreed)
 
 
 def _open_guarded_attempts(scope) -> tuple[bool, list]:

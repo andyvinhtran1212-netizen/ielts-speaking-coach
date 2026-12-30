@@ -210,18 +210,23 @@ export function ReadingRoomPrestart(props: {
   startQuestion?: { title: string; body: string; confirm: string; cancel: string } | null;
   /** Added to the question of "Start a new attempt". */
   startWarning?: string;
+  /** Not 0: the server refused a start that would close more than the learner agreed to; the box opens by itself. */
+  askAgain?: number;
   onResume(): void;
   /**
    * Start a fresh attempt. A promise resolving `false` means it could not start and the current attempt is
    * untouched: the box stays open and says so (H64). `'unreachable'` means it could not start and nothing could
    * be read back either (offline): the box stays open with a neutral message (H81).
+   * `'changed'`: refused, and `askAgain` puts the new question in the box.
    */
-  onStart(): void | Promise<boolean | 'unreachable'>;
+  onStart(): void | Promise<boolean | 'unreachable' | 'changed'>;
 }) {
-  const { title, meta, backHref, resumeAvailable, overdue, allowNewAttempt = true, startQuestion = null, startWarning = '', onResume, onStart } = props;
+  const { title, meta, backHref, resumeAvailable, overdue, allowNewAttempt = true, startQuestion = null, startWarning = '', askAgain = 0, onResume, onStart } = props;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startFailed, setStartFailed] = useState<false | 'kept' | 'unreachable'>(false);
+  const asks = resumeAvailable || Boolean(startQuestion);
+  useEffect(() => { if (askAgain) setConfirmOpen(asks); }, [askAgain, asks]);
   const question = startQuestion?.body ?? `Your current attempt will be discarded and replaced.${startWarning ? ` ${startWarning}` : ''}`;
   const closeBox = () => { if (!starting) { setConfirmOpen(false); setStartFailed(false); } };
   const confirmStart = () => {
@@ -231,7 +236,7 @@ export function ReadingRoomPrestart(props: {
     // A rejected promise counts as "could not start" like `false`: the box stays open and says so.
     (async () => onStart())().catch(() => false).then((ok) => {
       setStarting(false);
-      if (ok === false) setStartFailed('kept'); else if (ok === 'unreachable') setStartFailed('unreachable'); else setConfirmOpen(false);
+      if (ok === false) setStartFailed('kept'); else if (ok === 'unreachable') setStartFailed('unreachable'); else if (ok !== 'changed') setConfirmOpen(false);
     });
   };
   return (

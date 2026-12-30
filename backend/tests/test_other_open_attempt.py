@@ -69,7 +69,8 @@ def test_reading_class_work_names_the_practice_attempt_it_would_close(reading):
     body = _boot(reading, class_item=CLASS_A)
     assert body["in_progress"] is None
     assert body["other_open_attempt"] == {
-        "source": "self", "answered": 2, "updated_at": "2026-12-25T01:00:00+00:00", "closable": True}
+        "source": "self", "answered": 2, "updated_at": "2026-12-25T01:00:00+00:00", "closable": True,
+        "closes": [{"attempt_id": mine["id"], "source": "self", "answered": 2}]}
     assert _start(reading, class_item=CLASS_A).status_code == 200
     assert _statuses(reading)[mine["id"]] == "abandoned"
 
@@ -165,6 +166,84 @@ def test_reading_field_costs_two_reads_and_a_failed_read_still_opens_the_test(re
     assert body["test"]["test_id"] and "other_open_attempt" not in body
 
 
+# The start reads the attempts again and closes only what the learner agreed to (HOLD on #4072).
+
+
+def _start_agreed(env, agreed, **params):
+    body = {"purpose": "practice", "agreed_to_close": agreed}
+    return _run(env, lambda c: _call(c, "start", params=params, json=body))
+
+
+def _agree(row, answered):
+    return {"attempt_id": row["id"], "answered": answered}
+
+
+def test_reading_start_refuses_when_the_page_could_not_read_the_attempt(reading):
+    mine = reading.attempt()
+    reading.answer(mine["id"], 1, "TRUE")
+    response = _start_agreed(reading, [], class_item=CLASS_A)
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["reason"] == "other_attempt_open"
+    assert detail["other_open_attempt"]["closes"] == [{"attempt_id": mine["id"], "source": "self", "answered": 1}]
+    assert _statuses(reading) == {mine["id"]: "in_progress"}
+    assert _start_agreed(reading, [_agree(mine, 1)], class_item=CLASS_A).status_code == 200
+    assert _statuses(reading)[mine["id"]] == "abandoned"
+
+
+def test_reading_start_refuses_an_answer_saved_after_the_question(reading):
+    mine = reading.attempt()
+    for q_num in (1, 2, 3):
+        reading.answer(mine["id"], q_num, "TRUE")
+    assert _start_agreed(reading, [_agree(mine, 2)]).status_code == 409
+    assert _statuses(reading) == {mine["id"]: "in_progress"}
+
+
+@pytest.mark.parametrize("over", [{}, {"expired": True}])
+def test_reading_start_needs_no_question_for_an_empty_or_expired_attempt(reading, over):
+    mine = reading.attempt(**over)
+    if over:
+        reading.answer(mine["id"], 1, "TRUE")
+        assert "other_open_attempt" not in _boot(reading, class_item=CLASS_A)
+    assert _start_agreed(reading, [], class_item=CLASS_A).status_code == 200
+    assert _statuses(reading)[mine["id"]] == "abandoned"
+
+
+@pytest.mark.parametrize("table", ["reading_test_attempts", "reading_attempt_answers"])
+def test_reading_start_closes_nothing_when_the_attempt_cannot_be_read(reading, table):
+    mine = reading.attempt()
+    reading.answer(mine["id"], 1, "TRUE")
+
+    def fail():
+        raise RuntimeError("read failed")
+
+    reading.db.hooks.append((lambda query: query.name == table, fail))
+    with pytest.raises(mock_paper_policy.PaperPolicyError) as refused:
+        _start_agreed(reading, [_agree(mine, 1)])
+    assert refused.value.status_code == 503
+    assert _statuses(reading) == {mine["id"]: "in_progress"}
+
+
+def test_reading_agreement_is_checked_again_when_another_tab_opens_an_attempt(reading):
+    mine = reading.attempt()
+    opened = []
+
+    def open_another():
+        if not opened:
+            with reading.db.lock:
+                for row in reading.db.tables["reading_test_attempts"]:
+                    if row["id"] == mine["id"]:
+                        row["status"] = "abandoned"
+            opened.append(reading.attempt()["id"])
+            reading.answer(opened[0], 1, "TRUE")
+
+    reading.db.hooks.append((lambda q: q.name == "reading_test_attempts" and q.op == "update", open_another))
+    response = _start_agreed(reading, [_agree(mine, 0)])
+    assert opened and response.status_code == 409
+    assert response.json()["detail"]["other_open_attempt"]["closes"][0]["attempt_id"] == opened[0]
+    assert _statuses(reading)[opened[0]] == "in_progress"
+
+
 # ── Listening ─────────────────────────────────────────────────────────
 
 
@@ -257,7 +336,8 @@ def test_listening_class_work_names_the_practice_attempt(listening, guarded):
     mine = _add(listening, guarded=guarded)
     body = _open(listening, class_item=CLASS_A)
     assert body == {"attempt": None, "other_open_attempt": {
-        "source": "self", "answered": 1, "updated_at": mine["updated_at"], "closable": not guarded}}
+        "source": "self", "answered": 1, "updated_at": mine["updated_at"], "closable": not guarded,
+        **({} if guarded else {"closes": [{"attempt_id": mine["id"], "source": "self", "answered": 1}]})}}
     if guarded:
         with pytest.raises(HTTPException) as refused:
             _begin(listening, class_item=CLASS_A)
@@ -341,3 +421,83 @@ def test_listening_field_costs_at_most_two_reads(listening):
     _add(listening)
     _open(listening, class_item=CLASS_A)
     assert len(listening.calls) <= 3  # the resume read that was there, and two more
+
+
+def _begin_agreed(db, agreed, **scope):
+    args = {"standalone": False, "class_item": None, **scope}
+    body = lr._ListeningAttemptStartRequest(purpose="practice", agreed_to_close=agreed)
+    return asyncio.run(la.start_listening_test_attempt(
+        uuid.UUID(TEST), body=body, authorization="Bearer t", **args))
+
+
+def _refused(db, agreed, **scope):
+    before = _open_ids(db)
+    with pytest.raises(HTTPException) as refused:
+        _begin_agreed(db, agreed, **scope)
+    assert (refused.value.status_code, _open_ids(db)) == (409, before)
+    assert refused.value.detail["reason"] == "other_attempt_open"
+    return refused.value.detail["other_open_attempt"]
+
+
+def test_listening_older_attempt_with_answers_is_named_over_a_newer_empty_one(listening):
+    old = _add(listening, class_assignment_item_id=CLASS_A, updated_at="2026-12-20T00:00:00+00:00")
+    empty = _add(listening, answers=(), updated_at="2026-12-25T00:00:00+00:00")
+    other = _open(listening, class_item=CLASS_B)["other_open_attempt"]
+    assert (other["source"], other["answered"], other["closable"]) == ("class", 1, True)
+    assert other["closes"] == [{"attempt_id": old["id"], "source": "class", "answered": 1},
+                               {"attempt_id": empty["id"], "source": "self", "answered": 0}]
+    assert _refused(listening, [_agree(empty, 0)], class_item=CLASS_B) == other
+    started = _begin_agreed(listening, [_agree(old, 1), _agree(empty, 0)], class_item=CLASS_B)
+    assert _open_ids(listening) == {started["attempt_id"]}
+
+
+@pytest.mark.parametrize("agreed", [0, 1])
+def test_listening_start_refuses_more_answers_than_agreed(listening, agreed):
+    mine = _add(listening, answers=("a", "b"))
+    assert _refused(listening, [_agree(mine, agreed)], class_item=CLASS_A)["answered"] == 2
+
+
+def test_listening_expired_attempt_needs_no_question(listening):
+    old = _add(listening, expired=True)
+    started = _begin_agreed(listening, [])
+    assert old["id"] not in _open_ids(listening) and started["attempt_id"] in _open_ids(listening)
+
+
+def test_listening_start_closes_nothing_when_the_attempts_cannot_be_read(listening):
+    mine = _add(listening)
+    reads = []
+
+    def whole_rows(query):
+        if query.table == "listening_test_attempts" and query.patch is None:
+            reads.append(query)
+        return len(reads) == 2  # the first read looks for guarded attempts
+
+    listening.fail = whole_rows
+    with pytest.raises(mock_paper_policy.PaperPolicyError) as refused:
+        _begin_agreed(listening, [_agree(mine, 1)])
+    assert (refused.value.status_code, _open_ids(listening)) == (503, {mine["id"]})
+
+
+def test_listening_attempt_opened_after_the_check_stays_open(listening):
+    mine = _add(listening)
+    opened = []
+
+    def open_another(query):
+        if query.table == "listening_test_attempts" and query.patch and not opened:
+            opened.append(_add(listening)["id"])
+        return False
+
+    listening.fail = open_another
+    started = _begin_agreed(listening, [_agree(mine, 1)])
+    assert _open_ids(listening) == {opened[0], started["attempt_id"]}
+
+
+def test_listening_agreement_never_reaches_a_guarded_or_mock_attempt(listening):
+    exam = _add(listening, sitting_id=SITTING)
+    started = _begin_agreed(listening, [_agree(exam, 9)])
+    assert _open_ids(listening) == {exam["id"], started["attempt_id"]}
+    guarded = _add(listening, guarded=True)
+    with pytest.raises(HTTPException) as refused:
+        _begin_agreed(listening, [_agree(guarded, 9)])
+    assert refused.value.detail["reason"] == "attempt_guarded"
+    assert guarded["id"] in _open_ids(listening)

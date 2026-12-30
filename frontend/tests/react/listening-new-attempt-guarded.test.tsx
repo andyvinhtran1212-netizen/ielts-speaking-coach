@@ -335,7 +335,7 @@ it('a start whose answer was lost is sent again with the same path, body and req
   await later();
   const creates = () => api.postWith.mock.calls.filter(([path]) => String(path).includes('/tests/paper-a/attempts'));
   expect(creates()[1]).toEqual(creates()[0]);
-  expect(creates()[0].slice(0, 2)).toEqual(['/api/listening/tests/paper-a/attempts?class_item=ci-1', { renderer_affinity_protocol: 'claim-v1', purpose: 'assigned_practice' }]);
+  expect(creates()[0].slice(0, 2)).toEqual(['/api/listening/tests/paper-a/attempts?class_item=ci-1', { renderer_affinity_protocol: 'claim-v1', purpose: 'assigned_practice', agreed_to_close: [] }]);
   const first = creates()[0][2]['X-Core-Operation-ID'];
   expect(first).toBeTruthy();
   cleanup();

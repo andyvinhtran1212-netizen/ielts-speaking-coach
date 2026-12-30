@@ -27,7 +27,7 @@ import {
   reconcileReadingReload,
   readingReviewHref,
 } from '@/lib/reading-exam-controller.mjs';
-import { otherOpenAttempt, startOverWarning, startPlan, type OtherOpenAttempt } from '@/lib/other-open-attempt.mjs';
+import { agreedToClose, answeredRows, otherOpenAttempt, refusedStart, startOverWarning, startPlan, type OtherOpenAttempt } from '@/lib/other-open-attempt.mjs';
 import { corePlayerRouteRetired, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
 import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -155,6 +155,9 @@ type Attempt = {
   /** EXAMREAD-0067 FR-005: past the time limit plus grace; a missing field means not overdue. */
   submit_deadline_passed?: boolean;
 };
+
+/** `'changed'`: refused because more work is open than the learner agreed to close; the page asks again. */
+type StartOutcome = boolean | 'unreachable' | 'changed';
 
 const NO_NOTES: ReadingNote[] = [];
 
@@ -920,6 +923,8 @@ export function ReadingExamSession() {
   // A start refused for a reason other than the connection: its only ways on, in order.
   const [errorLinks, setErrorLinks] = useState<Array<{ href: string; label: string }> | null>(null);
   const [otherAttempt, setOtherAttempt] = useState<OtherOpenAttempt | null>(null);
+  /** Not 0: the server has just refused a start that would close more than the learner agreed to; ask again. */
+  const [askAgain, setAskAgain] = useState(0);
   const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   const [test, setTest] = useState<ReadingTest | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
@@ -1236,7 +1241,7 @@ export function ReadingExamSession() {
   const bootWithRecovery = useCallback(async () => {
     if (!params) return null;
     setRetiredAttempt(false);
-    setError(''); setErrorLinks(null); setOtherAttempt(null);
+    setError(''); setErrorLinks(null); setOtherAttempt(null); setAskAgain(0);
     setSubmitNotice(null);
     setPasswordNeeded(false);
     setCambridgeBlocked(false);
@@ -1499,8 +1504,11 @@ export function ReadingExamSession() {
   }, [attempt, copyScope, deviceStorage, phase, resumeAvailable]);
 
   // D-1245: another open attempt at this test, which a start closes or is refused for.
-  const plan = useMemo(() => startPlan(otherAttempt, { classItem: params?.classItem }), [otherAttempt, params?.classItem]);
-  const startWarning = startOverWarning(resumeAvailable ? attempt : null, params?.classItem, plan);
+  const plan = useMemo(() => startPlan(otherAttempt, { classItem: params?.classItem, changed: askAgain > 0 }), [askAgain, otherAttempt, params?.classItem]);
+  const startWarning = startOverWarning(resumeAvailable ? attempt : null, params?.classItem, plan, askAgain > 0);
+  // What the start screen shows of the attempt it offers to continue.
+  const resumedWork = useMemo(() => (resumeAvailable && attempt
+    ? { attempt_id: attempt.attempt_id, answered: answeredRows((attempt as { answers?: unknown }).answers) } : null), [attempt, resumeAvailable]);
   const showBlocked = useCallback((message: string, link: { href: string; label: string }) => {
     setExpiredError(false);
     setError(message);
@@ -1517,12 +1525,13 @@ export function ReadingExamSession() {
    * connection (no HTTP status): nothing is known, the old attempt has not been left, so the box stays open with a
    * neutral message instead of the "Unable to start" screen (H81).
    */
-  const startFresh = useCallback(async (opts?: { keepScreen?: boolean; previousId?: string; forceFresh?: boolean }): Promise<boolean | 'unreachable'> => {
+  const startFresh = useCallback(async (opts?: { keepScreen?: boolean; previousId?: string; forceFresh?: boolean }): Promise<StartOutcome> => {
     if (!params) return false;
     const keepScreen = opts?.keepScreen === true;
     const previousId = opts?.previousId;
     const freshIntent = opts?.forceFresh === true || resumeAvailable;
     let created = false;
+    setAskAgain(0);
     if (!keepScreen) setPhase('loading');
     try {
       let response: any;
@@ -1545,7 +1554,8 @@ export function ReadingExamSession() {
         }
       } else {
         const path = queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/attempts`, params.classItem);
-        const body = { ...READING_RENDERER_AFFINITY_PROTOCOL, purpose: params.sittingId || admissionRequired ? 'mock_delivery' : params.classItem ? 'assigned_practice' : 'practice', ...(params.sittingId ? { mock_sitting_id: params.sittingId } : {}) };
+        const body = { ...READING_RENDERER_AFFINITY_PROTOCOL, purpose: params.sittingId || admissionRequired ? 'mock_delivery' : params.classItem ? 'assigned_practice' : 'practice', ...(params.sittingId ? { mock_sitting_id: params.sittingId } : {}),
+          ...(params.sittingId || admissionRequired ? {} : { agreed_to_close: agreedToClose(otherAttempt, resumedWork) }) };
         response = await coreOperationRequest({
           accountId: user?.id, method: 'POST', path, input: body, fresh: freshIntent,
           acknowledged: (reply: any) => typeof reply?.attempt_id === 'string' && !!reply.attempt_id,
@@ -1570,6 +1580,15 @@ export function ReadingExamSession() {
         const refused = startPlan({ source: 'mock', answered: null, closable: false, class_item: null }, { classItem: params.classItem });
         if (refused?.kind === 'blocked') showBlocked(refused.message, refused.link);
         return false;
+      }
+      if (!params.share && refusedStart(caught, null)) {
+        try {
+          const live = await boot() as { inProgress?: { attempt_id: string } | null } | undefined;
+          const more = refusedStart(caught, live?.inProgress?.attempt_id)?.other;
+          if (more) setOtherAttempt(more);
+          setAskAgain(1);
+          return 'changed';
+        } catch { /* the error screen below reads the server again on Retry */ }
       }
       if (keepScreen && !created) {
         // Not acknowledged is not "not done": the request may have reached the server and only its reply been
@@ -1597,13 +1616,24 @@ export function ReadingExamSession() {
       setPhase('error');
       return false;
     }
-  }, [admissionRequired, anonHeaders, boot, enterAttempt, params, passwordHeaders, resumeAvailable, showBlocked, user?.id]);
+  }, [admissionRequired, anonHeaders, boot, enterAttempt, otherAttempt, params, passwordHeaders, resumeAvailable, resumedWork, showBlocked, user?.id]);
 
-  const startFreshIfAllowed = useCallback((opts?: { keepScreen?: boolean; previousId?: string; forceFresh?: boolean }): Promise<boolean | 'unreachable'> => {
+  const startFreshIfAllowed = useCallback((opts?: { keepScreen?: boolean; previousId?: string; forceFresh?: boolean }): Promise<StartOutcome> => {
     if (isFullReadingEntry && !allowNarrowSectionEntry) return Promise.resolve(false);
     if (plan?.kind === 'blocked') { showBlocked(plan.message, plan.link); return Promise.resolve(false); }
     return startFresh(opts);
   }, [allowNarrowSectionEntry, isFullReadingEntry, plan, showBlocked, startFresh]);
+
+  // The old page asks with the browser's own box; the room has a box of its own.
+  const askThenStart = (onlyIfAsked = false) => {
+    const question = plan?.kind === 'ask' ? `${plan.body} ${plan.title}`
+      : plan || !resumeAvailable || (attempt?.submit_deadline_passed === true && !askAgain) ? ''
+        : `Your current attempt will be discarded and replaced. ${startWarning ? `${startWarning} ` : ''}Start a new attempt?`;
+    if (question ? window.confirm(question) : !onlyIfAsked) void startFreshIfAllowed();
+  };
+  const askThenStartRef = useRef(askThenStart);
+  askThenStartRef.current = askThenStart;
+  useEffect(() => { if (askAgain && !roomOn) askThenStartRef.current(true); }, [askAgain, roomOn]);
 
   const retryFromResult = useCallback(async () => {
     const loaded = await bootWithRecovery();
@@ -2686,6 +2716,7 @@ export function ReadingExamSession() {
           allowNewAttempt={!(isFullReadingEntry && !allowNarrowSectionEntry)}
           startQuestion={plan?.kind === 'ask' ? plan : null}
           startWarning={startWarning}
+          askAgain={askAgain}
           onResume={resume}
           onStart={async () => {
             const outcome = await startFreshIfAllowed({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true, previousId: attempt?.attempt_id });
@@ -2914,12 +2945,7 @@ export function ReadingExamSession() {
                   <button
                     className={resumeAvailable && attempt?.submit_deadline_passed === true ? 'exam-btn exam-btn--primary' : 'exam-btn'}
                     type="button"
-                    onClick={() => {
-                      const question = plan?.kind === 'ask' ? `${plan.body} ${plan.title}`
-                        : plan || !resumeAvailable || attempt?.submit_deadline_passed === true ? ''
-                          : `Your current attempt will be discarded and replaced. ${startWarning ? `${startWarning} ` : ''}Start a new attempt?`;
-                      if (!question || window.confirm(question)) void startFreshIfAllowed();
-                    }}
+                    onClick={() => askThenStart()}
                   >{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
                 ) : null}
               </div>

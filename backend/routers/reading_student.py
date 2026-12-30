@@ -1439,10 +1439,13 @@ def _other_open_reading_attempt(user_id: str, test_uuid: str) -> dict | None:
         if not other_open_attempt.mock_attempt_is_live(supabase_admin, "reading", row):
             return None
         return other_open_attempt.describe(row, answered=None, closable=False)
+    return other_open_attempt.describe_closing([(row, _count_saved_answers(row))])
+
+
+def _count_saved_answers(attempt: dict) -> int:
     saved = (supabase_admin.table("reading_attempt_answers").select("user_answer")
-             .eq("attempt_id", row["id"]).execute().data or [])
-    return other_open_attempt.describe(
-        row, answered=other_open_attempt.count_answered(saved), closable=True)
+             .eq("attempt_id", attempt["id"]).execute().data or [])
+    return other_open_attempt.count_answered(saved)
 
 
 def _unlock_reading_test_sync(test_id: str, password: str | None) -> dict:
@@ -1524,6 +1527,8 @@ class _ReadingAttemptStartRequest(BaseModel):
     renderer_affinity_protocol: Literal["claim-v1"] | None = None
     purpose: Literal["practice", "assigned_practice", "mock_delivery"] | None = None
     mock_sitting_id: UUID | None = None
+    # D-1245: the open attempts the learner agreed to close; missing = a page that does not ask.
+    agreed_to_close: list[other_open_attempt.AgreedClose] | None = Field(default=None, max_length=100)
 
 
 class _ReadingAttemptRendererAffinityRequest(BaseModel):
@@ -1628,7 +1633,25 @@ def _refuse_over_live_mock_attempt(user_id: str, test_uuid: str) -> list[str]:
     return [str(row["id"]) for row in mocks]
 
 
-def _abandon_open_attempts(user_id: str, test_uuid: str, ended_mock_ids: list[str] | None = None) -> None:
+def _agreed_open_attempts(user_id: str, test_uuid: str, agreed: list) -> list[str]:
+    """D-1245: the open attempts outside a mock exam that this start may close: 409 when
+    one holds more than the learner agreed to give up, 503 when it cannot be read.
+
+    An answer saved between this read and the close, a moment later, is not seen."""
+    from services.mock_paper_policy import unavailable
+    try:
+        rows = (supabase_admin.table("reading_test_attempts").select("*")
+                .eq("user_id", user_id).eq("test_id", test_uuid).eq("status", "in_progress")
+                .is_("sitting_id", "null").execute().data or [])
+        return other_open_attempt.ids_to_close(rows, _count_saved_answers, agreed)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise unavailable("start", "reading", test_uuid) from exc
+
+
+def _abandon_open_attempts(user_id: str, test_uuid: str, ended_mock_ids: list[str] | None = None,
+                           agreed_ids: list[str] | None = None) -> None:
     """Maintain the 1-active-attempt invariant per (user, test). Mirrors the
     listening pattern (mig 068 / listening.py:4914) — any prior in-progress
     attempt for the same (user, test) is marked abandoned before a new one
@@ -1643,7 +1666,8 @@ def _abandon_open_attempts(user_id: str, test_uuid: str, ended_mock_ids: list[st
     `start_reading_test_attempt`).
 
     D-1245: an attempt of a mock exam is closed only when named in
-    ``ended_mock_ids``, so one that opens right after the check stays open."""
+    ``ended_mock_ids``, so one that opens right after the check stays open. With
+    ``agreed_ids`` the same holds for every other attempt."""
     def close(narrow) -> None:
         abandoned_result = (
             narrow(supabase_admin.table("reading_test_attempts")
@@ -1655,8 +1679,9 @@ def _abandon_open_attempts(user_id: str, test_uuid: str, ended_mock_ids: list[st
         )
         note_abandoned_exam_attempts(abandoned_result, test_id=test_uuid, user_id=user_id)
 
-    close(lambda query: query.is_("sitting_id", "null"))
-    for attempt_id in ended_mock_ids or []:
+    if agreed_ids is None:
+        close(lambda query: query.is_("sitting_id", "null"))
+    for attempt_id in [*(agreed_ids or []), *(ended_mock_ids or [])]:
         close(lambda query: query.eq("id", attempt_id))
 
 
@@ -1755,9 +1780,11 @@ def _start_reading_test_attempt_sync(test_id: str, body: _ReadingAttemptStartReq
     admit_start()
     last_exc: Exception | None = None
     for _retry in range(_START_RETRY_MAX):
-        # Again on every try: a mock exam may open its attempt between two tries.
+        # Again on every try: another tab or a mock exam may open an attempt between two tries.
         ended_mock_ids = _refuse_over_live_mock_attempt(user["id"], test_uuid)
-        _abandon_open_attempts(user["id"], test_uuid, ended_mock_ids)
+        agreed_ids = (None if body is None or body.agreed_to_close is None
+                      else _agreed_open_attempts(user["id"], test_uuid, body.agreed_to_close))
+        _abandon_open_attempts(user["id"], test_uuid, ended_mock_ids, agreed_ids)
         attempt_id = str(uuid.uuid4())
         started_at = datetime.now(timezone.utc).isoformat()
         expires_at = resume_expires_at(started_at)

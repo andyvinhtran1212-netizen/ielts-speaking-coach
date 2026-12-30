@@ -98,6 +98,8 @@ export type ListeningTestRoomProps = {
   startQuestion?: { title: string; body: string; confirm: string; cancel: string } | null;
   /** Added to the question of "Start a new attempt". */
   startWarning?: string;
+  /** Not 0: the server refused a start that would close more than the learner agreed to; the box opens by itself. */
+  askAgain?: number;
   /** The start is refused: no question first, the press shows why. */
   startBlocked?: boolean;
   title: string;
@@ -225,7 +227,7 @@ export function ListeningRoomScreen({ children }: { children: ReactNode }) {
 
 export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const {
-    phase, error, errorLinks = null, startNotice = '', startQuestion = null, startWarning = '', startBlocked = false, title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
+    phase, error, errorLinks = null, startNotice = '', startQuestion = null, startWarning = '', askAgain = 0, startBlocked = false, title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
     sectionNums, activeSection, questionsBySection, answers, saveStates, lastSavedAt, currentQuestion,
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, mayBeOpenElsewhere = false, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
@@ -233,6 +235,8 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize, closedElsewhere = null, tabGuardEnabled = true,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
+  const asksBeforeStart = !startBlocked && (resumeAvailable || Boolean(startQuestion));
+  useEffect(() => { if (askAgain) setConfirmNewOpen(asksBeforeStart); }, [askAgain, asksBeforeStart]);
   // The button that was pressed is gone by the time the notice comes, so the notice takes the focus.
   const startNoticeRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (phase === 'prestart' && startNotice) startNoticeRef.current?.focus(); }, [phase, startNotice]);
@@ -304,7 +308,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         {startNotice ? <p ref={startNoticeRef} tabIndex={-1} className={`ft-audio-error ${styles.startNotice}`} role="alert">{startNotice}</p> : null}
         <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
           {resumeAvailable ? <button className="ft-control-btn" type="button" onClick={onResume}>Resume test</button> : null}
-          {allowNewAttempt ? <button className="ft-control-btn ghost" type="button" onClick={() => { if (!startBlocked && (resumeAvailable || startQuestion)) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button> : null}
+          {allowNewAttempt ? <button className="ft-control-btn ghost" type="button" onClick={() => { if (asksBeforeStart) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button> : null}
         </div>
       </section>}
       <ConfirmDialog
