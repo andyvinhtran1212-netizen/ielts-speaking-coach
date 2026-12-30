@@ -82,8 +82,17 @@ def count_words(text: str | None) -> int:
     return len(_tokens_of(text))
 
 
+_PHONE_LIKE_RE = re.compile(r"^\+?\d(?:[\s-]*\d){5,}$")
+
+
 def count_words_and_numbers(text: str | None) -> tuple[int, int]:
-    """Return ``(non_number_words, numbers)`` for IELTS AND/OR A NUMBER checks."""
+    """Return ``(non_number_words, numbers)`` for IELTS AND/OR A NUMBER checks.
+
+    A spaced phone number such as ``07000 900 318`` counts as 1 number in IELTS.
+    """
+    raw = str(text or "").strip()
+    if raw and _PHONE_LIKE_RE.fullmatch(raw.strip(_SURROUNDING_PUNCT)):
+        return 0, 1
     words = 0
     numbers = 0
     for token in _tokens_of(text):
