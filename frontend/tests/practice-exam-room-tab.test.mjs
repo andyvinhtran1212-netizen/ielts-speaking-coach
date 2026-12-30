@@ -94,6 +94,7 @@ test('fully answered test_part resumes once the tab can write', async (t) => {
   await flushMicrotasks();
   b.start();
   await flushMicrotasks();
+  await timers.advance(300);
   b.requestTakeover();
   await flushMicrotasks();
   assert.equal(a.state, 'writer');
@@ -348,12 +349,6 @@ describe('a "Nộp bài" still waiting keeps the right in tab A', () => {
     answer().reject(new Error('503'));
     await submitting;
     assert.deepEqual(await api.flush(), { secured: true, unsaved: 0 });
-  });
-
-  test('finishSession waits through the same guard', () => {
-    const from = JS.indexOf('  async function finishSession(');
-    const fin = JS.slice(from, JS.indexOf('\n  }\n', from));
-    assert.match(fin, /await _roomAwaitCompletion\(_completeSpeakingSession\(sessionId\)\)/);
   });
 });
 

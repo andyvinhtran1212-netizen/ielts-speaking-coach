@@ -522,6 +522,24 @@ def test_profile_ref_of_a_person_with_an_account_points_to_the_account(db):
         assert caught.value.status_code == 404
 
 
+def test_admin_detail_says_when_the_profile_was_archived(db):
+    """Mục 1093: the profile page shows "Đã lưu trữ ngày …" from this field."""
+    assert asyncio.run(mod.get_learner(f"u-{U_LAN}", "Bearer x"))["student_archived_at"] is None
+    assert asyncio.run(mod.get_learner(f"u-{U_ONLY}", "Bearer x"))["student_archived_at"] is None
+    at = "2026-12-20T18:30:00+00:00"
+    next(s for s in db.rows["students"] if s["id"] == S_OFFLINE)["archived_at"] = at
+    out = asyncio.run(mod.get_learner(f"s-{S_OFFLINE}", "Bearer x"))
+    assert out["student_id"] == S_OFFLINE and out["student_archived_at"] == at
+    assert mod.LearnerDetail(**out).student_archived_at == at
+
+
+def test_teacher_answer_never_carries_the_archive_date(db, monkeypatch):
+    next(s for s in db.rows["students"] if s["id"] == S_LAN)["archived_at"] = "2026-12-20T18:30:00+00:00"
+    _as(monkeypatch, db, U_TEACH)
+    out = asyncio.run(mod.get_instructor_learner(f"u-{U_LAN}", "Bearer x"))
+    assert mod.LearnerDetail(**out).student_archived_at is None
+
+
 def test_summary_has_the_seven_fields_of_the_shared_block(db):
     detail = asyncio.run(mod.get_learner(f"u-{U_LAN}", "Bearer x"))
     s = detail["summary"]
@@ -586,6 +604,7 @@ def test_teacher_sees_only_learners_of_their_classes(db, monkeypatch):
     assert out["summary"]["name"] == "Nguyễn Thị Lan"
     # The account and profile ids are admin detail only (G09-T11b).
     assert "account" not in out and "student_id" not in out
+    assert "student_archived_at" not in out
     assert asyncio.run(mod.get_learner_summary(f"s-{S_OFFLINE}", "Bearer x"))["name"] == "Đỗ Anh Đức"
     for call in (mod.get_instructor_learner, mod.get_learner_summary):
         for ref in (f"u-{U_MINH}", f"u-{U_ONLY}"):   # another class; no class at all

@@ -123,7 +123,10 @@ export function normalizeSpeakingDailyPayload(raw) {
       const score = cell.score == null ? null : cell.score;
       if (score !== null && !isFiniteNumber(score)) return null;
       const sessionId = cell.session_id == null ? null : cleanOptionalString(cell.session_id);
-      cells.push({ state: cell.state, score, session_id: sessionId });
+      const reason = cell.reason === 'left' || cell.reason === 'no-account' ? cell.reason : null;
+      const normalizedCell = { state: cell.state, score, session_id: sessionId };
+      if (reason !== null) normalizedCell.reason = reason;
+      cells.push(normalizedCell);
     }
 
     students.push({

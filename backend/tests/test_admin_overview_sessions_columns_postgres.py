@@ -116,7 +116,7 @@ class _Recorder:
     """Supabase stand-in that records each table query the route builds."""
 
     def __init__(self, sink, table):
-        self.call = {"table": table, "select": None, "filters": [], "head": False}
+        self.call = {"table": table, "select": None, "filters": [], "values": [], "head": False}
         sink.append(self.call)
 
     def select(self, cols="*", **kw):
@@ -124,16 +124,19 @@ class _Recorder:
         self.call["head"] = bool(kw.get("head"))
         return self
 
-    def gte(self, field, _value):
+    def gte(self, field, value):
         self.call["filters"].append((field, "gte"))
+        self.call["values"].append(value)
         return self
 
-    def lte(self, field, _value):
+    def lte(self, field, value):
         self.call["filters"].append((field, "lte"))
+        self.call["values"].append(value)
         return self
 
-    def eq(self, field, _value):
+    def eq(self, field, value):
         self.call["filters"].append((field, "eq"))
+        self.call["values"].append(value)
         return self
 
     def __getattr__(self, _name):          # is_/in_/order/limit/or_/range/not_
@@ -173,6 +176,11 @@ def _as_sql(schema_name, call):
     return sql, len(where)
 
 
+def _bound_values(call):
+    """The route's own bounds: 30 days ago for ``gte``, the read time for ``lte``."""
+    return [datetime.fromisoformat(value.replace("Z", "+00:00")) for value in call["values"]]
+
+
 def _window_start():
     # Every filter the route places on sessions is a 30-day timestamp window.
     return datetime.now(timezone.utc) - timedelta(days=30)
@@ -189,8 +197,8 @@ def test_route_sessions_queries_run_on_staging_schema(schema):
                       now() - interval '40 days', now() - interval '40 days');""")
     results = {}
     for call in calls:
-        sql, nargs = _as_sql(schema, call)
-        results[call["head"]] = query(sql, *[_window_start()] * nargs)
+        sql, _nargs = _as_sql(schema, call)
+        results[call["head"]] = query(sql, *_bound_values(call))
     rows = results[False]
     assert len(rows) == 1                              # 30-day window on started_at
     assert set(rows[0].keys()) == {"id", "user_id", "overall_band", "started_at",

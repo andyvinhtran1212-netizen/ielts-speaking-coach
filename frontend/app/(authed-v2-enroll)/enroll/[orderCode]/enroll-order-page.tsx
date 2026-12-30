@@ -154,6 +154,15 @@ function OrderContent({
     else if (!quiet) setLoad({ kind: 'error' });
   }, [notFoundHref]);
 
+  // The router keeps this page's state while the learner is on another route.
+  // Coming back is a new visit: an old notice, an open question or a send that
+  // leaving cut off must not still be there.
+  useEffect(() => {
+    setMessage(null);
+    setConfirmCancel(false);
+    setBusy(null);
+  }, []);
+
   useEffect(() => {
     const abort = new AbortController();
     alive.current = abort;

@@ -9,7 +9,7 @@ vi.mock('next/font/google', () => ({
 }));
 const nav = vi.hoisted(() => ({ params: new URLSearchParams() }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => nav.params }));
-vi.mock('next/dynamic', () => ({ default: () => () => <p>v2 page</p> }));
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => () => <p>v2 page</p> }));
 vi.mock('@/components/learner/learner-frame', () => ({
   LearnerFrame: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
 }));

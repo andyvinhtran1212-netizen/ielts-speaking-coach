@@ -47,7 +47,9 @@ export function mockNextExits(
       key: 'next',
       label: `Luyện ${skill.label} →`,
       href: skill.href,
-      ...(weakest ? { detail: `${weakest.label} ${weakest.bandText} là kỹ năng thấp nhất lần này` } : {}),
+      ...(weakest && !weakest.allTied
+        ? { detail: `${weakest.label} ${weakest.bandText} là ${weakest.tiedCount > 1 ? 'một trong các kỹ năng' : 'kỹ năng'} thấp nhất lần này` }
+        : {}),
     },
     EXAM_LIST_EXIT,
   ];

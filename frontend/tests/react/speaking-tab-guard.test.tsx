@@ -129,6 +129,46 @@ describe('useSpeakingTabGuard', () => {
     expect(b.result.current.state).toBe('acquiring');
   });
 
+  it('Back, then Forward (item 1255): the page reloads when nothing is unsent, and stays when a take is', async () => {
+    const back = async () => {
+      const lateError = browser.locks.cancel('exam-room:speaking:s-1');
+      await act(async () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })); });
+      lateError();
+    };
+    flushResult = { secured: false, unsaved: 1 };
+    const a = renderHook(() => useSpeakingTabGuard('s-1'));
+    await waitFor(() => expect(a.result.current.state).toBe('writer'));
+    writeRight = [];
+    await back();
+    await waitFor(() => expect(a.result.current.state).toBe('writer'));
+    expect(writeRight).toEqual([false, true]);
+    expect(reload).not.toHaveBeenCalled();
+    flushResult = { secured: true, unsaved: 0 };
+    await back();
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(writeRight.at(-1)).toBe(false);
+  });
+
+  it('Back, then Forward while another tab took the lock (#4041): "Dùng tab này" keeps a take that is not sent; a tab with none reloads', async () => {
+    const a = renderHook(() => useSpeakingTabGuard('s-1'));
+    await waitFor(() => expect(a.result.current.state).toBe('writer'));
+    const lateError = browser.locks.cancel('exam-room:speaking:s-1');
+    const b = renderHook(() => useSpeakingTabGuard('s-1'));
+    await waitFor(() => expect(b.result.current.state).toBe('writer'));
+    // Only the late error: both tabs share one window here, so `pageshow` would reach b too.
+    await act(async () => { lateError(); });
+    await waitFor(() => expect(a.result.current.state).toBe('read-only'));
+    // Both tabs share one fake PracticeApp here: b answers first (nothing unsent), then a (one take).
+    const answers = [{ secured: true, unsaved: 0 }, { secured: false, unsaved: 1 }];
+    (window as any).PracticeApp.roomFlush = vi.fn(() => Promise.resolve(answers.shift() ?? flushResult));
+    act(() => { a.result.current.takeover(); });
+    await waitFor(() => expect(b.result.current.state).toBe('read-only'));
+    await waitFor(() => expect(a.result.current.state).toBe('writer'));
+    expect(reload).not.toHaveBeenCalled();
+    act(() => { b.result.current.takeover(); });
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  });
+
   it('a take still recording, unsent or uploading: the old tab keeps writing and says so; the new tab is stuck', async () => {
     flushResult = { secured: false, unsaved: 1 };
     const a = renderHook(() => useSpeakingTabGuard('s-1'));

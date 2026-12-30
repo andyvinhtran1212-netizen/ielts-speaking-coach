@@ -24,6 +24,7 @@ import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import {
   MOCK_LIVE_STATUSES,
+  MOCK_OPEN_BLOCK_COPY,
   MOCK_SECTION_LABELS,
   MOCK_SUBMIT_AUTO_RETRIES,
   MOCK_WRITING_GUIDANCE,
@@ -35,9 +36,11 @@ import {
   holdBlockedMockSubmit,
   isMockSubmitSettled,
   keptFinalWriting,
+  mockBlockingSitting,
   mockExamParams,
   mockExamView,
   mockFrameQuestions,
+  mockOpenRefusal,
   mockPlayerHref,
   mockSpeakingHref,
   mockSpeakingTopic,
@@ -63,6 +66,10 @@ import type { MockWritingBridge } from './mock-writing-room';
 const MockExamRoom = lazyLegacyRoom<MockExamRoomProps>(() => import('./mock-exam-room').then((m) => m.MockExamRoom));
 
 export type Section = 'listening' | 'reading' | 'writing';
+/** Why the server did not seat the learner: their other live sitting, or its own words. */
+export type MockOpenBlock =
+  | { kind: 'other-test'; sittingId: string; name: string | null }
+  | { kind: 'denied'; note: string | null };
 export type ConnectionState = null | 'offline' | 'submitting' | 'submit_failed';
 type SaveCue = 'idle' | 'saving' | 'saved' | 'failed';
 type Layout = 'left' | 'right' | 'top' | 'bottom';
@@ -86,12 +93,14 @@ export interface MockState {
   exam: {
     listeningTestId: string | null;
     readingTestCode: string | null;
+    examTitle?: string;
     readingTitle: string;
     writingTask1: Prompt | null;
     writingTask2: Prompt | null;
     /** Slots the exam set; null or absent when the server does not say. */
     writingTasksSet?: ReadonlyArray<'task1' | 'task2'> | null;
     speakingTopicSet: Record<string, unknown>;
+    hasSpeaking?: boolean;
     writingMinutes: number;
     reviewSlaDays: number;
   };
@@ -103,6 +112,12 @@ export interface MockState {
   sectionDurationSeconds: number | null;
   /** EXAMMOCK-0071 FR-014: back-to-back state of a self-paced sitting, else null. */
   selfPaced?: MockSelfPaced | null;
+  /** Mục 847 (D-1075): active/expired Speaking Part 1 summary from server. */
+  speakingResume?: {
+    hasInProgress: boolean;
+    expiredRestart: boolean;
+    sessionId: string | null;
+  } | null;
 }
 
 export interface MockSelfPaced {
@@ -302,6 +317,28 @@ export function ErrorCard({ message, retry, back }: { message: string; retry?: (
   );
 }
 
+function OpenBlockCard({ block, retry }: { block: MockOpenBlock; retry: () => void }) {
+  const copy = MOCK_OPEN_BLOCK_COPY;
+  const other = block.kind === 'other-test';
+  const vi = other ? copy.otherVi : block.note;
+  return (
+    <main className="me-center">
+      <section className="me-card me-status-card" role="alert">
+        <div className="me-status-icon" aria-hidden="true">!</div>
+        <h1 className="me-h1">{other ? copy.otherTitle : 'Unable to open the test'}</h1>
+        <p className="me-muted">{other ? copy.otherBody(block.name) : copy.denied}</p>
+        {vi ? <p className="me-muted" lang="vi">{vi}</p> : null}
+        <div className="me-checklist">
+          {other
+            ? <a className="av-button av-button-primary" href={`/mock-exam?sitting=${encodeURIComponent(block.sittingId)}`}>{copy.otherAction}</a>
+            : <button className="av-button av-button-primary" type="button" onClick={retry}>Retry</button>}
+          <a className="av-button av-button-secondary" href={copy.backHref}>{copy.back}</a>
+        </div>
+      </section>
+    </main>
+  );
+}
+
 function Checklist({ state, retake, onStart, starting }: {
   state: MockState;
   retake: boolean;
@@ -339,7 +376,7 @@ function WaitingRoom({ state, code, onStart, starting, startError }: {
   startError: string | null;
 }) {
   const retake = state.examMode === 'retake';
-  const title = `${retake ? 'Retake' : 'Mock test'}: ${state.exam.readingTitle || code || 'IELTS'}`;
+  const title = `${retake ? 'Retake' : 'Mock test'}: ${state.exam.examTitle || state.exam.readingTitle || code || 'IELTS'}`;
   const message = retake
     ? 'Select a section to start. Each section has its own timer and is submitted automatically when time runs out.'
     : state.activeSection === 'not_started'
@@ -373,9 +410,13 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
         </p>
         {speakingPending ? (
           <div className="me-submitted-extra">
-            <p className="me-muted">Complete the three-part <strong>Speaking</strong> section to finish the test.</p>
+            <p className="me-muted">
+              {state.speakingResume?.expiredRestart
+                ? 'Your previous Speaking attempt expired after 24 hours. Starting again will begin a new attempt.'
+                : <>Complete the three-part <strong>Speaking</strong> section to finish the test.</>}
+            </p>
             <button className="av-button av-button-primary" disabled={openingSpeaking} type="button" onClick={onSpeaking}>
-              {openingSpeaking ? 'Opening…' : 'Start Speaking →'}
+              {openingSpeaking ? 'Opening…' : (state.speakingResume?.hasInProgress ? 'Continue Speaking →' : 'Start Speaking →')}
             </button>
           </div>
         ) : <p className="me-muted me-submitted-extra">Your results are awaiting examiner review.</p>}
@@ -414,7 +455,9 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
   const [split, setSplit] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('mock-writing-split'));
-      return Number.isFinite(saved) ? Math.max(25, Math.min(75, saved)) : 45;
+      if (saved > 0) return Math.max(25, Math.min(75, saved));
+      // Below 860px the question always sits above the answer, which needs the height.
+      return window.matchMedia('(max-width: 860px)').matches ? 25 : 45;
     } catch { return 45; }
   });
   const task1Ref = useRef(task1);
@@ -783,6 +826,7 @@ export function MockExamRunner() {
   }, [queryKey]);
   const [state, setState] = useState<MockState | null>(null);
   const [fatal, setFatal] = useState<string | null>(params.error);
+  const [openBlock, setOpenBlock] = useState<MockOpenBlock | null>(null);
   // G02-T11: a link without a code or sitting goes back to Full Test with a
   // notice (shown there in Vietnamese); the English card above is only what
   // flashes while the browser leaves.
@@ -1038,6 +1082,7 @@ export function MockExamRunner() {
     controllerRef.current = controller;
     integrityRef.current = null;
     setFatal(null);
+    setOpenBlock(null);
     setConnection(null);
     setState(null);
 
@@ -1058,10 +1103,29 @@ export function MockExamRunner() {
         let sittingId = params.value.sittingId;
         let createdNow = false;
         if (!sittingId) {
-          const created = await retryIdempotent<any>(() => apiRef.current.post(
-            `/api/mock-exams/${encodeURIComponent(params.value!.code!)}/sittings`,
-            {},
-          ));
+          const code = params.value.code!;
+          let created: any;
+          try {
+            created = await retryIdempotent<any>(() => apiRef.current.post(
+              `/api/mock-exams/${encodeURIComponent(code)}/sittings`,
+              {},
+            ));
+          } catch (caught) {
+            // Only creating the sitting can be refused for another exam; an error
+            // later in the test keeps the messages of `userMessage`.
+            const refusal = mockOpenRefusal(caught);
+            if (!refusal || controller.signal.aborted || boot !== bootRef.current) throw caught;
+            // The server answers 409 for more than one reason, so the learner's own
+            // list decides. It is a help, not a condition: unread means "denied".
+            const mine = statusOf(caught) === 409
+              ? await bounded((own) => apiRef.current.get('/api/mock-exams/my-sittings', own), controller.signal, STATE_DEADLINE_MS).catch(() => null)
+              : null;
+            if (controller.signal.aborted || boot !== bootRef.current) return;
+            const blocking = mockBlockingSitting(mine, code);
+            setOpenBlock(blocking ? { kind: 'other-test', ...blocking } : { kind: 'denied', note: refusal.note });
+            setFatal(blocking ? MOCK_OPEN_BLOCK_COPY.otherBody(blocking.name) : MOCK_OPEN_BLOCK_COPY.denied);
+            return;
+          }
           sittingId = String(created?.id || '').trim();
           createdNow = created?.created === true;
           if (!sittingId) throw new Error('invalid-open-sitting-response');
@@ -1739,6 +1803,7 @@ export function MockExamRunner() {
       <MockExamRoom
         loading={status === 'initial-loading' || (!state && !fatal)}
         fatal={fatal}
+        openBlock={openBlock}
         linkError={Boolean(params.error)}
         onReload={() => setReloadNonce((value) => value + 1)}
         state={state}
@@ -1799,6 +1864,7 @@ export function MockExamRunner() {
   }
 
   if (status === 'initial-loading' || (!state && !fatal)) return <MockExamRunnerLoading />;
+  if (fatal && openBlock) return <OpenBlockCard block={openBlock} retry={() => setReloadNonce((value) => value + 1)} />;
   if (fatal) {
     return params.error
       ? <ErrorCard message={fatal} back={{ href: '/tests', label: 'Back to Mock Tests' }} />

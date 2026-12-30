@@ -1,6 +1,7 @@
 // ENROLL-0060 FR-037…FR-040, FR-055, FR-056 (sheet ThanhToan screens 2–6):
 // /enroll/[orderCode].
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { Activity } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({
@@ -1254,5 +1255,43 @@ describe('D-286 ENROLL-AFTER-TRANSFER-CONTACT-1 on /enroll/[orderCode]', () => {
     await settle();
     expect(screen.getByText('Thời gian xác nhận: trong 12 giờ · Giờ làm việc: 8:00–22:00.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'support@averlearning.com' }).getAttribute('href')).toBe('mailto:support@averlearning.com');
+  });
+});
+
+describe('/enroll/[orderCode] left inside the app and opened again (item 940)', () => {
+  const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}><EnrollOrderPage code={CODE} /></Activity>;
+
+  it('does not repeat the old "vừa đổi trạng thái" notice', async () => {
+    const view = render(page('visible'));
+    await settle();
+    current = order({ status: 'expired' });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await settle();
+    expect(screen.getByText('Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.')).toBeTruthy();
+    view.rerender(page('hidden'));
+    await settle();
+    view.rerender(page('visible'));
+    await settle();
+    expect(screen.queryByText('Đang tải đơn đăng ký…')).toBeNull();
+    expect(screen.queryByText('Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.')).toBeNull();
+  });
+
+  it('a report cut off by leaving does not leave the buttons locked', async () => {
+    postWith.mockImplementationOnce((_path, _body, _headers, options) => new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    }));
+    const view = render(page('visible'));
+    await settle();
+    const report = () => screen.getByRole('button', { name: /đã chuyển|Đang/ }) as HTMLButtonElement;
+    fireEvent.click(report());
+    await settle();
+    expect(report().disabled || report().getAttribute('aria-busy') === 'true' || report().getAttribute('aria-disabled') === 'true').toBe(true);
+    view.rerender(page('hidden'));
+    await settle();
+    view.rerender(page('visible'));
+    await settle();
+    fireEvent.click(report());
+    await settle();
+    expect(postWith).toHaveBeenCalledTimes(2);
   });
 });
