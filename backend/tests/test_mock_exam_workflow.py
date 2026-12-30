@@ -2569,7 +2569,7 @@ def test_final_bands_still_reject_a_forgotten_writing_band(fake_db, svc, wf, mon
     admin = "admin-1"
     _seed_for_bands(fake_db, admin, l_score=30, r_score=27)
     monkeypatch.setattr(wf, "_required_skills", lambda _s: ("listening", "reading", "writing"))
-    with pytest.raises(wf.ValidationError, match="writing"):
+    with pytest.raises(wf.ValidationError, match="Còn thiếu band Viết"):
         wf.save_final_bands("rv-1", admin, {"listening": 7.0, "reading": 6.5})
 
 
@@ -2579,7 +2579,7 @@ def test_final_bands_reject_a_blank_listening_that_DOES_convert(fake_db, svc, wf
     admin = "admin-1"
     _seed_for_bands(fake_db, admin, l_score=30, r_score=27)
     monkeypatch.setattr(wf, "_required_skills", lambda _s: ("listening", "reading", "writing"))
-    with pytest.raises(wf.ValidationError, match="listening"):
+    with pytest.raises(wf.ValidationError, match="Còn thiếu band Nghe"):
         wf.save_final_bands("rv-1", admin, {"reading": 6.5, "writing": 6.0})
 
 
@@ -2694,7 +2694,8 @@ def test_bulk_release_one_bad_sitting_does_not_sink_the_batch(fake_db, svc, wf, 
     monkeypatch.setattr(wf, "release_results", boom)
     out = wf.bulk_release_sittings(["sit-a", "sit-b"], admin)
     assert out["released"] == ["sit-b"]                   # b still published
-    assert "kaboom" in out["skipped"][0]["reason"]
+    assert out["skipped"][0]["reason"] == "Chưa xử lý được bài này. Tải lại bảng rồi thử lại."
+    assert "kaboom" not in out["skipped"][0]["reason"]
 
 
 def test_retest_summary_sees_a_queued_roster_decision(fake_db, svc, wf):

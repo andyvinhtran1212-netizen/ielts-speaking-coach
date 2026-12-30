@@ -322,7 +322,7 @@ def test_final_bands_losing_race_with_release_preserves_released_state(app, monk
             assert saved.status_code == 200
             assert saved.json()["saved"] == []
             assert saved.json()["skipped"][0]["sitting_id"] == "sitting-1"
-            assert "status='released'" in saved.json()["skipped"][0]["reason"]
+            assert "Kết quả đã công bố nên không đổi được nữa." in saved.json()["skipped"][0]["reason"]
         else:
             assert saved.status_code == 409
         review = write_db.tables["mock_exam_reviews"][0]
