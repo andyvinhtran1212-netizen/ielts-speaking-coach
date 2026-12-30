@@ -9892,6 +9892,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listening/tests/{test_id}/attempts/homework-done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Listening Homework Done
+         * @description HOMEWORK-ROOM-DONE-1: caller's latest submitted attempt for this homework item (no score).
+         */
+        get: operations["get_listening_homework_done_api_listening_tests__test_id__attempts_homework_done_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/listening/tests/{test_id}/attempts": {
         parameters: {
             query?: never;
@@ -13219,6 +13239,26 @@ export interface paths {
          *     this lookup unambiguous.
          */
         get: operations["get_in_progress_reading_attempt_api_reading_test__test_id__attempts_in_progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reading/test/{test_id}/attempts/homework-done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reading Homework Done
+         * @description HOMEWORK-ROOM-DONE-1: caller's latest submitted attempt for this homework item (no score).
+         */
+        get: operations["get_reading_homework_done_api_reading_test__test_id__attempts_homework_done_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -22658,6 +22698,22 @@ export interface components {
             /** Distinct Known Releases */
             distinct_known_releases: number;
             operation_correlation?: components["schemas"]["OperationCorrelationSummary"] | null;
+        };
+        /** HomeworkDoneReadResponse */
+        HomeworkDoneReadResponse: {
+            attempt?: components["schemas"]["HomeworkSubmittedAttemptOut"] | null;
+        };
+        /**
+         * HomeworkSubmittedAttemptOut
+         * @description Latest submitted attempt for one owned homework item (never carries a score).
+         */
+        HomeworkSubmittedAttemptOut: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Submitted At */
+            submitted_at: string;
+            /** Class Result Recorded */
+            class_result_recorded: boolean;
         };
         /** IncidentBulkIn */
         IncidentBulkIn: {
@@ -48665,6 +48721,41 @@ export interface operations {
             };
         };
     };
+    get_listening_homework_done_api_listening_tests__test_id__attempts_homework_done_get: {
+        parameters: {
+            query: {
+                class_item: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                test_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkDoneReadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     start_listening_test_attempt_api_listening_tests__test_id__attempts_post: {
         parameters: {
             query?: {
@@ -54444,6 +54535,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reading_homework_done_api_reading_test__test_id__attempts_homework_done_get: {
+        parameters: {
+            query: {
+                class_item: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                test_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkDoneReadResponse"];
                 };
             };
             /** @description Validation Error */
