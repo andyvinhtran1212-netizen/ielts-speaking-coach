@@ -2838,6 +2838,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/cohorts/{cohort_id}/assignments/{assignment_id}/weak-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Assignment Weak Groups
+         * @description Bảng nhóm yếu cho bài giao khoá (`skill` hoặc `subtype`), chỉ dành cho admin.
+         */
+        get: operations["assignment_weak_groups_admin_cohorts__cohort_id__assignments__assignment_id__weak_groups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/cohorts/{cohort_id}/assignments/{assignment_id}/tally": {
         parameters: {
             query?: never;
@@ -35924,6 +35944,42 @@ export interface operations {
             path: {
                 cohort_id: string;
                 topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assignment_weak_groups_admin_cohorts__cohort_id__assignments__assignment_id__weak_groups_get: {
+        parameters: {
+            query?: {
+                by?: "skill" | "subtype";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+                assignment_id: string;
             };
             cookie?: never;
         };

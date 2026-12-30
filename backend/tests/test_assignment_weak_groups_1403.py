@@ -623,3 +623,41 @@ def test_route_auth_404_wrong_cohort_422_bad_by_and_200_success():
     assert body["excluded_left_count"] == 1
     assert body["dropped"] == 1
     assert {g["key"] for g in body["groups"]} == {"THI", "Chưa gắn nhóm"}
+
+
+def test_sample_low_boundary_is_three_learners_and_low_samples_sort_last():
+    """Hai em sai hết thì nhóm vẫn là mẫu ít, đứng sau nhóm đủ ba em."""
+    db = _FakeDB({
+        "class_assignment_items": [
+            {"id": f"it-{i}", "assignment_id": "asg-1", "student_id": f"st-{i}"} for i in range(3)
+        ],
+        "students": [{"id": f"st-{i}", "user_id": f"u-{i}"} for i in range(3)],
+        "quiz_sessions": [
+            {"id": f"s-{i}", "bank_id": "bank-1", "user_id": f"u-{i}", "kind": "run",
+             "class_assignment_item_id": f"it-{i}", "ended_at": "2026-08-31T09:10:00Z"}
+            for i in range(3)
+        ],
+        "quiz_questions": [
+            {"id": "r1", "bank_id": "bank-1", "qid": "Q1", "type": "mcq", "skill": "DU BA EM",
+             "subtype": "X1", "prompt": "p1", "options": ["a", "b"], "answer": 1, "order": 1},
+            {"id": "r2", "bank_id": "bank-1", "qid": "Q2", "type": "mcq", "skill": "HAI EM",
+             "subtype": "Y1", "prompt": "p2", "options": ["a", "b"], "answer": 1, "order": 2},
+        ],
+        "quiz_attempts": [
+            {"id": f"a1-{i}", "session_id": f"s-{i}", "qid": "Q1", "answer_given": "0" if i == 0 else "1",
+             "is_correct": True, "created_at": f"2026-08-31T09:0{i}:00Z"} for i in range(3)
+        ] + [
+            {"id": f"a2-{i}", "session_id": f"s-{i}", "qid": "Q2", "answer_given": "0",
+             "is_correct": True, "created_at": f"2026-08-31T09:0{i}:30Z"} for i in range(2)
+        ],
+    })
+    with patch.object(qs, "supabase_admin", db), \
+         patch.object(cms, "left_memberships_for_cohort", return_value={}):
+        out = qs.course_assignment_weak_groups(
+            cohort_id="coh-1", assignment_id="asg-1", bank_id="bank-1",
+            assignment=_base_course_assignment(), by="skill",
+        )
+    assert [(g["key"], g["student_count"], g["wrong"], g["sample_low"]) for g in out["groups"]] == [
+        ("DU BA EM", 3, 1, False),
+        ("HAI EM", 2, 2, True),
+    ]
