@@ -99,6 +99,7 @@ it('closes dialog, reloads list, shows missing count, and opens backfill dialog 
   await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0][0]).toBe('/admin/cohorts/cohort-a/assignments/asg-1/backfill');
   expect(await screen.findByText('Đã thêm 4 học viên vào bài này.')).toBeTruthy();
+  expect(screen.queryByRole('dialog', { name: 'Bù học viên vào bài đã giao' })).toBeNull();
   await waitFor(() => {
     const readsAfterBackfill = get.mock.calls.filter(([p]) => String(p).endsWith('/assignments')).length;
     expect(readsAfterBackfill).toBeGreaterThan(readsBeforeBackfill);

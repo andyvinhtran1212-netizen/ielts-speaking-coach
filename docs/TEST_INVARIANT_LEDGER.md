@@ -1558,35 +1558,6 @@ A submission refused with 409 now goes through one helper that keeps the words b
 | `frontend/tests/practice-exam-room-boxes.test.mjs`: `finishSession` goes to the result after a 500, and after a 401 with the room off | Intentionally flipped: the page stays with the retry. The room's sign-in box after a 401 moved, unchanged, to the same new file |
 | `frontend/tests/speaking-session-result-native-route.test.mjs`: `practice.js` contains the text of `_singleSessionResultUrl` and calls it four times | Retired: the new file checks both addresses it can open, `/result?id=…` in the Next page and `/pages/result.html?id=…` without it |
 
-## Admin library and instructors on the v2 kit — 2026-12-23 (mục 674 / D-820)
-
-Both pages moved from a page stylesheet in `public/css` to a CSS module, so their layouts no longer link the old sheet. Per `TESTPOLICY-0057` the source checks were retired and replaced by executed checks:
-
-| Retired source check | Replacement (rendered in Vitest) |
-|---|---|
-| `admin-library-next-behavior.test.mjs` `LAYOUT` matches `/css/admin-library-next.css` | `frontend/tests/react/admin-library-v2-674.test.tsx`: the layout provides the v2 fonts and loads no page sheet; failed read shows retry, not an empty shelf; publish and edit payloads |
-| `admin-instructors-next-behavior.test.mjs` `LAYOUT`/`CSS` source matches (sheet link, `calc(100vw - 328px)`, two media queries) | `frontend/tests/react/admin-instructors-v2-674.test.tsx`: same layout check, retry on a failed first read, rows kept when a refresh fails. `frontend/tooling/verify-admin-instructors-flow.mjs` still measures overflow at 390 and 1440 px and the two-column list |
-
-## Activation-code ledger on the v2 kit — 2026-12-23 (mục 674 / D-820)
-
-| Retired source check | Replacement |
-|---|---|
-| `design-fix-1-admin-primitives.test.mjs` "access codes / chip + action semantics" (three matches on `adm-chip`, `adm-status-pill`, `au-row-actions` in the panel source) | `frontend/tests/react/admin-activation-codes-v2-674.test.tsx`: each ledger state is shown in words, the row menu works by keyboard, and every write keeps its method, path and body. `frontend/tooling/verify-admin-users-flow.mjs` walks the same page in a browser |
-
-## Admin Writing queue, regrade requests and new submission on the v2 kit — 2026-12-23 (mục 676 / D-799)
-
-The three pages moved from page stylesheets in `public/css` to CSS modules. Source checks that matched the old markup or the old sheets were retired; checks on contracts, guards and copy stay.
-
-| Retired source check | Replacement (rendered in Vitest) |
-|---|---|
-| `admin-writing-queue-next-behavior.test.mjs` sheet links, media queries, `<Dialog open=`, `awq-pagination` | `frontend/tests/react/admin-writing-queue-v2-676.test.tsx`: layout, retry on a failed first read, confirm before every write. `frontend/tooling/verify-admin-writing-queue-flow.mjs` measures overflow at 390, 768 and 1440 px |
-| `grade-queue.test.mjs` "Thiếu hình" badge markup, bulk bar markup, grade-anyway/skip button markup | same file: only the flagged essay shows the badge; no bulk selection outside "Chờ trả"; "Chấm dù ngắn", "Bỏ qua" and bulk return keep their payloads |
-| `mock-tests-cockpit.test.mjs` `?embed=1` header and lane markup | same file: with `embed=1` there is no h1 and no lane rail |
-| `admin-directory-soft-navigation.test.mjs` queue hub `<Link className="awq-hub-link">` | same file: the hub link renders through `next/link` |
-| `admin-toast.test.mjs` queue row (`<StatusBanner banner={banner} />`) | `admin-writing-queue-copy.test.tsx`, `admin-writing-queue-short-skip.test.tsx`: the result of a write stays on the page |
-| `admin-writing-regrade-next-behavior.test.mjs` sheet links, media queries, `awr-no-deduct` and `awr-decisions` markup | `admin-writing-regrade-decisions.test.tsx` (no-deduct line, decisions only while pending) and `admin-writing-regrade-v2-676.test.tsx` |
-| `admin-writing-new-next-behavior.test.mjs` sheet link and media queries | `admin-writing-new-v2-676.test.tsx`: layout, unchanged submit body, receipt kept when the answer is lost |
-
 ## Read-only Writing give shows the stored draft — 2026-12-25 (WRITING-REOPEN-CHOOSE-1 / D-1157)
 
 The old editor now keeps the server draft in `ms.serverText`, so the line the regex pinned has moved. Per `TESTPOLICY-0057` it was retired; the behaviour was already executed elsewhere:
@@ -1638,6 +1609,14 @@ When the invigilator collects Writing, the page submits the text in the boxes in
 |---|---|
 | `mock-exam-next-behavior.test.mjs`, "serializes Writing autosave…": `pendingCollectionSection === 'writing'` … `await bridge.flush()` … `acknowledgeCollectionFlush` | "submits every word in the boxes once, sends no draft, then acknowledges", "a failed submit is retried each second and nothing is acknowledged before it succeeds" (old page and exam room) |
 | `mock-exam-room.test.tsx`, "the runner marks Writing secured after the POST, never before doSubmit" | the four cases of "exam room: "submitted" only when the server holds this text" |
+
+## Exports of the Sentry browser module — 2026-12-29 (item 706 / D-830)
+
+The SDK chunk may only expose the functions the app calls. Per `TESTPOLICY-0057`, the regex on the module's source was replaced by a check of the module itself:
+
+| Retired source check | Replacement |
+|---|---|
+| `frontend/tests/sentry-client.test.mjs` `assert.match(sdk, /^export \{ browserTracingIntegration, captureException, init \} …/)` | Same test imports `frontend/lib/sentry-sdk.mjs` and compares its real export names with the written list |
 
 ## Hidden scores on the Writing result — 2026-12-22 (WR-RESULT-HIDE-TRAJECTORY-1 / D-610)
 
@@ -1957,3 +1936,11 @@ Changing a due date or reopening an assignment now combines the audit-log warnin
 |---|---|
 | `frontend/tests/admin-action-log.test.mjs` (`admin-class-homework.tsx` `audit_logged === false` banner regex) | "keeps both audit-log warning and missing-student notice in the single banner when both occur" |
 | `frontend/tests/admin-due-date-edit.test.mjs` (`saveDue` `setDueEditor(null); await canonicalMutation(...)` regex) | "closes dialog, reloads list, shows missing count, and opens backfill dialog to submit POST /backfill" & "shows normal success copy when missing_students is 0" |
+
+## Writing settle-before-close + instructor regrade reopen (items 1231 & 647, D-1601) — 2026-12-29
+
+When `reopen_review_after_regrade` fails during post-grade settlement, the job now stays `running` (instead of closing as `completed`) so the sweep retries reopening the instructor review row (`523-1231.diff`).
+
+| Previous check (item 647) | Replacement |
+|---|---|
+| `backend/tests/test_instructor_regrade_647.py::test_bg_regrade_reopen_error_is_logged_and_does_not_fail_job`: expected job status `completed` on reopen failure | Same file: expects job status `running` so the sweep retries the reopen cleanly |

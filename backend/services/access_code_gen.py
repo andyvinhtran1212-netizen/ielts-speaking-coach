@@ -119,15 +119,36 @@ def is_unique_violation(exc: Exception) -> bool:
     return "23505" in msg or "duplicate key" in msg.lower()
 
 
-def _is_code_collision(exc: Exception) -> bool:
-    """A 23505 caused by the `code` column. When Postgres names the key
-    (`Key (col)=(...)`) and it is some other column, regenerating codes cannot
-    help, so it is not treated as a collision."""
+def _error_detail(exc: Exception) -> str:
+    return " ".join(
+        str(part)
+        for part in (getattr(exc, "details", None), getattr(exc, "message", None), exc)
+        if part
+    )
+
+
+def is_id_collision(exc: Exception) -> bool:
+    """True when a Postgres 23505 specifically names the `id` primary key column."""
     if not is_unique_violation(exc):
         return False
-    detail = " ".join(
-        str(part) for part in (getattr(exc, "details", None), getattr(exc, "message", None), exc) if part
-    )
+    detail = _error_detail(exc)
+    if re.search(r"Key\s*\(\s*id\s*\)\s*=", detail, re.IGNORECASE):
+        return True
+    if "access_codes_pkey" in detail.lower() and "Key (" not in detail:
+        return True
+    return False
+
+
+def _is_code_collision(exc: Exception) -> bool:
+    """A 23505 caused by the `code` column. When Postgres names the key
+    (`Key (col)=(...)`) or the `access_codes_pkey` constraint and it is some
+    other column, regenerating codes cannot help, so it is not treated as a
+    collision."""
+    if not is_unique_violation(exc):
+        return False
+    if is_id_collision(exc):
+        return False
+    detail = _error_detail(exc)
     if "Key (" in detail and "Key (code)" not in detail:
         return False
     return True
@@ -248,6 +269,7 @@ def _codes_from_db_rows(rows: Any, ids: list[str], fallback: list[str]) -> list[
 def _insert(table: Callable[[], Any], rows: list[dict], *, single: bool) -> tuple[Any, list[str]]:
     # Pre-assign stable UUIDs ONCE before any write so lost-reply retries reuse
     # the exact same ids (even across code regenerations on 23505 collisions).
+    caller_supplied_ids = any(row.get("id") for row in rows)
     ids = [str(row.get("id") or uuid.uuid4()) for row in rows]
     rejected: set[str] = set()
     attempt = 0
@@ -274,7 +296,17 @@ def _insert(table: Callable[[], Any], rows: list[dict], *, single: bool) -> tupl
                 # Point 4: On 23505, ALWAYS read back by `id` BEFORE _is_code_collision,
                 # because _is_code_collision returns False when the duplicate key is `id`.
                 if is_unique_violation(exc):
-                    found = _fetch_rows_by_ids(table, ids)
+                    # When the caller supplied an idempotency `id` and we have NOT
+                    # resent after an uncertain error, none of our inserts can have
+                    # landed: a row with that `id` belongs to a competing request. Never
+                    # adopt it here — an `id` collision goes back to the caller, which
+                    # validates the payload and reports `replayed=True` (Mục 916 vs 1219).
+                    if caller_supplied_ids and not resent_uncertain:
+                        if is_id_collision(exc):
+                            raise
+                        found = []
+                    else:
+                        found = _fetch_rows_by_ids(table, ids)
                     if len(found) == len(ids):
                         return _ReadbackResult(found), [str(r["code"]) for r in found]
                     if found:

@@ -152,10 +152,12 @@ _RESUME_KINDS = {"speaking": ("speaking",), "listening": ("listening", "dictatio
 
 
 def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, Any]]:
+    from services.class_archive_service import resume_class_item_state
     from services.reading_deadline import keep_published_attempts, submit_deadline_passed
 
     kinds = _RESUME_KINDS[skill]
-    items: List[Tuple[datetime, Dict[str, Any]]] = []
+    raw_by_kind: List[Tuple[str, List[Dict[str, Any]]]] = []
+    all_class_items: List[str] = []
     for kind, table, extra in today._RESUME_SOURCES:
         if kind not in kinds:
             continue
@@ -176,10 +178,38 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
             .limit(fetch_limit)
             .execute()
         ).data or []
+        raw_by_kind.append((kind, rows))
+        all_class_items.extend(
+            str(r["class_assignment_item_id"])
+            for r in rows
+            if r.get("class_assignment_item_id")
+        )
+
+    archived_items, class_due_by_item, refused_items = resume_class_item_state(sb, all_class_items, now=now)
+
+    items: List[Tuple[datetime, Dict[str, Any]]] = []
+    for kind, rows in raw_by_kind:
+        if archived_items:
+            rows = [
+                r for r in rows
+                if str(r.get("class_assignment_item_id") or "") not in archived_items
+            ]
         if kind == "speaking":
+            # Mục 927 · D-1546: class Speaking past acceptance locks
+            # recording, also when the item was already handed in. Drop it.
+            rows = [
+                r for r in rows
+                if str(r.get("class_assignment_item_id") or "") not in refused_items
+            ]
             for title, r in today._group_speaking_resume_rows(sb, user_id, rows, now):
-                items.append(_resume_row(kind, title, r,
-                                         today._launch("speaking", session_id=str(r["id"]))))
+                class_item_id = str(r.get("class_assignment_item_id") or "")
+                if class_item_id in refused_items:
+                    continue
+                items.append(_resume_row(
+                    kind, title, r,
+                    today._launch("speaking", session_id=str(r["id"])),
+                    class_due=class_due_by_item.get(class_item_id) if class_item_id else None,
+                ))
             continue
         test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
         tests_by_id = today._load_resume_tests(sb, kind, test_ids)
@@ -204,10 +234,15 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
             test_id = str(r.get("test_id") or "")
             if not test_id:
                 continue
+            class_item_id = str(r.get("class_assignment_item_id") or "")
+            class_due = class_due_by_item.get(class_item_id) if class_item_id else None
+            # Mục 927 · D-1200: class dictation past its deadline is a dead end,
+            # also when the listening part was already handed in. Drop it.
+            if kind == "dictation" and class_item_id in refused_items:
+                continue
             title = titles.get(test_id) or {"reading": "Bài Reading", "listening": "Bài Listening",
                                             "dictation": "Chép chính tả"}[kind]
-            class_item = r.get("class_assignment_item_id")
-            scope = {"class_item": str(class_item)} if class_item else {}
+            scope = {"class_item": class_item_id} if class_item_id else {}
             if kind == "reading":
                 code = codes.get(test_id)
                 if not code:
@@ -228,7 +263,7 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
                     label = f"{label} Section {r['section_num']}"
                 name = titles.get(test_id)
                 title = f"{label} · {name}" if name else label
-            items.append(_resume_row(kind, title, r, href))
+            items.append(_resume_row(kind, title, r, href, class_due=class_due))
     if skill == "writing":
         draft = today._writing_draft(sb, user_id)
         if draft:
@@ -238,10 +273,21 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
     return [item for _ts, item in items[:RESUME_LIMIT]]
 
 
-def _resume_row(kind: str, title: str, row: Dict[str, Any], href: str):
+def _resume_row(
+    kind: str,
+    title: str,
+    row: Dict[str, Any],
+    href: str,
+    *,
+    class_due: Optional[Dict[str, Any]] = None,
+):
     started = today._parse_ts(row.get("started_at"))
-    return started, {"kind": kind, "title": title, "state": "in_progress", "href": href,
-                     "updated_at": today._iso(started) if started else None}
+    item: Dict[str, Any] = {"kind": kind, "title": title, "state": "in_progress", "href": href,
+                            "updated_at": today._iso(started) if started else None}
+    if class_due:
+        item["class_due_at"] = class_due["class_due_at"]
+        item["class_closed"] = class_due["class_closed"]
+    return started, item
 
 
 # ── submitted attempts (catalog `done`, least practised, history) ─────────────
@@ -660,35 +706,50 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             })
         return out
     from services.listening_test_grader import scored_question_count
+    attempt_cols = "id, test_id, score, band_estimate, grading_details, submitted_at" + (
+        ", scoring_policy, class_assignment_item_id" if skill == "listening" else ""
+    )
     rows = (sb.table(f"{skill}_test_attempts")
-            .select("id, test_id, score, band_estimate, grading_details, submitted_at"
-                    + (", scoring_policy" if skill == "listening" else ""))
+            .select(attempt_cols)
             .eq("user_id", user_id).eq("status", "submitted").is_("sitting_id", "null")
             .order("submitted_at", desc=True).limit(HISTORY_LIMIT).execute()).data or []
     test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
     tests: Dict[str, Dict[str, Any]] = {}
     if test_ids:
-        tests = {str(t["id"]): t for t in (sb.table(f"{skill}_tests").select("id, title, test_type")
+        test_cols = "id, title, test_type" + (", programme_id" if skill == "listening" else "")
+        tests = {str(t["id"]): t for t in (sb.table(f"{skill}_tests").select(test_cols)
                                            .in_("id", test_ids).execute()).data or []}
     out = []
     for r in rows:
         test = tests.get(str(r.get("test_id") or "")) or {}
         test_type = test.get("test_type")
-        total = scored_question_count(r.get("grading_details") or []) or None
-        score = r.get("score")
-        result = _result()
-        diagnostic = skill != "listening" or (r.get("scoring_policy") or "diagnostic") == "diagnostic"
-        if (test_type == "full" and total == 40 and diagnostic
-                and r.get("band_estimate") is not None):
-            result = _result(band=float(r["band_estimate"]))
-        elif total and score is not None:
-            result = _result(correct=int(score), total=int(total))
+        is_programme = skill == "listening" and today.is_standalone_programme_attempt(r, test)
+        if is_programme:
+            result = _result()
+            kind = "Tự đối chiếu"
+            href = today.listening_result_href(r, test, test_type)
+        else:
+            total = scored_question_count(r.get("grading_details") or []) or None
+            score = r.get("score")
+            result = _result()
+            diagnostic = skill != "listening" or (r.get("scoring_policy") or "diagnostic") == "diagnostic"
+            if (test_type == "full" and total == 40 and diagnostic
+                    and r.get("band_estimate") is not None):
+                result = _result(band=float(r["band_estimate"]))
+            elif total and score is not None:
+                result = _result(correct=int(score), total=int(total))
+            kind = _TEST_TYPE_LABEL.get(test_type, "Bài luyện")
+            href = (
+                today.listening_result_href(r, test, test_type)
+                if skill == "listening"
+                else today.review_href(skill, r["id"], test_type)
+            )
         out.append({
             "submitted_at": r.get("submitted_at"),
             "title": test.get("title") or f"Bài {skill.capitalize()}",
-            "kind": _TEST_TYPE_LABEL.get(test_type, "Bài luyện"), "source": "auto",
+            "kind": kind, "source": "auto",
             "result": result,
-            "href": today.review_href(skill, r["id"], test_type),
+            "href": href,
         })
     return out
 

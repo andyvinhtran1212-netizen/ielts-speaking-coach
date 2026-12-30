@@ -898,15 +898,17 @@ def _assert_exam_content_allowed(test: dict, user_id, class_item: str | None = N
 def _build_reading_test_detail(test_id: str, password: str | None = None,
                                user_id=None, class_item: str | None = None, sitting_id=None) -> dict:
     """Return the student-safe L3 test bundle with answer keys stripped.
-    Enforces the lock gate (F1) then drops the raw metadata (never leak the
-    password to the client)."""
+    Enforces the lock gate (F1) unless the caller already owns an active,
+    unexpired attempt for this test, then drops the raw metadata (never leak
+    the password to the client)."""
     test = dict(_fetch_published_test(test_id))
     decision = _assert_exam_content_allowed(test, user_id, class_item, sitting_id=sitting_id)
     if not decision.get("attempt_id"):
         require_active_cohort_for_cambridge(supabase_admin, test, user_id)
-    _require_test_unlocked(test, password)
     from services.mock_paper_policy import owned_delivery_snapshot
     attempt, snapshot = owned_delivery_snapshot(supabase_admin, "reading", test["id"], user_id, decision)
+    if attempt is None:
+        _require_test_unlocked(test, password)
     if snapshot is not None:
         from services.mock_player_context import reading_snapshot_bundle
         return reading_snapshot_bundle(snapshot, sign_images=_stamp_diagram_image_urls)
@@ -2062,6 +2064,9 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         for qn, ua in sorted(answers_by_qnum.items())
     ]
     result = grader.grade_attempt(user_answers, answer_key, module=test_row.get("module") or "academic")
+    if attempt.get("sitting_id"):
+        from services import mock_exam_service
+        mock_exam_service.drop_band_in_raw_exam(attempt, "reading", result)
 
     # Re-check the hard player deadline atomically with the final write. The
     # answer-key reads and grading above can straddle resume_expires_at even

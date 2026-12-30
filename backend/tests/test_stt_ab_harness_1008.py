@@ -150,6 +150,7 @@ def test_criteria_identical_pass_wer_boundary_59_samples_and_pending_calibration
                 {
                     "sample_id": s["sample_id"],
                     "stt_model": stt_m,
+                    "audio_hash": f"h-{s['sample_id']}",
                     "round_idx": r,
                     "status": "success",
                     "overall_band": 6.5,
@@ -510,8 +511,8 @@ def test_band_criteria_need_sixty_graded_pairs():
     ref = " ".join(f"w{i}" for i in range(100))
     samples, rows = _synthetic_ledger_rows(60, base_text=ref, cand_text=ref)
     regrade = [
-        {"sample_id": s["sample_id"], "stt_model": m, "round_idx": 0, "status": "success",
-         "overall_band": 6.5, "grader_model": "g"}
+        {"sample_id": s["sample_id"], "audio_hash": f"h-{s['sample_id']}", "stt_model": m, "round_idx": 0,
+         "status": "success", "overall_band": 6.5, "grader_model": "g"}
         for s in samples[:3] for m in ("whisper-1", "gpt-transcribe")
     ]
     rep = evaluate_ab_report(samples=samples, stt_rows=rows, regrade_rows=regrade)
@@ -645,3 +646,132 @@ def test_cli_never_prints_audio_path(capsys, monkeypatch, tmp_path: Path):
     assert "real-student-name" not in out.err + out.out
     assert cli_main.main(["report", "--manifest", str(tmp_path / "real-list.jsonl"), "--out-dir", str(tmp_path / "o")]) != 0
     assert "real-list" not in capsys.readouterr().err
+
+
+@pytest.fixture
+def live_mode(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: False)
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    return repo_root, tmp_path / "out"
+
+
+def _grade(samples, out_dir, repo_root, grader, max_usd=5.0):
+    return asyncio.run(
+        run_regrade(samples=samples, out_dir=out_dir, max_usd=max_usd, grader_fn=grader, repo_root=repo_root)
+    )
+
+
+class _Killed(BaseException):
+    """The process dies while the provider is working: no ``except Exception`` runs."""
+
+
+async def _killed(*_a, **_k):
+    raise _Killed
+
+
+@pytest.mark.parametrize("cap", ["nan", "inf", "-inf", "0", "-1"])
+def test_cap_must_be_a_finite_positive_number(live_mode, tmp_path: Path, cap):
+    repo_root, out_dir = live_mode
+    sample = _make_sample(tmp_path, "N1")
+    client = _FakeSTTClient(_killed)
+    with pytest.raises(ValueError, match="max-usd"):
+        _run([sample], out_dir, repo_root, max_usd=float(cap), client=client)
+    with pytest.raises(ValueError, match="max-usd"):
+        _grade([sample], out_dir, repo_root, _killed, max_usd=float(cap))
+    assert client.calls == []
+
+
+def test_second_run_on_the_same_dir_is_refused_before_any_call(live_mode, tmp_path: Path):
+    repo_root, out_dir = live_mode
+    samples = [_make_sample(tmp_path, "L1")]
+    refused: list[str] = []
+
+    async def _start_others(_model, _f, _kw):
+        for start in (
+            run_stt_ab(samples=samples, out_dir=out_dir, max_usd=1.0, repo_root=repo_root,
+                       probe_duration_fn=lambda _b, _m: 60.0, client_factory=lambda: _FakeSTTClient(_killed)),
+            run_regrade(samples=samples, out_dir=out_dir, max_usd=1.0, grader_fn=_killed, repo_root=repo_root),
+        ):
+            with pytest.raises(ValueError, match="Another run"):
+                await start
+            refused.append("x")
+        return _fake_resp("hello", 60.0)
+
+    _, report = _run(samples, out_dir, repo_root, max_usd=1.0, client=_FakeSTTClient(_start_others))
+    assert len(refused) == 4
+    assert report["cumulative_usd"] == pytest.approx(0.006 + 0.0045)
+    _run(samples, out_dir, repo_root, max_usd=1.0, rounds=2)  # The lock is free again.
+
+
+def test_a_call_cut_off_by_a_crash_stays_on_the_bill(live_mode, tmp_path: Path):
+    repo_root, out_dir = live_mode
+    samples = [_make_sample(tmp_path, "K1")]
+    with pytest.raises(_Killed):
+        _run(samples, out_dir, repo_root, max_usd=1.0, client=_FakeSTTClient(_killed))  # whisper-1: 0.006
+    # 0.006 lost + 0.006 again fits 0.013; the candidate call (0.0045) does not.
+    client, report = _run(samples, out_dir, repo_root, max_usd=0.013)
+    assert [model for model, _ in client.calls] == ["whisper-1"]
+    assert report["stopped_reason"] == "dừng vì chạm trần"
+    assert report["cumulative_usd"] == pytest.approx(0.012)
+
+    _, report = _run(samples, out_dir, repo_root, max_usd=1.0, rounds=2)
+    assert report["cumulative_usd"] == pytest.approx(0.006 + 2 * (0.006 + 0.0045))
+    with pytest.raises(_Killed):
+        _grade(samples, out_dir, repo_root, _killed)
+    rep = recompute_report(samples=samples, out_dir=out_dir, repo_root=repo_root)
+    assert rep["cumulative_usd"] == pytest.approx(0.027 + 0.11)
+    assert rep["models"]["whisper-1"]["error_count"] == 0
+
+
+def test_criteria_ignore_samples_removed_from_the_manifest(live_mode, tmp_path: Path):
+    ref = " ".join(f"w{i}" for i in range(100))
+    samples, rows = _synthetic_ledger_rows(60, base_text=ref, cand_text=ref)
+    gone, gone_rows = _synthetic_ledger_rows(80, base_text=ref, cand_text="wrong", cand_lat=9000)
+    old = [r for r in gone_rows if r["sample_id"] >= "S060"]
+    old.append({**old[-1], "status": "error", "model": "gpt-transcribe"})
+    regrade = [
+        {"sample_id": s["sample_id"], "audio_hash": f"h-{s['sample_id']}", "stt_model": m, "round_idx": 0,
+         "status": "success", "overall_band": 4.0 if (s["sample_id"] >= "S060" and m != "whisper-1") else 6.5,
+         "grader_model": "g"}
+        for s in gone for m in ("whisper-1", "gpt-transcribe")
+    ]
+    rep = evaluate_ab_report(samples=samples, stt_rows=old + rows, regrade_rows=regrade, cumulative_usd=9.0)
+    clean = evaluate_ab_report(samples=samples, stt_rows=rows, regrade_rows=regrade[:120], cumulative_usd=9.0)
+    assert rep == clean
+    assert {c["id"]: c["status"] for c in rep["criteria"]}["latency_p95"] == "ĐẠT"
+
+
+def test_replaced_recording_is_graded_and_reported_afresh(live_mode, tmp_path: Path):
+    repo_root, out_dir = live_mode
+    sample = _make_sample(tmp_path, "R1")
+    seen: list[str] = []
+
+    async def _grader(*, transcript, **_kw):
+        seen.append(transcript)
+        return {"overall_band": 5.0 if transcript == "old words" else 7.0, "model_used": "g"}
+
+    def _say(text):
+        return _FakeSTTClient(lambda *_a: asyncio.sleep(0, result=_fake_resp(text, 60.0)))
+
+    _run([sample], out_dir, repo_root, max_usd=5.0, rounds=2, client=_say("old words"))
+    _grade([sample], out_dir, repo_root, _grader)
+    before = sample.audio_path.read_bytes()
+
+    sample.audio_path.write_bytes(b"a new recording")
+    # Not transcribed yet: the old transcript must not be graded or reported for it.
+    assert _grade([sample], out_dir, repo_root, _grader)["regrade"]["candidate_vs_baseline"]["n"] == 0
+    assert seen == ["old words"] * 3
+
+    _run([sample], out_dir, repo_root, max_usd=5.0, rounds=2, client=_say("new words"))
+    rep = _grade([sample], out_dir, repo_root, _grader)
+    assert seen[3:] == ["new words"] * 3
+    assert rep["regrade"]["candidate_vs_baseline"]["n"] == 1
+    assert rep["models"]["whisper-1"]["success_turns"] == 2
+
+    # Back to the first recording: its grades still stand, nothing is paid for twice.
+    sample.audio_path.write_bytes(before)
+    _grade([sample], out_dir, repo_root, _grader)
+    sample.audio_path.unlink()
+    assert recompute_report(samples=[sample], out_dir=out_dir, repo_root=repo_root)["regrade"]["candidate_vs_baseline"]["n"] == 1
+    assert len(seen) == 6

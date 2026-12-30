@@ -21,8 +21,8 @@ from urllib.parse import urlencode
 from models.admin_attention import AdminAttentionOut, InstructorAttentionOut
 from routers import admin_attention as mod
 from services import admin_learner_directory as directory
-from services import (incident_inbox, learner_attention, learner_care_notes, ops_thresholds, speaking_mock_queue,
-                      staff_attention, staff_scope, test_data_visibility)
+from services import (incident_inbox, learner_attention, learner_care_notes, ops_thresholds, runtime_flags,
+                      speaking_mock_queue, staff_attention, staff_scope, test_data_visibility)
 from tests.test_admin_incidents import FakeDB as _IncidentDB
 from tests.test_admin_learners import (C_A, C_B, DEFAULTS, NOW, S_LAN, S_MINH, S_OFFLINE, U_ADMIN, U_LAN,
                                        U_MINH, U_TEACH, U_TEACH_B, _as, _ago, _DB)
@@ -91,7 +91,8 @@ def db(monkeypatch):
     fake.rows["students"][0]["instructor_id"] = U_TEACH
     fake.rows["students"][1]["instructor_id"] = U_TEACH_B
     # Item 417: the Speaking mock and care-note rows read the same fake (empty tables here).
-    for module in (directory, learner_attention, staff_scope, staff_attention, speaking_mock_queue,
+    runtime_flags.clear_cache()
+    for module in (runtime_flags, directory, learner_attention, staff_scope, staff_attention, speaking_mock_queue,
                    learner_care_notes):
         monkeypatch.setattr(module, "supabase_admin", fake)
     # Item 397: the "Sự cố" row reads the incident inbox (its own fake; no groups here).
@@ -165,6 +166,54 @@ def test_exams_today_uses_the_vietnam_day_at_any_utc_hour(db, utc_hour):
                                viewer_id=None, hide_test=False)
     row = staff_attention.q_exams_today(ctx)
     assert row["count"] == 2, (utc_hour, vn_day)
+
+
+def _exams_today(db, monkeypatch, rows, *, flag=True):
+    db.rows["mock_exams"] = [{"status": "published", "open_from": None, **r} for r in rows]
+    monkeypatch.setattr(staff_attention.runtime_flags, "is_enabled_strict", lambda *_a, **_k: flag)
+    return staff_attention.q_exams_today(staff_attention._Ctx(
+        now=NOW, thresholds=dict(DEFAULTS), cohort_ids=None, viewer_id=None, hide_test=False))
+
+
+def _vn(day, hour, minute=0):
+    return datetime.combine(VN_TODAY + timedelta(days=day), time(hour, minute),
+                            tzinfo=staff_attention.VN).astimezone(timezone.utc)
+
+
+@pytest.mark.parametrize("exam, counted_at", [
+    ({"exam_mode": "live", "starts_at": (0, 19)}, (0, 19)),
+    ({"exam_mode": "sequential", "starts_at": (0, 0)}, (0, 0)),
+    ({"exam_mode": "live", "starts_at": (0, 23, 59)}, (0, 23, 59)),
+    ({"exam_mode": "live", "starts_at": (-1, 23, 59)}, None),
+    ({"exam_mode": "live", "starts_at": (1, 0)}, None),
+    ({"exam_mode": "live", "starts_at": (0, 19), "status": "draft"}, None),
+    # Scheduled before migration 445.
+    ({"exam_mode": "sequential", "open_from": (0, 8)}, (0, 8)),
+    # Both columns filled after a mode change: the mode says which one counts.
+    ({"exam_mode": "live", "starts_at": (0, 19), "open_from": (0, 8)}, (0, 19)),
+    ({"exam_mode": "live", "starts_at": (3, 19), "open_from": (0, 8)}, None),
+    ({"exam_mode": "retake", "starts_at": (0, 19), "open_from": (3, 8)}, None),
+    ({"exam_mode": "self_paced", "starts_at": (3, 19), "open_from": (0, 8)}, (0, 8)),
+])
+def test_exams_today_reads_the_start_that_fits_the_mode(db, monkeypatch, exam, counted_at):
+    exam = {k: _vn(*v).isoformat() if isinstance(v, tuple) else v for k, v in exam.items()}
+    row = _exams_today(db, monkeypatch, [{"id": "x", **exam}])
+    assert row["count"] == (1 if counted_at else 0)
+    assert staff_attention._parse(row["oldest_at"]) == (_vn(*counted_at) if counted_at else None)
+
+
+def test_exams_today_ignores_starts_at_while_the_flag_is_off(db, monkeypatch):
+    row = _exams_today(db, monkeypatch, [{"id": "x", "starts_at": _vn(0, 19).isoformat()}], flag=False)
+    assert row["count"] == 0
+
+
+def test_exams_today_is_an_error_when_the_flag_cannot_be_read(db, monkeypatch):
+    def broken(*_a, **_k):
+        raise staff_attention.runtime_flags.FlagLookupError("mock_exam_audiences")
+    monkeypatch.setattr(staff_attention.runtime_flags, "is_enabled_strict", broken)
+    out = _admin()
+    assert out["queues"]["exams_today"]["error"] is True and out["queues"]["exams_today"]["count"] is None
+    assert out["sources_failed"] == ["exams_today"]
 
 
 def test_rows_without_a_source_yet_are_unavailable_never_zero(db):

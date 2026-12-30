@@ -2,12 +2,36 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from eval.stt_ab.privacy import SttAbError
+
 TurnKey = tuple[str, str, str, int]
+
+_LOCK_FILE = ".run.lock"
+
+
+@contextmanager
+def run_lock(out_dir: Path) -> Iterator[None]:
+    """Hold ``out_dir`` for one run; two runs would each see the same budget as unspent.
+
+    The kernel drops the lock when the process ends, so a crash never leaves it behind.
+    """
+    fd = os.open(str(out_dir / _LOCK_FILE), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise SttAbError("Another run is using this --out-dir; wait for it to finish.") from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def turn_key(sample_id: str, audio_hash: str, model: str, round_idx: int) -> TurnKey:
@@ -92,6 +116,16 @@ def cumulative_spent_usd(rows: list[dict[str, Any]]) -> float:
         except (TypeError, ValueError):
             continue
     return total
+
+
+def unsettled_calls(reservations: list[dict[str, Any]], *ledgers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Reservations whose outcome was never written: the run stopped during that call.
+
+    The provider may have billed it, so the reserve keeps counting towards the cap. The
+    turn itself may run again, like a timed-out one, because the money is already counted.
+    """
+    settled = {row.get("call_id") for rows in ledgers for row in rows}
+    return [row for row in reservations if row.get("call_id") not in settled]
 
 
 def completed_keys(rows: list[dict[str, Any]]) -> set[TurnKey]:

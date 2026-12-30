@@ -1,8 +1,9 @@
 """In-process health registry for backend background loops (BG-LOOP-HEALTH-1).
 
-Tracks the 5 background loops started from FastAPI lifespan:
+Tracks the 6 background loops started from FastAPI lifespan:
   - ai_model_overrides
   - writing_reaper
+  - full_test_reaper
   - retake_reaper
   - course_timer_reaper
   - row_growth_alert

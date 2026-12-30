@@ -80,12 +80,13 @@ describe('check bắt buộc của staging luôn báo về', () => {
     const j = jobs(read('backend-tests.yml'));
     assert.ok(j.changes, 'thiếu job `changes`');
     assert.ok(j.changes.some((l) => l.includes("run_backend: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_backend }}")), 'thiếu output run_backend');
-    assert.ok(j.changes.some((l) => l.includes("run_pg17: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_pg17 }}")), 'thiếu output run_pg17');
+    assert.ok(j.changes.some((l) => l.includes("run_pg17: ${{ github.event_name == 'push' && steps.pg17.outputs.run_pg17 || github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_pg17 }}")), 'thiếu output run_pg17');
     assert.ok(j.changes.some((l) => l.includes("'backend/tests/conftest.py'")), 'run_pg17 thiếu conftest.py');
     assert.ok(j.changes.some((l) => l.includes("'backend/tests/*_postgres.py'")), 'run_pg17 thiếu *_postgres.py');
     const testsGate = "(github.event_name == 'push' || needs.changes.outputs.run_tests != 'false')";
     const backendGate = "(github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_backend != 'false'))";
-    const pg17Gate = "(github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false'))";
+    // Mục 1335: bộ tham khảo PG17 đọc quyết định của `changes` cho cả push.
+    const pg17Gate = "needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false'";
     for (const [key, expectedGate] of [
       ['backend-collect', backendGate],
       ['backend-pg17', pg17Gate],
