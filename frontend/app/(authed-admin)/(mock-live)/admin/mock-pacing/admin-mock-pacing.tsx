@@ -15,7 +15,7 @@ import styles from './admin-mock-pacing.module.css';
 type Timeline = { qNum: string; at: string; gapSeconds: number | null; isAnswered: boolean };
 type QuestionSection = { kind: 'questions'; startedAt: string | null; endedAt: string | null; answered: number | null; total: number | null; timeline: Timeline[]; answersInFinalMinutes: number | null; idleTailSeconds: number | null; workedInPaperOrder: boolean | null; longGapCount: number };
 type WritingSection = { kind: 'writing'; startedAt: string | null; endedAt: string | null; tasks: { task: string; wordCount: number | null; lastSavedAt: string | null }[] };
-type Pacing = { sittingId: string; examId: string; studentName: string; examCode: string; status: string; sections: Record<string, QuestionSection | WritingSection> };
+type Pacing = { sittingId: string; examId: string; studentName: string; examCode: string; status: string; sections: Record<string, QuestionSection | WritingSection>; writingLabels?: Record<string, string> | null };
 
 const LABEL: Record<string, string> = { listening: 'Listening', reading: 'Reading', writing: 'Writing' };
 
@@ -63,11 +63,18 @@ function QuestionPacing({ section, data }: { section: string; data: QuestionSect
   );
 }
 
-function WritingPacing({ data }: { data: WritingSection }) {
+function WritingPacing({ data, labels }: { data: WritingSection; labels?: Record<string, string> | null }) {
+  const validLabels = labels && Object.keys(labels).length ? labels : null;
+  const visibleTasks = validLabels
+    ? data.tasks.filter((task) => task.task in validLabels || (task.wordCount != null && task.wordCount > 0) || Boolean(task.lastSavedAt))
+    : data.tasks;
   return (
     <AdminV2Section eyebrow="Bản nháp tự lưu" title="Writing" aside={<span className={styles.time}>{fmtTime(data.startedAt)} → {fmtTime(data.endedAt)}</span>}>
       <div className={styles.kpis}>
-        {data.tasks.map((task) => <div key={task.task}><span>{task.task === 'task1' ? 'Task 1 · số từ' : 'Task 2 · số từ'}</span><strong>{task.wordCount ?? '—'}</strong><small>Lưu cuối {fmtTime(task.lastSavedAt)}</small></div>)}
+        {visibleTasks.map((task) => {
+          const label = validLabels?.[task.task] || (task.task === 'task1' ? 'Task 1' : 'Task 2');
+          return <div key={task.task}><span>{label} · số từ</span><strong>{task.wordCount ?? '—'}</strong><small>Lưu cuối {fmtTime(task.lastSavedAt)}</small></div>;
+        })}
       </div>
       <p className={adminV2Styles.muted}>Writing không có timestamp theo từng câu. Số từ và giờ lưu cuối đến từ bản nháp autosave trên máy chủ.</p>
     </AdminV2Section>
@@ -118,7 +125,7 @@ export function AdminMockPacing({ sittingId }: { sittingId: string }) {
         {['listening', 'reading', 'writing'].map((section) => {
           const value = data.sections[section];
           if (!value) return null;
-          return value.kind === 'writing' ? <WritingPacing key={section} data={value} /> : <QuestionPacing key={section} section={section} data={value} />;
+          return value.kind === 'writing' ? <WritingPacing key={section} data={value} labels={data.writingLabels} /> : <QuestionPacing key={section} section={section} data={value} />;
         })}
       </>}
     </AdminV2Page>

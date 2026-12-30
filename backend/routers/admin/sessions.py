@@ -440,6 +440,69 @@ async def admin_get_alerts(
 
 _REGRADE_AUDIO_BUCKET = "audio-responses"
 
+# Mục 688 Phần A (D-810): keys preserved from prior feedback on admin regrade.
+# Mục 753 (D-929 / D-918): `off_topic_verdict` is handled separately below
+# (validated via `_parse_off_topic_verdict`, kept only when not re-transcribed,
+# and capped via `routers.grading._apply_off_topic_penalty`).
+_REGRADE_KEEP_SIGNAL_KEYS = (
+    "length_warning",
+    "audio_duration_seconds",
+    "length_soft_threshold",
+    "grammar_check",
+    "pronunciation",
+    "vocab_recommendations",
+)
+_REGRADE_KEEP_SIGNAL_KEYS_RETRANSCRIBED = (
+    "length_warning",
+    "audio_duration_seconds",
+    "length_soft_threshold",
+    "pronunciation",
+)
+
+
+def _parse_old_feedback(raw_fb: object) -> dict:
+    if not raw_fb:
+        return {}
+    try:
+        parsed = json.loads(raw_fb) if isinstance(raw_fb, str) else raw_fb
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    if not isinstance(parsed, dict) or parsed.get("_failed"):
+        return {}
+    return parsed
+
+
+def _parse_off_topic_verdict(raw: object):
+    """Convert stored ``off_topic_verdict`` dict to an object for ``_apply_off_topic_penalty``.
+
+    Returns ``None`` unless ``raw`` is a dict whose ``is_on_topic`` is strictly a
+    ``bool`` (missing or non-bool means no verdict: neither keep nor penalize).
+    """
+    if not isinstance(raw, dict):
+        return None
+    is_on_topic = raw.get("is_on_topic")
+    if not isinstance(is_on_topic, bool):
+        return None
+    from types import SimpleNamespace
+    return SimpleNamespace(is_on_topic=is_on_topic, reasoning=raw.get("reasoning"))
+
+
+def _oldest_iso_timestamp(values: list[str]) -> str | None:
+    parsed: list[tuple[datetime, str]] = []
+    for raw in values:
+        if not raw:
+            continue
+        try:
+            dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            parsed.append((dt, str(raw)))
+        except ValueError:
+            continue
+    if parsed:
+        return min(parsed, key=lambda item: item[0])[1]
+    return min(values) if values else None
+
 # In-process per-session lock table (single-process deployment only; does NOT
 # coordinate across multiple worker processes or replicas).
 #
@@ -528,7 +591,13 @@ def _regrade_round_band(v: float) -> float:
     return max(1.0, min(9.0, rounded))
 
 
-def _reattach_pronunciation_for_regrade(grading: dict, response_id: str, mode: str) -> None:
+def _reattach_pronunciation_for_regrade(
+    grading: dict,
+    response_id: str,
+    mode: str,
+    *,
+    prefetched_row: dict | None = None,
+) -> None:
     """Audit 2026-07-02 (P1) — re-attach the audio-measured pronunciation band to
     a regraded response, in place. The grader no longer scores pronunciation
     (Azure does, during the original grade); a regrade only re-scores FC/LR/GRA,
@@ -539,14 +608,17 @@ def _reattach_pronunciation_for_regrade(grading: dict, response_id: str, mode: s
         return
     try:
         from routers.grading import _pron_band_from_scores
-        row = (
-            supabase_admin.table("responses")
-            .select("pronunciation_score, pronunciation_fluency, feedback")
-            .eq("id", response_id)
-            .limit(1)
-            .execute()
-        )
-        r = (row.data or [{}])[0]
+        if prefetched_row is not None:
+            r = prefetched_row
+        else:
+            row = (
+                supabase_admin.table("responses")
+                .select("pronunciation_score, pronunciation_fluency, feedback")
+                .eq("id", response_id)
+                .limit(1)
+                .execute()
+            )
+            r = (row.data or [{}])[0]
         band_p = _pron_band_from_scores(r.get("pronunciation_score"), r.get("pronunciation_fluency"))
         if band_p is None:
             return
@@ -651,8 +723,20 @@ def _regrade_compute_session_bands(session_id: str) -> dict:
     return {"overall_band": overall, "band_fc": band_fc, "band_lr": band_lr, "band_gra": band_gra, "band_p": band_p}
 
 
-def _regrade_incomplete_response_ids(session_id: str) -> list[str]:
-    """Return persisted or missing responses that prevent canonical completion."""
+def _is_session_ever_completed(session: dict) -> bool:
+    """Return True when a session has already been finished by the learner (Mục 1009)."""
+    status = session.get("status")
+    return status == "completed" or (
+        status == "grading_failed" and bool(session.get("completed_at"))
+    )
+
+
+def _regrade_incomplete_response_ids(
+    session_id: str,
+    *,
+    ignore_unanswered: bool = False,
+) -> list[str]:
+    """Return persisted (or missing, when ``ignore_unanswered=False``) responses blocking completion."""
     question_result = (
         supabase_admin.table("questions")
         .select("id, question_type")
@@ -685,18 +769,40 @@ def _regrade_incomplete_response_ids(session_id: str) -> list[str]:
         for row in responses
         if row.get("grading_status") == "failed" or row.get("overall_band") is None
     ]
-    answered_question_ids = {row.get("question_id") for row in responses if row.get("question_id")}
-    incomplete.extend(
-        f"question:{question_id}:missing_response"
-        for question_id in (row.get("id") for row in regular_questions)
-        if question_id and question_id not in answered_question_ids
-    )
+    if not ignore_unanswered:
+        answered_question_ids = {row.get("question_id") for row in responses if row.get("question_id")}
+        incomplete.extend(
+            f"question:{question_id}:missing_response"
+            for question_id in (row.get("id") for row in regular_questions)
+            if question_id and question_id not in answered_question_ids
+        )
     incomplete.extend(
         f"response:{row.get('id') or 'unknown'}:unknown_question"
         for row in responses
         if not row.get("question_id") or row.get("question_id") not in question_ids
     )
     return list(dict.fromkeys(incomplete))
+
+
+def _load_regrade_prior_row_sync(response_id: str) -> dict:
+    try:
+        prev_res = (
+            supabase_admin.table("responses")
+            .select("feedback, recorded_at, persisted_at, pronunciation_score, pronunciation_fluency")
+            .eq("id", response_id)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        logger.warning(
+            "[regrade] prior response read failed response=%s: %s",
+            response_id, type(exc).__name__,
+        )
+        raise HTTPException(
+            503,
+            f"Response {response_id}: chưa đọc được dữ liệu bài cũ. Vui lòng thử lại.",
+        ) from None
+    return (prev_res.data or [{}])[0] if prev_res.data else {}
 
 
 def _persist_regraded_response_sync(
@@ -710,17 +816,81 @@ def _persist_regraded_response_sync(
     transcript: str,
     re_transcribed: bool,
     session_id: str | None = None,
+    *,
+    prev_row: dict | None = None,
+    user_id: str | None = None,
 ) -> dict:
-    # Audit 2026-07-02 (P1) — the grader no longer scores pronunciation (Azure
-    # measures it server-side during the original grade). A regrade re-grades
-    # FC/LR/GRA only; the audio is UNCHANGED, so re-attach the previously
-    # audio-measured P band instead of dropping it — otherwise result/history
-    # pages and _regrade_compute_session_bands lose pronunciation after a regrade.
-    _reattach_pronunciation_for_regrade(grading, response_id, mode)
+    # Audit 2026-07-02 (P1) — re-attach previously audio-measured P band.
+    _reattach_pronunciation_for_regrade(grading, response_id, mode, prefetched_row=prev_row)
     grading = _regrade_apply_heuristic_caps(grading, word_count, part)  # recomputes overall incl. P
+    # Mục 753 (D-929 / D-918): apply the live off-topic cap AFTER pronunciation
+    # merge and heuristic caps, BEFORE persisting or recomputing session bands.
+    if not re_transcribed:
+        prior_verdict = _parse_off_topic_verdict(grading.get("off_topic_verdict"))
+        if prior_verdict is not None:
+            from routers.grading import _apply_off_topic_penalty
+            _apply_off_topic_penalty(grading, prior_verdict, is_practice=(mode == "practice"))
 
     now = datetime.now(timezone.utc).isoformat()
     old_count = resp.get("regrade_count") or 0
+
+    # Recheck session content retention right before overwriting response feedback
+    # or inserting replacement grammar recommendations.
+    if session_id:
+        _assert_session_unpurged_in_db(session_id)
+
+    # Mục 688 Phần A (D-810): practice mode only — remember old rec ids, insert
+    # new rows anchored to the original timestamp, write responses, then delete
+    # the remembered old ids. On responses write failure, roll back the new rows.
+    old_rec_ids: list[str] = []
+    inserted_rec_ids: list[str] = []
+    can_replace_old_recs = False
+    if mode == "practice" and session_id and user_id:
+        from routers.grading import _insert_grammar_recommendations, _premint_grammar_rec_ids
+
+        old_rec_rows: list[dict] = []
+        try:
+            old_rec_rows = (
+                supabase_admin.table("grammar_recommendations")
+                .select("id, created_at")
+                .eq("response_id", response_id)
+                .execute()
+            ).data or []
+            old_rec_ids = [str(r["id"]) for r in old_rec_rows if r.get("id")]
+            can_replace_old_recs = True
+        except Exception as exc:
+            logger.warning(
+                "[regrade] grammar_recommendations read failed response=%s: %s",
+                response_id, type(exc).__name__,
+            )
+
+        new_recs = grading.get("grammar_recommendations") or []
+        # Without the old ids the old rows cannot be removed, so adding new ones
+        # would leave two sets for one response. Keep the old set, as when the
+        # insert itself fails.
+        if new_recs and can_replace_old_recs:
+            _premint_grammar_rec_ids(grading)
+            prior = prev_row or {}
+            rec_created_at = (
+                _oldest_iso_timestamp([str(r["created_at"]) for r in old_rec_rows if r.get("created_at")])
+                or prior.get("recorded_at")
+                or prior.get("persisted_at")
+            )
+            try:
+                _insert_grammar_recommendations(
+                    new_recs,
+                    user_id=user_id,
+                    session_id=session_id,
+                    response_id=response_id,
+                    created_at=rec_created_at,
+                )
+                inserted_rec_ids = [str(r["rec_id"]) for r in new_recs if r.get("rec_id")]
+            except Exception as exc:
+                logger.warning(
+                    "[regrade] grammar_recommendations insert failed response=%s: %s",
+                    response_id, type(exc).__name__,
+                )
+                can_replace_old_recs = False
 
     # Persist the preserved P as the canonical final_band_p so the session
     # aggregator (final_band_p precedence) keeps pronunciation. None (test mode
@@ -736,21 +906,47 @@ def _persist_regraded_response_sync(
     if re_transcribed:
         update["transcript"] = transcript
 
-    # Recheck session content retention right before overwriting response feedback.
-    if session_id:
-        _assert_session_unpurged_in_db(session_id)
-
     # Best-effort: save regrade metadata (columns may not exist on old deployments)
     try:
-        full_update = {
-            **update,
-            "last_regraded_at": now,
-            "last_regraded_by": admin_email,
-            "regrade_count":    old_count + 1,
-        }
-        supabase_admin.table("responses").update(full_update).eq("id", response_id).execute()
+        try:
+            full_update = {
+                **update,
+                "last_regraded_at": now,
+                "last_regraded_by": admin_email,
+                "regrade_count":    old_count + 1,
+            }
+            supabase_admin.table("responses").update(full_update).eq("id", response_id).execute()
+        except Exception:
+            supabase_admin.table("responses").update(update).eq("id", response_id).execute()
     except Exception:
-        supabase_admin.table("responses").update(update).eq("id", response_id).execute()
+        if inserted_rec_ids:
+            try:
+                (
+                    supabase_admin.table("grammar_recommendations")
+                    .delete()
+                    .in_("id", inserted_rec_ids)
+                    .execute()
+                )
+            except Exception as del_exc:
+                logger.warning(
+                    "[regrade] could not roll back new grammar_recommendations response=%s: %s",
+                    response_id, type(del_exc).__name__,
+                )
+        raise
+
+    if mode == "practice" and can_replace_old_recs and old_rec_ids:
+        try:
+            (
+                supabase_admin.table("grammar_recommendations")
+                .delete()
+                .in_("id", old_rec_ids)
+                .execute()
+            )
+        except Exception as exc:
+            logger.warning(
+                "[regrade] old grammar_recommendations cleanup failed response=%s: %s",
+                response_id, type(exc).__name__,
+            )
 
     return {"overall_band": grading["overall_band"], "re_transcribed": re_transcribed}
 
@@ -797,86 +993,65 @@ def _load_regrade_response_context_sync(response_id: str) -> tuple[dict, dict, s
 def _finalize_regrade_response_sync(session_id: str, admin_email: str, session: dict | None = None) -> tuple[dict, list[str], bool]:
     # G-2: single worker-thread function under per-session lock covering read ->
     # incomplete check -> band compute -> session write -> G-1 re-read -> class sync.
+    # Mục 1009: preserve status="completed" and old bands for ever-completed sessions.
     session = session or {"id": session_id}
     with _session_finalize_lock(session_id):
         bands = _regrade_compute_session_bands(session_id)
         session_updated = False
-        incomplete_ids = _regrade_incomplete_response_ids(session_id)
+        ever_completed_init = _is_session_ever_completed(session)
+        incomplete_ids = _regrade_incomplete_response_ids(
+            session_id, ignore_unanswered=ever_completed_init
+        )
         all_band_vals = [bands.get("overall_band")] + [
             bands.get(k) for k in ("band_fc", "band_lr", "band_gra", "band_p")
         ]
-        if not all(v is None for v in all_band_vals):
+        if not all(v is None for v in all_band_vals) or ever_completed_init:
             now = datetime.now(timezone.utc).isoformat()
-            repaired_completed_at: str | None = None
-
-            if incomplete_ids and session.get("mode") != "test_full" and is_resume_active(session):
-                logger.info(
-                    "[admin/regrade-response] keeping active session in_progress session=%s remaining_failed=%d",
-                    session_id, len(incomplete_ids),
-                )
-                return bands, incomplete_ids, False
-
-            def _build_update(cur_bands: dict, cur_incomplete: list[str], ts: str, done_at: str | None) -> dict:
-                upd: dict = {**cur_bands}
-                if cur_incomplete:
-                    upd.update({
-                        "status": "grading_failed",
-                        "error_code": "grading_failed",
-                        "error_message": f"Admin regrade còn {len(cur_incomplete)} response lỗi hoặc thiếu band.",
-                        "failed_step": "admin_regrade_response",
-                        "last_error_at": ts,
-                    })
-                else:
-                    upd.update({
-                        "status": "completed",
-                        "error_code": None,
-                        "error_message": None,
-                        "failed_step": None,
-                        "last_error_at": None,
-                    })
-                    if not session.get("completed_at") and done_at:
-                        upd["completed_at"] = done_at
-                return upd
-
-            if not incomplete_ids:
-                repaired_completed_at = _resolve_repair_completed_at(session)
-            _write_session_with_regrade_meta_fallback(
+            wrote, _ever_c, incomplete_ids, repaired_completed_at, effective_session = _commit_repaired_session_sync(
                 session_id,
-                _build_update(bands, incomplete_ids, now, repaired_completed_at),
-                admin_email=admin_email,
+                session,
+                bands,
+                failed_step="admin_regrade_response",
                 now=now,
-                bump_regrade_count=False,
+                extra_meta={"last_regraded_at": now, "last_regraded_by": admin_email},
+                error_message_builder=lambda n: f"Admin regrade còn {n} response lỗi hoặc thiếu band.",
             )
+            if not wrote:
+                return bands, incomplete_ids, False
 
             # G-1: re-read responses once inside the lock; if a concurrent learner
             # write shifted bands, rewrite sessions before syncing class ledger score.
             reread_bands = _regrade_compute_session_bands(session_id)
             if reread_bands != bands:
                 bands = reread_bands
-                incomplete_ids = _regrade_incomplete_response_ids(session_id)
+                reread_ever_completed = _is_session_ever_completed(effective_session)
                 reread_vals = [bands.get("overall_band")] + [
                     bands.get(k) for k in ("band_fc", "band_lr", "band_gra", "band_p")
                 ]
-                if not all(v is None for v in reread_vals):
-                    if incomplete_ids and session.get("mode") != "test_full" and is_resume_active(session):
-                        return bands, incomplete_ids, False
+                if not all(v is None for v in reread_vals) or reread_ever_completed:
                     reread_now = datetime.now(timezone.utc).isoformat()
-                    repaired_completed_at = None if incomplete_ids else _resolve_repair_completed_at(session)
-                    _write_session_with_regrade_meta_fallback(
+                    wrote, _ever_c, incomplete_ids, repaired_completed_at, effective_session = _commit_repaired_session_sync(
                         session_id,
-                        _build_update(bands, incomplete_ids, reread_now, repaired_completed_at),
-                        admin_email=admin_email,
+                        effective_session,
+                        bands,
+                        failed_step="admin_regrade_response",
                         now=reread_now,
-                        bump_regrade_count=False,
+                        extra_meta={"last_regraded_at": reread_now, "last_regraded_by": admin_email},
+                        error_message_builder=lambda n: f"Admin regrade còn {n} response lỗi hoặc thiếu band.",
                     )
+                    if not wrote:
+                        return bands, incomplete_ids, False
                 else:
+                    incomplete_ids = _regrade_incomplete_response_ids(
+                        session_id, ignore_unanswered=reread_ever_completed
+                    )
                     return bands, incomplete_ids, False
 
             session_updated = not incomplete_ids
             logger.info("[admin/regrade-response] session bands updated session=%s overall_band=%s", session_id, bands["overall_band"])
             # Only a canonical-complete result may replace the class ledger score.
             if session_updated:
-                _record_repaired_class_handin(session, bands.get("overall_band"), repaired_completed_at)
+                _record_repaired_class_handin(effective_session, bands.get("overall_band"), repaired_completed_at)
                 sync_class_item_score(supabase_admin, session_id)
         return bands, incomplete_ids, session_updated
 
@@ -922,92 +1097,78 @@ def _finalize_regrade_session_sync(
 ) -> tuple[list[str], bool, dict]:
     # G-2: single worker-thread function under per-session lock covering
     # incomplete check -> band compute -> session write -> G-1 re-read -> class sync.
+    # Mục 1009: preserve status="completed" and old bands for ever-completed sessions.
     session = session or {"id": session_id}
     with _session_finalize_lock(session_id):
-        def _build_update(cur_bands: dict, cur_failed_ids: list[str], ts: str, done_at: str | None) -> dict:
-            if cur_failed_ids:
-                # Mark session as degraded so the admin knows it needs attention.
-                # Do NOT restore status="completed" — the band scores are untrustworthy
-                # because some responses kept their old scores.
-                return {
-                    **cur_bands,
-                    "status": "grading_failed",
-                    "error_code": "grading_failed",
-                    "error_message": (
-                        f"Admin regrade chỉ hoàn tất một phần: {regraded} response thành công, "
-                        f"{len(cur_failed_ids)} response lỗi."
-                    ),
-                    "failed_step": "admin_regrade_session",
-                    "last_error_at": ts,
-                }
-            upd = {
-                **cur_bands,
-                "status": "completed",
-                "error_code": None,
-                "error_message": None,
-                "failed_step": None,
-                "last_error_at": None,
-            }
-            if not session.get("completed_at") and done_at:
-                upd["completed_at"] = done_at
-            return upd
-
-        # Read persisted truth back after the loop. A grader call can return without
-        # producing a usable row, and a response outside the immediate exception
-        # list may still be failed/missing-band. Neither repair mode may finalize
-        # the session while any such row remains.
-        remaining_ids = _regrade_incomplete_response_ids(session_id)
+        remaining_ids = _regrade_incomplete_response_ids(
+            session_id, ignore_unanswered=_is_session_ever_completed(session)
+        )
         merged_failed_ids = list(dict.fromkeys([*failed_ids, *remaining_ids]))
         partial_failure = len(merged_failed_ids) > 0
 
-        # Recompute session-level bands from all responses (including already-good ones)
         bands = _regrade_compute_session_bands(session_id)
         now = datetime.now(timezone.utc).isoformat()
-        repaired_completed_at: str | None = None
+        try:
+            current_regrade_count = ((supabase_admin.table("sessions").select("regrade_count").eq("id", session_id).limit(1).execute().data or [{}])[0].get("regrade_count") or 0) + 1
+            extra_meta: dict = {
+                "last_regraded_at": now,
+                "last_regraded_by": admin_email,
+                "regrade_count": current_regrade_count,
+            }
+        except Exception:
+            extra_meta = {}
 
-        if partial_failure and session.get("mode") != "test_full" and is_resume_active(session):
-            logger.info(
-                "[admin/regrade-session] keeping active session in_progress session=%s failed=%d",
-                session_id, len(merged_failed_ids),
-            )
-            return merged_failed_ids, partial_failure, bands
-
-        if not partial_failure:
-            repaired_completed_at = _resolve_repair_completed_at(session)
-        _write_session_with_regrade_meta_fallback(
+        wrote, ever_completed, incomplete_after, repaired_completed_at, effective_session = _commit_repaired_session_sync(
             session_id,
-            _build_update(bands, merged_failed_ids, now, repaired_completed_at),
-            admin_email=admin_email,
+            session,
+            bands,
+            failed_step="admin_regrade_session",
             now=now,
-            bump_regrade_count=True,
+            extra_meta=extra_meta,
+            extra_failed_count=len(failed_ids),
+            error_message_builder=lambda n: (
+                f"Admin regrade chỉ hoàn tất một phần: {regraded} response thành công, "
+                f"{n} response lỗi."
+            ),
         )
 
         # G-1: re-read responses once inside the lock; rewrite if bands changed
         # due to a concurrent learner write before syncing class ledger score.
-        reread_bands = _regrade_compute_session_bands(session_id)
-        if reread_bands != bands:
-            bands = reread_bands
-            reread_remaining = _regrade_incomplete_response_ids(session_id)
-            merged_failed_ids = list(dict.fromkeys([*failed_ids, *reread_remaining]))
+        if wrote:
+            reread_bands = _regrade_compute_session_bands(session_id)
+            if reread_bands != bands:
+                bands = reread_bands
+                reread_now = datetime.now(timezone.utc).isoformat()
+                wrote, ever_completed, incomplete_after, repaired_completed_at, effective_session = _commit_repaired_session_sync(
+                    session_id,
+                    effective_session,
+                    bands,
+                    failed_step="admin_regrade_session",
+                    now=reread_now,
+                    extra_meta={"last_regraded_at": reread_now, "last_regraded_by": admin_email},
+                    extra_failed_count=len(failed_ids),
+                    error_message_builder=lambda n: (
+                        f"Admin regrade chỉ hoàn tất một phần: {regraded} response thành công, "
+                        f"{n} response lỗi."
+                    ),
+                )
+
+        if ever_completed:
+            # An unanswered question never blocks a session the learner finished.
+            merged_failed_ids = [item for item in merged_failed_ids if not item.endswith(":missing_response")]
             partial_failure = len(merged_failed_ids) > 0
-            if partial_failure and session.get("mode") != "test_full" and is_resume_active(session):
-                return merged_failed_ids, partial_failure, bands
-            reread_now = datetime.now(timezone.utc).isoformat()
-            repaired_completed_at = None if partial_failure else _resolve_repair_completed_at(session)
-            _write_session_with_regrade_meta_fallback(
-                session_id,
-                _build_update(bands, merged_failed_ids, reread_now, repaired_completed_at),
-                admin_email=admin_email,
-                now=reread_now,
-                bump_regrade_count=False,
-            )
+        else:
+            merged_failed_ids = list(dict.fromkeys([*failed_ids, *incomplete_after]))
+            partial_failure = len(merged_failed_ids) > 0
 
         # Only a canonical-complete result may replace the class ledger score.
-        if not partial_failure:
-            _record_repaired_class_handin(session, bands.get("overall_band"), repaired_completed_at)
+        # A finished session whose rows all still hold a band is complete even when one
+        # regrade call failed: the band just written comes from those rows.
+        if wrote and not incomplete_after and (ever_completed or not partial_failure):
+            _record_repaired_class_handin(effective_session, bands.get("overall_band"), repaired_completed_at)
             sync_class_item_score(supabase_admin, session_id)
 
-        return merged_failed_ids, partial_failure, bands
+        return merged_failed_ids, (partial_failure or bool(incomplete_after)), bands
 
 
 def _load_rebuild_sessions_sync(all_ids: list[str]) -> list[dict]:
@@ -1022,44 +1183,24 @@ def _load_rebuild_sessions_sync(all_ids: list[str]) -> list[dict]:
 
 def _rebuild_single_session_sync(sid: str, admin_email: str, now: str, session_row: dict | None = None) -> dict:
     # G-2: lock strictly one session at a time (never hold 3 locks simultaneously).
+    # Mục 1009: preserve status="completed" and old bands for ever-completed sessions.
     session_row = session_row or {"id": sid}
     with _session_finalize_lock(sid):
         bands = _regrade_compute_session_bands(sid)
-        if bands["overall_band"] is None:
+        ever_completed_init = _is_session_ever_completed(session_row)
+        if bands["overall_band"] is None and not ever_completed_init:
             return {"session_id": sid, "ok": False, "error": "Không có đủ dữ liệu response để tính band"}
 
-        def _degraded_update(cur_bands: dict, count: int) -> dict:
-            return {
-                **cur_bands,
-                "status": "grading_failed",
-                "error_code": "grading_failed",
-                "error_message": f"Tổng hợp còn {count} response lỗi hoặc thiếu band.",
-                "failed_step": "admin_rebuild_summary",
-                "last_error_at": datetime.now(timezone.utc).isoformat(),
-            }
-
-        def _completed_update(cur_bands: dict, done_at: str | None) -> dict:
-            upd = {
-                **cur_bands,
-                "status": "completed",
-                "error_code": None,
-                "error_message": None,
-                "failed_step": None,
-                "last_error_at": None,
-            }
-            if not session_row.get("completed_at") and done_at:
-                upd["completed_at"] = done_at
-            return upd
-
-        incomplete_ids = _regrade_incomplete_response_ids(sid)
+        wrote, _ever_c, incomplete_ids, repaired_completed_at, effective_session = _commit_repaired_session_sync(
+            sid,
+            session_row,
+            bands,
+            failed_step="admin_rebuild_summary",
+            now=now,
+            extra_meta={"last_regraded_at": now, "last_regraded_by": admin_email},
+            error_message_builder=lambda n: f"Tổng hợp còn {n} response lỗi hoặc thiếu band.",
+        )
         if incomplete_ids:
-            if session_row.get("mode") != "test_full" and is_resume_active(session_row):
-                logger.info(
-                    "[admin/rebuild-summary] keeping active session in_progress session=%s remaining_failed=%d",
-                    sid, len(incomplete_ids),
-                )
-            else:
-                _update_session_if_unpurged(sid, _degraded_update(bands, len(incomplete_ids)))
             return {
                 "session_id": sid,
                 "ok": False,
@@ -1067,45 +1208,38 @@ def _rebuild_single_session_sync(sid: str, admin_email: str, now: str, session_r
                 **bands,
             }
 
-        repaired_completed_at = _resolve_repair_completed_at(session_row)
-        _write_session_with_regrade_meta_fallback(
-            sid,
-            _completed_update(bands, repaired_completed_at),
-            admin_email=admin_email,
-            now=now,
-            bump_regrade_count=False,
-        )
-
         # G-1: re-read responses once inside the lock; rewrite if a concurrent
         # learner write changed bands before syncing class ledger score.
-        reread_bands = _regrade_compute_session_bands(sid)
-        if reread_bands != bands:
-            bands = reread_bands
-            if bands["overall_band"] is None:
-                return {"session_id": sid, "ok": False, "error": "Không có đủ dữ liệu response để tính band"}
-            reread_incomplete = _regrade_incomplete_response_ids(sid)
-            if reread_incomplete:
-                if not (session_row.get("mode") != "test_full" and is_resume_active(session_row)):
-                    _update_session_if_unpurged(sid, _degraded_update(bands, len(reread_incomplete)))
-                return {
-                    "session_id": sid,
-                    "ok": False,
-                    "error": f"Còn {len(reread_incomplete)} response lỗi hoặc thiếu band",
-                    **bands,
-                }
-            repaired_completed_at = _resolve_repair_completed_at(session_row)
-            _write_session_with_regrade_meta_fallback(
-                sid,
-                _completed_update(bands, repaired_completed_at),
-                admin_email=admin_email,
-                now=now,
-                bump_regrade_count=False,
-            )
+        if wrote:
+            reread_bands = _regrade_compute_session_bands(sid)
+            if reread_bands != bands:
+                bands = reread_bands
+                reread_ever = _is_session_ever_completed(effective_session)
+                if bands["overall_band"] is None and not reread_ever:
+                    return {"session_id": sid, "ok": False, "error": "Không có đủ dữ liệu response để tính band"}
+                reread_now = datetime.now(timezone.utc).isoformat()
+                wrote, _ever_c, incomplete_ids, repaired_completed_at, effective_session = _commit_repaired_session_sync(
+                    sid,
+                    effective_session,
+                    bands,
+                    failed_step="admin_rebuild_summary",
+                    now=reread_now,
+                    extra_meta={"last_regraded_at": reread_now, "last_regraded_by": admin_email},
+                    error_message_builder=lambda n: f"Tổng hợp còn {n} response lỗi hoặc thiếu band.",
+                )
+                if incomplete_ids:
+                    return {
+                        "session_id": sid,
+                        "ok": False,
+                        "error": f"Còn {len(incomplete_ids)} response lỗi hoặc thiếu band",
+                        **bands,
+                    }
 
         # Rebuild is another canonical score write-path. Keep a linked class
         # assignment in step just like response/session regrade does.
-        _record_repaired_class_handin(session_row, bands.get("overall_band"), repaired_completed_at)
-        sync_class_item_score(supabase_admin, sid)
+        if wrote:
+            _record_repaired_class_handin(effective_session, bands.get("overall_band"), repaired_completed_at)
+            sync_class_item_score(supabase_admin, sid)
         return {"session_id": sid, "ok": True, **bands}
 
 
@@ -1129,6 +1263,11 @@ async def _run_regrade_response(
     mode     = session.get("mode", "practice") or "practice"
     user_id  = session["user_id"]
     response_id = resp["id"]
+
+    # Mục 688 (D-810): read the prior row ONCE before any AI call. Fail closed
+    # with 503 so we never spend AI budget and overwrite signals we could not read.
+    prev_row = await asyncio.to_thread(_load_regrade_prior_row_sync, response_id)
+    old_fb = _parse_old_feedback(prev_row.get("feedback"))
 
     transcript = (resp.get("transcript") or "").strip()
     word_count = len(transcript.split()) if transcript else 0
@@ -1155,17 +1294,40 @@ async def _run_regrade_response(
         except ModelRetiredError as e:
             logger.error("[admin] regrade STT model retired response=%s: %s", response_id, e)
             raise HTTPException(502, f"Response {response_id}: dịch vụ nhận dạng giọng nói tạm ngừng.") from None
+        except HTTPException:
+            # e.g. the AI kill switch's 503 with its own error_code.
+            raise
+        except Exception as e:
+            logger.error("[admin] regrade STT failed response=%s: %s", response_id, e)
+            failed_attempts = getattr(e, "stt_attempts", None)
+            if failed_attempts:
+                from services.whisper import record_stt_usage_attempts
+                record_stt_usage_attempts(
+                    ai_usage_logger,
+                    attempts=failed_attempts,
+                    user_id=user_id,
+                    session_id=resp["session_id"],
+                    operation="admin_retranscribe_response",
+                    resource_type="response",
+                    resource_id=response_id,
+                )
+            raise HTTPException(502, f"Response {response_id}: dịch vụ nhận dạng giọng nói tạm ngừng. Vui lòng thử lại.") from None
         transcript = stt.get("transcript", "").strip()
-        ai_usage_logger.schedule_usage_log(ai_usage_logger.log_whisper_async(
+        transcript_model = stt.get("transcript_model") or ""
+        if not transcript_model:
+            logger.error("[stt] missing transcript_model in admin regrade response=%s", response_id)
+        from services.whisper import record_stt_usage_attempts
+        record_stt_usage_attempts(
+            ai_usage_logger,
+            attempts=stt.get("attempts") or [],
             user_id=user_id,
             session_id=resp["session_id"],
-            model=stt.get("transcript_model", "whisper-1"),
-            audio_seconds=stt.get("duration_seconds", 0.0),
-            feature="speaking_stt",
             operation="admin_retranscribe_response",
             resource_type="response",
             resource_id=response_id,
-        ))
+            fallback_model=transcript_model,
+            fallback_audio_seconds=stt.get("duration_seconds", 0.0),
+        )
         if not transcript:
             raise HTTPException(422, f"Response {response_id}: Whisper không nhận dạng được giọng nói")
         word_count = len(transcript.split())
@@ -1203,6 +1365,30 @@ async def _run_regrade_response(
             "[admin/regrade-response] graded response=%s outcome=%s latency_ms=%d attempts=%d",
             response_id, outcome, int((time.monotonic() - started) * 1000), len(fallback_events),
         )
+    # Strip internal evidence payload just like live grading (grading.py:1213).
+    grading.pop("vocabulary_evidence", None)
+
+    # Carry over prior signals that the regrade path does not recompute; never
+    # keep model_used, prompt_version, or off_topic_penalty_applied. Fresh
+    # grading keys always win. For unchanged transcripts, keep a valid prior
+    # `off_topic_verdict` so `_persist_regrade_response_sync` can re-apply
+    # `routers.grading._apply_off_topic_penalty` after pronunciation merge.
+    keep_keys = (
+        _REGRADE_KEEP_SIGNAL_KEYS_RETRANSCRIBED
+        if re_transcribed
+        else _REGRADE_KEEP_SIGNAL_KEYS
+    )
+    for key in keep_keys:
+        if key in old_fb and key not in grading:
+            grading[key] = old_fb[key]
+    grading.pop("off_topic_penalty_applied", None)
+    if re_transcribed:
+        grading.pop("off_topic_verdict", None)
+    elif "off_topic_verdict" not in grading:
+        raw_verdict = old_fb.get("off_topic_verdict")
+        if _parse_off_topic_verdict(raw_verdict) is not None:
+            grading["off_topic_verdict"] = raw_verdict
+
     return await asyncio.to_thread(
         _persist_regraded_response_sync,
         grading,
@@ -1215,6 +1401,8 @@ async def _run_regrade_response(
         transcript,
         re_transcribed,
         session["id"],
+        prev_row=prev_row,
+        user_id=user_id,
     )
 
 
@@ -1260,36 +1448,151 @@ def _assert_session_unpurged_in_db(session_id: str) -> None:
         raise HTTPException(409, _CONTENT_PURGED_DETAIL)
 
 
+_STATUS_CHANGED_CONFLICT_DETAIL = (
+    "Trạng thái phiên vừa thay đổi trong lúc chấm lại. Vui lòng thử lại."
+)
+_BAND_KEYS = ("overall_band", "band_fc", "band_lr", "band_gra", "band_p")
+
+
+def _reread_session_for_write(session_id: str) -> dict:
+    res = (
+        supabase_admin.table("sessions")
+        .select("id, status, completed_at, overall_band, content_purged_at")
+        .eq("id", session_id)
+        .limit(1)
+        .execute()
+    )
+    rows = res.data or []
+    if not rows or not isinstance(rows[0], dict):
+        return {}
+    return rows[0]
+
+
 def _update_session_if_unpurged(
     session_id: str,
     full_update: dict,
     fallback_update: dict | None = None,
-) -> None:
-    """Update a session only while ``content_purged_at IS NULL``.
+    *,
+    expected_status: str | None = None,
+    retry_on_status_change: bool = False,
+) -> bool:
+    """Update a session only while ``content_purged_at IS NULL`` (and ``status == expected_status``).
 
     Raises HTTP 409 strictly outside the fallback ``try/except`` so a purge
     racing with grading is never swallowed or overwritten by the short retry.
+    Returns True when a row was updated, or False when ``retry_on_status_change``
+    is True and the row missed solely because ``status`` changed concurrently.
     """
-    try:
-        res = (
+    def _build_query(payload: dict):
+        q = (
             supabase_admin.table("sessions")
-            .update(full_update)
+            .update(payload)
             .eq("id", session_id)
             .is_("content_purged_at", "null")
-            .execute()
         )
+        if expected_status is not None:
+            q = q.eq("status", expected_status)
+        return q
+
+    try:
+        res = _build_query(full_update).execute()
     except Exception:
         if fallback_update is None:
             raise
-        res = (
-            supabase_admin.table("sessions")
-            .update(fallback_update)
-            .eq("id", session_id)
-            .is_("content_purged_at", "null")
-            .execute()
+        res = _build_query(fallback_update).execute()
+    if res and res.data:
+        return True
+    if expected_status is not None:
+        fresh = _reread_session_for_write(session_id)
+        if fresh and not fresh.get("content_purged_at"):
+            if retry_on_status_change:
+                return False
+            raise HTTPException(409, _STATUS_CHANGED_CONFLICT_DETAIL)
+    raise HTTPException(409, _CONTENT_PURGED_DETAIL)
+
+
+def _strip_empty_bands_if_completed(update: dict, bands: dict, *, ever_completed: bool) -> dict:
+    if ever_completed and all(bands.get(k) is None for k in _BAND_KEYS):
+        return {k: v for k, v in update.items() if k not in _BAND_KEYS}
+    return update
+
+
+def _commit_repaired_session_sync(
+    session_id: str,
+    base_session: dict,
+    bands: dict,
+    *,
+    failed_step: str,
+    now: str,
+    extra_meta: dict | None = None,
+    extra_failed_count: int = 0,
+    error_message_builder=None,
+) -> tuple[bool, bool, list[str], str | None, dict]:
+    """Re-read once right before write, apply 1009 rules, conditional write with 1 retry.
+
+    Returns ``(wrote, ever_completed, incomplete_ids, effective_completed_at, effective_session)``.
+    """
+    for attempt in range(2):
+        fresh = _reread_session_for_write(session_id)
+        if fresh:
+            _assert_content_available(fresh)
+        effective = {**base_session, **fresh}
+        ever_completed = _is_session_ever_completed(effective)
+        incomplete_ids = _regrade_incomplete_response_ids(
+            session_id, ignore_unanswered=ever_completed
         )
-    if not (res and res.data):
-        raise HTTPException(409, _CONTENT_PURGED_DETAIL)
+        effective_failed_count = len(incomplete_ids) or extra_failed_count
+        has_incomplete = bool(incomplete_ids) or (extra_failed_count > 0 and not ever_completed)
+        # Preserve submitted-response failure marker on ever-completed sessions too.
+        if ever_completed and incomplete_ids:
+            has_incomplete = True
+
+        # Active non-test_full session not yet completed keeps in_progress (743 Bản 1.3).
+        if not ever_completed and has_incomplete and effective.get("mode") != "test_full" and is_resume_active(effective):
+            return False, False, incomplete_ids, effective.get("completed_at"), effective
+
+        repaired_completed_at: str | None = effective.get("completed_at")
+        if not has_incomplete:
+            if not repaired_completed_at:
+                repaired_completed_at = _resolve_repair_completed_at(effective)
+            sess_update: dict = {
+                **bands,
+                "status": "completed",
+                "error_code": None,
+                "error_message": None,
+                "failed_step": None,
+                "last_error_at": None,
+            }
+            if not effective.get("completed_at") and repaired_completed_at:
+                sess_update["completed_at"] = repaired_completed_at
+        else:
+            target_status = "completed" if ever_completed else "grading_failed"
+            msg = (
+                error_message_builder(effective_failed_count)
+                if error_message_builder is not None
+                else f"Còn {effective_failed_count} response lỗi hoặc thiếu band."
+            )
+            sess_update = {
+                **bands,
+                "status": target_status,
+                "error_code": "grading_failed",
+                "error_message": msg,
+                "failed_step": failed_step,
+                "last_error_at": now,
+            }
+        sess_update = _strip_empty_bands_if_completed(sess_update, bands, ever_completed=ever_completed)
+        full_update = {**sess_update, **(extra_meta or {})}
+        expected_status = fresh.get("status") if fresh else None
+        wrote = _update_session_if_unpurged(
+            session_id,
+            full_update,
+            sess_update,
+            expected_status=expected_status,
+            retry_on_status_change=(attempt == 0),
+        )
+        if wrote:
+            return True, ever_completed, incomplete_ids, repaired_completed_at, effective
+    raise HTTPException(409, _STATUS_CHANGED_CONFLICT_DETAIL)
 
 
 def _assert_full_test_not_active(session: dict) -> None:

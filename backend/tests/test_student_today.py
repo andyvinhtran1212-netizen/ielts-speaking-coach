@@ -1128,7 +1128,7 @@ def test_today_gate_uses_the_learner_v2_rule_and_denies_on_lookup_error(monkeypa
     monkeypatch.setattr(feature_flags, "_per_user_flag", lambda *_a: True)
     # Opted in, but the runtime-flag read fails: is_enabled answers its on_error.
     monkeypatch.setattr(runtime_flags, "is_enabled",
-                        lambda key, default=False, on_error=False: on_error)
+                        lambda key, default=False, on_error=False, **_kw: on_error)
     monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: _NoDB())
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 404, res.text
@@ -1144,7 +1144,7 @@ def test_class_learner_who_bought_online_sees_class_work_on_today_v2(monkeypatch
     feature_flags.clear_buyer_cache()
     monkeypatch.setattr(student_home, "is_learner_v2_enabled", feature_flags.is_learner_v2_enabled)
     monkeypatch.setattr(runtime_flags, "is_enabled",
-                        lambda key, default=False, on_error=False: key == "learner_v2")
+                        lambda key, default=False, on_error=False, **_kw: key == "learner_v2")
     monkeypatch.setattr(feature_flags, "_per_user_flag", lambda *_a: False)
     monkeypatch.setattr(entitlements, "has_ever_had_online_course", lambda uid: uid == "u-1")
     db = _DB(_results_tables())

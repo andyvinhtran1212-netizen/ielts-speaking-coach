@@ -163,7 +163,7 @@ def test_l3_import_refuses_a_slug_owned_by_another_test_before_any_write(wire, m
     }))
     parsed = _l3(monkeypatch, ["shared"])
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert exc.value.status_code == 409
     assert db.writes("reading_tests") == [] and db.writes("reading_passages") == []
     assert db.rows["reading_questions"] == [{"id": "q-old", "passage_id": "p-old"}]
@@ -175,7 +175,7 @@ def test_l3_reimport_of_its_own_passage_still_updates(wire, monkeypatch):
         "reading_passages": [{"id": "p1", "slug": "mine", "test_id": "t-new"}],
     }))
     parsed = _l3(monkeypatch, ["mine"])
-    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert out["action"] == "updated"
     assert db.rows["reading_passages"][0]["title"] == "mine"
 
@@ -223,7 +223,7 @@ def test_new_l3_test_refuses_a_slug_owned_by_an_l1_or_l2_passage(wire, monkeypat
     }))
     parsed = _l3(monkeypatch, ["shared"])
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert exc.value.status_code == 409
     assert db.writes("reading_tests") == [] and db.writes("reading_passages") == []
     assert db.rows["reading_passages"][0]["test_id"] is None
@@ -240,7 +240,7 @@ def test_l3_write_that_misses_its_own_passage_does_not_replace_questions(wire, m
     }, lose_updates={"reading_passages"}))
     parsed = _l3(monkeypatch, ["mine"])
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert exc.value.status_code == 409
     assert "delete" not in db.writes("reading_questions")
     assert db.rows["reading_questions"] == [{"id": "q1", "passage_id": "p1"}]

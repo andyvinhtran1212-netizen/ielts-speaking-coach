@@ -76,7 +76,12 @@ export function MockExamList() {
       <AdminV2Header
         title="Kỳ thi"
         subtitle="Thi thử cho một hay nhiều lớp và học viên lẻ, theo Phòng thi cùng giờ hoặc Làm trong khoảng thời gian."
-        actions={<Button href="/admin/mock-tests/new">Tổ chức kỳ thi</Button>}
+        actions={(
+          <>
+            <Button variant="secondary" href="/admin/mock-exams#test-library">Kho đề</Button>
+            <Button href="/admin/mock-tests/new">Tổ chức kỳ thi</Button>
+          </>
+        )}
       />
 
       {error && rows === null && (
