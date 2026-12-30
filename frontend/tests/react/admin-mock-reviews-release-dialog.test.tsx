@@ -43,6 +43,8 @@ beforeEach(() => {
     if (path === '/admin/mock-reviews/rev-minh') return detail('rev-minh', MINH, 'Minh');
     throw new Error(`unexpected GET ${path}`);
   });
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); };
   Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn() } });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as { api?: unknown }).api; });

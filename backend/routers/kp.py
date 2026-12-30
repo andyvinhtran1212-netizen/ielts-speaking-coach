@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from routers.auth import get_supabase_user
@@ -72,7 +72,10 @@ async def get_my_kp_mastery(
 ):
     """The caller's KP mastery profile, optionally filtered by status / kp_type."""
     user = await get_supabase_user(authorization)
-    items = await asyncio.to_thread(kp_evidence.get_user_mastery, user["id"], status=status, kp_type=kp_type)
+    try:
+        items = await asyncio.to_thread(kp_evidence.get_user_mastery, user["id"], status=status, kp_type=kp_type)
+    except kp_evidence.KPEvidenceReadError:
+        raise HTTPException(status_code=503, detail="Chưa đọc được số này. Tải lại trang để thử lại.") from None
     counts = {"weak": 0, "learning": 0, "strong": 0}
     for it in items:
         if it["status"] in counts:
