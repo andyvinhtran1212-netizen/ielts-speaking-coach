@@ -11,8 +11,13 @@ import { normalizeExamList } from '@/lib/admin-mock-exams-model.mjs';
 import { mockSittingStatusLabel } from '@/lib/admin-mock-tests-model.mjs';
 import {
   bandCaption,
+  bandMismatchFieldText,
   buildFinalBandsPayload,
+  buildReleaseWritingWarning,
+  formatLimitedNames,
+  formatRosterName,
   formatWritingText,
+  hasSubmittedWritingWithBlankFinalBand,
   initialBandDraft,
   MOCK_REVIEW_SKILLS,
   normalizeBulkAck,
@@ -22,28 +27,33 @@ import {
   normalizeReviewRoster,
   normalizeSkillReview,
   overallPreview,
+  releaseMismatchSummary,
+  resolveRosterDisplayName,
   retestFlagConfirmed,
   retestSkillRefusal,
   retestSkillTickable,
   reviewBandSkills,
   speakingMachineBandsText,
+  speakingSavedMismatchText,
 } from '@/lib/admin-mock-reviews-model.mjs';
 
 import styles from './admin-mock-reviews.module.css';
 
 type PageNotice = { kind: 'success' | 'warning' | 'error'; message: string };
 type Lr = { score: number | null; max: number | null; band: number | null };
+type BandMismatch = { skill: string; final: number; graded: number };
 type RosterRow = {
   sittingId: string; reviewId: string | null; studentName: string; sittingStatus: string;
   listening: Lr; reading: Lr;
   writing: { task1Wc: number | null; task2Wc: number | null; task1EssayId: string | null; task2EssayId: string | null; band: number | null; bandIsFinal: boolean };
   speaking: { count: number; band: number | null; bandIsFinal: boolean };
-  reviewStatus: string | null; releaseIncomplete: boolean; claimed: boolean; needsRetest: boolean; writingNotApplicable: boolean; writingNaEligible: boolean; retestFlags: Record<string, boolean>; retestSkills: string[] | null;
+  reviewStatus: string | null; releaseIncomplete: boolean; claimed: boolean; needsRetest: boolean; writingNotApplicable: boolean; writingNaEligible: boolean; writingPending: string[] | null; retestFlags: Record<string, boolean>; retestSkills: string[] | null;
+  bandMismatches: BandMismatch[] | null;
 };
 type RetestSummary = { totalSittings: number; reviewedSittings: number; needsRetestCount: number; perSkill: Record<string, number>; students: { sittingId: string; userId: string | null; studentName: string; skills: string[] }[] };
 type SpeakingMachineBands = { fc: number | null; lr: number | null; gra: number | null; p: number | null; overall: number | null; sessionCount: number };
 type Detail = {
-  review: { id: string; sittingId: string; status: string; claimedBy: string | null; aiDraft: Record<string, unknown>; finalBands: Record<string, number>; perSkillNotes: Record<string, unknown>; retestFlags: Record<string, boolean>; examinerComment: string };
+  review: { id: string; sittingId: string; status: string; claimedBy: string | null; aiDraft: Record<string, unknown>; finalBands: Record<string, number>; perSkillNotes: Record<string, unknown>; retestFlags: Record<string, boolean>; examinerComment: string; bandMismatches: BandMismatch[] | null };
   sitting: { id: string; studentName: string; status: string; listeningAttemptId: string | null; readingAttemptId: string | null; essayTask1Id: string | null; essayTask2Id: string | null; speakingSessionIds: string[]; writingSubmission: Record<string, unknown> };
   requiredSkills: string[]; blankableSkills: string[];
   blankableReasons?: Record<string, string>;
@@ -149,6 +159,36 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
   const [skillErrors, setSkillErrors] = useState<Record<string, string>>({});
   const overallCommentRef = useRef<HTMLTextAreaElement | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<{ kind: 'one'; id: string; name: string } | { kind: 'bulk'; ids: string[] } | null>(null);
+  const [releaseCheck, setReleaseCheck] = useState<{ loading: boolean; unknown: boolean; lines: string[]; remaining: number; writingUnknown: boolean; unreviewed: string[]; blankWithDraft: string[] }>({ loading: false, unknown: false, lines: [], remaining: 0, writingUnknown: false, unreviewed: [], blankWithDraft: [] });
+  const releaseCheckSeqRef = useRef(0);
+  const openReleaseDialog = (target: { kind: 'one'; id: string; name: string } | { kind: 'bulk'; ids: string[] }) => {
+    const seq = ++releaseCheckSeqRef.current;
+    setReleaseTarget(target);
+    setReleaseCheck({ loading: true, unknown: false, lines: [], remaining: 0, writingUnknown: false, unreviewed: [], blankWithDraft: [] });
+    void loadRoster(true, true).then((canonical) => {
+      if (releaseCheckSeqRef.current !== seq) return;
+      if (!canonical) {
+        setReleaseCheck({ loading: false, unknown: true, lines: [], remaining: 0, writingUnknown: true, unreviewed: [], blankWithDraft: [] });
+        return;
+      }
+      const targetRows = target.kind === 'bulk'
+        ? canonical.filter((row) => target.ids.includes(row.sittingId))
+        : canonical.filter((row) => row.reviewId === target.id);
+      if (targetRows.length !== (target.kind === 'bulk' ? target.ids.length : 1)) {
+        setReleaseCheck({ loading: false, unknown: true, lines: [], remaining: 0, writingUnknown: true, unreviewed: [], blankWithDraft: [] });
+        return;
+      }
+      const summary = releaseMismatchSummary(targetRows) as { unknown: boolean; lines: string[]; remaining: number };
+      const writingWarning = buildReleaseWritingWarning(canonical, targetRows.map((row) => row.sittingId)) as { unreviewed: string[]; blankWithDraft: string[]; unknown: boolean };
+      setReleaseCheck({ loading: false, ...summary, writingUnknown: writingWarning.unknown, unreviewed: writingWarning.unreviewed, blankWithDraft: writingWarning.blankWithDraft });
+    });
+  };
+  const closeReleaseDialog = () => {
+    releaseCheckSeqRef.current += 1;
+    setReleaseTarget(null);
+    setReleaseCheck({ loading: false, unknown: false, lines: [], remaining: 0, writingUnknown: false, unreviewed: [], blankWithDraft: [] });
+  };
+  useEffect(() => () => { releaseCheckSeqRef.current += 1; }, []);
   const [naTarget, setNaTarget] = useState<{ sittingId: string; name: string } | null>(null);
   const [naReason, setNaReason] = useState('');
   const [naError, setNaError] = useState('');
@@ -190,7 +230,9 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     }
   }, [examId, profile.id]);
 
-  const loadRoster = useCallback(async (silent = false) => {
+  // `keepView`: a reread behind the release dialog must not drop the teacher's
+  // selection, nor replace a readable table with an error.
+  const loadRoster = useCallback(async (silent = false, keepView = false) => {
     if (!examId) { setLoading(false); setRosterLoaded(false); setRosterError('Chọn một kỳ thi để duyệt bài.'); return null; }
     const request = ++requestRef.current;
     const account = profile.id;
@@ -199,11 +241,11 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
       const normalized = normalizeReviewRoster(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(examId)}/roster`)) as { rows: RosterRow[]; malformedCount: number; writingLabels: Record<string, string> | null } | null;
       if (request !== requestRef.current || accountRef.current !== account) return null;
       if (!normalized) throw new Error('Bảng duyệt sai contract.');
-      rowsRef.current = normalized.rows; setRows(normalized.rows); setWritingLabels(normalized.writingLabels); setSelected(new Set()); setRosterError(''); setRosterLoaded(true); setRosterScope(`${account}:${examId}`);
+      rowsRef.current = normalized.rows; setRows(normalized.rows); setWritingLabels(normalized.writingLabels); if (!keepView) setSelected(new Set()); setRosterError(''); setRosterLoaded(true); setRosterScope(`${account}:${examId}`);
       if (normalized.malformedCount) setNotice({ kind: 'warning', message: `${normalized.malformedCount} dòng sai contract/duplicate đã bị loại; chưa thể coi bảng này là đầy đủ.` });
       return normalized.rows;
     } catch (caught) {
-      if (request === requestRef.current && accountRef.current === account) { setRows([]); rowsRef.current = []; setRosterLoaded(false); setRosterError(`Không tải được bảng lớp: ${messageOf(caught)}`); setRosterScope(`${account}:${examId}`); }
+      if (!keepView && request === requestRef.current && accountRef.current === account) { setRows([]); rowsRef.current = []; setRosterLoaded(false); setRosterError(`Không tải được bảng lớp: ${messageOf(caught)}`); setRosterScope(`${account}:${examId}`); }
       return null;
     } finally { if (request === requestRef.current && accountRef.current === account) setLoading(false); }
   }, [examId, profile.id]);
@@ -383,11 +425,23 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
       const missingSkips = ids.filter((id) => !covered.has(id)).map((id) => ({ sittingId: id, reason: 'Máy chủ không trả kết quả cho lượt thi này.' }));
       const allSkips = [...ack.skipped, ...reconciliationSkips, ...missingSkips];
       setSkips(allSkips);
-      setNotice({ kind: confirmed.length === ids.length && !allSkips.length ? 'success' : 'warning', message: `Máy chủ xác nhận ${confirmed.length}/${ids.length} bài đã ${kind === 'claim' ? 'nhận' : kind === 'bands' ? 'chốt band' : 'công bố'}.${allSkips.length ? ` ${allSkips.length} bài chưa được xác nhận; xem lý do bên dưới.` : ''}` });
+      const mismatchCount = kind === 'bands'
+        ? canonical.filter((row) => ids.includes(row.sittingId) && Array.isArray(row.bandMismatches) && row.bandMismatches.length > 0).length
+        : 0;
+      const mismatchSuffix = mismatchCount > 0 ? ` ${mismatchCount} em giữ band đã chốt, khác bài chấm. Mở từng em để xem.` : '';
+      const blankWritingNote = kind === 'bands'
+        ? (() => {
+          const blankRows = canonical.filter((row) => confirmed.includes(row.sittingId) && hasSubmittedWritingWithBlankFinalBand(row));
+          if (!blankRows.length) return '';
+          const names = blankRows.map((row) => formatRosterName(row, canonical));
+          return ` ${blankRows.length} em chưa có band Writing: ${formatLimitedNames(names)}. Mở từng em nếu muốn nhập.`;
+        })()
+        : '';
+      setNotice({ kind: confirmed.length === ids.length && !allSkips.length && !mismatchCount && !blankWritingNote ? 'success' : 'warning', message: `Máy chủ xác nhận ${confirmed.length}/${ids.length} bài đã ${kind === 'claim' ? 'nhận' : kind === 'bands' ? 'chốt band' : 'công bố'}.${allSkips.length ? ` ${allSkips.length} bài chưa được xác nhận; xem lý do bên dưới.` : ''}${mismatchSuffix}${blankWritingNote}` });
     } catch (caught) {
       await loadRoster();
       setNotice({ kind: 'error', message: `${messageOf(caught)} Đã đọc lại bảng lớp chuẩn; không tự gửi lại hàng loạt.` });
-    } finally { setBusy(''); setReleaseTarget(null); }
+    } finally { setBusy(''); closeReleaseDialog(); }
   };
 
   const bulkGrade = async () => {
@@ -457,7 +511,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     key: string,
     op: () => Promise<unknown>,
     check: (value: Detail) => boolean,
-    success: string,
+    success: string | ((value: Detail) => string),
     draftScope: 'all' | 'bands' | 'speaking' | 'none' = 'all',
     sent?: {
       bands?: Record<string, string>;
@@ -477,7 +531,8 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
         pendingSettleRef.current = null;
         if (check(value)) {
           applyDetailDrafts(value, draftScope, sent);
-          setNotice({ kind: 'success', message: operationError ? `${success} Hệ thống đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : success });
+          const successText = typeof success === 'function' ? success(value) : success;
+          setNotice({ kind: 'success', message: operationError ? `${successText} Hệ thống đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : successText });
           return true;
         }
         applyDetailDrafts(value, 'none');
@@ -548,7 +603,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     if (!detail) return;
     const id = releaseTarget.id;
     const done = await reconcileDetailMutation('release', () => window.api.post(`/admin/mock-reviews/${encodeURIComponent(id)}/release`, { channel }), (value) => value.review.status === 'released' && !value.releaseIncomplete, 'Đã công bố kết quả cho học viên.', 'all');
-    if (done) { setReleaseTarget(null); await loadRoster(); await loadSummary(); }
+    if (done) { closeReleaseDialog(); await loadRoster(); await loadSummary(); }
   };
 
   const saveSpeaking = async () => {
@@ -571,7 +626,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
           (saved[`advice${index}`] || '').trim() === (sections[index].advice || ''),
         );
       },
-      'Đã lưu bài chấm Speaking.',
+      (value) => speakingSavedMismatchText(value) ?? 'Đã lưu bài chấm Speaking.',
       'speaking',
       { speaking: sentSpeaking },
     );
@@ -627,8 +682,8 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
       {summaryError ? <Notice kind="error" action={<Button variant="secondary" onClick={() => void loadSummary()}>Thử lại tổng kết</Button>}>{summaryError}</Notice> : summary && <section className="mrr-summary"><div><span>Đã duyệt</span><strong>{summary.reviewedSittings}/{summary.totalSittings}</strong></div><div><span>Cần test lại</span><strong>{summary.needsRetestCount}</strong></div>{MOCK_REVIEW_SKILLS.map((skill: string) => <div key={skill}><span>{LABEL[skill]}</span><strong>{summary.perSkill[skill]}</strong></div>)}</section>}
       {summary?.students.length ? <details className="mrr-retest-list"><summary>Danh sách {summary.students.length} học viên cần test lại</summary>{summary.students.map((student) => <p key={student.sittingId}><strong>{student.studentName}</strong> — {student.skills.length ? student.skills.map((skill) => LABEL[skill]).join(', ') : 'đánh dấu sớm, chưa chọn kỹ năng'}</p>)}</details> : null}
       {rosterError ? <Notice kind="error" action={<Button variant="secondary" onClick={() => void loadRoster()}>Thử lại bảng lớp</Button>}>{rosterError}</Notice> : loading ? <PageState kind="loading" title="Đang tải bảng lớp…" /> : <section className="mrr-roster-card">
-        <div className="mrr-bulkbar"><div className="mrr-selection"><label><input type="checkbox" checked={Boolean(rows.some((row) => row.reviewId) && rows.filter((row) => row.reviewId).every((row) => selected.has(row.sittingId)))} onChange={(event) => setSelected(event.target.checked ? new Set(rows.filter((row) => row.reviewId).map((row) => row.sittingId)) : new Set())}/> Chọn tất cả</label><span>{selected.size ? `${selected.size} đang chọn` : `${rows.length} học viên · ${rows.filter((row) => row.reviewId).length} có hồ sơ`}</span></div><div className="mrr-grade-tools"><span>Chấm nháp Writing</span><select aria-label="Gói chấm Writing" value={tier} onChange={(event) => setTier(event.target.value)}><option value="standard">Standard</option><option value="instructor">Instructor</option></select><Button variant="secondary" disabled={!selectedRows.some((row) => !row.needsRetest && (row.writing.task1EssayId || row.writing.task2EssayId)) || Boolean(busy)} onClick={() => void bulkGrade()}>Đưa vào hàng chấm</Button></div><div className="mrr-bulk-actions"><Button variant="secondary" disabled={!actionRows(['queued']).length || Boolean(busy)} onClick={() => void reconcileBulk('claim', actionRows(['queued']).map((row) => row.sittingId))}>Nhận bài ({actionRows(['queued']).length})</Button><Button variant="secondary" disabled={!actionRows(['claimed', 'edited']).length || Boolean(busy)} onClick={() => void reconcileBulk('bands', actionRows(['claimed', 'edited']).map((row) => row.sittingId))}>Chốt band ({actionRows(['claimed', 'edited']).length})</Button>{!hideBulkRelease && <Button disabled={!actionRows(['reviewed']).length || Boolean(busy)} onClick={() => setReleaseTarget({ kind: 'bulk', ids: actionRows(['reviewed']).map((row) => row.sittingId) })}>Trả kết quả ({actionRows(['reviewed']).length})</Button>}</div></div>
-        {skips.length > 0 && <div className="mrr-skips" role="alert"><strong>{skips.length} bài chưa xử lý được:</strong><ul className={styles.skipList}>{skips.map((skip) => <li key={`${skip.sittingId}:${skip.reason}`}><code>{skip.sittingId.slice(0, 8)}</code> — {skip.reason}</li>)}</ul></div>}
+        <div className="mrr-bulkbar"><div className="mrr-selection"><label><input type="checkbox" checked={Boolean(rows.some((row) => row.reviewId) && rows.filter((row) => row.reviewId).every((row) => selected.has(row.sittingId)))} onChange={(event) => setSelected(event.target.checked ? new Set(rows.filter((row) => row.reviewId).map((row) => row.sittingId)) : new Set())}/> Chọn tất cả</label><span>{selected.size ? `${selected.size} đang chọn` : `${rows.length} học viên · ${rows.filter((row) => row.reviewId).length} có hồ sơ`}</span></div><div className="mrr-grade-tools"><span>Chấm nháp Writing</span><select aria-label="Gói chấm Writing" value={tier} onChange={(event) => setTier(event.target.value)}><option value="standard">Standard</option><option value="instructor">Instructor</option></select><Button variant="secondary" disabled={!selectedRows.some((row) => !row.needsRetest && (row.writing.task1EssayId || row.writing.task2EssayId)) || Boolean(busy)} onClick={() => void bulkGrade()}>Đưa vào hàng chấm</Button></div><div className="mrr-bulk-actions"><Button variant="secondary" disabled={!actionRows(['queued']).length || Boolean(busy)} onClick={() => void reconcileBulk('claim', actionRows(['queued']).map((row) => row.sittingId))}>Nhận bài ({actionRows(['queued']).length})</Button><Button variant="secondary" disabled={!actionRows(['claimed', 'edited']).length || Boolean(busy)} onClick={() => void reconcileBulk('bands', actionRows(['claimed', 'edited']).map((row) => row.sittingId))}>Chốt band ({actionRows(['claimed', 'edited']).length})</Button>{!hideBulkRelease && <Button disabled={!actionRows(['reviewed']).length || Boolean(busy)} onClick={() => openReleaseDialog({ kind: 'bulk', ids: actionRows(['reviewed']).map((row) => row.sittingId) })}>Trả kết quả ({actionRows(['reviewed']).length})</Button>}</div></div>
+        {skips.length > 0 && <div className="mrr-skips" role="alert"><strong>{skips.length} bài chưa xử lý được:</strong><ul className={styles.skipList}>{skips.map((skip) => { const info = resolveRosterDisplayName(skip.sittingId, rows) as { name: string | null; code: string; showCode: boolean }; return <li key={`${skip.sittingId}:${skip.reason}`}>{info.name ? <>{info.name}{info.showCode ? <> (<code>{info.code}</code>)</> : null}</> : <code>{info.code}</code>} — {skip.reason}</li>; })}</ul></div>}
         {!rows.length ? <PageState kind="empty" title="Chưa có học viên nào trong kỳ thi này." /> : <div className={cx('mrr-roster-wrap', adminV2Styles.tableWrap)} role="region" aria-label="Bảng lớp" tabIndex={0}><table className={cx('mrr-roster', adminV2Styles.table)}><thead><tr><th aria-label="Chọn"/><th>Học viên</th><th>Listening</th><th>Reading</th><th>Writing</th><th>Speaking</th><th>Test lại</th><th>Trạng thái</th></tr></thead><tbody>{rows.map((row) => <tr key={row.sittingId} className={`${row.needsRetest || Object.values(row.retestFlags).some(Boolean) ? 'is-retest' : ''}${row.reviewId ? ' is-openable' : ''}`} onDoubleClick={() => row.reviewId && void openDetail(row.reviewId)}><td><label className="mrr-check"><input aria-label={`Chọn ${row.studentName}`} type="checkbox" checked={selected.has(row.sittingId)} disabled={!row.reviewId} onChange={(event) => setSelected((old) => { const next = new Set(old); if (event.target.checked) next.add(row.sittingId); else next.delete(row.sittingId); return next; })}/></label></td><td><button className="mrr-student" type="button" disabled={!row.reviewId || detailLoading} onClick={() => row.reviewId && void openDetail(row.reviewId)}>{row.studentName}</button><small>{mockSittingStatusLabel(row.sittingStatus)}</small>{row.writingNaEligible && !row.reviewId && <Button variant="secondary" className="mrr-na-btn" disabled={Boolean(busy)} onClick={() => { setNaReason(''); setNaError(''); setNaTarget({ sittingId: row.sittingId, name: row.studentName }); }}>Chốt L/R (Writing không áp dụng)</Button>}</td><td>{lrText(row.listening)}</td><td>{lrText(row.reading)}</td><td>{row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing, writingLabels)}</td><td>{row.speaking.band == null ? (row.speaking.count ? `${row.speaking.count} session` : '—') : `${row.speaking.bandIsFinal ? '' : '~'}B${fmtBand(row.speaking.band)}${row.speaking.count ? ` · ${row.speaking.count} session` : ''}`}</td><td><div className="mrr-flags">{MOCK_REVIEW_SKILLS.map((skill: string) => { const tickable = retestSkillTickable(row, skill); const checked = row.retestFlags[skill] === true; return <label key={skill} title={tickable ? LABEL[skill] : 'Không thuộc lượt thi này'}><input type="checkbox" aria-label={tickable ? undefined : `${LABEL[skill]}: Không thuộc lượt thi này`} checked={checked} disabled={!row.reviewId || Boolean(busy) || (!tickable && !checked)} onChange={(event) => void setRetestFlags(row, skill, event.target.checked)}/>{skill[0].toUpperCase()}</label>; })}</div></td><td><span className={statusPill(row.reviewStatus)}>{STATUS[row.reviewStatus || ''] || (row.reviewId ? row.reviewStatus : 'Đang làm')}</span>{row.releaseIncomplete && <small>{RELEASE_INCOMPLETE}</small>}</td></tr>)}</tbody></table></div>}
       </section>}
     </>}
@@ -637,10 +692,10 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
       <div className="mrr-detail-head"><Button variant="secondary" disabled={Boolean(busy)} onClick={closeDetail}>← Bảng lớp</Button><div><span className={statusPill(detail.review.status)}>{STATUS[detail.review.status] || detail.review.status}</span><h2>{detail.sitting.studentName}</h2><p>Hồ sơ <code>{detail.review.id.slice(0, 8)}</code> · lượt thi <code>{detail.sitting.id.slice(0, 8)}</code></p></div><div className="mrr-detail-actions">{detail.review.status === 'queued' && <Button disabled={Boolean(busy)} onClick={() => void reconcileDetailMutation('claim', () => window.api.post(`/admin/mock-reviews/${encodeURIComponent(detail.review.id)}/claim`, {}), (value) => value.review.status !== 'queued' && value.review.claimedBy === profile.id, 'Đã nhận hồ sơ.', 'none')}>Nhận bài để chấm</Button>}{['claimed', 'edited'].includes(detail.review.status) && <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void reconcileDetailMutation('unclaim', () => window.api.post(`/admin/mock-reviews/${encodeURIComponent(detail.review.id)}/release-claim`, {}), (value) => value.review.status === 'queued' && !value.review.claimedBy, 'Đã trả hồ sơ về hàng chờ.', 'none')}>Bỏ nhận</Button>}</div></div>
       <nav className="mrr-tabs" aria-label="Kỹ năng">{MOCK_REVIEW_SKILLS.map((skill: string) => <button type="button" key={skill} className={activeSkill === skill ? 'is-active' : ''} aria-pressed={activeSkill === skill} onClick={() => setActiveSkill(skill)}>{LABEL[skill]}</button>)}</nav>
       <div className="mrr-skill-panel">{activeSkill === 'listening' && <SkillResult skill="listening" result={detail.sitting.listeningAttemptId ? skillResults.listening || null : null} error={skillErrors.listening || ''}/>} {activeSkill === 'reading' && <SkillResult skill="reading" result={detail.sitting.readingAttemptId ? skillResults.reading || null : null} error={skillErrors.reading || ''}/>} {activeSkill === 'writing' && <WritingPanel detail={detail} states={essayStates} errors={essayErrors} tier={tier} setTier={setTier} busy={Boolean(busy)} onStart={startEssay}/>} {activeSkill === 'speaking' && <SpeakingPanel accountId={profile.id} detail={detail} draft={speakingDraft} setDraft={setSpeakingDraft} busy={Boolean(busy)} onSave={saveSpeaking}/>}</div>
-      <section className="mrr-band-card"><div><p className={adminV2Styles.eyebrow}>Quyết định của giám khảo</p><h3>Chốt band & trả kết quả</h3><p>Band gợi ý chỉ là bản nháp có căn cứ; Overall chính thức luôn do hệ thống tính lại.</p></div><div className="mrr-band-grid">{bandSkills.map((skill) => <label key={skill}><span>{LABEL[skill]}</span><input type="number" min="0" max="9" step="0.5" value={bandDraft[skill] || ''} disabled={detail.review.status === 'released'} onChange={(event) => setBandDraft({ ...bandDraft, [skill]: event.target.value })}/>{bandCaption(detail, skill) && <small>{bandCaption(detail, skill)}</small>}<em><input type="checkbox" checked={flagDraft[skill] === true} disabled={detail.review.status === 'released'} onChange={(event) => setFlagDraft({ ...flagDraft, [skill]: event.target.checked })}/> Cần test lại</em></label>)}</div><p className="mrr-overall">Overall xem trước <strong>{preview == null ? '—' : preview.toFixed(1)}</strong></p><label className="mrr-comment"><span>Nhận xét tổng cho học viên</span><textarea ref={overallCommentRef} rows={4} value={comment} disabled={detail.review.status === 'released'} onChange={(event) => setComment(event.target.value)}/></label><CommentBank accountId={profile.id} scope="mock-overall" value={comment} disabled={detail.review.status === 'released' || Boolean(busy)} textareaRef={overallCommentRef} onInsert={setComment} />{detail.releaseIncomplete && <Notice kind="warning" live="status">{RELEASE_INCOMPLETE}</Notice>}<div className="mrr-publish-row"><Button variant="secondary" disabled={Boolean(busy) || detail.review.status === 'released'} onClick={() => void saveBands()}>{busy === 'save' ? 'Đang đối chiếu…' : 'Lưu & chốt band'}</Button><select aria-label="Kênh công bố" value={channel} disabled={Boolean(busy) || detail.review.status === 'released'} onChange={(event) => setChannel(event.target.value)}><option value="in_app">In-app</option><option value="email">Email</option><option value="manual">Thủ công</option></select><Button disabled={Boolean(busy) || (detail.review.status !== 'reviewed' && !detail.releaseIncomplete) || releaseBlockedByDraft} title={releaseBlockedByDraft ? 'Còn thay đổi chưa lưu' : undefined} onClick={() => setReleaseTarget({ kind: 'one', id: detail.review.id, name: detail.sitting.studentName })}>{detail.releaseIncomplete ? 'Công bố lại' : 'Trả kết quả'}</Button>{releaseBlockedByDraft && <span>Còn thay đổi chưa lưu</span>}{['reviewed', 'released'].includes(detail.review.status) && <Button variant="secondary" target="_blank" rel="noreferrer" href={`/admin/mock-reviews/report?review_id=${encodeURIComponent(detail.review.id)}&mock_exam_id=${encodeURIComponent(examId)}`}>Xem phiếu điểm ↗</Button>}</div><p className="mrr-caveat">Trả kết quả chỉ mở sau khi hồ sơ ở trạng thái “Đã duyệt”. Hệ thống tiếp tục kiểm tra Writing đã duyệt và quyền nhận trước khi mở khoá kết quả.</p></section>
+      <section className="mrr-band-card"><div><p className={adminV2Styles.eyebrow}>Quyết định của giám khảo</p><h3>Chốt band & trả kết quả</h3><p>Band gợi ý chỉ là bản nháp có căn cứ; Overall chính thức luôn do hệ thống tính lại.</p></div><div className="mrr-band-grid">{bandSkills.map((skill) => <label key={skill}><span>{LABEL[skill]}</span><input type="number" min="0" max="9" step="0.5" value={bandDraft[skill] || ''} disabled={detail.review.status === 'released'} onChange={(event) => setBandDraft({ ...bandDraft, [skill]: event.target.value })}/>{bandCaption(detail, skill) && <small>{bandCaption(detail, skill)}</small>}{bandMismatchFieldText(detail, skill) && <small>{bandMismatchFieldText(detail, skill)}</small>}<em><input type="checkbox" checked={flagDraft[skill] === true} disabled={detail.review.status === 'released'} onChange={(event) => setFlagDraft({ ...flagDraft, [skill]: event.target.checked })}/> Cần test lại</em></label>)}</div><p className="mrr-overall">Overall xem trước <strong>{preview == null ? '—' : preview.toFixed(1)}</strong></p><label className="mrr-comment"><span>Nhận xét tổng cho học viên</span><textarea ref={overallCommentRef} rows={4} value={comment} disabled={detail.review.status === 'released'} onChange={(event) => setComment(event.target.value)}/></label><CommentBank accountId={profile.id} scope="mock-overall" value={comment} disabled={detail.review.status === 'released' || Boolean(busy)} textareaRef={overallCommentRef} onInsert={setComment} />{detail.releaseIncomplete && <Notice kind="warning" live="status">{RELEASE_INCOMPLETE}</Notice>}<div className="mrr-publish-row"><Button variant="secondary" disabled={Boolean(busy) || detail.review.status === 'released'} onClick={() => void saveBands()}>{busy === 'save' ? 'Đang đối chiếu…' : 'Lưu & chốt band'}</Button><select aria-label="Kênh công bố" value={channel} disabled={Boolean(busy) || detail.review.status === 'released'} onChange={(event) => setChannel(event.target.value)}><option value="in_app">In-app</option><option value="email">Email</option><option value="manual">Thủ công</option></select><Button disabled={Boolean(busy) || (detail.review.status !== 'reviewed' && !detail.releaseIncomplete) || releaseBlockedByDraft} title={releaseBlockedByDraft ? 'Còn thay đổi chưa lưu' : undefined} onClick={() => openReleaseDialog({ kind: 'one', id: detail.review.id, name: detail.sitting.studentName })}>{detail.releaseIncomplete ? 'Công bố lại' : 'Trả kết quả'}</Button>{releaseBlockedByDraft && <span>Còn thay đổi chưa lưu</span>}{['reviewed', 'released'].includes(detail.review.status) && <Button variant="secondary" target="_blank" rel="noreferrer" href={`/admin/mock-reviews/report?review_id=${encodeURIComponent(detail.review.id)}&mock_exam_id=${encodeURIComponent(examId)}`}>Xem phiếu điểm ↗</Button>}</div><p className="mrr-caveat">Trả kết quả chỉ mở sau khi hồ sơ ở trạng thái “Đã duyệt”. Hệ thống tiếp tục kiểm tra Writing đã duyệt và quyền nhận trước khi mở khoá kết quả.</p></section>
     </section>}
     <AdminV2Dialog size="md" open={Boolean(naTarget)} title={`Chốt L/R cho ${naTarget?.name || 'học viên'}?`} busy={busy === 'writing-na'} onClose={() => { setNaTarget(null); setNaError(''); }} actions={<><Button variant="secondary" disabled={busy === 'writing-na'} onClick={() => { setNaTarget(null); setNaError(''); }}>Huỷ</Button><Button disabled={busy === 'writing-na' || !naReason.trim()} onClick={() => void confirmWritingNa()}>{busy === 'writing-na' ? 'Đang đối chiếu…' : 'Xác nhận chốt L/R'}</Button></>}><div className={styles.dialogBody}><p>Chỉ lượt thi này được coi là không có Writing. Hồ sơ duyệt sẽ được tạo cho Listening và Reading đã nộp; kết quả vẫn chỉ được trả khi bạn bấm Trả kết quả.</p><TextArea label="Lý do (bắt buộc)" rows={3} maxLength={500} value={naReason} disabled={busy === 'writing-na'} onChange={(value) => setNaReason(value)} />{naError && <Notice kind="error">{naError}</Notice>}</div></AdminV2Dialog>
-    <AdminV2Dialog size="md" open={Boolean(releaseTarget)} title={releaseTarget?.kind === 'bulk' ? `Công bố ${releaseTarget.ids.length} kết quả?` : `Công bố kết quả của ${releaseTarget?.name || 'học viên'}?`} busy={busy === 'release'} onClose={() => setReleaseTarget(null)} actions={<><Button variant="secondary" disabled={busy === 'release'} onClick={() => setReleaseTarget(null)}>Rà lại</Button><Button disabled={busy === 'release'} onClick={() => void confirmRelease()}>{busy === 'release' ? 'Đang đối chiếu…' : 'Xác nhận công bố'}</Button></>}><div className={styles.dialogBody}><p>Học viên sẽ thấy band và phần chữa bài ngay. {hideBulkRelease ? 'Sau khi công bố, muốn đổi band thì dùng nút “Sửa điểm sau khi trả…” ở thẻ Trả kết quả.' : 'Sau khi công bố, màn này không có chỗ sửa điểm.'} Hãy xem lại band trước khi bấm.</p><p>Mỗi bài bị máy chủ từ chối sẽ được liệt kê theo lượt thi; màn hình chỉ báo thành công sau khi đọc lại trạng thái chuẩn.</p>{notice?.kind === 'error' && <Notice kind="error">{notice.message}</Notice>}</div></AdminV2Dialog>
+    <AdminV2Dialog size="md" open={Boolean(releaseTarget)} title={releaseTarget?.kind === 'bulk' ? `Công bố ${releaseTarget.ids.length} kết quả?` : `Công bố kết quả của ${releaseTarget?.name || 'học viên'}?`} busy={busy === 'release'} onClose={closeReleaseDialog} actions={<><Button variant="secondary" disabled={busy === 'release'} onClick={closeReleaseDialog}>Rà lại</Button><Button disabled={busy === 'release'} onClick={() => void confirmRelease()}>{busy === 'release' ? 'Đang đối chiếu…' : 'Xác nhận công bố'}</Button></>}><div className={styles.dialogBody}><p>Học viên sẽ thấy band và phần chữa bài ngay. {hideBulkRelease ? 'Sau khi công bố, muốn đổi band thì dùng nút “Sửa điểm sau khi trả…” ở thẻ Trả kết quả.' : 'Sau khi công bố, màn này không có chỗ sửa điểm.'} Hãy xem lại band trước khi bấm.</p>{releaseCheck.loading ? <p>Đang kiểm tra trạng thái Writing và band…</p> : <>{releaseCheck.unknown ? <Notice kind="warning">Chưa kiểm được band có khớp bài chấm hay không.</Notice> : releaseCheck.lines.length > 0 ? <div className="mrr-skips" role="alert"><strong>Band đã chốt khác bài chấm:</strong><ul className={styles.skipList}>{releaseCheck.lines.map((line) => <li key={line}>{line}</li>)}{releaseCheck.remaining > 0 && <li>và {releaseCheck.remaining} em nữa</li>}</ul></div> : null}{releaseCheck.writingUnknown && <Notice kind="warning" live="status">Chưa kiểm được Writing đã duyệt hết hay chưa.</Notice>}{releaseCheck.unreviewed.length > 0 && <Notice kind="warning" live="status"><strong>Writing chưa duyệt xong, trả bây giờ thì học viên chưa có phần chữa:</strong> {formatLimitedNames(releaseCheck.unreviewed)}</Notice>}{releaseCheck.blankWithDraft.length > 0 && <Notice kind="warning" live="status"><strong>Bài Writing đã có band gợi ý nhưng band cuối đang trống:</strong> {formatLimitedNames(releaseCheck.blankWithDraft)}</Notice>}</>}<p>Mỗi bài bị máy chủ từ chối sẽ được liệt kê theo lượt thi; màn hình chỉ báo thành công sau khi đọc lại trạng thái chuẩn.</p>{notice?.kind === 'error' && <Notice kind="error">{notice.message}</Notice>}</div></AdminV2Dialog>
   </AdminV2Page>;
 }
 

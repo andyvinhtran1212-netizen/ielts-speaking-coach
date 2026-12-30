@@ -163,6 +163,13 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 | `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
 | `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
 
+## Mục 1248 (D-1640) — AdminMockReviews skipped-list naming — 2026-12-28
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` | Replaced literal token `sittingId.slice(0, 8)` (moved into `resolveRosterDisplayName` helper in `admin-mock-reviews-model.mjs`) with `resolveRosterDisplayName(skip.sittingId, rows)`. | `frontend/tests/react/admin-mock-reviews-bulk-writing-1248.test.tsx` (behavioral RTL test verifying unique names show name only, duplicate names include 8-char code, and missing names show 8-char code). |
+| `frontend/tests/mock-roster-bulk-claim-bands.test.mjs`, `frontend/tests/mock-roster-retest-picker.test.mjs` | Updated literal regexes from `setReleaseTarget({ kind: 'bulk'` to `openReleaseDialog({ kind: 'bulk'` and from `<code>{skip.sittingId.slice(0, 8)}</code>` to `resolveRosterDisplayName(skip.sittingId, rows)`. | `frontend/tests/react/admin-mock-reviews-bulk-writing-1248.test.tsx` (behavioral RTL tests for bulk/single release dialog reload, warnings, and skipped-list naming). |
+
 ## Mục 660 (D-795) — AdminUsersPanel code lookup visibility — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -1840,6 +1847,7 @@ The edit, archive and restore dialogs of `/admin/students` moved to `frontend/co
 | `mock-cockpit-consolidation.test.mjs`: `{!embedded && <>` for `mock-reviews` | V "drops the page header and the steps only inside the console frame" |
 | `back-nav-origin.test.mjs`: the back control's `<a className="adm-btn-secondary">` markup | V "prints only a settled result, and names the skills to sit again" checks the rendered link and its address |
 | `admin-mock-reviews-next-behavior.test.mjs`: the text `openDetail(id, activeSkill)` after a mutation (item 838) | `frontend/tests/react/admin-mock-reviews-keep-draft-838.test.tsx`: every save rereads the record, keeps the typed text on failure, and "Kiểm tra lại" judges the save whose reread failed |
+| `mock-roster-bulk-claim-bands.test.mjs`: `setReleaseTarget({ kind: 'bulk', ids: actionRows(['reviewed'])`; `mock-roster-retest-picker.test.mjs`: `disabled={!actionRows(['reviewed']).length \|\| Boolean(busy)} onClick={() => setReleaseTarget({ kind: 'bulk'` (mục 1057) | V (`frontend/tests/react/admin-mock-reviews-v2.test.tsx`): release dialog opens only for reviewed rows, confirmation title and non-reversible copy; band mismatch behavior in `frontend/tests/react/admin-mock-reviews-band-mismatch-1057.test.tsx` |
 
 ## SPEAKING-ROOM-REENTRY-1 — the Speaking room flag is checked by behaviour
 

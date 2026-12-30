@@ -1,5 +1,6 @@
 const TEXT = (value) => typeof value === 'string' ? value.trim() : '';
 const SKILLS = Object.freeze(['listening', 'reading', 'writing', 'speaking']);
+const SKILL_LABELS = Object.freeze({ listening: 'Listening', reading: 'Reading', writing: 'Writing', speaking: 'Speaking' });
 const REVIEW_STATUSES = new Set(['queued', 'claimed', 'edited', 'reviewed', 'released']);
 const ESSAY_STATUSES = new Set(['pending', 'grading', 'graded', 'reviewed', 'delivered', 'failed']);
 
@@ -78,6 +79,21 @@ function speakingSnapshot(raw) {
   return { count: sessions, band: estimate, bandIsFinal: raw.band_is_final === true };
 }
 
+function normalizeBandMismatches(raw) {
+  if (raw === undefined) return null;
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const skill = TEXT(item.skill);
+    const finalBand = band(item.final);
+    const gradedBand = band(item.graded);
+    if (!SKILLS.includes(skill) || finalBand == null || gradedBand == null) continue;
+    out.push({ skill, final: finalBand, graded: gradedBand });
+  }
+  return out;
+}
+
 function normalizeWritingLabels(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out = {};
@@ -98,6 +114,41 @@ function normalizeBlankableReasons(raw, blankableSkills) {
     if (reason) out[skill] = reason;
   }
   return out;
+}
+
+export function bandMismatchFieldText(detail, skill) {
+  const list = detail?.review?.bandMismatches;
+  if (!Array.isArray(list)) return '';
+  const hit = list.find((item) => item.skill === skill);
+  if (!hit) return '';
+  return `Bài chấm đang là ${hit.graded.toFixed(1)}, khác band đã chốt ${hit.final.toFixed(1)}.`;
+}
+
+export function speakingSavedMismatchText(detail) {
+  const list = detail?.review?.bandMismatches;
+  if (!Array.isArray(list)) return null;
+  const hit = list.find((item) => item.skill === 'speaking');
+  if (!hit) return null;
+  return `Đã lưu bài chấm Speaking ${hit.graded.toFixed(1)}. Band đã chốt vẫn là ${hit.final.toFixed(1)}. Muốn đổi, bạn sửa ô Speaking rồi bấm Lưu & chốt band.`;
+}
+
+export function releaseMismatchSummary(rows) {
+  if (!Array.isArray(rows) || !rows.length) return { unknown: false, lines: [], remaining: 0 };
+  if (rows.some((row) => row?.bandMismatches === null || row?.bandMismatches === undefined)) {
+    return { unknown: true, lines: [], remaining: 0 };
+  }
+  const allLines = [];
+  for (const row of rows) {
+    const list = Array.isArray(row.bandMismatches) ? row.bandMismatches : [];
+    if (!list.length) continue;
+    const parts = list.map((m) => `${SKILL_LABELS[m.skill] || m.skill} chốt ${m.final.toFixed(1)}, bài chấm ${m.graded.toFixed(1)}`);
+    allLines.push(`${row.studentName || '—'}: ${parts.join('; ')}`);
+  }
+  return {
+    unknown: false,
+    lines: allLines.slice(0, 5),
+    remaining: Math.max(0, allLines.length - 5),
+  };
 }
 
 function shortWritingTag(label, fallback) {
@@ -130,6 +181,14 @@ export function formatWritingText(row, labels = null) {
   const counts = countParts.length ? `${countParts.join(' · ')} từ` : '';
   const score = row?.band == null ? '' : `${row.bandIsFinal ? '' : '~'}B${row.band.toFixed(1)}`;
   return [counts, score].filter(Boolean).join(' · ') || '—';
+}
+
+// 1248 (D-1640): unfinished Writing task labels for release warning. Absent
+// (older backend), null (read failed), or malformed → null (unknown).
+function writingPendingList(raw) {
+  if (!Array.isArray(raw)) return null;
+  const labels = raw.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+  return labels.length === raw.length ? labels : null;
 }
 
 export function normalizeReviewRoster(raw) {
@@ -169,8 +228,12 @@ export function normalizeReviewRoster(raw) {
       // keeps its previous behaviour until the new contract is deployed.
       writingNotApplicable: item.writing_not_applicable === true,
       writingNaEligible: item.writing_na_eligible === true,
+      writingPending: Object.prototype.hasOwnProperty.call(item, 'writing_pending')
+        ? writingPendingList(item.writing_pending)
+        : null,
       retestFlags: flags,
       retestSkills,
+      bandMismatches: normalizeBandMismatches(item.band_mismatches),
     });
   }
   return { rows, malformedCount, writingLabels: normalizeWritingLabels(raw.writing_labels) };
@@ -254,6 +317,7 @@ function normalizeReview(raw) {
     perSkillNotes: raw.per_skill_notes && typeof raw.per_skill_notes === 'object' && !Array.isArray(raw.per_skill_notes) ? raw.per_skill_notes : {},
     retestFlags: flags,
     examinerComment: TEXT(raw.examiner_comment_vi),
+    bandMismatches: normalizeBandMismatches(raw.band_mismatches),
   };
 }
 
@@ -477,6 +541,90 @@ export function normalizeSkillReview(raw) {
 export function reportSkills(detail) {
   if (!detail) return [];
   return SKILLS.filter((skill) => detail.requiredSkills.includes(skill) || detail.review.finalBands[skill] != null);
+}
+
+/**
+ * @param {string} sittingId
+ * @param {readonly { sittingId: string; studentName?: string | null }[]} rows
+ * @returns {{ name: string | null; code: string; showCode: boolean }}
+ */
+export function resolveRosterDisplayName(sittingId, rows) {
+  const code = String(sittingId || '').slice(0, 8);
+  const row = Array.isArray(rows) ? rows.find((item) => item.sittingId === sittingId) : null;
+  const rawName = TEXT(row?.studentName);
+  const name = rawName && rawName !== '—' ? rawName : null;
+  if (!name) return { name: null, code, showCode: true };
+  const lower = name.toLowerCase();
+  const countSame = rows.filter((item) => TEXT(item.studentName).toLowerCase() === lower).length;
+  return { name, code, showCode: countSame > 1 };
+}
+
+/**
+ * @param {readonly string[]} labels
+ * @returns {string}
+ */
+export function formatLimitedNames(labels) {
+  if (labels.length <= 5) return labels.join(', ');
+  return `${labels.slice(0, 5).join(', ')} và ${labels.length - 5} em nữa`;
+}
+
+/**
+ * @param {{ sittingId: string; studentName?: string | null }} row
+ * @param {readonly { sittingId: string; studentName?: string | null }[]} allRows
+ * @returns {string}
+ */
+export function formatRosterName(row, allRows) {
+  const info = resolveRosterDisplayName(row.sittingId, allRows);
+  if (!info.name) return info.code;
+  return info.showCode ? `${info.name} (${info.code})` : info.name;
+}
+
+/**
+ * @param {{ writingNotApplicable?: boolean; writing?: { task1Wc?: number | null; task2Wc?: number | null; task1EssayId?: string | null; task2EssayId?: string | null; band?: number | null; bandIsFinal?: boolean } }} row
+ * @returns {boolean}
+ */
+export function hasSubmittedWritingWithBlankFinalBand(row) {
+  if (!row || row.writingNotApplicable) return false;
+  const w = row.writing;
+  if (!w) return false;
+  const submitted = (
+    (w.task1Wc != null && w.task1Wc > 0)
+    || (w.task2Wc != null && w.task2Wc > 0)
+    || Boolean(w.task1EssayId)
+    || Boolean(w.task2EssayId)
+  );
+  return submitted && (!w.bandIsFinal || w.band == null);
+}
+
+/**
+ * @param {readonly { sittingId: string; studentName?: string | null; writingNotApplicable?: boolean; writing?: { band?: number | null; bandIsFinal?: boolean }; writingPending?: string[] | null }[]} rows
+ * @param {readonly string[]} targetIds
+ * @returns {{ unreviewed: string[]; blankWithDraft: string[]; unknown: boolean }}
+ */
+export function buildReleaseWritingWarning(rows, targetIds) {
+  const byId = new Map((Array.isArray(rows) ? rows : []).map((row) => [row.sittingId, row]));
+  /** @type {string[]} */
+  const unreviewed = [];
+  /** @type {string[]} */
+  const blankWithDraft = [];
+  let unknown = false;
+  for (const id of targetIds) {
+    const row = byId.get(id);
+    if (!row) {
+      unknown = true;
+      continue;
+    }
+    const label = formatRosterName(row, rows);
+    if (row.writingPending === null || row.writingPending === undefined) {
+      unknown = true;
+    } else if (row.writingPending.length > 0) {
+      unreviewed.push(`${label} (${row.writingPending.join(', ')})`);
+    }
+    if (!row.writingNotApplicable && row.writing && row.writing.band != null && !row.writing.bandIsFinal) {
+      blankWithDraft.push(label);
+    }
+  }
+  return { unreviewed, blankWithDraft, unknown };
 }
 
 export const MOCK_REVIEW_SKILLS = SKILLS;

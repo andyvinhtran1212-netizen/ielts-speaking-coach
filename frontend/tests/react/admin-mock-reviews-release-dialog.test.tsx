@@ -18,7 +18,7 @@ const rosterRow = (sittingId: string, reviewId: string | null, name: string) => 
   listening: { score: 30, max: 40, band: 7 }, reading: { score: 28, max: 40, band: 6.5 },
   writing: { task1_wc: 160, task2_wc: 260, task1_essay_id: null, task2_essay_id: null, band: 6.5, band_is_final: false },
   speaking: { count: 3, band: null, band_is_final: false },
-  review_status: reviewId ? 'claimed' : null, claimed: Boolean(reviewId), needs_retest: false, retest_flags: {},
+  review_status: reviewId ? 'claimed' : null, claimed: Boolean(reviewId), needs_retest: false, retest_flags: {}, band_mismatches: [],
 });
 const detail = (reviewId: string, sittingId: string, name: string) => ({
   review: { id: reviewId, sitting_id: sittingId, status: 'reviewed', claimed_by: 'admin-mrr-1', ai_draft: {}, final_bands: {}, per_skill_notes: {}, retest_flags: {}, examiner_comment_vi: '' },
