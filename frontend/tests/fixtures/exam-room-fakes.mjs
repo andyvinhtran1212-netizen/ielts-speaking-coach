@@ -41,8 +41,14 @@ export function fakeBrowser() {
         const run = () => {
           let release;
           const done = new Promise((r) => { release = r; });
-          held.set(name, { release });
+          const mine = { release, cancel: () => {
+            held.delete(name);
+            grantNext(name);
+            return () => reject(Object.assign(new Error('the browsing context is going away'), { name: 'AbortError' }));
+          } };
+          held.set(name, mine);
           Promise.resolve(cb({ name })).then((v) => {
+            if (held.get(name) !== mine) return;
             held.delete(name);
             resolve(v);
             grantNext(name);
@@ -62,6 +68,8 @@ export function fakeBrowser() {
       });
     },
     isHeld: (name) => held.has(name),
+    /** The browser takes a held lock away (Safari's Back/Forward cache). Returns the late rejection. */
+    cancel: (name) => held.get(name).cancel(),
   };
 
   function channelFactory() {

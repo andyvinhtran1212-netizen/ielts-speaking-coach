@@ -123,7 +123,7 @@ def weak_areas(
     ]
 
 
-def load_weak_areas_for_user(
+def load_weak_areas_for_user_with_status(
     db: Any,
     user_id: str,
     *,
@@ -132,16 +132,11 @@ def load_weak_areas_for_user(
     fetch_rows: Optional[Callable[[str], list[dict]]] = None,
     get_article: Optional[Callable[[Any], Optional[dict]]] = None,
     practice_db: Any = None,
-) -> tuple[list[dict], list[dict]]:
-    """Shared 30-day grammar weakness loader across learner /home, /grammar, and admin profile.
-
-    Returns ``(weak_areas_list, filtered_recommendation_rows)`` using one canonical
-    rule so counts on Today, Grammar dashboard, and Admin Học tập stay identical.
-    """
+) -> tuple[list[dict], list[dict], bool]:
+    """Load weak grammar areas plus ``practice_events_unavailable`` flag (mục 849 F-3)."""
     if get_article is None:
         from services.grammar_content import grammar_service
         get_article = grammar_service.get_article_by_slug
-
     ref_now = now or datetime.now(timezone.utc)
     since = (ref_now - timedelta(days=WINDOW_DAYS)).isoformat()
 
@@ -165,9 +160,37 @@ def load_weak_areas_for_user(
 
     filtered_rows = [r for r in raw_rows if get_article(r.get("recommended_slug"))]
     if not filtered_rows:
-        return [], []
-    practice_events = kp_evidence.get_recent_grammar_practice_events(user_id, since, db=practice_db)
+        return [], [], False
+    practice_events_unavailable = False
+    try:
+        practice_events = kp_evidence.get_recent_grammar_practice_events(user_id, since, db=practice_db)
+    except kp_evidence.KPEvidenceReadError:
+        practice_events = []
+        practice_events_unavailable = True
     areas = weak_areas(filtered_rows, get_article, practice_events=practice_events)
+    return areas, filtered_rows, practice_events_unavailable
+
+
+def load_weak_areas_for_user(
+    db: Any,
+    user_id: str,
+    *,
+    now: Optional[datetime] = None,
+    eligible_slugs: Optional[list[str]] = None,
+    fetch_rows: Optional[Callable[[str], list[dict]]] = None,
+    get_article: Optional[Callable[[Any], Optional[dict]]] = None,
+    practice_db: Any = None,
+) -> tuple[list[dict], list[dict]]:
+    """Shared 30-day grammar weakness loader across learner /home, /grammar, and admin profile."""
+    areas, filtered_rows, _unavailable = load_weak_areas_for_user_with_status(
+        db,
+        user_id,
+        now=now,
+        eligible_slugs=eligible_slugs,
+        fetch_rows=fetch_rows,
+        get_article=get_article,
+        practice_db=practice_db,
+    )
     return areas, filtered_rows
 
 

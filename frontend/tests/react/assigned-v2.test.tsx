@@ -123,6 +123,37 @@ it('four groups in a fixed order, sorted inside, the overdue strip counts (FR-09
   expect(screen.getByRole('link', { name: 'Bài được giao (4)' }).getAttribute('aria-current')).toBe('page');
 });
 
+// Item 1268: /course leaves out work more than 14 days overdue; this page's card shows the same number.
+const OLD_WORK = [
+  item('soon', 'todo', 'start', { skill: 'writing' }),
+  ...[3, 20, 40].map((days) => item(`late${days}`, 'overdue', 'start', { skill: 'writing', accepting: true,
+    due: new Date(NOW - days * 86_400_000).toISOString() })),
+];
+
+it("the card shows the server's number while the list keeps old overdue work (item 1268)", async () => {
+  mount(payload(OLD_WORK, { assigned_total_open: 2 }));
+  expect(await screen.findByRole('heading', { level: 2, name: 'Quá hạn · 3' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Bài được giao (2)' })).toBeTruthy();
+});
+
+it('zero is a real number: the card shows none, the old work stays listed (item 1268)', async () => {
+  mount(payload(OLD_WORK.slice(2), { assigned_total_open: 0 }));
+  expect(await screen.findByRole('heading', { level: 2, name: 'Quá hạn · 2' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Bài được giao' })).toBeTruthy();
+});
+
+it.each([undefined, null, -1, 1.5, '2'])('the card counts the list when the number is %s (item 1268)', async (value) => {
+  mount(payload(OLD_WORK, { assigned_total_open: value }));
+  await screen.findByRole('region', { name: 'Cần làm' });
+  expect(screen.getByRole('link', { name: 'Bài được giao (4)' })).toBeTruthy();
+});
+
+it('the card has no number when the list could not be read (item 1268)', async () => {
+  mount(payload([], { assigned_total_open: null, degraded: ['items'] }));
+  await screen.findByText('Chưa tải được bài được giao.');
+  expect(screen.getByRole('link', { name: 'Bài được giao' })).toBeTruthy();
+});
+
 it('an empty group is hidden; no work at all says so, with no filters (FR-096)', async () => {
   const view = mount(payload([item('x', 'todo', 'start')]));
   await screen.findByRole('region', { name: 'Cần làm' });

@@ -25,6 +25,11 @@ class ReviewQuery:
         self.filters.append(lambda row: self.essays.get(row['essay_id'], {}).get('deleted_at') is None)
         return self
 
+    def neq(self, column, value):
+        assert column == 'writing_essays.status'
+        self.filters.append(lambda row: self.essays.get(row['essay_id'], {}).get('status') != value)
+        return self
+
     def execute(self):
         rows = [row for row in self.reviews if all(f(row) for f in self.filters)]
         if self.inner_join:
@@ -38,10 +43,12 @@ class Store(_Stub):
         # There are seven undelivered essays, but only three active reviews.
         self.essays = {str(i): {'deleted_at': None} for i in range(7)}
         self.essays['deleted'] = {'deleted_at': '2026-09-29T00:00:00Z'}
+        self.essays['sent'] = {'deleted_at': None, 'status': 'delivered'}
         self.reviews = [{'essay_id': str(i), 'status': status} for i, status in enumerate([
             'queued', 'claimed', 'edited', 'delivered', 'released'])] + [
             {'essay_id': 'deleted', 'status': 'queued'},
-            {'essay_id': 'missing', 'status': 'queued'}]
+            {'essay_id': 'missing', 'status': 'queued'},
+            {'essay_id': 'sent', 'status': 'claimed'}]
         self.unknown_count = unknown_count
 
     def table(self, name):

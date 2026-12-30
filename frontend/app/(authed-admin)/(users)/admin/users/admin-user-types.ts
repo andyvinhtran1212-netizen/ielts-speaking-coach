@@ -6,6 +6,7 @@ export type AdminUser = {
   is_active: boolean;
   role: 'admin' | 'instructor' | 'student';
   sessions_today: number | null;
+  sessions_today_lookup_failed?: boolean;
   cohort_name: string | null;
   cohort_names: string[];
   cohort_lookup_failed: boolean;
