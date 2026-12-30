@@ -386,6 +386,22 @@ export function belowTuitionWarning(order) {
   return `Thấp hơn học phí ${formatAdminVnd(tuition)}: dùng 'Yêu cầu bổ sung' nếu chưa đủ, hoặc ghi chú lý do (giảm giá/miễn).`;
 }
 
+/**
+ * ORDER-UNDERPAID-NO-ACCOUNT-1 (item 1041): the learner is told to send tuition
+ * minus this total, so typing only the newest transfer asks for too much. A
+ * warning, not a block: the admin may be correcting a number typed wrong.
+ */
+export const BELOW_RECORDED_WARNING =
+  'Số này nhỏ hơn số đã ghi. Nhập tổng đã nhận, không nhập riêng lần chuyển mới.';
+export function recordedTotal(order) {
+  return typeof order?.received_vnd === 'number' && Number.isFinite(order.received_vnd) ? order.received_vnd : null;
+}
+export function isBelowRecordedTotal(order, raw) {
+  const recorded = recordedTotal(order);
+  const parsed = parseOptionalVnd(raw);
+  return recorded !== null && parsed.ok && parsed.value !== null && parsed.value < recorded;
+}
+
 export function validateConfirmDraft(order, draft) {
   // The expired-order gate comes first: it says why the box cannot be used at all.
   const allowExpired = Boolean(draft?.allowExpired);

@@ -17,6 +17,7 @@ import { useEffect, useRef } from 'react';
 import type { AuthMeWire } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import { isGoalDate, shownGoalDate } from '@/lib/start-flow-model.mjs';
 
 // api.js is deferred; effects can run before it. Same readiness pattern the
 // AuthProvider uses for the supabase client.
@@ -110,7 +111,7 @@ export function ProfileBehavior() {
           return;
         }
         const dateInput = document.getElementById('inp-exam-date') as HTMLInputElement | null;
-        if (dateInput?.validity?.badInput) {
+        if (dateInput?.validity?.badInput || (dateInput?.value && !isGoalDate(dateInput.value))) {
           showToast('Ngày thi dự kiến chưa hợp lệ — vui lòng nhập đủ ngày hoặc xoá hẳn.', true);
           return;
         }
@@ -439,7 +440,7 @@ function renderProfile(p: any) {
   };
   setVal('inp-display-name', p.display_name || '');
   setVal('inp-email', p.email || '');
-  setVal('inp-exam-date', p.exam_date || '');
+  setVal('inp-exam-date', shownGoalDate(p.exam_date));
 
   renderBandBtns(p.target_band ? parseFloat(p.target_band) : null);
   if (p.self_level) setLevel(p.self_level);

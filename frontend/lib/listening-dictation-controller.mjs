@@ -160,21 +160,8 @@ export function dictationRendererHref(renderer, search) {
   });
 }
 
-export function normalizeDictationAttempt(payload) {
-  const source = payload?.attempt === null ? null : (payload?.attempt || payload);
-  if (source == null) return null;
-  if (!source || typeof source !== 'object') throw new Error('invalid-dictation-attempt');
-  const attemptId = text(source.attempt_id || source.id);
-  const testId = text(source.test_id);
-  const sectionNum = Number(source.section_num);
-  const status = text(source.status);
-  const affinity = source.renderer_affinity ?? null;
-  const policy = normalizeDictationPolicy(source);
-  if (!attemptId || !testId || !Number.isInteger(sectionNum) || sectionNum < 1
-      || status !== 'in_progress' || (affinity !== null && !DICTATION_RENDERERS.has(affinity))) {
-    throw new Error('invalid-dictation-attempt');
-  }
-  const units = (Array.isArray(source.units) ? source.units : []).map((unit) => {
+function normalizeDictationUnits(source, policy) {
+  const units = (Array.isArray(source) ? source : []).map((unit) => {
     const unitText = policy.reference_sha256 !== null ? unit?.text : text(unit?.text);
     if (typeof unitText !== 'string' || !unitText.trim()) {
       if (policy.grading_version === LEXICAL_DICTATION_POLICY) throw new Error('invalid-dictation-attempt-units');
@@ -190,6 +177,24 @@ export function normalizeDictationAttempt(payload) {
   }).filter(Boolean);
   if (!units.length) throw new Error('invalid-dictation-attempt-units');
   verifyReferenceHash(units.map((unit) => unit.text), policy);
+  return units;
+}
+
+export function normalizeDictationAttempt(payload) {
+  const source = payload?.attempt === null ? null : (payload?.attempt || payload);
+  if (source == null) return null;
+  if (!source || typeof source !== 'object') throw new Error('invalid-dictation-attempt');
+  const attemptId = text(source.attempt_id || source.id);
+  const testId = text(source.test_id);
+  const sectionNum = Number(source.section_num);
+  const status = text(source.status);
+  const affinity = source.renderer_affinity ?? null;
+  const policy = normalizeDictationPolicy(source);
+  if (!attemptId || !testId || !Number.isInteger(sectionNum) || sectionNum < 1
+      || status !== 'in_progress' || (affinity !== null && !DICTATION_RENDERERS.has(affinity))) {
+    throw new Error('invalid-dictation-attempt');
+  }
+  const units = normalizeDictationUnits(source.units, policy);
   const answers = (Array.isArray(source.answers) ? source.answers : []).map((answer) => {
     const sentenceIdx = Number(answer?.sentence_idx);
     if (!Number.isInteger(sentenceIdx) || sentenceIdx < 0) return null;
@@ -433,6 +438,42 @@ function normalizedReport(payload, expectedRequestId, expectedPolicy, ownedStore
 
 export function normalizeDictationReport(payload, expectedRequestId = null, expectedPolicy = /** @type {any} */ (null)) {
   return normalizedReport(payload, expectedRequestId, expectedPolicy);
+}
+
+/**
+ * What a reopened report may offer again. The attempt counts only when it is
+ * the one behind this exact report; anything else leaves the report as it is.
+ */
+export function normalizeDictationPracticeContext(payload, report) {
+  const sectionCount = Number.isInteger(payload?.section_count) && payload.section_count >= 0
+    ? payload.section_count : null;
+  if (!payload || !report?.session_id || payload.session_id !== report.session_id) {
+    return Object.freeze({ attempt: null, audio: null, section_count: null });
+  }
+  let attempt = null;
+  let audio = null;
+  try {
+    const source = payload.attempt;
+    if (source && text(source.attempt_id) && source.attempt_id === report.attempt_id
+        && source.test_id === report.test_id && source.section_num === report.section_num) {
+      const policy = normalizeDictationPolicy(source);
+      const units = normalizeDictationUnits(source.units, policy);
+      if (policy.grading_version === report.grading_version
+          && policy.reference_sha256 === report.reference_sha256
+          && units.length === source.units.length
+          && units.length === report.total_sentences && units.length === report.results?.length) {
+        audio = Object.freeze({
+          audio_url: safeAudioUrl(payload.audio_url),
+          audio_duration_seconds: Math.max(0, finite(payload.audio_duration_seconds)),
+        });
+        attempt = Object.freeze({
+          attempt_id: source.attempt_id, test_id: source.test_id, section_num: source.section_num,
+          ...policy, units: Object.freeze(units),
+        });
+      }
+    }
+  } catch { attempt = null; audio = null; }
+  return Object.freeze({ attempt, audio, section_count: sectionCount });
 }
 
 export function normalizeDictationAttemptReport(payload, expectedAttemptId, expectedPolicy = /** @type {any} */ (null)) {

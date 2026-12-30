@@ -789,6 +789,54 @@ describe('partial grading notice (tính trên x/y câu)', () => {
     assert.deepEqual(purgedView.cards[2].bandPills, []);
   });
 
+  test('optional followup questions do not inflate total or trigger partial-grading warnings (mục 37)', () => {
+    const scored = { band_fc: 6, band_lr: 7, band_gra: 6, band_p: 7 };
+    const followupQ = { ...question('q-f'), question_type: 'followup' };
+    const skippedFollowup = buildSessionResult({
+      id: 's-followup-skipped',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2'), question('q3'), followupQ],
+      responses: [
+        response('q1', scored, { overall_band: 6.5 }),
+        response('q2', scored, { overall_band: 6.5 }),
+        response('q3', scored, { overall_band: 6.5 }),
+      ],
+    });
+    assert.equal(skippedFollowup.partialGrading, null);
+
+    const partialWithSkippedFollowup = buildSessionResult({
+      id: 's-followup-partial',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2'), question('q3'), followupQ],
+      responses: [
+        response('q1', scored, { overall_band: 6.5 }),
+        response('q2', scored, { overall_band: 6.5 }),
+        response('q3', null, { grading_status: 'failed', overall_band: null }),
+      ],
+    });
+    assert.equal(partialWithSkippedFollowup.partialGrading?.graded, 2);
+    assert.equal(partialWithSkippedFollowup.partialGrading?.total, 3);
+    assert.equal(partialWithSkippedFollowup.partialGrading?.notice, 'Phiên này mới chấm 2/3 câu — điểm đang tính trên 2/3 câu.');
+
+    const partialWithGradedFollowup = buildSessionResult({
+      id: 's-followup-graded-ignored',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2'), question('q3'), followupQ],
+      responses: [
+        response('q1', scored, { overall_band: 6.5 }),
+        response('q2', scored, { overall_band: 6.5 }),
+        response('q3', null, { grading_status: 'failed', overall_band: null }),
+        response('q-f', { band_fc: 7, band_lr: 7, band_gra: 7, band_p: 7 }, { overall_band: 7 }),
+      ],
+    });
+    assert.equal(partialWithGradedFollowup.partialGrading?.graded, 2);
+    assert.equal(partialWithGradedFollowup.partialGrading?.total, 3);
+    assert.equal(partialWithGradedFollowup.partialGrading?.notice, 'Phiên này mới chấm 2/3 câu — điểm đang tính trên 2/3 câu.');
+  });
+
   test('legacy rows without grading_status=completed do not synthesize canonical criterion bands', () => {
     const view = buildSessionResult({
       id: 'legacy-null-status',
