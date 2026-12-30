@@ -144,9 +144,19 @@ export function customExamNotes({ listening = null, reading = null, writing1 = n
   return notes;
 }
 
-function positiveInteger(value, fallback) {
-  const parsed = Number.parseInt(String(value ?? ''), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+export const EXAM_MINUTES_ERROR = 'Nhập số phút từ 1 đến 180.';
+export const SHORT_PAPER_MINUTES_NOTE = 'Đề ngắn: kiểm lại số phút, web không tự đổi.';
+
+/** Strict integer minutes in [1, 180], or null for blank, 0, negative, fractional, or > 180. */
+export function parseExamMinutes(value) {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 1 && value <= 180 ? value : null;
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 180 ? parsed : null;
 }
 
 export function buildExamCreatePayload(form) {
@@ -158,15 +168,21 @@ export function buildExamCreatePayload(form) {
   if (examMode === 'sequential' && !cohortId) {
     return { ok: false, error: 'Chọn lớp tham gia cho đề sequential.' };
   }
+  const readingMinutes = parseExamMinutes(form?.readingMinutes);
+  const writingMinutes = parseExamMinutes(form?.writingMinutes);
+  const totalMinutes = parseExamMinutes(form?.totalMinutes);
+  if (readingMinutes === null || writingMinutes === null || totalMinutes === null) {
+    return { ok: false, error: EXAM_MINUTES_ERROR };
+  }
   return {
     ok: true,
     value: {
       code,
       title,
       exam_mode: examMode,
-      total_minutes: positiveInteger(form?.totalMinutes, 150),
-      reading_minutes: positiveInteger(form?.readingMinutes, 60),
-      writing_minutes: positiveInteger(form?.writingMinutes, 60),
+      total_minutes: totalMinutes,
+      reading_minutes: readingMinutes,
+      writing_minutes: writingMinutes,
       listening_test_id: TEXT(form?.listeningTestId) || null,
       reading_test_id: TEXT(form?.readingTestId) || null,
       private_content_copy: true,

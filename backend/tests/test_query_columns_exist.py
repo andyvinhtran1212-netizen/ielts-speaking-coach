@@ -136,23 +136,40 @@ def _sources():
             yield f
 
 
+def _base_column(col: str) -> str | None:
+    col = col.strip()
+    # bỏ phần embed của PostgREST: "tên_bảng!inner(...)"
+    if not col or "(" in col or "!" in col:
+        return None
+    # bỏ alias trước ":" (vd: "skill_drill:content_config->skill_drill")
+    if ":" in col:
+        col = col.split(":", 1)[1].strip()
+    # bỏ đường dẫn JSON từ "->" trở đi (gồm cả "->>")
+    if "->" in col:
+        col = col.split("->", 1)[0].strip()
+    return col or None
+
+
+def _selected_columns_from_src(where: str, src: str):
+    for m in list(_SELECT.finditer(src)) + list(_WRAPPED.finditer(src)):
+        table = m.group("table")
+        if table not in _SCHEMA:
+            continue
+        raw = "".join(re.findall(r'"([^"]*)"', m.group("cols")))
+        if "*" in raw:
+            continue          # select("*") không kiểm được, và cũng không sai
+        for col in raw.split(","):
+            base = _base_column(col)
+            if not base:
+                continue
+            yield where, table, base
+
+
 def _selected_columns():
     """(file, bảng, cột) cho mọi .select() trên các bảng có trong _SCHEMA."""
     for f in _sources():
         src = f.read_text(encoding="utf-8")
-        for m in list(_SELECT.finditer(src)) + list(_WRAPPED.finditer(src)):
-            table = m.group("table")
-            if table not in _SCHEMA:
-                continue
-            raw = "".join(re.findall(r'"([^"]*)"', m.group("cols")))
-            if "*" in raw:
-                continue          # select("*") không kiểm được, và cũng không sai
-            for col in raw.split(","):
-                col = col.strip()
-                # bỏ phần embed của PostgREST: "tên_bảng!inner(...)"
-                if not col or "(" in col or "!" in col:
-                    continue
-                yield f"{f.parent.name}/{f.name}", table, col
+        yield from _selected_columns_from_src(f"{f.parent.name}/{f.name}", src)
 
 
 def test_the_scan_actually_finds_queries():
@@ -179,3 +196,27 @@ def test_every_selected_column_exists(where, table, col):
         f"{where} chọn {table}.{col} — cột này KHÔNG có trong lược đồ. "
         f"PostgREST sẽ từ chối CẢ câu lệnh, không chỉ bỏ qua cột thừa."
     )
+
+
+def test_json_alias_and_path_still_validate_base_column():
+    good = list(_selected_columns_from_src(
+        "fake.py",
+        'db.table("class_assignments").select("id, skill_drill:content_config->skill_drill")',
+    ))
+    assert good == [
+        ("fake.py", "class_assignments", "id"),
+        ("fake.py", "class_assignments", "content_config"),
+    ]
+    assert all(col in _SCHEMA[table] for _w, table, col in good)
+
+    bad = list(_selected_columns_from_src(
+        "fake.py",
+        'db.table("class_assignments").select("skill_drill:missing_col->skill_drill, other->>key")',
+    ))
+    assert bad == [
+        ("fake.py", "class_assignments", "missing_col"),
+        ("fake.py", "class_assignments", "other"),
+    ]
+    for where, table, col in bad:
+        with pytest.raises(AssertionError, match=col):
+            test_every_selected_column_exists(where, table, col)

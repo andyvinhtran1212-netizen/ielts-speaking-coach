@@ -21,9 +21,11 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 import weakref
+from contextlib import contextmanager, suppress
 from functools import lru_cache
 from datetime import datetime, timezone
 
@@ -64,6 +66,7 @@ from services.length_warning import (
 )
 from services.off_topic_judge import OffTopicVerdict, get_judge
 from services.rate_limit import enforce_grading_rate_limit, record_grading_attempt
+from services.session_gate import device_label_from
 from services.grammar_check import (
     GrammarCheckResult,
     get_grammar_check_service,
@@ -308,6 +311,9 @@ async def _assess_pronunciation_safe(
             # raise). Only relabel as WAV when it actually converted (identity
             # check) — otherwise the original WebM/MP3 bytes would be mislabeled
             # audio/wav and Azure's own fallback would misparse them.
+            if seg == b"":
+                logger.warning("[grading] Part 2 trimmed segment empty — skipping pronunciation assessment")
+                return None
             if seg is not None and seg is not audio_bytes:
                 send_bytes, send_ct = seg, "audio/wav"
                 assessment_duration = max(0.0, end_s - start_s)
@@ -392,6 +398,9 @@ async def _assess_pronunciation_sampled(
             seg = await asyncio.to_thread(extract_audio_segment, audio_bytes, start_s, end_s)
             # Same identity rule as _assess_pronunciation_safe: the same object
             # back means ffmpeg failed, so keep the original bytes and label.
+            if seg == b"":
+                logger.warning("[grading] sampled segment empty — skipping pronunciation assessment")
+                return None, sample
             if seg is not None and seg is not audio_bytes:
                 send_bytes, send_ct = seg, "audio/wav"
                 assessment_duration = end_s - start_s
@@ -626,6 +635,49 @@ def _apply_off_topic_penalty(grading: dict, verdict, is_practice: bool) -> bool:
     return True
 
 
+_grading_quota_locks: dict[str, list] = {}
+_grading_quota_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _grading_quota_lock(user_id: str):
+    """Per-user ref-counted threading lock, auto-cleaned when no waiter remains."""
+    with _grading_quota_locks_guard:
+        entry = _grading_quota_locks.setdefault(user_id, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _grading_quota_locks_guard:
+            entry[1] -= 1
+            if not entry[1]:
+                del _grading_quota_locks[user_id]
+
+
+async def _to_thread_until_done(fn):
+    """``asyncio.to_thread`` for a write whose result decides what happens next.
+    A thread cannot be interrupted, so a cancelled request waits for the write
+    to end before its own clean-up runs."""
+    work = asyncio.ensure_future(asyncio.to_thread(fn))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        while not work.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait({work})
+        if not work.cancelled():
+            work.exception()   # retrieve it: no "exception never retrieved"
+        raise
+
+
+def _check_and_count_grading(user_id: str) -> None:
+    """Trần chấm trong ngày rồi ghi lượt này, tuần tự theo user trong một luồng."""
+    with _grading_quota_lock(str(user_id)):
+        enforce_grading_rate_limit(user_id, settings.MAX_GRADINGS_PER_USER_PER_DAY)
+        record_grading_attempt(user_id)
+
+
 # ── POST /sessions/{session_id}/responses ─────────────────────────────────────
 
 @router.post("/sessions/{session_id}/responses")
@@ -638,6 +690,7 @@ async def grade_response_endpoint(
     background_tasks: BackgroundTasks = BackgroundTasks(),
     submission_id: str | None = Form(default=None),
     expected_revision: str | None = Form(default=None),
+    user_agent: str | None = Header(default=None, include_in_schema=False),
 ):
     """
     Nhận file ghi âm, chạy pipeline Whisper → Claude, trả kết quả chấm điểm đầy đủ.
@@ -649,6 +702,7 @@ async def grade_response_endpoint(
     # after the save (fn_credit_settle_attempt, migration 503).
     credit_hold: credits.CreditHold | None = None
     credit_release_reason = "request_failed"
+    grade_saved = False   # True once a grade is stored: from then on the attempt settles ``graded``
     try:
         # ── STEP 1: Auth + session + question ownership ───────────────────────
         auth_user = await get_supabase_user(authorization)
@@ -678,19 +732,14 @@ async def grade_response_endpoint(
         session = s_res.data[0]
         require_resume_active(session)
         step = "entitlement"
-        require_speaking_entitlement(user_id, session)
+        await asyncio.to_thread(lambda: require_speaking_entitlement(user_id, session))
         part: int = session["part"]
         session_mode: str = session.get("mode", "practice") or "practice"
-        # Plan 5.6 step 1. Flag off → ChargePlan(metered=False), no credit RPC.
-        # A read error with the flag on is 503 credits_unavailable (FR-017).
-        step = "credit_plan"
-        credit_plan = await credits.acharge_plan(user_id, "speaking_grading", session=session)
-
         step = "load_question"
         try:
             q_res = await aexecute(
                 lambda db: db.table("questions")
-                .select("id, question_text")
+                .select("id, question_text, question_type")
                 .eq("id", question_id)
                 .eq("session_id", session_id)
                 .limit(1)
@@ -702,7 +751,18 @@ async def grade_response_endpoint(
         if not q_res.data:
             raise HTTPException(404, "Câu hỏi không tồn tại trong session này")
 
-        question_text: str = q_res.data[0]["question_text"]
+        question_row = q_res.data[0]
+        question_text: str = question_row["question_text"]
+        is_followup: bool = question_row.get("question_type") == "followup"
+
+        # Plan 5.6 step 1. Loaded AFTER question so SPK-FOLLOWUP-1 (D-085 /
+        # D-475) never deducts a credit or opens a cluster hold for follow-up
+        # answers. MAX_GRADINGS_PER_USER_PER_DAY still counts them intentionally.
+        step = "credit_plan"
+        if is_followup:
+            credit_plan = credits.ChargePlan(metered=False, reason="speaking_followup")
+        else:
+            credit_plan = await credits.acharge_plan(user_id, "speaking_grading", session=session)
         bind_owned_attempt(session)
 
         retry_safe = isinstance(submission_id, str) and bool(submission_id)
@@ -712,8 +772,7 @@ async def grade_response_endpoint(
             # lost acknowledgement of an earlier answer still replays.
             step = "class_archive"
             await refuse_if_class_session_archived(session)
-            enforce_grading_rate_limit(user_id, settings.MAX_GRADINGS_PER_USER_PER_DAY)
-            record_grading_attempt(user_id)
+            await asyncio.to_thread(_check_and_count_grading, user_id)
 
         # ── STEP 2: File size guard ───────────────────────────────────────────
         step = "read_file"
@@ -730,7 +789,18 @@ async def grade_response_endpoint(
         logger.info("[grading] file size: %.2f MB", file_size / (1024 * 1024))
 
         if file_size == 0:
-            raise HTTPException(422, "File âm thanh trống")
+            # The mic can report itself open and still deliver nothing. Same code
+            # as an unheard answer: the page then asks for a new take instead of
+            # offering to send this empty one again. The label is for support.
+            logger.warning(
+                "[grading] empty recording session=%s question=%s part=%s type=%r browser=%s",
+                session_id, question_id, part, (audio_file.content_type or "")[:80],
+                device_label_from(user_agent) or "unknown",
+            )
+            raise HTTPException(422, {
+                "code": "no_answer",
+                "message": "File âm thanh trống. Hãy kiểm tra microphone và ghi âm lại.",
+            })
         storage_content_type = normalise_audio_content_type(
             audio_file.content_type, _guess_ext(audio_file.filename, audio_file.content_type),
         )
@@ -738,7 +808,7 @@ async def grade_response_endpoint(
 
         # A stable recording UUID + audio hash makes lost acknowledgements replayable.
         # The read revision prevents a late, older take from replacing a newer one.
-        baseline = load_response(supabase_admin, session_id, question_id)
+        baseline = await asyncio.to_thread(lambda: load_response(supabase_admin, session_id, question_id))
         if retry_safe:
             try:
                 submission_id = str(uuid.UUID(submission_id))
@@ -765,8 +835,7 @@ async def grade_response_endpoint(
         # this request counts toward the next one's limit.
         step = "rate_limit"
         if retry_safe:
-            enforce_grading_rate_limit(user_id, settings.MAX_GRADINGS_PER_USER_PER_DAY)
-            record_grading_attempt(user_id)
+            await asyncio.to_thread(_check_and_count_grading, user_id)
 
         # ── Plan 5.6 step 2: hold credits AFTER the replay branch and the rate
         # limit, BEFORE any paid call (FR-017: a refused or failed hold never
@@ -800,7 +869,20 @@ async def grade_response_endpoint(
             raise
         except Exception as e:
             logger.error("[grading] Whisper thất bại: %s", e)
-            _mark_session_error(session_id, "stt_failed", "whisper", str(e))
+            failed_attempts = getattr(e, "stt_attempts", None)
+            if failed_attempts:
+                from services.whisper import record_stt_usage_attempts
+                # Schedules ledger tasks on the running loop: never call it in a thread.
+                record_stt_usage_attempts(
+                    ai_usage_logger,
+                    attempts=failed_attempts,
+                    user_id=user_id,
+                    session_id=session_id,
+                    operation="transcribe_response",
+                    resource_type="question",
+                    resource_id=question_id,
+                )
+            await asyncio.to_thread(lambda: _mark_session_error(session_id, "stt_failed", "whisper", str(e)))
             credit_release_reason = "stt_failed"
             # Mục 28 (B4): don't leak the provider name or the raw exception to the
             # user — the full error is already logged + recorded above.
@@ -811,7 +893,9 @@ async def grade_response_endpoint(
         transcript: str       = stt.get("transcript", "").strip()
         duration_sec: float   = stt.get("duration_seconds", 0.0)
         confidence: float     = stt.get("confidence", 0.0)
-        transcript_model: str = stt.get("transcript_model", "whisper-1")
+        transcript_model: str = stt.get("transcript_model") or ""
+        if not transcript_model:
+            logger.error("[stt] missing transcript_model in STT result session=%s", session_id)
         stt_segments: list    = stt.get("segments", [])
         # audit #8 — measured pause/rate from word timestamps (None unless the
         # SPEAKING_WORD_TIMESTAMPS_ENABLED flag produced a `words` list).
@@ -822,21 +906,20 @@ async def grade_response_endpoint(
             len(transcript), duration_sec, confidence, len(stt_segments),
         )
 
-        # Log Whisper usage (best-effort)
-        ai_usage_logger.schedule_usage_log(ai_usage_logger.log_whisper_async(
+        # Log Whisper usage (best-effort; one row per attempt, failed primary = 0s/0$)
+        from services.whisper import record_stt_usage_attempts
+        record_stt_usage_attempts(
+            ai_usage_logger,
+            attempts=stt.get("attempts") or [],
             user_id=user_id,
             session_id=session_id,
-            model=transcript_model,
-            audio_seconds=duration_sec,
-            feature="speaking_stt",
             operation="transcribe_response",
-            latency_ms=stt_latency_ms,
-            # The response row is created only after the duration/reliability
-            # gates below.  At STT time the question is the stable resource
-            # available for correlation; session_id keeps the attempt context.
             resource_type="question",
             resource_id=question_id,
-        ))
+            fallback_model=transcript_model,
+            fallback_audio_seconds=duration_sec,
+            fallback_latency_ms=stt_latency_ms,
+        )
 
         # Reject known short takes before archival; paid STT usage stays logged.
         step = "duration_check"
@@ -1217,10 +1300,10 @@ async def grade_response_endpoint(
             grading["vocab_recommendations"] = []
             try:
                 vocab_recommendations_enabled = (
-                    _curated_vocab_recommendations_enabled(user_id)
+                    await asyncio.to_thread(lambda: _curated_vocab_recommendations_enabled(user_id))
                 )
                 if vocab_recommendations_enabled:
-                    signal_catalog = vocab_speaking_recommendations.load_signal_catalog()
+                    signal_catalog = await asyncio.to_thread(lambda: vocab_speaking_recommendations.load_signal_catalog())
                     grading["vocab_recommendations"] = (
                         vocab_speaking_recommendations.match_structured_signals(
                             raw_vocab_evidence,
@@ -1263,7 +1346,10 @@ async def grade_response_endpoint(
             "transcript_model":            transcript_model,
             "transcript_reliability":      reliability["reliability_label"],
             "transcript_reliability_score": reliability["reliability_score"],
-            "transcript_logprobs":         json.dumps(stt_segments, ensure_ascii=False) if stt_segments else None,
+            "transcript_logprobs":         json.dumps(
+                # Numbers only: the words live in `transcript`, which retention scrubs.
+                [{k: v for k, v in seg.items() if k != "text"} for seg in stt_segments]
+            ) if stt_segments else None,
             "assessment_confidence":       reliability["reliability_label"],
             "score_confidence":            score_confidence,
             "duration_seconds":            round(duration_sec, 2) if duration_sec else None,
@@ -1380,10 +1466,16 @@ async def grade_response_endpoint(
         # Persist with full-row → core-row fallback → FAIL LOUD if both fail.
         # Extracted to a module-level helper so the exact branch semantics are
         # unit-testable (P0-2). Same upsert + retry mechanism as before.
-        response_id, partial = _persist_response_with_fallback(
-            db_row, _CORE_COLUMNS, _upsert_response,
-            session_id=session_id, question_id=question_id,
-        )
+        def _persist() -> tuple[str, bool]:
+            nonlocal grade_saved
+            response_id, partial = _persist_response_with_fallback(
+                db_row, _CORE_COLUMNS, _upsert_response,
+                session_id=session_id, question_id=question_id,
+            )
+            grade_saved = bool(grading)
+            return response_id, partial
+
+        response_id, partial = await _to_thread_until_done(_persist)
 
         # Đường lùi core-row BỎ mọi cột ngoài `_CORE_COLUMNS`, kể cả hai lệnh
         # xoá `final_*` vừa đặt ở nhánh chấm hỏng. Ghi âm lại một câu từng chấm
@@ -1401,7 +1493,7 @@ async def grade_response_endpoint(
                 ).eq("id", response_id)
                 path = db_row["audio_storage_path"]
                 query = query.eq("audio_storage_path", path) if path else query.is_("audio_storage_path", "null")
-                query.execute()
+                await asyncio.to_thread(lambda: query.execute())
             except Exception as exc:
                 logger.warning(
                     "[grading] không xoá được final_* của dòng chấm hỏng %s: %s",
@@ -1433,43 +1525,44 @@ async def grade_response_endpoint(
         # fallback) so we can answer "how often does Haiku fail?" without
         # adding a new metrics backend. Failure here NEVER blocks grading.
         if fallback_events:
-            log_fallback_events(
+            await asyncio.to_thread(lambda: log_fallback_events(
                 session_id=session_id,
                 question_id=question_id,
                 response_id=response_id,
                 events=fallback_events,
-            )
+            ))
 
         # ── STEP 8: Token tracking (only when grading succeeded) ──────────────
         if grading:
             step = "update_tokens"
-            _increment_tokens(session_id, question_text, transcript, grading)
+            await asyncio.to_thread(lambda: _increment_tokens(session_id, question_text, transcript, grading))
 
         # Practice mode returns a different schema than test mode
         is_practice = (session_mode == "practice")
 
         # ── STEP 8b: Save grammar recommendations (practice mode only) ────────
         if grading and is_practice and response_id:
-            saved_recs = _save_grammar_recommendations(
+            saved_recs = await _replace_grammar_recommendations(
                 grading.get("grammar_recommendations") or [],
                 user_id=user_id,
                 session_id=session_id,
                 response_id=response_id,
+                expected_audio_path=db_row["audio_storage_path"],
             )
             grading["grammar_recommendations"] = saved_recs
 
             if vocab_recommendations_enabled:
                 grading["vocab_recommendations"] = (
-                    vocab_speaking_recommendations.persist_recommendations(
+                    await asyncio.to_thread(lambda: vocab_speaking_recommendations.persist_recommendations(
                         grading.get("vocab_recommendations") or [],
                         user_id=user_id,
                         response_id=response_id,
-                    )
+                    ))
                 )
-                _persist_curated_vocab_feedback_blob(
+                await asyncio.to_thread(lambda: _persist_curated_vocab_feedback_blob(
                     response_id, grading=grading, signals=signals,
                     expected_audio_path=db_row["audio_storage_path"],
-                )
+                ))
 
             # ── Phase 1: feed the same grammar signals into the unified KP
             # evidence store (source=speaking_feedback). Best-effort — the helper
@@ -1477,11 +1570,11 @@ async def grade_response_endpoint(
             # a no-op until migrations 128/129 are applied).
             for _rec in saved_recs or []:
                 if _rec.get("slug"):
-                    kp_evidence.record_speaking_feedback(
+                    await asyncio.to_thread(lambda: kp_evidence.record_speaking_feedback(
                         user_id, _rec["slug"], _rec.get("anchor"),
                         context={"session_id": session_id,
                                  "response_id": response_id,
-                                 "rec_id": _rec.get("rec_id")})
+                                 "rec_id": _rec.get("rec_id")}))
 
         # ── STEP 8b2: Dấu mốc tiến bộ BỀN ────────────────────────────────────
         # Rút bản tóm nhỏ NGAY BÂY GIỜ, lúc bản chép và bản đánh giá phát âm còn
@@ -1491,7 +1584,7 @@ async def grade_response_endpoint(
         # Best-effort, nuốt mọi lỗi: một dấu mốc hỏng KHÔNG được làm hỏng việc
         # chấm bài — học viên đã nói xong rồi, và bài chấm mới là thứ các em chờ.
         if response_id:
-            _record_progress_mark(response_id, session_id, user_id)
+            await asyncio.to_thread(lambda: _record_progress_mark(response_id, session_id, user_id))
 
         # ── STEP 8c: (removed) automatic vocab discovery ─────────────────────
         # The post-Speaking vocab auto-extraction fed the My Vocabulary + Needs
@@ -1546,7 +1639,7 @@ async def grade_response_endpoint(
         # from the student until the sitting is released. Server-side seal.
         if session.get("sitting_id"):
             from services import mock_exam_service
-            if mock_exam_service.is_sealed(session["sitting_id"]):
+            if await asyncio.to_thread(lambda: mock_exam_service.is_sealed(session["sitting_id"])):
                 return {"received": True, "response_id": response_id,
                         "backend_release_sha": _backend_release_sha(),
                         "sitting_id": session["sitting_id"], "sealed": True}
@@ -1576,8 +1669,12 @@ async def grade_response_endpoint(
         # (STT failure, grader stub, 422 duration, save failure, replay at
         # save, anything unexpected) settles its attempt as failed. The hold
         # is released once no answer it covers can still be saved. Never
-        # raises; no-op without a hold.
-        await _settle_speaking_attempt(credit_hold, "failed", credit_release_reason)
+        # raises; no-op without a hold. A request that stops after its grade was
+        # saved settles ``graded``: the learner has the result.
+        if grade_saved:
+            await _settle_speaking_attempt(credit_hold, "graded")
+        else:
+            await _settle_speaking_attempt(credit_hold, "failed", credit_release_reason)
 
 
 # ── Credits (COURSEACCESS-0055 plan 5.6, G04-T07) ─────────────────────────────
@@ -2067,6 +2164,170 @@ def _record_progress_mark(response_id: str, session_id: str, user_id: str) -> No
                        response_id, exc)
 
 
+def _insert_grammar_recommendations(
+    recs: list[dict],
+    *,
+    user_id: str,
+    session_id: str,
+    response_id: str,
+    created_at: str | None = None,
+) -> list[dict]:
+    """Insert ``grammar_recommendations`` rows with pre-minted ids and raise on failure."""
+    if not recs:
+        return recs
+    rows = []
+    for r in recs:
+        rec_id = r.get("rec_id") or str(uuid.uuid4())
+        r["rec_id"] = rec_id   # ensure the in-memory rec carries it too
+        row = {
+            "id":                   rec_id,
+            "user_id":              user_id,
+            "session_id":           session_id,
+            "response_id":          response_id,
+            "grammar_issue":        r["issue"],
+            "recommended_slug":     r["slug"],
+            "recommended_category": r["category"],
+            "recommended_title":    r["title"],
+            "similarity_score":     r["score"],
+            # Sprint 4 Phase 6: persist deep-link anchor (migration 032).
+            # Falls back to NULL when matcher couldn't resolve a specific
+            # anchor — frontend then renders the article-level URL.
+            "recommended_anchor":   r.get("anchor"),
+        }
+        if created_at is not None:
+            row["created_at"] = created_at
+        rows.append(row)
+    supabase_admin.table("grammar_recommendations").insert(rows).execute()
+    logger.info("[grading] saved %d grammar_recommendations for response=%s", len(rows), response_id)
+    # rec_id is the pre-minted id we just inserted — no read-back needed.
+    return [{**orig, "rec_id": row["id"]} for orig, row in zip(recs, rows)]
+
+
+def _read_grammar_recommendation_ids(response_id: str) -> list[str]:
+    """Return existing grammar_recommendations row ids for ``response_id``."""
+    rows = (
+        supabase_admin.table("grammar_recommendations")
+        .select("id")
+        .eq("response_id", response_id)
+        .execute()
+    ).data or []
+    return [str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")]
+
+
+def _read_response_audio_path(response_id: str) -> str | None:
+    """Re-read ``responses.audio_storage_path`` to detect a newer re-recording."""
+    rows = (
+        supabase_admin.table("responses")
+        .select("audio_storage_path")
+        .eq("id", response_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows:
+        raise LookupError(f"response {response_id} not found")
+    return rows[0].get("audio_storage_path")
+
+
+def _delete_grammar_recommendation_ids(rec_ids: list[str], response_id: str) -> None:
+    """Delete only the specified grammar_recommendations ids for ``response_id``."""
+    if not rec_ids:
+        return
+    (
+        supabase_admin.table("grammar_recommendations")
+        .delete()
+        .eq("response_id", response_id)
+        .in_("id", rec_ids)
+        .execute()
+    )
+
+
+async def _replace_grammar_recommendations(
+    recs: list[dict],
+    *,
+    user_id: str,
+    session_id: str,
+    response_id: str,
+    expected_audio_path: str | None,
+) -> list[dict]:
+    """Persist practice grammar recs and safely clear superseded rows (1013).
+
+    Mandatory order after the response row is saved:
+      1. Snapshot existing row ids for ``response_id``.
+      2. Insert new rows via ``_insert_grammar_recommendations``.
+      3. Re-read ``responses.audio_storage_path``.
+      4. If still matching ``expected_audio_path``, delete ONLY the snapshotted
+         ids; otherwise delete ONLY the ids inserted by this call.
+
+    Snapshot, insert, or re-read failures never delete old rows. Delete
+    failures log a warning and never break grading. When there are no existing
+    rows and no new recommendations, steps 2–4 are skipped (no extra DB read).
+    """
+    old_ids: list[str] | None = None
+    try:
+        old_ids = await asyncio.to_thread(_read_grammar_recommendation_ids, response_id)
+    except Exception as exc:
+        logger.warning(
+            "[grading] grammar_recommendations snapshot failed response=%s "
+            "(keeping existing rows): %s",
+            response_id, exc,
+        )
+
+    if old_ids is not None and not old_ids and not recs:
+        return recs
+
+    saved_recs = recs
+    inserted_ids: list[str] = []
+    if recs:
+        try:
+            saved_recs = await asyncio.to_thread(
+                lambda: _insert_grammar_recommendations(
+                    recs,
+                    user_id=user_id,
+                    session_id=session_id,
+                    response_id=response_id,
+                )
+            )
+            inserted_ids = [str(r["rec_id"]) for r in saved_recs if r.get("rec_id")]
+        except Exception as exc:
+            logger.warning(
+                "[grading] grammar_recommendations save FAILED response=%s "
+                "(keeping existing rows, recs will be dangling, non-fatal): %s",
+                response_id, exc,
+            )
+            return recs
+
+    if not inserted_ids and not old_ids:
+        return saved_recs
+
+    try:
+        current_audio_path = await asyncio.to_thread(_read_response_audio_path, response_id)
+    except Exception as exc:
+        logger.warning(
+            "[grading] grammar_recommendations audio_path re-read failed response=%s "
+            "(skipping cleanup): %s",
+            response_id, exc,
+        )
+        return saved_recs
+
+    if current_audio_path == expected_audio_path:
+        inserted_set = set(inserted_ids)
+        to_delete = [rid for rid in (old_ids or []) if rid not in inserted_set]
+    else:
+        to_delete = inserted_ids
+
+    if not to_delete:
+        return saved_recs
+
+    try:
+        await asyncio.to_thread(_delete_grammar_recommendation_ids, to_delete, response_id)
+    except Exception as exc:
+        logger.warning(
+            "[grading] grammar_recommendations cleanup failed response=%s ids=%d: %s",
+            response_id, len(to_delete), exc,
+        )
+    return saved_recs
+
+
 def _save_grammar_recommendations(
     recs: list[dict],
     *,
@@ -2087,29 +2348,12 @@ def _save_grammar_recommendations(
     if not recs:
         return recs
     try:
-        rows = []
-        for r in recs:
-            rec_id = r.get("rec_id") or str(uuid.uuid4())
-            r["rec_id"] = rec_id   # ensure the in-memory rec carries it too
-            rows.append({
-                "id":                   rec_id,
-                "user_id":              user_id,
-                "session_id":           session_id,
-                "response_id":          response_id,
-                "grammar_issue":        r["issue"],
-                "recommended_slug":     r["slug"],
-                "recommended_category": r["category"],
-                "recommended_title":    r["title"],
-                "similarity_score":     r["score"],
-                # Sprint 4 Phase 6: persist deep-link anchor (migration 032).
-                # Falls back to NULL when matcher couldn't resolve a specific
-                # anchor — frontend then renders the article-level URL.
-                "recommended_anchor":   r.get("anchor"),
-            })
-        supabase_admin.table("grammar_recommendations").insert(rows).execute()
-        logger.info("[grading] saved %d grammar_recommendations for response=%s", len(rows), response_id)
-        # rec_id is the pre-minted id we just inserted — no read-back needed.
-        return [{**orig, "rec_id": row["id"]} for orig, row in zip(recs, rows)]
+        return _insert_grammar_recommendations(
+            recs,
+            user_id=user_id,
+            session_id=session_id,
+            response_id=response_id,
+        )
     except Exception as e:
         # Primary source for frontend recs (CLAUDE.md layer #4). A full-insert
         # failure leaves the feedback blob referencing pre-minted rec_ids with no

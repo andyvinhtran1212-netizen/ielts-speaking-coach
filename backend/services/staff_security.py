@@ -38,6 +38,9 @@ cron run (FR-011, PC-J102). The response does not wait for it or depend on it.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import functools
 import json
 import logging
 import uuid
@@ -243,6 +246,29 @@ def removes_staff_privilege(before_role: Optional[str], after_role: Optional[str
 
 # ── Per-target serialization ─────────────────────────────────────────────────
 
+def finish_once_started(route):
+    """Run ``route`` to its end even if the request is cancelled.
+
+    Its writes run in worker threads, which cannot be interrupted. Without this
+    a cancelled request leaves ``target_lock`` while its write is still going,
+    so the opposite change of the same account could overtake it, and the ban
+    or audit step after that write would never run.
+    """
+    @functools.wraps(route)
+    async def _run(*args, **kwargs):
+        work = asyncio.ensure_future(route(*args, **kwargs))
+        try:
+            return await asyncio.shield(work)
+        except asyncio.CancelledError:
+            while not work.done():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait({work})
+            if not work.cancelled() and work.exception() is not None:
+                logger.error("[staff_security] cancelled request ended with: %r", work.exception())
+            raise
+    return _run
+
+
 @asynccontextmanager
 async def target_lock(engine: Any, user_id: str) -> AsyncIterator[None]:
     """Serialize suspension, reactivation and revocation retries of one
@@ -339,7 +365,7 @@ async def revoke_sessions(user_id: str, *, ban: bool, engine: Any, auth_admin: A
     error: Optional[str] = None
     if ban:
         try:
-            set_auth_ban(auth_admin, user_id, banned=True)
+            await asyncio.to_thread(set_auth_ban, auth_admin, user_id, banned=True)
         except Exception as exc:
             logger.error("[staff_security] ban failed user=%s: %r", user_id, exc)
             error = REVOKE_BAN_FAILED
@@ -514,7 +540,7 @@ async def record_revocation(
         except Exception as exc:
             logger.error("[staff_security] audit transaction failed event=%s target=%s, "
                          "falling back to REST: %r", event, target_id, exc)
-    return row["id"] if _record_over_rest(db, row=row) else None
+    return row["id"] if await asyncio.to_thread(_record_over_rest, db, row=row) else None
 
 
 async def revoke_and_record(
