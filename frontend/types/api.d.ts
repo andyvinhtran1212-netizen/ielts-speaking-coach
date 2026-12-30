@@ -20909,6 +20909,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -23131,6 +23133,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -23172,6 +23176,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
         };
