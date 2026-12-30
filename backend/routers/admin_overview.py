@@ -44,8 +44,10 @@ from __future__ import annotations
 from services import listening_blackeye as blackeye
 from services import study_day, supabase_paging
 
+import contextvars
 import logging
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header, HTTPException
@@ -71,6 +73,20 @@ router = APIRouter(tags=["admin", "overview"])
 _RECENT_ACTIVITY_LIMIT = 20
 _CACHE_MAX_AGE_SECONDS = 300
 _READING_ATTEMPT_PAGE = 1000
+_OVERVIEW_EXECUTOR_WORKERS = 4
+# Shared bounded pool reused across requests so concurrent admins share 4 DB
+# worker threads instead of fanning out onto the server's default executor.
+# Leaf DB tasks never wait on each other, so waiting from run_in_threadpool
+# cannot deadlock.
+_OVERVIEW_EXECUTOR = ThreadPoolExecutor(
+    max_workers=_OVERVIEW_EXECUTOR_WORKERS,
+    thread_name_prefix="admin-overview",
+)
+
+
+def _submit_overview(fn, *args, **kwargs):
+    ctx = contextvars.copy_context()
+    return _OVERVIEW_EXECUTOR.submit(ctx.run, fn, *args, **kwargs)
 # Postgres/PostgREST codes meaning the query does not match the schema
 # (undefined column/table, unknown relationship/column in the schema cache):
 # a code bug, not a transient outage — retrying will never succeed.
@@ -364,7 +380,13 @@ def _has_committed_essay_cols_sync() -> bool:
 
 
 def _build_admin_overview() -> JSONResponse:
-    """Synchronous body of GET /admin/overview, run on a single worker thread."""
+    """Synchronous body of GET /admin/overview, run on a worker thread.
+
+    Independent read queries execute in parallel on the shared module-level
+    4-worker ``_OVERVIEW_EXECUTOR``. Every task writes only to its own local
+    failure list; ``partial_failures`` is merged strictly in the legacy
+    sequential order after draining all submitted futures.
+    """
     now = datetime.now(timezone.utc)
     snapshot_to = now.isoformat()
     iso_7d  = (now - timedelta(days=7)).isoformat()
@@ -372,228 +394,388 @@ def _build_admin_overview() -> JSONResponse:
     iso_30d = (now - timedelta(days=30)).isoformat()
     partial_failures: list[str] = []
 
-    # ── Students + cohorts ─────────────────────────────────────────
-    students = _safe_select(
-        supabase_admin.table("students").select("id, user_id, cohort_id, created_at"),
-        "students", partial_failures,
-    )
-    cohorts = _safe_select(
-        supabase_admin.table("cohorts").select("id, name").eq("is_active", True),
-        "cohorts", partial_failures,
-    )
-    try:
-        memberships = active_memberships_for_students(
-            supabase_admin, [student.get("id") for student in students])
-    except Exception as exc:
-        logger.warning("[admin_overview] membership lookup failed; using legacy primary: %s", exc)
-        memberships = None
-    if not memberships and any(student.get("cohort_id") for student in students):
-        memberships = None
-    cohort_name_by_id = {c["id"]: c.get("name") or "" for c in cohorts}
+    student_sources = [(t, ts, "student_id") for t, ts in study_day.STUDENT_STUDY_SOURCES]
+    user_sources = [(t, ts, "user_id") for t, ts in study_day.STUDY_USER_SOURCES
+                    if t not in _WINDOWED_ACTIVITY_TABLES]
+    all_study_sources = user_sources + student_sources
+    optional_tables = {t for t, _ in study_day.OPTIONAL_STUDY_USER_SOURCES}
 
-    # Sessions provides Speaking activity AND active-user signal. The table
-    # has no created_at column — started_at is its age anchor (PC-J155).
-    sessions_recent = _safe_time_window(
-        lambda: supabase_admin.table("sessions").select(
-            "id, user_id, overall_band, started_at, completed_at, status"
-        ),
-        "started_at", iso_30d, snapshot_to, "sessions_recent", partial_failures,
-    )
-    sessions_total = _safe_count(
-        supabase_admin.table("sessions").select("id", count="exact", head=True),
-        "sessions_total", partial_failures,
-    )
+    submitted: list = []
 
-    # Writing essays + pending feedback signal (exclude uncommitted provisional self-practice in single DB queries).
-    from services.writing_self_practice import apply_committed_essay_filter
+    def _submit(fn, *args, **kwargs):
+        fut = _submit_overview(fn, *args, **kwargs)
+        submitted.append(fut)
+        return fut
 
-    try:
-        has_sp_cols = _has_committed_essay_cols_sync()
-    except Exception as exc:
-        for key in ("essays_recent", "essays_total", "essays_pending"):
-            _record_partial(partial_failures, key, exc)
-        essays_recent = []
-        essays_total = 0
-        essays_pending = 0
-    else:
-        def _build_essays_recent_q():
-            q = (
-                supabase_admin.table("writing_essays")
-                .select("id, student_id, status, delivered_at, created_at")
-                .is_("deleted_at", "null")          # exclude soft-deleted
+    def _run_safe_select(build_q, block: str):
+        local_failures: list[str] = []
+        data = _safe_select(build_q(), block, local_failures)
+        return data, local_failures
+
+    def _run_safe_count(build_q, block: str):
+        local_failures: list[str] = []
+        value = _safe_count(build_q(), block, local_failures)
+        return value, local_failures
+
+    def _run_time_window(build_q, time_col: str, cutoff: str, block: str,
+                         *, key_col: str = "id", tie_col: str | None = None,
+                         optional: bool = False):
+        local_failures: list[str] = []
+        rows = _safe_time_window(
+            build_q, time_col, cutoff, snapshot_to, block, local_failures,
+            key_col=key_col, tie_col=tie_col, optional=optional,
+        )
+        return rows, local_failures
+
+    def _run_reading_window():
+        local_failures: list[str] = []
+        rows = _safe_reading_attempt_window(iso_30d, snapshot_to, local_failures)
+        return rows, local_failures
+
+    def _run_access_codes():
+        local_failures: list[str] = []
+        ac_page = _READING_ATTEMPT_PAGE
+        ac_max_pages = 20
+        try:
+            rows = supabase_paging.fetch_all(
+                lambda: (
+                    supabase_admin.table("access_codes")
+                    .select("id, code_type, is_active, is_revoked")
+                    .order("id")
+                ),
+                page=ac_page,
+                max_pages=ac_max_pages,
+                label="admin_overview.access_codes",
             )
-            return apply_committed_essay_filter(q) if has_sp_cols else q
+            if len(rows) >= ac_page * ac_max_pages:
+                raise ValueError("access_codes pagination reached cap")
+            return rows, local_failures
+        except Exception as exc:
+            _record_partial(local_failures, "access_codes", exc)
+            return [], local_failures
 
-        essays_total_q = (
-            supabase_admin.table("writing_essays")
-            .select("id", count="exact")
-            .is_("deleted_at", "null")
-            .limit(1)
-        )
-        essays_pending_q = (
-            supabase_admin.table("writing_essays")
-            .select("id", count="exact")
-            .is_("deleted_at", "null")
-            .is_("delivered_at", "null")
-            .limit(1)
-        )
-        if has_sp_cols:
-            essays_total_q = apply_committed_essay_filter(essays_total_q)
-            essays_pending_q = apply_committed_essay_filter(essays_pending_q)
-        essays_recent = _safe_time_window(
-            _build_essays_recent_q, "created_at", iso_30d, snapshot_to,
-            "essays_recent", partial_failures,
-        )
-        essays_total = _safe_count(essays_total_q, "essays_total", partial_failures)
-        essays_pending = _safe_count(essays_pending_q, "essays_pending", partial_failures)
+    def _run_study_source(table: str, ts_col: str, owner_col: str, hidden_ids: list[str] | None):
+        key_col = study_day.table_key_column(table)
 
-    # Listening attempts (last 30d for activity + avg) + total count.
-    # Nguồn: listening_test_attempts — nơi lesson/mini + drill + full test
-    # thật sự ghi (audit 2026-07-17; listening_attempts cũ đã chết từ 05/2026).
-    # Identity lookup failures must omit Listening data, never read unfiltered rows.
-    # Read the hidden test IDs ONCE and reuse across all pages and listening_total.
-    hidden_listening_exc: Exception | None = None
+        def _build_study_query():
+            q = supabase_admin.table(table).select(f"{k}, {owner_col}, {ts_col}")
+            if table == "class_assignment_items":
+                q = blackeye.exclude_assignments(
+                    supabase_admin, q, key="assignment_id", hidden_ids=hidden_ids,
+                )
+            return q
+
+        k = key_col
+        local_failures: list[str] = []
+        rows = _safe_time_window(
+            _build_study_query,
+            ts_col, iso_30d, snapshot_to, "study_sources", local_failures,
+            key_col=key_col,
+            tie_col="user_id" if table == "course_lesson_progress" else None,
+            optional=table in optional_tables,
+        )
+        return rows, local_failures
+
+    def _run_hidden_listening():
+        try:
+            return blackeye.hidden_test_ids(supabase_admin), None
+        except Exception as exc:
+            return None, exc
+
+    def _run_has_sp_cols():
+        try:
+            return _has_committed_essay_cols_sync(), None
+        except Exception as exc:
+            return False, exc
+
+    def _run_memberships(student_rows: list[dict]):
+        try:
+            return active_memberships_for_students(
+                supabase_admin, [student.get("id") for student in student_rows],
+            )
+        except Exception as exc:
+            logger.warning("[admin_overview] membership lookup failed; using legacy primary: %s", exc)
+            return None
+
     try:
-        hidden_listening_ids = blackeye.hidden_test_ids(supabase_admin)
-    except Exception as exc:
-        hidden_listening_exc = exc
-        hidden_listening_ids = None
-        _record_partial(partial_failures, "listening_recent", exc)
-        _record_partial(partial_failures, "listening_total", exc)
-        listening_recent = []
-        listening_total = 0
-    else:
-        listening_recent = _safe_time_window(
-            lambda: _apply_hidden_tests(
-                supabase_admin.table("listening_test_attempts")
-                .select("id, user_id, test_id, status, score, grading_details, "
-                        "created_at, submitted_at"),
-                hidden_listening_ids,
-            ),
-            "created_at", iso_30d, snapshot_to, "listening_recent", partial_failures,
+        # ── Wave 1: independent reads ────────────────────────────────
+        students_fut = _submit(
+            _run_safe_select,
+            lambda: supabase_admin.table("students").select("id, user_id, cohort_id, created_at"),
+            "students",
         )
-        listening_total = _safe_count(
-            _apply_hidden_tests(
-                supabase_admin.table("listening_test_attempts")
-                .select("id", count="exact", head=True),
-                hidden_listening_ids,
-            ),
-            "listening_total", partial_failures,
+        cohorts_fut = _submit(
+            _run_safe_select,
+            lambda: supabase_admin.table("cohorts").select("id, name").eq("is_active", True),
+            "cohorts",
         )
-    reading_recent = _safe_reading_attempt_window(iso_30d, snapshot_to, partial_failures)
-    reading_total = _safe_count(
-        supabase_admin.table("reading_test_attempts")
-        .select("id", count="exact", head=True),
-        "reading_total", partial_failures,
-    )
-    dictation_recent = _safe_time_window(
-        lambda: supabase_admin.table("dictation_sessions").select(
-            "id, user_id, accuracy, section_title, test_id_external, completed_at, created_at"
-        ),
-        "created_at", iso_30d, snapshot_to, "dictation_recent", partial_failures,
-    )
-    dictation_total = _safe_count(
-        supabase_admin.table("dictation_sessions").select("id", count="exact", head=True),
-        "dictation_total", partial_failures,
-    )
-    listening_content_count = _safe_count(
-        supabase_admin.table("listening_content")
-        .select("id", count="exact", head=True)
-        .eq("status", "published"),
-        "listening_content_count", partial_failures,
-    )
-
-    # Vocab — total entries + still-learning words (non-archived words minus
-    # the ones that meet the mastered rule; precise SRS window is computed
-    # client-side per Sprint 10.2 mastery–SRS unification). The
-    # `user_vocabulary.mastery_status` column was dropped in migration 055,
-    # so "mastered" is counted from `flashcard_reviews` with the thresholds
-    # owned by services/mastery.py (derive_mastery_status), never retyped here.
-    vocab_total = _safe_count(
-        supabase_admin.table("user_vocabulary").select("id", count="exact", head=True),
-        "vocab_total", partial_failures,
-    )
-    vocab_active = _safe_count(
-        supabase_admin.table("user_vocabulary")
-        .select("id", count="exact", head=True)
-        .eq("is_archived", False),
-        "vocab_learning", partial_failures,
-    )
-    vocab_mastered = _safe_count(
-        supabase_admin.table("flashcard_reviews")
-        .select("id, user_vocabulary!inner(is_archived)", count="exact", head=True)
-        .gte("interval_days", MASTERED_MIN_INTERVAL_DAYS)
-        .lte("lapse_count", MASTERED_MAX_LAPSE_COUNT)
-        .gte("review_count", MASTERED_MIN_REVIEW_COUNT)
-        .eq("user_vocabulary.is_archived", False),
-        "vocab_learning", partial_failures,
-    )
-    if "vocab_learning" in partial_failures:
-        # One of the two counts failed: show 0 like every other failed block
-        # rather than a half-computed number, and report the block once.
-        partial_failures[:] = list(dict.fromkeys(partial_failures))
-        vocab_learning = 0
-    else:
-        vocab_learning = max(vocab_active - vocab_mastered, 0)
-
-    # Grammar — proxy for "articles viewed 7d": grammar_recommendations
-    # written in last 7d (every practice response writes one set).
-    grammar_recent_count = _safe_count(
-        supabase_admin.table("grammar_recommendations")
-        .select("id", count="exact", head=True)
-        .gte("created_at", iso_7d),
-        "grammar_recent", partial_failures,
-    )
-
-    # Error logs — three counts.
-    err_undismissed = _safe_count(
-        supabase_admin.table("error_logs")
-        .select("id", count="exact", head=True)
-        .is_("dismissed_at", "null"),
-        "errors_undismissed", partial_failures,
-    )
-    err_24h = _safe_count(
-        supabase_admin.table("error_logs")
-        .select("id", count="exact", head=True)
-        .gte("occurred_at", iso_24h),
-        "errors_24h", partial_failures,
-    )
-    err_7d = _safe_count(
-        supabase_admin.table("error_logs")
-        .select("id", count="exact", head=True)
-        .gte("occurred_at", iso_7d),
-        "errors_7d", partial_failures,
-    )
-
-    # Access codes — counts by type + active total. Paginated via fetch_all ordered
-    # by id so >1,000 codes are never silently truncated; hitting the 20-page cap
-    # marks partial_failures rather than returning incomplete totals.
-    ac_page = _READING_ATTEMPT_PAGE
-    ac_max_pages = 20
-    try:
-        ac_rows = supabase_paging.fetch_all(
-            lambda: (
-                supabase_admin.table("access_codes")
-                .select("id, code_type, is_active, is_revoked")
-                .order("id")
+        sessions_recent_fut = _submit(
+            _run_time_window,
+            lambda: supabase_admin.table("sessions").select(
+                "id, user_id, overall_band, started_at, completed_at, status"
             ),
-            page=ac_page,
-            max_pages=ac_max_pages,
-            label="admin_overview.access_codes",
+            "started_at", iso_30d, "sessions_recent",
         )
-        if len(ac_rows) >= ac_page * ac_max_pages:
-            raise ValueError("access_codes pagination reached cap")
-    except Exception as exc:
-        _record_partial(partial_failures, "access_codes", exc)
-        ac_rows = []
-    ac_active = sum(
-        1 for r in ac_rows
-        if r.get("is_active") and not r.get("is_revoked")
-    )
-    ac_by_type: Counter = Counter()
-    for r in ac_rows:
-        if r.get("is_active") and not r.get("is_revoked"):
-            ac_by_type[r.get("code_type") or "mass"] += 1
+        sessions_total_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("sessions").select("id", count="exact", head=True),
+            "sessions_total",
+        )
+        has_sp_cols_fut = _submit(_run_has_sp_cols)
+        hidden_listening_fut = _submit(_run_hidden_listening)
+        reading_recent_fut = _submit(_run_reading_window)
+        reading_total_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("reading_test_attempts").select("id", count="exact", head=True),
+            "reading_total",
+        )
+        dictation_recent_fut = _submit(
+            _run_time_window,
+            lambda: supabase_admin.table("dictation_sessions").select(
+                "id, user_id, accuracy, section_title, test_id_external, completed_at, created_at"
+            ),
+            "created_at", iso_30d, "dictation_recent",
+        )
+        dictation_total_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("dictation_sessions").select("id", count="exact", head=True),
+            "dictation_total",
+        )
+        listening_content_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("listening_content")
+            .select("id", count="exact", head=True)
+            .eq("status", "published"),
+            "listening_content_count",
+        )
+        vocab_total_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("user_vocabulary").select("id", count="exact", head=True),
+            "vocab_total",
+        )
+        vocab_active_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("user_vocabulary")
+            .select("id", count="exact", head=True)
+            .eq("is_archived", False),
+            "vocab_learning",
+        )
+        vocab_mastered_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("flashcard_reviews")
+            .select("id, user_vocabulary!inner(is_archived)", count="exact", head=True)
+            .gte("interval_days", MASTERED_MIN_INTERVAL_DAYS)
+            .lte("lapse_count", MASTERED_MAX_LAPSE_COUNT)
+            .gte("review_count", MASTERED_MIN_REVIEW_COUNT)
+            .eq("user_vocabulary.is_archived", False),
+            "vocab_learning",
+        )
+        grammar_recent_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("grammar_recommendations")
+            .select("id", count="exact", head=True)
+            .gte("created_at", iso_7d),
+            "grammar_recent",
+        )
+        err_undismissed_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("error_logs")
+            .select("id", count="exact", head=True)
+            .is_("dismissed_at", "null"),
+            "errors_undismissed",
+        )
+        err_24h_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("error_logs")
+            .select("id", count="exact", head=True)
+            .gte("occurred_at", iso_24h),
+            "errors_24h",
+        )
+        err_7d_fut = _submit(
+            _run_safe_count,
+            lambda: supabase_admin.table("error_logs")
+            .select("id", count="exact", head=True)
+            .gte("occurred_at", iso_7d),
+            "errors_7d",
+        )
+        access_codes_fut = _submit(_run_access_codes)
+
+        study_futs: dict[tuple[str, str, str], object] = {}
+        for spec in all_study_sources:
+            table, ts_col, owner_col = spec
+            if table == "class_assignment_items":
+                continue
+            study_futs[spec] = _submit(_run_study_source, table, ts_col, owner_col, None)
+
+        # ── Wave 2: dependent reads (strictly after prerequisites) ──
+        students, students_failures = students_fut.result()
+        memberships_fut = _submit(_run_memberships, students)
+
+        has_sp_cols, sp_cols_exc = has_sp_cols_fut.result()
+        essays_recent_fut = essays_total_fut = essays_pending_fut = None
+        if sp_cols_exc is None:
+            from services.writing_self_practice import apply_committed_essay_filter
+
+            def _build_essays_recent_q():
+                q = (
+                    supabase_admin.table("writing_essays")
+                    .select("id, student_id, status, delivered_at, created_at")
+                    .is_("deleted_at", "null")          # exclude soft-deleted
+                )
+                return apply_committed_essay_filter(q) if has_sp_cols else q
+
+            def _build_essays_total_q():
+                q = (
+                    supabase_admin.table("writing_essays")
+                    .select("id", count="exact")
+                    .is_("deleted_at", "null")
+                    .limit(1)
+                )
+                return apply_committed_essay_filter(q) if has_sp_cols else q
+
+            def _build_essays_pending_q():
+                q = (
+                    supabase_admin.table("writing_essays")
+                    .select("id", count="exact")
+                    .is_("deleted_at", "null")
+                    .is_("delivered_at", "null")
+                    .limit(1)
+                )
+                return apply_committed_essay_filter(q) if has_sp_cols else q
+
+            essays_recent_fut = _submit(
+                _run_time_window, _build_essays_recent_q, "created_at", iso_30d, "essays_recent",
+            )
+            essays_total_fut = _submit(_run_safe_count, _build_essays_total_q, "essays_total")
+            essays_pending_fut = _submit(_run_safe_count, _build_essays_pending_q, "essays_pending")
+
+        hidden_listening_ids, hidden_listening_exc = hidden_listening_fut.result()
+        listening_recent_fut = listening_total_fut = None
+        if hidden_listening_ids is not None:
+            listening_recent_fut = _submit(
+                _run_time_window,
+                lambda: _apply_hidden_tests(
+                    supabase_admin.table("listening_test_attempts")
+                    .select("id, user_id, test_id, status, score, grading_details, "
+                            "created_at, submitted_at"),
+                    hidden_listening_ids,
+                ),
+                "created_at", iso_30d, "listening_recent",
+            )
+            listening_total_fut = _submit(
+                _run_safe_count,
+                lambda: _apply_hidden_tests(
+                    supabase_admin.table("listening_test_attempts")
+                    .select("id", count="exact", head=True),
+                    hidden_listening_ids,
+                ),
+                "listening_total",
+            )
+            for spec in all_study_sources:
+                table, ts_col, owner_col = spec
+                if table == "class_assignment_items":
+                    study_futs[spec] = _submit(
+                        _run_study_source, table, ts_col, owner_col, hidden_listening_ids,
+                    )
+
+        # ── Collect results & merge failures in fixed legacy order ──
+        partial_failures.extend(students_failures)
+
+        cohorts, cohorts_failures = cohorts_fut.result()
+        partial_failures.extend(cohorts_failures)
+
+        memberships = memberships_fut.result()
+        if not memberships and any(student.get("cohort_id") for student in students):
+            memberships = None
+        cohort_name_by_id = {c["id"]: c.get("name") or "" for c in cohorts}
+
+        sessions_recent, f_sess_r = sessions_recent_fut.result()
+        partial_failures.extend(f_sess_r)
+        sessions_total, f_sess_t = sessions_total_fut.result()
+        partial_failures.extend(f_sess_t)
+
+        if sp_cols_exc is not None:
+            for key in ("essays_recent", "essays_total", "essays_pending"):
+                _record_partial(partial_failures, key, sp_cols_exc)
+            essays_recent = []
+            essays_total = 0
+            essays_pending = 0
+        else:
+            essays_recent, f_ess_r = essays_recent_fut.result()
+            partial_failures.extend(f_ess_r)
+            essays_total, f_ess_t = essays_total_fut.result()
+            partial_failures.extend(f_ess_t)
+            essays_pending, f_ess_p = essays_pending_fut.result()
+            partial_failures.extend(f_ess_p)
+
+        if hidden_listening_ids is None:
+            _record_partial(partial_failures, "listening_recent", hidden_listening_exc)
+            _record_partial(partial_failures, "listening_total", hidden_listening_exc)
+            listening_recent = []
+            listening_total = 0
+        else:
+            listening_recent, f_lis_r = listening_recent_fut.result()
+            partial_failures.extend(f_lis_r)
+            listening_total, f_lis_t = listening_total_fut.result()
+            partial_failures.extend(f_lis_t)
+
+        reading_recent, f_read_r = reading_recent_fut.result()
+        partial_failures.extend(f_read_r)
+        reading_total, f_read_t = reading_total_fut.result()
+        partial_failures.extend(f_read_t)
+
+        dictation_recent, f_dict_r = dictation_recent_fut.result()
+        partial_failures.extend(f_dict_r)
+        dictation_total, f_dict_t = dictation_total_fut.result()
+        partial_failures.extend(f_dict_t)
+
+        listening_content_count, f_lc = listening_content_fut.result()
+        partial_failures.extend(f_lc)
+
+        vocab_total, f_vt = vocab_total_fut.result()
+        partial_failures.extend(f_vt)
+        vocab_active, f_va = vocab_active_fut.result()
+        partial_failures.extend(f_va)
+        vocab_mastered, f_vm = vocab_mastered_fut.result()
+        partial_failures.extend(f_vm)
+        # Rule 6 (1386): decide strictly from the two vocab tasks' own errors,
+        # then deduplicate partial_failures at this exact position just like before.
+        if "vocab_learning" in f_va or "vocab_learning" in f_vm:
+            partial_failures[:] = list(dict.fromkeys(partial_failures))
+            vocab_learning = 0
+        else:
+            vocab_learning = max(vocab_active - vocab_mastered, 0)
+
+        grammar_recent_count, f_gr = grammar_recent_fut.result()
+        partial_failures.extend(f_gr)
+
+        err_undismissed, f_eu = err_undismissed_fut.result()
+        partial_failures.extend(f_eu)
+        err_24h, f_e24 = err_24h_fut.result()
+        partial_failures.extend(f_e24)
+        err_7d, f_e7 = err_7d_fut.result()
+        partial_failures.extend(f_e7)
+
+        ac_rows, f_ac = access_codes_fut.result()
+        partial_failures.extend(f_ac)
+        ac_active = sum(
+            1 for r in ac_rows
+            if r.get("is_active") and not r.get("is_revoked")
+        )
+        ac_by_type: Counter = Counter()
+        for r in ac_rows:
+            if r.get("is_active") and not r.get("is_revoked"):
+                ac_by_type[r.get("code_type") or "mass"] += 1
+
+        study_results: dict[tuple[str, str, str], tuple[list[dict], list[str]]] = {}
+        for spec in all_study_sources:
+            table, _ts_col, _owner_col = spec
+            if table == "class_assignment_items" and hidden_listening_ids is None:
+                continue
+            study_results[spec] = study_futs[spec].result()
+    finally:
+        if submitted:
+            wait_futures(submitted)
 
     # ── Compute derived metrics ────────────────────────────────────
 
@@ -631,33 +813,17 @@ def _build_admin_overview() -> JSONResponse:
         if uid:
             active_30d.add(uid)
 
-    # Everything else that counts as study elsewhere (streaks): course exercises,
-    # quizzes, pronunciation, lessons, flashcards. study_day owns the list.
-    student_sources = [(t, ts, "student_id") for t, ts in study_day.STUDENT_STUDY_SOURCES]
-    user_sources = [(t, ts, "user_id") for t, ts in study_day.STUDY_USER_SOURCES
-                    if t not in _WINDOWED_ACTIVITY_TABLES]
-    optional_tables = {t for t, _ in study_day.OPTIONAL_STUDY_USER_SOURCES}
-    for table, ts_col, owner_col in user_sources + student_sources:
+    for spec in all_study_sources:
+        table, ts_col, owner_col = spec
         if table == "class_assignment_items" and hidden_listening_ids is None:
-            _record_partial(partial_failures, "study_sources", hidden_listening_exc or RuntimeError("hidden_test_ids unavailable"))
+            _record_partial(
+                partial_failures,
+                "study_sources",
+                hidden_listening_exc or RuntimeError("hidden_test_ids unavailable"),
+            )
             continue
-        key_col = study_day.table_key_column(table)
-
-        def _build_study_query(t=table, k=key_col, o=owner_col, ts=ts_col):
-            q = supabase_admin.table(t).select(f"{k}, {o}, {ts}")
-            if t == "class_assignment_items":
-                q = blackeye.exclude_assignments(
-                    supabase_admin, q, key="assignment_id", hidden_ids=hidden_listening_ids,
-                )
-            return q
-
-        rows = _safe_time_window(
-            _build_study_query,
-            ts_col, iso_30d, snapshot_to, "study_sources", partial_failures,
-            key_col=key_col,
-            tie_col="user_id" if table == "course_lesson_progress" else None,
-            optional=table in optional_tables,
-        )
+        rows, f_study = study_results[spec]
+        partial_failures.extend(f_study)
         for row in rows:
             uid = row.get(owner_col)
             if owner_col == "student_id":
