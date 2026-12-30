@@ -1,6 +1,6 @@
 # Implementation plan (rà soát 30/12/2026 — Mục 1351)
 
-> **Trạng thái:** Bản nháp (`status: draft`). Không thiết kế lại các phần đã có ở **712** (`e4977fc97dc6c4040db165f1a8e66cea55a9526d`) và **752** (`b678074d8d54088acd4d6ea9d4e5ff59de89e1b5`). Hai nhánh này chưa vào `staging` (`da48cc26f`), nên mọi đường dẫn nhánh phải đối chiếu lại sau khi merge.
+> **Trạng thái:** Đã duyệt (`status: approved` — `D-1884`, `1417`). Không thiết kế lại các phần đã có ở **712** (`e4977fc97dc6c4040db165f1a8e66cea55a9526d`) và **752** (`b678074d8d54088acd4d6ea9d4e5ff59de89e1b5`). Hai nhánh này chưa vào `staging` (`da48cc26f`), nên mọi đường dẫn nhánh phải đối chiếu lại sau khi merge.
 
 ## Architecture impact
 

@@ -1,6 +1,6 @@
 # Implementation plan
 
-> **Trạng thái (`K-G12-B01-SPEC`):** Spec nháp `REWRITE-0090` đã thu gọn theo `D-058` và `71-so-loi-va-viet-lai.md` (Phần B). Chưa cài đặt mã nguồn hay migration nào; mọi PR cài đặt (`G12-B02` .. `G12-B06`) chỉ mở sau khi Andy duyệt `spec.md` (`draft -> approved`).
+> **Trạng thái (`K-G12-B01-SPEC`):** Spec `REWRITE-0090` đã duyệt (`status: approved` — `1417`) theo phạm vi thu gọn của `D-058` và `71-so-loi-va-viet-lai.md` (Phần B). Chưa cài đặt mã nguồn hay migration nào trên nhánh spec; các PR cài đặt (`1420`–`1422`) tách riêng và giữ cờ `WRITING_REWRITE_ENABLED` mặc định tắt.
 
 ## Architecture impact
 
@@ -100,7 +100,7 @@
 
 ## Work decomposition
 
-- **T001 (`G12-B01`, PR này):** Hoàn tất spec `REWRITE-0090` -> chờ Andy phê duyệt (`draft -> approved`). `owns: specs/0090-writing-rewrite/**, specs/README.md`
+- **T001 (`G12-B01`):** Hoàn tất spec `REWRITE-0090` (đã duyệt `status: approved` tại `1417`). `owns: specs/0090-writing-rewrite/**, specs/README.md`
 - **T002 (`G12-B02`, sau khi spec được duyệt):** Migration `544` (`writing_paragraph_rewrites`, `register.tsv`, `account_data_inventory.py`), dịch vụ chia/gắn đoạn (`writing_paragraph_aligner.py`), lớp hậu kiểm deterministic quote + 8-word overlap (`writing_rewrite_verifier.py`), và dịch vụ AI + trần 3/5 + `ai_budget`/`ai_usage_logger` (`writing_rewrite_service.py`). `depends: T001`
 - **T003 (`G12-B03`):** Endpoints FastAPI viết lại đoạn + cờ `WRITING_REWRITE_ENABLED` + sinh lại `frontend/types/api.d.ts`. `depends: T002`
 - **T004 (`G12-B05`):** Giao diện `/writing/essays/{id}/rewrite` (2 cột `1280px` / dọc `390px`, tối đa 140 từ, lưu nháp khi lỗi) và nút `"Viết lại đoạn này"` tách khỏi `"Viết lại bài này"`. `depends: T003`
