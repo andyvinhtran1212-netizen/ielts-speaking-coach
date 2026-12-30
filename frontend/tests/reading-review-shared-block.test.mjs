@@ -1,8 +1,6 @@
 // Mục 983 READING-REVIEW-SHARED-BLOCK-1: the review gives a group's block, word bank and diagram to each of its questions.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
-import yaml from 'js-yaml';
 import { normalizeReadingReview, readingReviewPrompt } from '../lib/reading-review-model.mjs';
 import { readingRetryControl } from '../lib/reading-review-retry-model.mjs';
 
@@ -28,12 +26,46 @@ const read = (review, passages = 2) => {
 };
 const context = (get, q) => get(q).question_context;
 
+// Inline fixtures standing in for sample papers deleted by mục 718 (backend/content/reading/*.md).
+const SAMPLE_PAPERS = {
+  1: [
+    row(35, 'true_false_not_given', {}, { passage_order: 3, prompt: 'Q35' }),
+    row(36, 'summary_completion', {
+      template: { summary_text: 'Summary one {{36}} {{37}} {{38}} {{39}} {{40}}.' },
+    }, { passage_order: 3, prompt: '(see summary above)' }),
+    row(37, 'summary_completion', {}, { passage_order: 3 }),
+    row(38, 'summary_completion', {}, { passage_order: 3 }),
+    row(39, 'summary_completion', {}, { passage_order: 3 }),
+    row(40, 'summary_completion', {}, { passage_order: 3 }),
+  ],
+  2: [
+    row(26, 'true_false_not_given', {}, { passage_order: 3, prompt: 'Q26' }),
+    row(27, 'summary_completion', {
+      template: { summary_text: 'Summary two {{27}} {{28}} {{29}} {{30}} {{31}} {{32}}.' },
+      options: [
+        { label: 'A', text: 'word 1' },
+        { label: 'B', text: 'word 2' },
+        { label: 'C', text: 'word 3' },
+        { label: 'D', text: 'word 4' },
+        { label: 'E', text: 'word 5' },
+        { label: 'F', text: 'word 6' },
+        { label: 'G', text: 'word 7' },
+        { label: 'H', text: 'word 8' },
+        { label: 'I', text: 'word 9' },
+        { label: 'J', text: 'word 10' },
+      ],
+    }, { passage_order: 3, prompt: '(see summary above)' }),
+    row(28, 'summary_completion', {}, { passage_order: 3 }),
+    row(29, 'summary_completion', {}, { passage_order: 3 }),
+    row(30, 'summary_completion', {}, { passage_order: 3 }),
+    row(31, 'summary_completion', {}, { passage_order: 3 }),
+    row(32, 'summary_completion', {}, { passage_order: 3 }),
+    row(33, 'summary_completion', {}, { passage_order: 3 }),
+  ],
+};
+
 function samplePaper(number) {
-  const source = readFileSync(new URL(`../../backend/content/reading/l3-academic-reading-test-${number}.md`, import.meta.url), 'utf8');
-  const paper = yaml.load(source.split(/^---$/m)[1]);
-  return read(paper.passages.flatMap((passage, index) => passage.questions.map((q) => (
-    row(q.q_num, q.question_type, q, { passage_order: index + 1, prompt: q.prompt, expected: String(q.answer) })
-  ))), paper.passages.length);
+  return read(SAMPLE_PAPERS[number], 3);
 }
 
 describe('the sample papers of the repository', () => {
@@ -54,7 +86,7 @@ describe('the sample papers of the repository', () => {
       assert.equal(readingRetryControl(get(q)).choices.length, 10);
       assert.equal(context(get, q).context_provenance.options, 'from-27');
     }
-    assert.equal(context(get, 28).options.find((option) => option.label === 'E').text, 'rockwool');
+    assert.equal(context(get, 28).options.find((option) => option.label === 'E').text, 'word 5');
     assert.equal(context(get, 33).options, null);
     assert.equal(readingRetryControl(samplePaper(1)(37)).kind, 'text');
   });
