@@ -158,7 +158,7 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
 .textButton:focus-visible { outline: var(--av2-focus); outline-color: currentColor; outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
 .fiveLeft, .offlineLabel { font-weight: var(--av2-fw-strong); }
 /* The top bar on a phone has no room for every label: the clock always stays, "Offline" goes before
-   "5 minutes left", and that one, which the live region has said, leaves the narrowest bars. */
+   "Under 5 minutes", and that one, which the live region has said, leaves the narrowest bars. */
 @media (max-width: 767px) {
   .topBar[data-offline] .fiveLeft { display: none; }
 }
@@ -166,7 +166,7 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
 @media (max-width: 843px) {
   .topBar[data-offline] .saveIcon { display: none; }
 }
-@media (max-width: 399px) {
+@media (max-width: 429px) {
   .topBar .fiveLeft { display: none; }
 }
 /* A 320px bar holds the exit, the room's tool, "Offline" and the clock only when they stand closer. */

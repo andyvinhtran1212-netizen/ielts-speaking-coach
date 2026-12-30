@@ -819,6 +819,13 @@ async def save_custom_questions(
             "Bài tập lớp dùng đề được giao — không tự nhập câu hỏi được.",
         )
 
+    # Mục 847: a mock-exam session speaks the exam's own paper, like class work.
+    if s_result.data[0].get("sitting_id"):
+        raise HTTPException(
+            403,
+            "Bài thi thử dùng đề của kỳ thi — không tự nhập câu hỏi được.",
+        )
+
     part = s_result.data[0]["part"]
 
     rows = []

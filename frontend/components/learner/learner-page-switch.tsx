@@ -7,7 +7,7 @@
 // switch to another. A browser that remembers the flag as on mounts `renderV2`
 // while the profile is still being read, so only pages that just read may use it.
 //
-// Callers pass v2 pages loaded with `next/dynamic`, so av2 CSS and v2 requests
+// Callers pass v2 pages loaded with `lazyPage`, so av2 CSS and v2 requests
 // never reach the old tree. Only `view=all` forces the old tree: unlike the
 // skill hubs, these pages have deep links (`session_id`, `sitting`, `tab`) that
 // belong to the page itself.

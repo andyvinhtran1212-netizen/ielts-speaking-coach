@@ -67,6 +67,42 @@ export function releaseRefusedReceipt({
 }
 
 /**
+ * WRITING-REOPEN-CHOOSE-1 (EXAMWRITE-0068 FR-009 step 1): an assignment opens
+ * while a submission of it never reached the server. True when the text that
+ * would open without that receipt was written after the submit, so the learner
+ * picks one; otherwise the submitted text opens without a question.
+ * @param {{
+ *   receipt: { essayText: string, createdAt?: string, baseText?: string | null },
+ *   found: string,
+ *   copySavedAt?: number | string | null,
+ *   serverText: string,
+ * }} args `copySavedAt`: when the copy on this device was kept, null without one
+ */
+export function writtenAfterSubmit({ receipt, found, copySavedAt = null, serverText }) {
+  if (sameEssayText(found, receipt.essayText)) return false;
+  if (typeof receipt.baseText !== 'string') return found.trim() !== '';
+  return (copySavedAt !== null && Number(copySavedAt) > Date.parse(receipt.createdAt ?? ''))
+    || serverText !== receipt.baseText;
+}
+
+/** The question itself, the same in the exam room and in the old editor. */
+export const REOPEN_CHOICE = {
+  title: 'Chọn bản để viết tiếp',
+  intro: 'Lần nộp trước chưa tới máy chủ, và sau đó bạn có viết thêm.',
+  later: 'Bản viết sau',
+  submitted: 'Bản lúc bấm nộp',
+  warning: 'Chọn xong, bản còn lại không được giữ.',
+  useLater: 'Dùng bản viết sau',
+  useSubmitted: 'Dùng bản lúc bấm nộp',
+  timeUp: 'Đã hết giờ. Bạn chọn bản nào thì bản đó được nộp ngay.',
+};
+
+/** @param {string} label @param {number} words @param {string | null} clock */
+export function choiceLine(label, words, clock) {
+  return `${label}: ${words} từ${clock ? `, lúc ${clock}` : ''}.`;
+}
+
+/**
  * The server refused a submission outright (402, 403…). When it replaced an
  * unanswered one, that earlier one may still arrive and make the server drop
  * the draft: its receipt comes back, marked so its text is never shown again.
