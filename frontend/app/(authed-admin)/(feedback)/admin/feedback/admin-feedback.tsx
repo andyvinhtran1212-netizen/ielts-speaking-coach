@@ -7,13 +7,16 @@ import { useAdminProfile } from '@/components/admin-access-gate';
 import {
   averageRating,
   feedbackDeepLink,
+  feedbackExamHref,
+  feedbackNameKey,
+  feedbackNameMap,
   formatFeedbackTime,
   groupFeedbackItems,
   normalizeFeedbackFilters,
   normalizeFeedbackInbox,
 } from '@/lib/admin-feedback-model.mjs';
 
-import type { FeedbackFilters, FeedbackInbox, FeedbackItem, FeedbackType } from './admin-feedback-types';
+import type { FeedbackFilters, FeedbackInbox, FeedbackItem, FeedbackName, FeedbackType } from './admin-feedback-types';
 
 const TYPE_LABEL: Record<FeedbackType, string> = {
   rating: 'Đánh giá', report: 'Báo lỗi đề', flag: 'Flag bài giải',
@@ -44,20 +47,26 @@ function Identity({ item }: { item: FeedbackItem }) {
   return <>Không xác định danh tính</>;
 }
 
-function FeedbackRow({ item, pending, onToggle }: {
+function FeedbackRow({ item, nameEntry, pending, onToggle }: {
   item: FeedbackItem;
+  nameEntry: FeedbackName | null;
   pending: boolean;
   onToggle: (item: FeedbackItem) => void;
 }) {
-  const href = feedbackDeepLink(item);
-  const location = `${item.testId || 'Không rõ nội dung'}${item.questionNumber == null ? '' : ` · Câu ${item.questionNumber}`}`;
+  const href = feedbackDeepLink(item, nameEntry);
+  const examHref = feedbackExamHref(nameEntry);
+  const primary = nameEntry?.title || item.testId || 'Không rõ nội dung';
+  const location = `${primary}${item.questionNumber == null ? '' : ` · Câu ${item.questionNumber}`}`;
+  const showCode = Boolean(nameEntry?.title && item.testId);
   return <article className={`afd-item${item.status === 'resolved' ? ' is-resolved' : ''}`}>
     <div className="afd-item__rail"><span className={`afd-type is-${item.type}`}>{TYPE_LABEL[item.type]}</span></div>
     <div className="afd-item__content">
       <div className="afd-item__title">
         {href ? <a href={href}>{location}</a> : <span>{location}</span>}
+        {showCode && <span className="afd-code">{item.testId}</span>}
         <span className={`adm-status-pill${item.status === 'resolved' ? ' is-active' : ' is-pending'}`}>{item.status === 'resolved' ? 'Đã xử lý' : 'Mới'}</span>
       </div>
+      {nameEntry?.examTitle && <p className="afd-exam">Kỳ thi: {examHref ? <a href={examHref}>{nameEntry.examTitle}</a> : <span>{nameEntry.examTitle}</span>}</p>}
       {item.type === 'rating' && <div className="afd-rating">
         {item.ratingTest != null && <span>Chất lượng đề <Stars value={item.ratingTest} /></span>}
         {item.ratingAudio != null && <span>Audio <Stars value={item.ratingAudio} /></span>}
@@ -172,6 +181,7 @@ export function AdminFeedback() {
   };
 
   const groups = useMemo(() => groupFeedbackItems(inbox?.items || []), [inbox]);
+  const nameMap = useMemo(() => feedbackNameMap(inbox?.names || []), [inbox]);
   const newCount = inbox?.items.filter((item) => item.status === 'new').length || 0;
   const issueCount = inbox?.items.filter((item) => item.type !== 'rating').length || 0;
   const average = averageRating((inbox?.items || []).map((item) => item.ratingTest));
@@ -220,13 +230,22 @@ export function AdminFeedback() {
           const reports = group.items.filter((item: FeedbackItem) => item.type === 'report').length;
           const flags = group.items.filter((item: FeedbackItem) => item.type === 'flag').length;
           const groupBound = inbox.status === 'partial' ? '≥ ' : '';
+          const nameEntry = (group.testId ? nameMap.get(feedbackNameKey(group.skill, group.testId)) : null) as FeedbackName | null;
+          const examHref = feedbackExamHref(nameEntry);
           return <section className="afd-group" key={`${group.skill}:${group.testId || ''}`}>
             <header className="afd-group__header">
-              <div><span className={`afd-skill is-${group.skill}`}>{SKILL_LABEL[group.skill as keyof typeof SKILL_LABEL]}</span><h3>{group.testId || 'Không rõ nội dung'}</h3></div>
+              <div>
+                <span className={`afd-skill is-${group.skill}`}>{SKILL_LABEL[group.skill as keyof typeof SKILL_LABEL]}</span>
+                <div className="afd-group__title">
+                  <h3>{nameEntry?.title || group.testId || 'Không rõ nội dung'}</h3>
+                  {nameEntry?.title && group.testId && <span className="afd-code">{group.testId}</span>}
+                  {nameEntry?.examTitle && <span className="afd-exam">Kỳ thi: {examHref ? <a href={examHref}>{nameEntry.examTitle}</a> : <span>{nameEntry.examTitle}</span>}</span>}
+                </div>
+              </div>
               <p>{[testAverage != null ? `Đề ${testAverage}★` : '', audioAverage != null ? `Audio ${audioAverage}★` : '', reports ? `${groupBound}${reports} báo lỗi` : '', flags ? `${groupBound}${flags} báo sai bài giải` : ''].filter(Boolean).join(' · ') || 'Chưa có thống kê phụ'}</p>
               {!!group.newCount && <span className="afd-new-count">{groupBound}{group.newCount} mới</span>}
             </header>
-            <div>{group.items.map((item: FeedbackItem) => <FeedbackRow key={item.id} item={item} pending={pending.has(item.id)} onToggle={toggleStatus} />)}</div>
+            <div>{group.items.map((item: FeedbackItem) => <FeedbackRow key={item.id} item={item} nameEntry={nameEntry} pending={pending.has(item.id)} onToggle={toggleStatus} />)}</div>
           </section>;
         })}</div>}
     </>}

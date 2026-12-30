@@ -530,7 +530,17 @@ async def update_topic_question(
         _touch_topic(topic_id)
         return res.data[0]
 
-    return await asyncio.to_thread(_update_q)
+    def _update_q_serialized():
+        # The update is computed from the row just read (part, cue card), so two
+        # overlapping edits must not both start from the same old row.
+        lock = _acquire_topic_rotate_lock(topic_id)
+        try:
+            with lock:
+                return _update_q()
+        finally:
+            _release_topic_rotate_lock(topic_id)
+
+    return await asyncio.to_thread(_update_q_serialized)
 
 
 # ── DELETE /admin/topics/{topic_id}/questions/{question_id} ───────────────────
