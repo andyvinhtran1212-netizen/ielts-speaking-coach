@@ -86,6 +86,7 @@ def write_db(monkeypatch):
     db.tables["mock_exams"] = [{
         "id": "exam-1", "exam_mode": "retake", "reading_test_id": "paper-1",
     }]
+    db.tables["reading_tests"] = [{"id": "paper-1", "total_questions": 40}]
     db.tables["mock_exam_assignments"] = [{
         "id": "assignment-1", "exam_id": "exam-1", "user_id": "learner-1",
         "skills": ["writing"], "open_from": None, "open_until": "2026-12-01T12:00:00+00:00",
