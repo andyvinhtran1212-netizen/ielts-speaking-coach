@@ -35,7 +35,7 @@ from database import supabase_admin
 from routers.admin import require_admin
 from services.public_cache_invalidation import invalidate_vocabulary_cache
 from services.vocab_content import vocab_service
-from services.vocab_import import import_vocab_file
+from services.vocab_import import import_vocab_file, reset_stale_audio
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +230,18 @@ async def update_vocab(
     patch = body.model_dump(exclude_unset=True)
     if not patch:
         raise HTTPException(400, "Không có trường nào để cập nhật.")
+    # Mục 931 A1: clear cached TTS audio only when the spoken text truly changes.
+    if "example" in patch or "headword" in patch:
+        prev_res = await asyncio.to_thread(
+            lambda: supabase_admin.table("vocab_cards")
+            .select("id, headword, example")
+            .eq("id", str(vocab_id))
+            .limit(1)
+            .execute()
+        )
+        if not prev_res.data:
+            raise HTTPException(404, "Không tìm thấy từ vựng.")
+        reset_stale_audio(patch, prev_res.data[0])
     # Keep topic_id in sync when the category changes (the topic spine relies on
     # topic_id; a category edit must re-point the card to the matching topic).
     if "category" in patch:

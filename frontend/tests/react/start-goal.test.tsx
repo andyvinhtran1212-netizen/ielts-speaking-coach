@@ -80,6 +80,44 @@ it('a half-typed date stops at step 2 with a message and sends nothing; a full o
   expect(sent()).toEqual([{ target_band: 7, exam_date: '2027-05-01' }]);
 });
 
+// Item 1154: "30/12/26" is the year 0026 to a date box, and a valid value.
+it.each(['0026-12-30', '2005-06-01'])('typed %s: stops with the message and sends nothing; a full year goes on', async (typed) => {
+  render(<StartFlow />);
+  await openGoal();
+  fireEvent.change(band(), { target: { value: '7.0' } });
+  fireEvent.change(date(), { target: { value: typed } });
+  expect(screen.queryByText(BAD_DATE)).toBeNull();
+  press('Tiếp tục');
+  expect(screen.getByText(BAD_DATE)).toBeTruthy();
+  expect(patch).not.toHaveBeenCalled();
+  for (const part of ['0002-12-30', '0020-12-30', '0202-12-30', '2027-12-30']) {
+    fireEvent.change(date(), { target: { value: part } });
+    expect(screen.queryByText(BAD_DATE)).toBeNull();
+  }
+  press('Tiếp tục');
+  await step3();
+  expect(sent()).toEqual([{ target_band: 7, exam_date: '2027-12-30' }]);
+});
+
+it.each(['0026-12-30', '2005-06-01'])('saved %s: the box is empty, "Để sau" sends nothing, and "Tiếp tục" clears it', async (saved) => {
+  state.goals.A = { target_band: 6.5, exam_date: saved };
+  render(<StartFlow />);
+  await openGoal();
+  expect(date().value).toBe('');
+  press('Để sau');
+  await step3();
+  expect(patch).not.toHaveBeenCalled();
+  press('Quay lại');
+  // Half typed, then back: the box must not come back with the saved year, which would lock "Tiếp tục".
+  halfTyped(true);
+  press('Quay lại');
+  await openGoal();
+  expect(date().value).toBe('');
+  press('Tiếp tục');
+  await step3();
+  expect(sent()).toEqual([{ exam_date: null }]);
+});
+
 it('a half-typed date emptied with the keyboard clears the message', async () => {
   render(<StartFlow />);
   await openGoal();
