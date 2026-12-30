@@ -1168,7 +1168,9 @@ async def dashboard_overview(
     other value). One query per metric; Pattern #29 — a partial outage yields a
     NULL metric, never a 500."""
     await require_admin(authorization)
-    return admin_dashboard.compute_dashboard_overview(visitors_window_days=visitors_window)
+    return await asyncio.to_thread(
+        admin_dashboard.compute_dashboard_overview, visitors_window_days=visitors_window,
+    )
 
 
 # ── admin-dashboard-redesign — GET /admin/dashboard/trends (daily series) ─────
@@ -1184,7 +1186,7 @@ async def dashboard_trends(
     Pattern #29 — a per-series outage yields a zero-filled series, never a 500."""
     await require_admin(authorization)
     body = DashboardTrendsOut.model_validate(
-        admin_dashboard.compute_dashboard_trends(days=days)
+        await asyncio.to_thread(admin_dashboard.compute_dashboard_trends, days=days)
     )
     return JSONResponse(
         content=body.model_dump(mode="json"),

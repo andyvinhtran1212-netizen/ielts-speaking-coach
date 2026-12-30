@@ -1434,13 +1434,17 @@ async def admin_listening_player_preview(
 ):
     """Render any lifecycle state with the exact student player contract."""
     await require_admin(authorization)
-    rows = (
-        supabase_admin.table("listening_tests").select("*")
-        .eq("id", str(test_id)).limit(1).execute().data or []
-    )
-    if not rows:
-        raise HTTPException(404, "Test bundle not found")
-    return _assemble_listening_player_payload(rows[0])
+
+    def _load() -> dict[str, Any]:
+        rows = (
+            supabase_admin.table("listening_tests").select("*")
+            .eq("id", str(test_id)).limit(1).execute().data or []
+        )
+        if not rows:
+            raise HTTPException(404, "Test bundle not found")
+        return _assemble_listening_player_payload(rows[0])
+
+    return await asyncio.to_thread(_load)
 
 
 def _get_published_listening_test_sync(
