@@ -4,7 +4,7 @@
 
 - Spec `REWRITE-0090` đã được Andy duyệt ngày `30/12/2026` (`approval-decision.md`). **Chưa chạy migration, chưa bật cờ**; mỗi việc cần dòng duyệt riêng của anh Andy.
 - Cờ `WRITING_REWRITE_ENABLED` mặc định `false` ở mọi môi trường (local, staging, production).
-- Migration bảng `writing_paragraph_rewrites` (**`"xin số"`** trước khi tạo file SQL, không tự chiếm số `482`) kèm cập nhật `backend/services/account_data_inventory.py` phải đạt kiểm tra PG16 và RLS trước khi áp trên staging.
+- Migration bảng `writing_paragraph_rewrites` (số **`544`**, chỉ viết tệp, chưa áp ở đâu) kèm cập nhật `backend/services/account_data_inventory.py` phải đạt kiểm tra PG16 và RLS trước khi áp trên staging.
 - Ngân sách AI (`0033` đang tắt, `1098` chưa vào `staging`) **không** được coi là lớp chắn duy nhất: các trần `3/đoạn`, `5/ngày` hoàn tất và `5/đoạn`, `8/ngày` lượt tính phí phải tự đứng được.
 - Lượt gọi đi qua `services/ai_router.py` (`FEATURE_TIERS` hạng `fast`, `claude_compat.json_request_kwargs`; **`claude-haiku-5-5` chạy chính, `gemini-3.8-flash` dự phòng khi lỗi rõ**); chỉ fallback khi lỗi rõ (`429`/`5xx`/từ chối/JSON hỏng), **không sau timeout**; cổng `$0,03/lượt` chặn trên TỔNG cận trên cả hai nhà (`$0,018080 <= $0,03`).
 

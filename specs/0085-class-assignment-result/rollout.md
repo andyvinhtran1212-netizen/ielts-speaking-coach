@@ -2,7 +2,7 @@
 
 ## Preconditions
 
-- Spec đang ở `status: draft`; chỉ triển khai sau khi anh Andy duyệt phạm vi thu hẹp.
+- Spec đã chuyển `status: approved` (`D-1884`, `1417`) trong phạm vi thu hẹp đã duyệt.
 - Hai nhánh phụ thuộc **chưa vào `staging`** tại mốc `da48cc26f`:
   - `712` (`feat/712-lesson-report-p4` @ `e4977fc97dc6c4040db165f1a8e66cea55a9526d`)
   - `752` (`b678074d8d54088acd4d6ea9d4e5ff59de89e1b5`, `COURSETESTRELEASE-0082`)
