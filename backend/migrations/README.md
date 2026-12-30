@@ -176,6 +176,15 @@ COMMIT, so an in-flight mark finishes first or waits; stop the route/UI first. E
 `tests/test_migration_510_mock_writing_not_applicable.py`): `test_function_is_service_role_only` (EXECUTE
 true for service_role, false for anon and authenticated), the concurrency tests, and
 `test_rollback_waits_for_an_in_flight_mark_and_then_refuses`.
+`392` is `pending_feature activate_attempt_limit_5_per_15m` (ENROLL-0060 T09,
+1419 / D-1897, G05 band 390–399, plan 5.7): replaces `fn_activate_attempt_check`
+from `334` to tighten the limit from 10 attempts per rolling 10 minutes to 5
+attempts per rolling 15 minutes per user, keeping `334`'s signature, advisory
+lock, 1-day pruning, `READ COMMITTED` and `NULL` guards, and `service_role`-only
+EXECUTE grant, and preserving `358`'s `search_path = pg_catalog, pg_temp` pin.
+Needs `334` (and `358` on hosted environments); file only, not applied anywhere
+on merge. The rollback restores `334`'s 10/10-minute body with the same
+`pg_catalog, pg_temp` pin.
 `394` is `pending_feature course_open_alerts` (ENROLL-0060 T22, G05 band 390–399,
 plan 5.7): `course_open_alerts` (one row per product and lower(email), single-use
 unsubscribe token) and the counter `course_open_alert_attempts` (per account
