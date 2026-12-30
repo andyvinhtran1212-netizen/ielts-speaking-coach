@@ -73,10 +73,17 @@ test('live snapshot preserves unknown roster and rejects partial/malformed stude
   assert.equal(normalizeLiveSnapshot(unknown).roster.expected, null);
   const malformed = livePayload();
   malformed.students[1].sections.listening.state = 'mystery';
-  assert.equal(normalizeLiveSnapshot(malformed), null);
+  const malformedNorm = normalizeLiveSnapshot(malformed);
+  assert.equal(malformedNorm.students.length, 1);
+  assert.equal(malformedNorm.droppedStudents, 1);
   const missingSection = livePayload();
   delete missingSection.students[0].sections.reading;
-  assert.equal(normalizeLiveSnapshot(missingSection), null);
+  const missingNorm = normalizeLiveSnapshot(missingSection);
+  assert.equal(missingNorm.students.length, 1);
+  assert.equal(missingNorm.droppedStudents, 1);
+  const duplicateUser = livePayload();
+  duplicateUser.students[1].user_id = duplicateUser.students[0].user_id;
+  assert.equal(normalizeLiveSnapshot(duplicateUser), null);
   const malformedClock = livePayload();
   malformedClock.exam.section_time_left_seconds = -1;
   assert.equal(normalizeLiveSnapshot(malformedClock), null);
@@ -100,7 +107,53 @@ test('retake rows require exactly their assigned skill subset', () => {
   payload.students[0].sections.reading = {
     state: 'waiting', answered: null, total: 40, submitted_at: null, last_activity_at: null,
   };
-  assert.equal(normalizeLiveSnapshot(payload), null);
+  const extraConfigured = normalizeLiveSnapshot(payload);
+  assert.equal(extraConfigured.students.length, 1);
+  assert.equal(extraConfigured.droppedStudents, 1);
+});
+
+test('1262: speaking in assigned_skills, sequential intersection, retake ignores out-of-exam section, and duplicates still fail whole snapshot', () => {
+  // Sequential with speaking + subset of configured sections
+  const seq = livePayload();
+  seq.exam.configured_sections = ['listening', 'reading'];
+  delete seq.sections.writing;
+  seq.students[0].assigned_skills = ['listening', 'reading', 'writing', 'speaking'];
+  seq.students[0].sections = {
+    listening: seq.students[0].sections.listening,
+    reading: seq.students[0].sections.reading,
+  };
+  seq.students[1].assigned_skills = ['speaking'];
+  seq.students[1].sections = {};
+  const seqNorm = normalizeLiveSnapshot(seq);
+  assert.equal(seqNorm.droppedStudents, 0);
+  assert.equal(seqNorm.students.length, 2);
+  assert.deepEqual(Object.keys(seqNorm.students[1].sections), []);
+
+  // Retake with stale writing outside exam's configured sections
+  const retake = livePayload();
+  retake.exam.exam_mode = 'retake';
+  retake.exam.active_section = 'not_started';
+  retake.exam.section_started_at = null;
+  retake.exam.section_duration_seconds = null;
+  retake.exam.section_time_left_seconds = null;
+  retake.exam.configured_sections = ['listening', 'reading'];
+  delete retake.sections.writing;
+  retake.students[0].assigned_skills = ['listening', 'writing'];
+  retake.students[0].sections = {
+    listening: retake.students[0].sections.listening,
+    writing: retake.students[0].sections.writing,
+  };
+  retake.students[1].assigned_skills = ['reading'];
+  retake.students[1].sections = { reading: retake.students[1].sections.reading };
+  const retakeNorm = normalizeLiveSnapshot(retake);
+  assert.equal(retakeNorm.droppedStudents, 0);
+  assert.deepEqual(Object.keys(retakeNorm.students[0].sections), ['listening']);
+
+  // Duplicate sitting_id still returns null for whole snapshot (even if one row is malformed)
+  const dupSitting = livePayload();
+  dupSitting.students[1].sitting_id = dupSitting.students[0].sitting_id;
+  dupSitting.students[1].sections.listening.state = 'mystery';
+  assert.equal(normalizeLiveSnapshot(dupSitting), null);
 });
 
 test('attention filters include absent, blank, stalled and missed persisted states', () => {

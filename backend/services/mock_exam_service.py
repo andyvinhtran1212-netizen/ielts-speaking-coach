@@ -7169,14 +7169,24 @@ def admin_live_monitor(exam_id: str) -> dict:
     # cohort members with no account; sitting keys are always user_ids, so a
     # roster member who HAS an account collapses onto the same key as their
     # sitting and is listed once.
+    configured = _configured_sections(exam)
     for key in set(roster) | set(by_user):
         entry = roster.get(key) or {}
         uid = entry.get("user_id") if key in roster else key
         sitting = by_user.get(uid) if uid else None
         assigned = (sitting.get("assigned_skills") if sitting else None) \
             or entry.get("skills")
-        mine = ([s for s in _LRW_ORDER if s in (assigned or [])] if assigned is not None or retake
-                else _configured_sections(exam))
+        if retake:
+            mine = [s for s in _LRW_ORDER if s in (assigned or [])]
+            student_speaking_required = (
+                "speaking" in assigned if assigned is not None else speaking_required
+            )
+        else:
+            mine = ([s for s in configured if s in assigned]
+                    if assigned is not None else list(configured))
+            student_speaking_required = (
+                speaking_required and (assigned is None or "speaking" in assigned)
+            )
         sections = {s: _section_state(sitting, s) for s in mine}
         self_paced = (_self_paced_fields(sitting, exam, assigned, entry, now)
                       if retake and audiences_on else {})
@@ -7198,7 +7208,7 @@ def admin_live_monitor(exam_id: str) -> dict:
             "assigned_skills": assigned,
             "sections":      sections,
             "speaking": {
-                "required":  "speaking" in assigned if assigned is not None else speaking_required,
+                "required":  student_speaking_required,
                 "count":     len((sitting or {}).get("speaking_session_ids") or []),
                 "completed_at": (sitting or {}).get("speaking_completed_at"),
             },
@@ -7507,6 +7517,9 @@ def _pacing_payload(sitting: dict, exam: dict, names: dict, sections: dict) -> d
         # happens to be first in the list (Codex review, PR #848).
         "exam_id":      str(sitting.get("mock_exam_id")),
         "sections":     sections,
+        # Mục 1263 · D-1657: reuse 1241's exam_writing_labels so pacing names
+        # Writing tasks by prompt type instead of storage slot.
+        "writing_labels": exam_writing_labels(exam) if "writing" in sections else {},
         # Stated in the payload so a UI cannot quietly present these as exact
         # per-question think-time.
         "caveats": {

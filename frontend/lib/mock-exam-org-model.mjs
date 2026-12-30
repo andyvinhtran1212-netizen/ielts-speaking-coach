@@ -4,6 +4,8 @@
 // `POST /admin/mock-exams/{id}/schedule`. The list and the three-step setup
 // only draw what these return; after every write the page reads the API again.
 
+import { EXAM_MINUTES_ERROR, parseExamMinutes } from './admin-mock-exams-model.mjs';
+
 export const SKILLS = Object.freeze(['listening', 'reading', 'writing', 'speaking']);
 export const SKILL_NAMES = Object.freeze({ listening: 'Listening', reading: 'Reading', writing: 'Writing', speaking: 'Speaking' });
 const SKILL_LETTER = { listening: 'L', reading: 'R', writing: 'W', speaking: 'S' };
@@ -102,6 +104,7 @@ export function normalizeOrgExam(raw) {
     hasSittings: Boolean(raw.has_sittings || (Number.isFinite(raw.sitting_count) && raw.sitting_count > 0)),
     // Listening seat clock from the server (audio + buffer); null = no paper or unread.
     listeningSeconds: int(raw.listening_seconds),
+    totalMinutes: int(raw.total_minutes),
     readingMinutes: Number.isInteger(raw.reading_minutes) && raw.reading_minutes > 0 ? raw.reading_minutes : 60,
     writingMinutes: Number.isInteger(raw.writing_minutes) && raw.writing_minutes > 0 ? raw.writing_minutes : 60,
     allowEarlyAdvance: raw.allow_early_advance === true,
@@ -207,6 +210,8 @@ export function formFromExam(exam) {
     readingTestId: exam?.readingTestId || '',
     writingTask1PromptId: exam?.writingTask1PromptId || '',
     writingTask2PromptId: exam?.writingTask2PromptId || '',
+    readingMinutes: String(exam?.readingMinutes ?? 60),
+    writingMinutes: String(exam?.writingMinutes ?? 60),
     speakingPart1Ids: exam?.speakingPaper ? [...exam.speakingPaper.part1Ids] : ['', '', ''],
     speakingPart2Id: exam?.speakingPaper?.part2Id || '',
     speakingPart3Id: exam?.speakingPaper?.part3Id || '',
@@ -273,8 +278,11 @@ export function validateSpeakingTopicSelection(form) {
   };
 }
 
-function examFields(form) {
+function examFields(form, exam = null, listeningSeconds = null) {
   const has = (skill) => form.skills.includes(skill);
+  const readingMinutes = has('reading') ? parseExamMinutes(form.readingMinutes) : null;
+  const writingMinutes = has('writing') ? parseExamMinutes(form.writingMinutes) : null;
+  const total = sittingMinutes(exam, form.skills, listeningSeconds, form);
   return {
     title: form.title.trim(),
     skills: form.skills,
@@ -284,11 +292,20 @@ function examFields(form) {
     reading_test_id: has('reading') ? form.readingTestId || null : null,
     writing_task1_prompt_id: has('writing') ? form.writingTask1PromptId || null : null,
     writing_task2_prompt_id: has('writing') ? form.writingTask2PromptId || null : null,
+    reading_minutes: readingMinutes,
+    writing_minutes: writingMinutes,
+    total_minutes: total > 0 ? total : null,
     starts_at: form.mode === 'live' ? vnLocalToIso(form.startsAt) : null,
     open_from: form.mode === 'self_paced' ? vnLocalToIso(form.openFrom) : null,
     open_until: form.mode === 'self_paced' ? vnLocalToIso(form.openUntil) : null,
     allow_early_advance: form.mode === 'live' ? form.allowEarlyAdvance : false,
   };
+}
+
+function invalidMinutesError(form) {
+  if (form.skills.includes('reading') && parseExamMinutes(form.readingMinutes) === null) return EXAM_MINUTES_ERROR;
+  if (form.skills.includes('writing') && parseExamMinutes(form.writingMinutes) === null) return EXAM_MINUTES_ERROR;
+  return null;
 }
 
 /** A machine code the page never shows (plan: "mã kỳ thi dạng máy" stays off screen). */
@@ -302,12 +319,14 @@ export function newExamCode(now = Date.now(), random = Math.random) {
  * `POST /admin/mock-exams` for a new draft. Papers ride on the create so the
  * server makes its private copies (mig 315); null fields are left out.
  */
-export function buildCreateBody(form, code, step = 'papers') {
+export function buildCreateBody(form, code, step = 'papers', listeningSeconds = null) {
   if (!form.title.trim()) return { ok: false, error: 'Nhập tên kỳ thi trước khi lưu nháp.' };
   if (!form.skills.length) return { ok: false, error: 'Chọn ít nhất một kỹ năng.' };
+  const minutesError = invalidMinutesError(form);
+  if (minutesError) return { ok: false, error: minutesError };
   const speakingCheck = validateSpeakingTopicSelection(form);
   if (!speakingCheck.ok) return speakingCheck;
-  const fields = examFields(form);
+  const fields = examFields(form, null, listeningSeconds);
   const body = { code, private_content_copy: true, draft_state: { step } };
   for (const [key, value] of Object.entries(fields)) {
     if (value !== null) body[key] = value;
@@ -323,13 +342,15 @@ export function buildCreateBody(form, code, step = 'papers') {
  * A cleared time is not sent (the PATCH model ignores null), so the page warns
  * instead of claiming it removed it.
  */
-export function buildPatchBody(form, exam, step) {
+export function buildPatchBody(form, exam, step, listeningSeconds = null) {
   if (!form.title.trim()) return { ok: false, error: 'Tên kỳ thi không được để trống.' };
   if (!form.skills.length) return { ok: false, error: 'Chọn ít nhất một kỹ năng.' };
+  const minutesError = invalidMinutesError(form);
+  if (minutesError) return { ok: false, error: minutesError };
   const speakingCheck = validateSpeakingTopicSelection(form);
   if (!speakingCheck.ok) return speakingCheck;
-  const stored = examFields(formFromExam(exam));
-  const next = examFields(form);
+  const stored = examFields(formFromExam(exam), exam, listeningSeconds);
+  const next = examFields(form, exam, listeningSeconds);
   const active = [
     ['listening_test_id', exam.listeningTestId, form.skills.includes('listening'), 'đề Listening'],
     ['reading_test_id', exam.readingTestId, form.skills.includes('reading'), 'đề Reading'],
@@ -357,6 +378,11 @@ export function buildPatchBody(form, exam, step) {
     }
   }
   if (step && step !== exam.draftStep) body.draft_state = { step };
+  // Fix mismatched stored total_minutes when saving an actual change, without
+  // marking an untouched legacy exam dirty on open (1250).
+  if (Object.keys(body).length > 0 && next.total_minutes !== null && exam.totalMinutes !== next.total_minutes) {
+    body.total_minutes = next.total_minutes;
+  }
   return { ok: true, value: body };
 }
 
@@ -369,19 +395,25 @@ const LISTENING_DEFAULT_SECONDS = 30 * 60 + LISTENING_BUFFER_SECONDS;
  * Listening counts its seat clock: `listeningSeconds` (audio + buffer) when
  * known, else the exam's stored value, else the server default of 30 + 2.
  */
-export function sittingMinutes(exam, skills, listeningSeconds = null) {
+export function sittingMinutes(exam, skills, listeningSeconds = null, form = null) {
   let total = 0;
   if (skills.includes('listening')) {
     total += Math.round((listeningSeconds || exam?.listeningSeconds || LISTENING_DEFAULT_SECONDS) / 60);
   }
-  if (skills.includes('reading')) total += exam?.readingMinutes || 60;
-  if (skills.includes('writing')) total += exam?.writingMinutes || 60;
+  if (skills.includes('reading')) {
+    const fromForm = form ? parseExamMinutes(form.readingMinutes) : null;
+    total += fromForm ?? (exam?.readingMinutes || 60);
+  }
+  if (skills.includes('writing')) {
+    const fromForm = form ? parseExamMinutes(form.writingMinutes) : null;
+    total += fromForm ?? (exam?.writingMinutes || 60);
+  }
   return total;
 }
 
 export function modeLine(form, exam, listeningSeconds = null) {
   if (form.mode !== 'self_paced') return null;
-  const n = sittingMinutes(exam, form.skills, listeningSeconds);
+  const n = sittingMinutes(exam, form.skills, listeningSeconds, form);
   const extra = form.skills.includes('speaking') ? ', chưa tính Speaking' : '';
   return n ? `Người thi cần một quãng liền khoảng ${n} phút${extra}.` : null;
 }
