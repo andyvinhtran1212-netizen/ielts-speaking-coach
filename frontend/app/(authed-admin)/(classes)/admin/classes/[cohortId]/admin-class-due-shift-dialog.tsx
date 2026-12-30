@@ -274,7 +274,7 @@ export function AdminClassDueShiftDialog({
   const tooManySelected = selectableItems.length > maxItems;
 
   const submitPayload = useCallback(
-    async (payload: DueShiftPayload) => {
+    async (payload: DueShiftPayload, recheck = false) => {
       pendingPayloadRef.current = payload;
       setSubmitting(true);
       setSubmitError('');
@@ -291,6 +291,13 @@ export function AdminClassDueShiftDialog({
       } catch (caught) {
         setSubmitting(false);
         const status = statusOfError(caught);
+        // A refused recheck (signed out, rate limited) says nothing about the first
+        // request, which may have shifted some items. Reloading the list here would
+        // offer those items again and shift them twice, so stay on "Kiểm tra lại".
+        if (recheck) {
+          setSubmitError(`Chưa đối chiếu được: ${messageOf(caught)} Một số bài có thể đã dời rồi. Bấm Kiểm tra lại để thử tiếp.`);
+          return;
+        }
         if (status !== null && status >= 400 && status < 500) {
           setLostReply(false);
           pendingPayloadRef.current = null;
@@ -309,7 +316,7 @@ export function AdminClassDueShiftDialog({
 
   const handlePrimaryClick = () => {
     if (lostReply && pendingPayloadRef.current) {
-      void submitPayload(pendingPayloadRef.current);
+      void submitPayload(pendingPayloadRef.current, true);
       return;
     }
     if (!preview || shiftDays === null || selectableItems.length === 0 || tooManySelected) return;

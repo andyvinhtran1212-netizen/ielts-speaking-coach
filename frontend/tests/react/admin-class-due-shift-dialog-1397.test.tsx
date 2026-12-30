@@ -215,3 +215,26 @@ it('disables primary button when more than 20 items are selected', async () => {
   expect(await screen.findByText(/tối đa 20 bài mỗi lần/)).toBeTruthy();
   expect((screen.getByRole('button', { name: 'Dời hạn 21 bài' }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+it('stays on Kiểm tra lại when the recheck itself is refused, never re-offering shifted items', async () => {
+  const post = vi.fn()
+    .mockResolvedValueOnce(PREVIEW_SAMPLE)
+    .mockRejectedValueOnce(new Error('network drop'))
+    .mockRejectedValueOnce(Object.assign(new Error('Phiên đăng nhập đã hết hạn.'), { status: 401 }))
+    .mockResolvedValue(PREVIEW_SAMPLE);
+  Object.defineProperty(window, 'api', { configurable: true, value: { get: vi.fn(), post, patch: vi.fn(), delete: vi.fn() } });
+
+  render(<AdminClassDueShiftDialog open cohortId="c-1" onClose={vi.fn()} onApplied={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Dời hạn 2 bài' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Kiểm tra lại' }));
+
+  expect(await screen.findByText(/Phiên đăng nhập đã hết hạn/)).toBeTruthy();
+  const retry = screen.getByRole('button', { name: 'Kiểm tra lại' });
+  expect(screen.queryByRole('button', { name: /^Dời hạn/ })).toBeNull();
+  // One preview only: the list was not reloaded under the lost request.
+  expect(post.mock.calls.filter(([url]) => String(url).endsWith('/preview'))).toHaveLength(1);
+
+  fireEvent.click(retry);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(4));
+  expect(post.mock.calls[3]).toEqual(post.mock.calls[1]);
+});

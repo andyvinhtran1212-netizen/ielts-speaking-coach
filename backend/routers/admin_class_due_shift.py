@@ -43,6 +43,7 @@ _MIN_SHIFT_DAYS = 1
 _MAX_SHIFT_DAYS = 60
 _WRITING_ACTIVE_STATUSES = ("pending", "in_progress")
 _NEEDS_CONFIRM_REASON = "Bài vừa quá hạn. Mở Đổi hạn để dời riêng."
+_CLOSED_REASON = "Bài đã đóng nên giữ hạn cũ."
 _TIMED_LOCKED_REASON = (
     "Không thể đổi hạn của bài kiểm tra có giới hạn thời gian sau khi học viên đã bắt đầu."
 )
@@ -314,6 +315,32 @@ def _read_current_class_due_at(db, cohort_id: str, assignment_id: str) -> Option
     return rows[0].get("due_at") if rows else None
 
 
+def _class_item_held_reason(db, cohort_id: str, item: DueShiftItemInput) -> Optional[str]:
+    """Why an item that the preview offered must keep its deadline now.
+
+    Between the preview and the click the assignment may have been closed or
+    have passed its deadline (a tab left open overnight).
+    ``change_assignment_due_at`` checks neither. A row whose deadline already
+    differs is left to its conflict check, so a resend still reads "đã dời".
+    """
+    rows = (
+        db.table("class_assignments")
+        .select("due_at, status")
+        .eq("id", item.id)
+        .eq("cohort_id", cohort_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not rows or _at(rows[0].get("due_at")) != _at(item.previous_due_at):
+        return None
+    if rows[0].get("status") != "published":
+        return _CLOSED_REASON
+    if _at(item.previous_due_at) <= datetime.now(timezone.utc):
+        return _NEEDS_CONFIRM_REASON
+    return None
+
+
 def _shift_class_item(
     db,
     *,
@@ -325,6 +352,19 @@ def _shift_class_item(
     title = item.title or "Bài giao"
     _, expected_new_iso = _validate_shift_pair(item.previous_due_at, item.new_due_at, shift_days)
     try:
+        held_reason = _class_item_held_reason(db, cohort_id, item)
+        if held_reason:
+            return {
+                "kind": "class",
+                "id": item.id,
+                "title": title,
+                "status": "not_shifted",
+                "already_shifted": False,
+                "previous_due_at": item.previous_due_at,
+                "new_due_at": expected_new_iso,
+                "reason": held_reason,
+                "audit_logged": None,
+            }
         out = change_assignment_due_at(
             db,
             assignment_id=item.id,

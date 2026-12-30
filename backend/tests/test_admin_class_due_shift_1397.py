@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -586,33 +587,210 @@ def test_async_endpoints_delegate_off_event_loop(monkeypatch):
     assert preview["items"] == []
 
 
+@pytest.mark.parametrize(("status", "hours_left", "reason"), [
+    ("archived", 48, "Bài đã đóng nên giữ hạn cũ."),
+    ("published", -10, "Bài vừa quá hạn. Mở Đổi hạn để dời riêng."),
+])
+def test_class_item_closed_or_overdue_since_preview_keeps_its_deadline(
+    monkeypatch, status, hours_left, reason,
+):
+    db = _FakeDB()
+    _install_db(monkeypatch, db)
+    old_dt = datetime.now(timezone.utc) + timedelta(hours=hours_left)
+    old, new = old_dt.isoformat(), (old_dt + timedelta(days=7)).isoformat()
+    db.tables["class_assignments"] = [
+        {"id": "c-1", "cohort_id": COHORT_A, "due_at": old, "status": status, "title": "Bài", "skill": "reading", "content_config": {}},
+    ]
+    body = route.DueShiftRequest(shift_days=7, items=[
+        route.DueShiftItemInput(kind="class", id="c-1", title="Bài", previous_due_at=old, new_due_at=new),
+    ])
+    row = route._apply_due_shift_sync(COHORT_A, body, ACTOR)["results"][0]
+    assert (row["status"], row["reason"]) == ("not_shifted", reason)
+    assert db.tables["class_assignments"][0]["due_at"] == old
+
+    # A resend of a request that did go through still reads "already shifted".
+    db.tables["class_assignments"][0].update(due_at=new, status="published")
+    row = route._apply_due_shift_sync(COHORT_A, body, ACTOR)["results"][0]
+    assert (row["status"], row["already_shifted"]) == ("shifted", True)
+
+
+_PG_TYPES = {
+    "deadline": "timestamptz", "due_at": "timestamptz", "updated_at": "timestamptz",
+    "created_at": "timestamptz", "details": "jsonb", "cohort_id": "uuid",
+    "assignment_id": "uuid", "student_id": "uuid",
+}
+
+
+def _pg(url: str, *statements: tuple) -> list:
+    """Run ``(sql, *args)`` statements on one new connection; rows of the last."""
+    import asyncpg
+
+    async def _go():
+        conn = await asyncpg.connect(url)
+        try:
+            rows: list = []
+            for sql, *args in statements:
+                rows = await conn.fetch(sql, *args) if args else await conn.fetch(sql)
+            return rows
+        finally:
+            await conn.close()
+
+    return asyncio.run(_go())
+
+
+class _PgQuery:
+    """The PostgREST calls this route makes, run on one real connection."""
+
+    def __init__(self, url: str, schema: str, table: str):
+        self._url, self._schema, self._table = url, schema, table
+        self._where: list[str] = []
+        self._args: list = []
+        self._payload: dict | None = None
+        self._insert = False
+
+    def _bind(self, value) -> str:
+        self._args.append(value)
+        return f"${len(self._args)}"
+
+    def _value(self, col: str, value) -> str:
+        text = json.dumps(value) if isinstance(value, dict) else value
+        return f"{self._bind(text)}::text::{_PG_TYPES.get(col, 'text')}"
+
+    @property
+    def not_(self):
+        outer = self
+
+        class _Not:
+            def is_(self, col, _null):
+                outer._where.append(f"{col} IS NOT NULL")
+                return outer
+
+        return _Not()
+
+    def select(self, *_a, **_k):
+        return self
+
+    def order(self, *_a, **_k):
+        return self
+
+    def range(self, *_a):
+        return self
+
+    def limit(self, *_a):
+        return self
+
+    def eq(self, col, value):
+        left = col if col in ("deadline", "due_at") else f"{col}::text"
+        kind = "timestamptz" if col in ("deadline", "due_at") else "text"
+        self._where.append(f"{left} = {self._bind(value)}::text::{kind}")
+        return self
+
+    def in_(self, col, values):
+        self._where.append(f"{col}::text = ANY({self._bind(list(values))}::text[])")
+        return self
+
+    def update(self, payload):
+        self._payload = payload
+        return self
+
+    def insert(self, payload):
+        self._payload, self._insert = payload, True
+        return self
+
+    def execute(self):
+        name = f"{self._schema}.{self._table}"
+        where = f" WHERE {' AND '.join(self._where)}" if self._where else ""
+        back = f"to_jsonb({self._table}.*)::text AS row"
+        if self._insert:
+            values = [self._value(c, v) for c, v in self._payload.items()]
+            sql = f"INSERT INTO {name} ({', '.join(self._payload)}) VALUES ({', '.join(values)}) RETURNING {back}"
+        elif self._payload is not None:
+            sets = [f"{c} = {self._value(c, v)}" for c, v in self._payload.items()]
+            sql = f"UPDATE {name} SET {', '.join(sets)}{where} RETURNING {back}"
+        else:
+            sql = f"SELECT {back} FROM {name}{where}"
+        return SimpleNamespace(data=[json.loads(r["row"]) for r in _pg(self._url, (sql, *self._args))])
+
+
 @pytest.mark.skipif(
     not os.environ.get("TEST_PG_URL") and os.environ.get("REQUIRE_PG") != "1",
     reason="TEST_PG_URL not set; two-connection PG check runs on Postgres",
 )
-def test_writing_two_connections_pg_no_double_shift():
+@pytest.mark.parametrize("other_days", [7, 3])
+def test_two_connections_shift_each_deadline_once_pg(monkeypatch, other_days):
+    """Two real requests at the same moment, each on its own connections: every
+    student and the class assignment move exactly once, by one of the two."""
     pg_url = os.environ.get("TEST_PG_URL")
     assert pg_url, "REQUIRE_PG=1 requires TEST_PG_URL"
-    import psycopg
+    import threading
+    import uuid
 
-    with psycopg.connect(pg_url, autocommit=False) as c1, psycopg.connect(pg_url, autocommit=False) as c2:
-        c1.execute(
-            "CREATE TEMP TABLE writing_assignments (id TEXT PRIMARY KEY, cohort_id TEXT, status TEXT, deadline TIMESTAMPTZ)"
+    schema = f"due_shift_{uuid.uuid4().hex[:12]}"
+    group, class_id = str(uuid.uuid4()), str(uuid.uuid4())
+    base = (datetime.now(CLASS_TZ) + timedelta(days=3)).replace(hour=19, minute=0, second=0, microsecond=0)
+    # The 7-day student lands exactly on the deadline of the next student.
+    old = {str(uuid.uuid4()): base, str(uuid.uuid4()): base + timedelta(days=7)}
+    monkeypatch.setattr(
+        route, "supabase_admin", SimpleNamespace(table=lambda name: _PgQuery(pg_url, schema, name)),
+    )
+
+    def _body(days: int):
+        return route.DueShiftRequest(shift_days=days, items=[
+            route.DueShiftItemInput(
+                kind="class", id=class_id, previous_due_at=base.isoformat(),
+                new_due_at=(base + timedelta(days=days)).isoformat(),
+            ),
+            route.DueShiftItemInput(kind="writing", id=group, rows=[
+                route.WritingShiftRowInput(
+                    id=row_id, previous_due_at=due.isoformat(),
+                    new_due_at=(due + timedelta(days=days)).isoformat(),
+                ) for row_id, due in old.items()
+            ]),
+        ])
+
+    _pg(pg_url, (f"CREATE SCHEMA {schema}",))
+    try:
+        _pg(
+            pg_url,
+            (f"CREATE TABLE {schema}.cohorts (id UUID PRIMARY KEY, name TEXT)",),
+            (f"CREATE TABLE {schema}.writing_assignments (id UUID PRIMARY KEY, cohort_id UUID, "
+             "assignment_group_id UUID, name TEXT, status TEXT, deadline TIMESTAMPTZ)",),
+            (f"CREATE TABLE {schema}.class_assignments (id UUID PRIMARY KEY, cohort_id UUID, due_at TIMESTAMPTZ, "
+             "status TEXT, title TEXT, skill TEXT, recipient_scope TEXT, content_id UUID, "
+             "content_config JSONB DEFAULT '{}', updated_at TIMESTAMPTZ)",),
+            (f"CREATE TABLE {schema}.class_assignment_items (id UUID, assignment_id UUID, student_id UUID, "
+             "submitted_at TIMESTAMPTZ, opened_at TIMESTAMPTZ)",),
+            (f"CREATE TABLE {schema}.class_action_log (action TEXT, cohort_id UUID, assignment_id UUID, "
+             "student_id UUID, assignment_title TEXT, student_name TEXT, actor_user_id TEXT, actor_email TEXT, "
+             "details JSONB, created_at TIMESTAMPTZ DEFAULT now())",),
+            (f"INSERT INTO {schema}.cohorts VALUES ($1::text::uuid, 'Lớp')", COHORT_A),
+            (f"INSERT INTO {schema}.class_assignments (id, cohort_id, due_at, status, title, skill) "
+             "VALUES ($1::text::uuid, $2::text::uuid, $3, 'published', 'Bài', 'reading')", class_id, COHORT_A, base),
+            *((f"INSERT INTO {schema}.writing_assignments VALUES "
+               "($1::text::uuid, $2::text::uuid, $3::text::uuid, 'Task 1', 'pending', $4)",
+               row_id, COHORT_A, group, due) for row_id, due in old.items()),
         )
-        c1.execute(
-            "INSERT INTO writing_assignments VALUES ('w1', %s, 'pending', %s), ('w2', %s, 'pending', %s)",
-            (COHORT_A, _vn_iso(2027, 2, 3, 19, 0), COHORT_A, _vn_iso(2027, 2, 10, 19, 0)),
-        )
-        c1.execute(
-            "UPDATE writing_assignments SET deadline = %s WHERE id = 'w1' AND cohort_id = %s AND status IN ('pending','in_progress') AND deadline = %s",
-            (_vn_iso(2027, 2, 10, 19, 0), COHORT_A, _vn_iso(2027, 2, 3, 19, 0)),
-        )
-        c1.execute(
-            "UPDATE writing_assignments SET deadline = %s WHERE id = 'w2' AND cohort_id = %s AND status IN ('pending','in_progress') AND deadline = %s",
-            (_vn_iso(2027, 2, 17, 19, 0), COHORT_A, _vn_iso(2027, 2, 10, 19, 0)),
-        )
-        rows = dict(c1.execute("SELECT id, deadline FROM writing_assignments").fetchall())
-        assert rows["w1"].astimezone(CLASS_TZ).day == 10
-        assert rows["w2"].astimezone(CLASS_TZ).day == 17
-        c1.rollback()
-        c2.rollback()
+        barrier, answers = threading.Barrier(2), []
+
+        def _click(days: int):
+            barrier.wait()
+            answers.append(route._apply_due_shift_sync(COHORT_A, _body(days), ACTOR))
+
+        clicks = [threading.Thread(target=_click, args=(d,)) for d in (7, other_days)]
+        for click in clicks:
+            click.start()
+        for click in clicks:
+            click.join()
+
+        assert len(answers) == 2
+        now_due = dict(_pg(pg_url, (
+            f"SELECT id::text, deadline FROM {schema}.writing_assignments "
+            f"UNION ALL SELECT id::text, due_at FROM {schema}.class_assignments",
+        )))
+        for row_id, due in {**old, class_id: base}.items():
+            assert now_due[row_id] - due in {timedelta(days=7), timedelta(days=other_days)}
+        if other_days == 7:
+            assert all(a["shifted_count"] == 2 for a in answers)
+        assert _pg(pg_url, (f"SELECT count(*) FROM {schema}.class_action_log",))[0][0] >= 2
+    finally:
+        _pg(pg_url, (f"DROP SCHEMA {schema} CASCADE",))
