@@ -185,28 +185,35 @@ async def list_vocab(
     topics, so we never load everything at once)."""
     await require_admin(authorization)
 
-    query = supabase_admin.table("vocab_cards").select(_LIST_COLS, count="exact")
-    if category:
-        query = query.eq("category", category)
-    if q:
-        query = query.ilike("headword", f"%{q}%")
-    res = query.order("updated_at", desc=True).range(offset, offset + limit - 1).execute()
-    return {
-        "words":  res.data or [],
-        "total":  getattr(res, "count", None),
-        "limit":  limit,
-        "offset": offset,
-    }
+    def _load():
+        query = supabase_admin.table("vocab_cards").select(_LIST_COLS, count="exact")
+        if category:
+            query = query.eq("category", category)
+        if q:
+            query = query.ilike("headword", f"%{q}%")
+        res = query.order("updated_at", desc=True).range(offset, offset + limit - 1).execute()
+        return {
+            "words":  res.data or [],
+            "total":  getattr(res, "count", None),
+            "limit":  limit,
+            "offset": offset,
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 @router.get("/{vocab_id}")
 async def get_vocab(vocab_id: UUID, authorization: str | None = Header(None)):
     """Full row for the edit form."""
     await require_admin(authorization)
-    res = supabase_admin.table("vocab_cards").select("*").eq("id", str(vocab_id)).limit(1).execute()
-    if not res.data:
-        raise HTTPException(404, "Không tìm thấy từ vựng.")
-    return res.data[0]
+
+    def _load():
+        res = supabase_admin.table("vocab_cards").select("*").eq("id", str(vocab_id)).limit(1).execute()
+        if not res.data:
+            raise HTTPException(404, "Không tìm thấy từ vựng.")
+        return res.data[0]
+
+    return await asyncio.to_thread(_load)
 
 
 @router.patch("/{vocab_id}")
