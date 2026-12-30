@@ -6181,6 +6181,10 @@ export interface paths {
         /**
          * List Instructor Metrics
          * @description Per-instructor oversight metrics. Admin-only (direct aggregate).
+         *
+         *     Mục 857 · D-1091: batched across all instructors with chunked IN filters
+         *     and full pagination (no N+1 per instructor, no 1,000-row truncation),
+         *     matching instructor_owned_essay_ids 2-branch derivation verbatim.
          */
         get: operations["list_instructor_metrics_admin_instructors_get"];
         put?: never;
