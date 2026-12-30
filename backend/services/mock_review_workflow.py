@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime, timezone
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 from uuid import UUID
 
 from database import supabase_admin
@@ -105,6 +105,81 @@ class SkillNotInSittingError(ValidationError):
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+_CAS_MAX_ATTEMPTS = 3
+
+
+def _cas_update_review_json_columns(
+    *,
+    review_id: Optional[UUID | str] = None,
+    sitting_id: Optional[UUID | str] = None,
+    select_cols: str,
+    build_update: Callable[[dict], Optional[dict]],
+    forbid_released: bool = False,
+    released_error: str = "Đã công bố — không sửa bài chấm Speaking nữa.",
+    not_found_error: Optional[str] = None,
+    exhausted_error: Optional[str] = None,
+) -> Optional[dict]:
+    """Read-merge-write JSON columns on mock_exam_reviews with updated_at CAS.
+
+    Re-reads the review row, calls ``build_update(row)`` to produce the merged
+    patch (returning None to abort without writing), and issues UPDATE filtered
+    by the exact raw ``updated_at`` string just read. Retries up to
+    ``_CAS_MAX_ATTEMPTS`` times when another writer lands in between.
+    """
+    cols = select_cols if "updated_at" in select_cols else f"{select_cols}, updated_at"
+    for attempt in range(_CAS_MAX_ATTEMPTS):
+        q = supabase_admin.table("mock_exam_reviews").select(cols)
+        if review_id is not None:
+            q = q.eq("id", str(review_id))
+        elif sitting_id is not None:
+            q = q.eq("sitting_id", str(sitting_id))
+        else:
+            raise ValueError("review_id or sitting_id required")
+        rows = q.limit(1).execute().data or []
+        if not rows:
+            if not_found_error is not None:
+                raise NotFoundError(not_found_error)
+            return None
+        row = rows[0]
+        if forbid_released and row.get("status") == "released":
+            raise ConflictError(released_error)
+        payload = build_update(row)
+        if not payload:
+            return row
+        upd = supabase_admin.table("mock_exam_reviews").update(payload).eq(
+            "id", str(row["id"]),
+        )
+        if forbid_released:
+            upd = upd.neq("status", "released")
+        read_updated_at = row.get("updated_at")
+        if read_updated_at is not None:
+            upd = upd.eq("updated_at", read_updated_at)
+        resp = upd.execute()
+        if resp.data:
+            return resp.data[0]
+        if forbid_released:
+            check = supabase_admin.table("mock_exam_reviews").select("status").eq(
+                "id", str(row["id"]),
+            ).limit(1).execute().data or []
+            if not check:
+                if not_found_error is not None:
+                    raise NotFoundError(not_found_error)
+                return None
+            if check[0].get("status") == "released":
+                raise ConflictError(released_error)
+        logger.info(
+            "[mock-review] CAS retry %d/%d review=%s",
+            attempt + 1, _CAS_MAX_ATTEMPTS, row.get("id"),
+        )
+    if exhausted_error is not None:
+        raise ConflictError(exhausted_error)
+    logger.warning(
+        "[mock-review] CAS exhausted (%d attempts) review=%s sitting=%s",
+        _CAS_MAX_ATTEMPTS, review_id, sitting_id,
+    )
+    return None
 
 
 def _coerce_band(value) -> float:
@@ -578,32 +653,38 @@ def save_speaking_assessment(review_id: UUID, admin_id: UUID, payload: dict) -> 
     duyệt lẫn TRF đang đọc: per_skill_notes.speaking (khối render cho học
     viên) + ai_draft.speaking = {band} (ô điền sẵn; save_final_bands coi đây
     là giấy phép nhận band ngoài required). Từ chối sau công bố."""
-    review = get_review(review_id)
-    if not review:
-        raise NotFoundError(f"Review {review_id} not found")
-    if review["status"] == "released":
-        raise ConflictError("Đã công bố — không sửa bài chấm Speaking nữa.")
-    bands = {k: _coerce_band((payload.get("bands") or {}).get(k))
-             for k in ("fc", "lr", "gra", "p")}
-    overall = ielts_round(sum(bands.values()) / 4.0)
-    spk = {
-        "meta":     payload.get("meta") or {},
-        "intro":    (payload.get("intro") or "").strip(),
-        "bands":    {**bands, "overall": overall},
-        "metrics":  payload.get("metrics") or [],
-        "sections": [sec for sec in (payload.get("sections") or [])
-                     if (sec.get("body") or sec.get("advice"))],
-    }
-    notes = dict(review.get("per_skill_notes") or {})
-    notes["speaking"] = spk
-    draft = dict(review.get("ai_draft") or {})
-    draft["speaking"] = {"band": overall}
-    # Bulk release may publish after the pre-read; guard the write itself.
-    response = supabase_admin.table("mock_exam_reviews").update(
-        {"per_skill_notes": notes, "ai_draft": draft},
-    ).eq("id", str(review_id)).neq("status", "released").execute()
-    if not response.data:
-        raise ConflictError("Đã công bố — không sửa bài chấm Speaking nữa.")
+    computed: dict = {}
+
+    def _build(review: dict) -> dict:
+        if "overall" not in computed:
+            bands = {k: _coerce_band((payload.get("bands") or {}).get(k))
+                     for k in ("fc", "lr", "gra", "p")}
+            overall = ielts_round(sum(bands.values()) / 4.0)
+            computed["overall"] = overall
+            computed["spk"] = {
+                "meta":     payload.get("meta") or {},
+                "intro":    (payload.get("intro") or "").strip(),
+                "bands":    {**bands, "overall": overall},
+                "metrics":  payload.get("metrics") or [],
+                "sections": [sec for sec in (payload.get("sections") or [])
+                             if (sec.get("body") or sec.get("advice"))],
+            }
+        notes = dict(review.get("per_skill_notes") or {})
+        notes["speaking"] = computed["spk"]
+        draft = dict(review.get("ai_draft") or {})
+        draft["speaking"] = {"band": computed["overall"]}
+        return {"per_skill_notes": notes, "ai_draft": draft}
+
+    _cas_update_review_json_columns(
+        review_id=review_id,
+        select_cols="id, status, per_skill_notes, ai_draft, updated_at",
+        build_update=_build,
+        forbid_released=True,
+        released_error="Đã công bố — không sửa bài chấm Speaking nữa.",
+        not_found_error=f"Review {review_id} not found",
+        exhausted_error="Hồ sơ vừa thay đổi liên tục khi đang lưu. Tải lại hồ sơ rồi thử lại.",
+    )
+    overall = computed["overall"]
     logger.info("[mock-review] speaking assessment saved review=%s by=%s overall=%s",
                 review_id, admin_id, overall)
     return {"review_id": str(review_id), "overall": overall}
@@ -1426,17 +1507,16 @@ def _essay_bands(essay_ids: list) -> dict:
 
 def _merge_review_ai_draft(sitting_id: UUID | str, patch: dict) -> None:
     """Read-modify-write `patch` into the sitting's review.ai_draft (nháp only)."""
-    rows = supabase_admin.table("mock_exam_reviews").select("id, ai_draft").eq(
-        "sitting_id", str(sitting_id),
-    ).limit(1).execute().data
-    if not rows:
-        return
-    review = rows[0]
-    draft = dict(review.get("ai_draft") or {})
-    draft.update(patch)
-    supabase_admin.table("mock_exam_reviews").update({"ai_draft": draft}).eq(
-        "id", review["id"],
-    ).execute()
+    def _build(review: dict) -> dict:
+        draft = dict(review.get("ai_draft") or {})
+        draft.update(patch)
+        return {"ai_draft": draft}
+
+    _cas_update_review_json_columns(
+        sitting_id=sitting_id,
+        select_cols="id, ai_draft, updated_at",
+        build_update=_build,
+    )
 
 
 def _weighted_writing_band(id1: str, band1: float, id2: str, band2: float) -> Optional[float]:
@@ -1534,25 +1614,24 @@ def record_writing_review_timing(
                 slot = "task1"
             elif str(srow[0].get("essay_task2_id") or "") == str(essay_id):
                 slot = "task2"
-        rv_rows = supabase_admin.table("mock_exam_reviews").select(
-            "id, per_skill_notes",
-        ).eq("sitting_id", str(sitting_id)).limit(1).execute().data
-        if not rv_rows:
-            return
-        rv = rv_rows[0]
-        notes = dict(rv.get("per_skill_notes") or {})
-        timing = dict(notes.get("writing_timing") or {})
-        timing[slot] = {
-            "essay_id": str(essay_id),
-            "active_seconds": sec,
-            "minutes": round(sec / 60.0, 2),
-            "recorded_by": str(admin_id) if admin_id else None,
-            "recorded_at": _now_iso(),
-        }
-        notes["writing_timing"] = timing
-        supabase_admin.table("mock_exam_reviews").update(
-            {"per_skill_notes": notes},
-        ).eq("id", rv["id"]).execute()
+        def _build(rv: dict) -> dict:
+            notes = dict(rv.get("per_skill_notes") or {})
+            timing = dict(notes.get("writing_timing") or {})
+            timing[slot] = {
+                "essay_id": str(essay_id),
+                "active_seconds": sec,
+                "minutes": round(sec / 60.0, 2),
+                "recorded_by": str(admin_id) if admin_id else None,
+                "recorded_at": _now_iso(),
+            }
+            notes["writing_timing"] = timing
+            return {"per_skill_notes": notes}
+
+        _cas_update_review_json_columns(
+            sitting_id=sitting_id,
+            select_cols="id, per_skill_notes, updated_at",
+            build_update=_build,
+        )
     except Exception:  # noqa: BLE001 — telemetry only, never fail save
         logger.warning("[mock-review] record writing timing skipped essay=%s", essay_id, exc_info=True)
 
