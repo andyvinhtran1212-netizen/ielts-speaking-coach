@@ -142,18 +142,21 @@ def ensure_local_url(url: str, *, name: str = "URL", allowed_schemes: frozenset[
     return url.strip()
 
 
+SAFE_TEST_DB_NAME_RE = re.compile(r"^aver_1216_(?:test|tmp|probe)(?:_[a-z0-9_]+)?$")
+DISPOSABLE_MARKER_NAME = ".aver_1216_disposable_pg"
+DISPOSABLE_MARKER_VALUE = "aver-1216-disposable-cluster"
+
+
 def ensure_safe_test_db_name(db_name: str) -> str:
-    """Match `1216-dung-db-moi.txt`: refuse DB names that could be non-test DBs."""
+    """Strictly require the ``aver_1216_(test|tmp|probe)(_...)?`` namespace."""
     cleaned = (db_name or "").strip()
     if not cleaned:
         raise LocalOnlyError("REAL_DB_NAME is empty")
-    low = cleaned.lower()
-    if not any(marker in low for marker in ("1216", "85", "test")):
+    if not SAFE_TEST_DB_NAME_RE.fullmatch(cleaned):
         raise LocalOnlyError(
-            f"REAL_DB_NAME must contain '1216', '85', or 'test' because it is dropped/recreated: {cleaned!r}"
+            f"REAL_DB_NAME must match {SAFE_TEST_DB_NAME_RE.pattern!r} "
+            f"because it is dropped/recreated: {cleaned!r}"
         )
-    if not re.fullmatch(r"[A-Za-z0-9_]+", cleaned):
-        raise LocalOnlyError(f"REAL_DB_NAME contains unsafe characters: {cleaned!r}")
     return cleaned
 
 
@@ -240,10 +243,11 @@ def _mint_service_jwt(secret: str, *, role: str) -> str:
 
 
 def ensure_throwaway_cluster(cfg: RealDbConfig) -> None:
-    """Refuse unless the live server is the cluster in ``REAL_DB_PG_DATA``.
+    """Refuse unless the live server is the marked disposable cluster in ``REAL_DB_PG_DATA``.
 
     A loopback port can be a real cluster or a tunnel. libpq variables are
-    dropped first: they redirect a loopback URL to another server.
+    dropped first: they redirect a loopback URL to another server. The folder
+    must also carry the disposable-cluster marker file written by the harness.
     """
     import subprocess
 
@@ -251,12 +255,22 @@ def ensure_throwaway_cluster(cfg: RealDbConfig) -> None:
         os.environ.pop(var, None)
     if cfg.pg_data_dir is None or not cfg.pg_data_dir.is_dir():
         raise LocalOnlyError("REAL_DB_PG_DATA must be the data folder of the throwaway cluster")
+    own = cfg.pg_data_dir.resolve()
+    marker = own / DISPOSABLE_MARKER_NAME
+    if not marker.is_file() or marker.is_symlink():
+        raise LocalOnlyError(f"missing disposable cluster marker {marker}")
+    try:
+        marker_text = marker.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise LocalOnlyError(f"cannot read disposable cluster marker {marker}: {exc}") from exc
+    if marker_text != DISPOSABLE_MARKER_VALUE:
+        raise LocalOnlyError(f"invalid disposable cluster marker in {marker}")
     live = subprocess.run(
         ["psql", "-XqAt", f"{cfg.pg_url.rstrip('/')}/postgres", "-c", "SHOW data_directory"],
         capture_output=True, text=True, timeout=10, check=False,
     )
     if live.returncode or not live.stdout.strip() or (
-            Path(live.stdout.strip()).resolve() != cfg.pg_data_dir.resolve()):
+            Path(live.stdout.strip()).resolve() != own):
         raise LocalOnlyError("the server on this port is not the throwaway cluster")
 
 

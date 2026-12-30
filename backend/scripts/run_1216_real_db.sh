@@ -5,8 +5,8 @@ set -eu
 
 : "${REAL_DB_PG_URL:?REAL_DB_PG_URL required (postgresql://...@127.0.0.1:PORT)}"
 # The data folder of the throwaway cluster: a loopback port alone may be a real cluster or a tunnel.
-: "${REAL_DB_PG_DATA:?REAL_DB_PG_DATA required (data folder of the throwaway Postgres cluster)}"
-: "${REAL_DB_NAME:?REAL_DB_NAME required (must contain 1216, 85, or test)}"
+: "${REAL_DB_PG_DATA:?REAL_DB_PG_DATA required (data folder of the throwaway Postgres cluster with .aver_1216_disposable_pg)}"
+: "${REAL_DB_NAME:?REAL_DB_NAME required (must match ^aver_1216_(test|tmp|probe)(_[a-z0-9_]+)?$)}"
 : "${REAL_DB_PGRST_BIN:?REAL_DB_PGRST_BIN required}"
 : "${REAL_DB_PY:?REAL_DB_PY required}"
 : "${REAL_DB_WORKDIR:?REAL_DB_WORKDIR required}"
@@ -19,20 +19,22 @@ KHOA="${REAL_DB_JWT_SECRET:-khoa-bia-chi-dung-cho-may-thu-1216-khong-phai-khoa-t
 OUTPUT_PATH="${REAL_DB_OUTPUT_PATH:-/Volumes/Kingston SSD/Code/_xuong-tmp/1216-bang.md}"
 PRIVATE_PATH="${REAL_DB_PRIVATE_CASES_PATH:-/Volumes/Kingston SSD/Code/_xuong-tmp/1216-ca-rieng.md}"
 
-# Everything below drops a database, so check the whole URL and both names first.
+# Everything below drops a database, so check the whole URL, strict DB namespace,
+# and disposable-cluster marker before any psql DROP/CREATE runs.
 LOCAL_URL='^postgres(ql)?://[A-Za-z0-9_]+(:[A-Za-z0-9_]+)?@(127\.0\.0\.1|localhost|\[::1\]):[0-9]+$'
+SAFE_DB_RE='^aver_1216_(test|tmp|probe)(_[a-z0-9_]+)?$'
+MARKER_NAME='.aver_1216_disposable_pg'
+MARKER_VALUE='aver-1216-disposable-cluster'
 [[ "$REAL_DB_PG_URL" =~ $LOCAL_URL ]] || { echo "refusing non-local REAL_DB_PG_URL"; exit 2; }
-for name in "$REAL_DB_NAME" "$MAU"; do
-  [[ "$name" =~ ^[A-Za-z0-9_]+$ ]] || { echo "unsafe database name"; exit 2; }
-done
-case "$REAL_DB_NAME" in
-  "$MAU") echo "REAL_DB_NAME must differ from the template"; exit 2;;
-  *1216*|*85*|*test*) ;;
-  *) echo "REAL_DB_NAME must contain 1216, 85, or test"; exit 2;;
-esac
+[[ "$MAU" =~ ^[A-Za-z0-9_]+$ ]] || { echo "unsafe template database name"; exit 2; }
+[[ "$REAL_DB_NAME" =~ $SAFE_DB_RE ]] || { echo "REAL_DB_NAME must match $SAFE_DB_RE"; exit 2; }
+[ "$REAL_DB_NAME" != "$MAU" ] || { echo "REAL_DB_NAME must differ from the template"; exit 2; }
 # libpq lets these redirect a loopback URL to another server.
 unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGSERVICE PGSERVICEFILE PGOPTIONS
 own=$(cd "$REAL_DB_PG_DATA" 2>/dev/null && pwd -P) || { echo "REAL_DB_PG_DATA is not a folder"; exit 2; }
+marker_file="$own/$MARKER_NAME"
+[ -f "$marker_file" ] && [ ! -L "$marker_file" ] || { echo "missing disposable cluster marker $marker_file"; exit 2; }
+[ "$(tr -d '\r\n' < "$marker_file")" = "$MARKER_VALUE" ] || { echo "invalid disposable cluster marker in $marker_file"; exit 2; }
 live=$(psql -XqAt "$REAL_DB_PG_URL/postgres" -c "SHOW data_directory") || { echo "cannot identify the Postgres cluster"; exit 2; }
 live=$(cd "$live" 2>/dev/null && pwd -P) || live=""
 [ "$live" = "$own" ] || { echo "the server on this port is not the throwaway cluster"; exit 2; }
