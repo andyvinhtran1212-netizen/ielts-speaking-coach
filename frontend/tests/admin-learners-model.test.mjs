@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
-  BULK_ACTION_MAX, assignableIds, cohortsText, creditsText, directoryApiQuery, directoryCsv, directoryQueryString,
+  BULK_ACTION_MAX, NOT_YET, assignableIds, cohortsText, coursesText, creditsText, directoryApiQuery, directoryCsv, directoryQueryString,
   kindText, lastActiveCsv, lastActiveText, notifyHref, parseDirectoryQuery, summaryLines,
 } from '../lib/admin-learners-model.mjs';
 import { ADMIN_NAV_GROUPS, adminRouteFor } from '../lib/admin-nav-registry.mjs';
@@ -37,11 +37,15 @@ describe('directory URL state (FR-021)', () => {
 });
 
 describe('columns (FR-020)', () => {
-  it('says which half of the person is missing, and "chưa có" for G04 fields', () => {
+  it('says which half of the person is missing, and never "chưa có" for unread directory fields', () => {
+    assert.equal(NOT_YET, 'chưa có');
     assert.equal(kindText(row({ account_state: 'none' })), 'Chưa có tài khoản');
+    assert.equal(coursesText(row({ account_state: 'none' })), 'Chưa có tài khoản');
+    assert.equal(creditsText(row({ account_state: 'none' })), 'Chưa có tài khoản');
     assert.equal(kindText(row({ profile_state: 'none' })), 'Chưa có hồ sơ học viên');
-    assert.equal(kindText(row()), 'chưa có');
-    assert.equal(creditsText(row()), 'chưa có');
+    assert.equal(kindText(row()), 'Chưa rõ');
+    assert.equal(coursesText(row()), 'Xem trong hồ sơ');
+    assert.equal(creditsText(row()), 'Xem trong hồ sơ');
     assert.equal(creditsText(row({ credits_left: 0 })), '0');
     assert.equal(cohortsText(row({ cohorts: null })), 'Không đọc được lớp');
     assert.equal(cohortsText(row({ cohorts: [] })), 'Không thuộc lớp');
@@ -72,8 +76,14 @@ describe('bulk actions (FR-035)', () => {
     const [head, line] = csv.replace(/^\uFEFF/, '').split('\r\n');
     assert.equal(head, 'Học viên,Email,Mã học viên,Dạng,Khoá và hạn,Lớp,Lượt chấm còn,Hoạt động gần nhất,Cần chú ý');
     assert.ok(line.startsWith(`"'=HYPERLINK(""x"")"`), line);
+    assert.ok(line.includes(',Chưa rõ,Chưa tải (xem hồ sơ),Tue–Thu 19:30,Chưa tải (xem hồ sơ),'), line);
     assert.ok(line.includes(',24/11/2026,'), line);
-    assert.doesNotMatch(csv, /s1|u-1/);
+    assert.doesNotMatch(csv, /s1|u-1|chưa có/i);
+
+    const noAcctCsv = directoryCsv([row({ account_state: 'none' })]);
+    const [, noAcctLine] = noAcctCsv.replace(/^\uFEFF/, '').split('\r\n');
+    assert.ok(noAcctLine.includes(',Chưa có tài khoản,Chưa có tài khoản,Tue–Thu 19:30,Chưa có tài khoản,'), noAcctLine);
+    assert.doesNotMatch(noAcctLine, /Xem trong hồ sơ|Chưa tải/);
   });
 
   it('gates reminder hand-off while /admin/notifications is unbuilt and puts refs only in URL when live', () => {
@@ -103,7 +113,15 @@ describe('shared learner block (FR-034)', () => {
     assert.equal(lines.overdue, 'chưa có');
     assert.equal(lines.bandW, 'Writing: Chưa có bài đã trả');
     assert.equal(lines.bandS, 'Speaking: chưa có');
-    assert.equal(lines.where, 'Không thuộc lớp · Khoá: chưa có');
+    assert.equal(lines.where, 'Không thuộc lớp');
+    assert.equal(
+      summaryLines({ cohorts: [{ name: 'A1' }], courses: [{ title: 'IELTS 6.5' }] }).where,
+      'A1 · IELTS 6.5',
+    );
+    assert.equal(
+      summaryLines({ cohorts: [], courses: [] }).where,
+      'Không thuộc lớp · Không có khoá',
+    );
   });
 });
 

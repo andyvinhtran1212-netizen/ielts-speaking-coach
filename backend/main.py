@@ -80,6 +80,7 @@ from routers.admin_incidents import router as admin_incidents_router
 from routers.admin_learner_profile import router as admin_learner_profile_router
 from routers.admin_care_notes import router as admin_care_notes_router
 from routers.admin_overview import router as admin_overview_router
+from routers.admin_exam_rooms import router as admin_exam_rooms_router
 from routers.admin_ai import router as admin_ai_router
 from routers.admin_writing import router as admin_writing_router
 from routers.admin_writing_prompts import router as admin_writing_prompts_router
@@ -342,6 +343,7 @@ app.include_router(admin_incidents_router)
 app.include_router(admin_learner_profile_router)
 app.include_router(admin_care_notes_router)
 app.include_router(admin_overview_router)
+app.include_router(admin_exam_rooms_router)
 app.include_router(admin_ai_router)
 app.include_router(admin_writing_router)
 app.include_router(admin_writing_prompts_router)
@@ -981,6 +983,14 @@ async def startup_event():
     from database import init_supabase_http_client
     init_supabase_http_client()
 
+    from services.vocab_content import vocab_service
+    logger.info(
+        "[startup] VocabContentService init took %.1fms (source=%s, articles=%d)",
+        vocab_service.startup_load_ms,
+        vocab_service._source,
+        len(vocab_service._all_articles),
+    )
+
     logger.info("Server started")
 
     # P0-1 (C-1.1) async-DB scaffold. The event-loop-lag monitor always runs —
@@ -1056,6 +1066,45 @@ async def startup_event():
             "writing_reaper",
             interval_s=settings.WRITING_REAPER_INTERVAL_SECONDS,
             initial_delay_s=settings.WRITING_REAPER_INTERVAL_SECONDS,
+            enabled=False,
+        )
+
+    # Full Test finalizer backstop — the finalizer runs in-process for up to
+    # ~220 s; a restart leaves the parts 'submitted' with no result forever.
+    if settings.FULL_TEST_REAPER_ENABLED:
+        import asyncio as _asyncio_ft
+        from routers import sessions as _sessions_router
+
+        async def _full_test_reaper_loop():
+            while True:
+                await _asyncio_ft.sleep(settings.FULL_TEST_REAPER_INTERVAL_SECONDS)
+                try:
+                    res = await _asyncio_ft.to_thread(_sessions_router.reap_stuck_full_tests)
+                    for session_ids in res.get("observe_groups") or ():
+                        await _sessions_router.observe_speaking_background(session_ids)
+                    if res.get("read_failed"):
+                        background_loops.record_error("full_test_reaper", "ReadFailed")
+                    else:
+                        background_loops.record_ok("full_test_reaper")
+                    if res.get("candidates"):
+                        logger.info("[ft-reaper] sweep %s", res)
+                except _asyncio_ft.CancelledError:
+                    raise
+                except Exception as exc:
+                    background_loops.record_error("full_test_reaper", type(exc).__name__)
+                    logger.exception("[ft-reaper] sweep failed")
+
+        background_loops.start_loop(
+            "full_test_reaper",
+            _full_test_reaper_loop(),
+            interval_s=settings.FULL_TEST_REAPER_INTERVAL_SECONDS,
+            initial_delay_s=settings.FULL_TEST_REAPER_INTERVAL_SECONDS,
+        )
+    else:
+        background_loops.register(
+            "full_test_reaper",
+            interval_s=settings.FULL_TEST_REAPER_INTERVAL_SECONDS,
+            initial_delay_s=settings.FULL_TEST_REAPER_INTERVAL_SECONDS,
             enabled=False,
         )
 

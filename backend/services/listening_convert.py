@@ -736,11 +736,12 @@ def _build_block(body: str, lo: int, hi: int) -> dict[str, Any]:
     scoring = _SCORING_MARKER_RE.findall(body)
     if any(value.strip().lower() != "self_check" for value in scoring):
         raise ValueError(f"Questions {lo}–{hi}: unknown scoring marker; expected self_check")
-    # Authoring metadata must not appear in prompts or structural templates.
+    # Authoring metadata (scoring here, qtype below) must not reach the learner.
     body = _SCORING_MARKER_RE.sub("", body)
-    instruction = _first_blockquote(body)
     # P2 — explicit marker wins; regex classify is the fallback.
     marker = _read_qtype_marker(body)
+    body = _QTYPE_MARKER_RE.sub("", body)
+    instruction = _first_blockquote(body)
     q_type, template_kind = marker if marker else _classify_instruction(instruction)
 
     meta: dict[str, Any] = {}
@@ -806,10 +807,19 @@ def _split_subgroups(body: str, lo: int, hi: int):
     return out or [(lo, hi, body)]
 
 
+_CHOOSE_WORD_NUM = {"two": 2, "three": 3, "four": 4, "2": 2, "3": 3, "4": 4}
+_CHOOSE_AFTER_VERB_RE = re.compile(
+    r"\b(?:choose|which)\s+(?:the\s+)?(two|three|four|2|3|4)\b"
+)
+
+
 def _extract_choose_count(instruction: str) -> int:
     """'Choose TWO/THREE letters' → 2/3 (default 2)."""
-    low = (instruction or "").lower()
-    if "three" in low:
+    cleaned = re.sub(r"[*_`]+", "", instruction or "").lower()
+    match = _CHOOSE_AFTER_VERB_RE.search(cleaned)
+    if match:
+        return _CHOOSE_WORD_NUM[match.group(1)]
+    if "three" in cleaned:
         return 3
     return 2
 

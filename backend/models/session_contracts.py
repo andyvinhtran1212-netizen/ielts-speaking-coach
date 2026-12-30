@@ -179,8 +179,11 @@ class SessionDetailResponse(SessionRow):
     results_sealed: bool
     full_test_parts: list[SessionFullTestPart] | None = None
     full_test_parts_lookup_failed: bool = False
+    # Part 1 of a finished, complete three-Part attempt; None in every other case.
+    full_test_p1_id: str | None = None
     class_task: SessionClassTask | None = None
     previous_same_topic: SessionPreviousSameTopic | None = None
+    followup_enabled: bool = False
 
 
 class SessionAudioUrl(BaseModel):
