@@ -443,15 +443,17 @@ describe('flag on: the network comes back', () => {
     await online();
     await later();
     expect(reviews).toHaveLength(2);
-    expect(strip()).not.toMatch(SAVED);
+    expect(strip()).toBe('Đã có mạng lại nhưng chưa lưu được đánh giá. Bấm “Thử lưu lại” trên thẻ.');
     expect(document.querySelector('[data-tone]')!.textContent).toBe('Chưa lưu được.');
     offline();
+    expect(strip()).toMatch(/^Mất kết nối mạng\./);
     await online();
     await later();
     expect(reviews).toHaveLength(3);
     reviewResponse = accepted;
     fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
     await screen.findByText(/Thẻ 2 trên 2/);
+    expect(strip()).toMatch(SAVED);
     expect(new Set(reviews.map((review) => review.body.client_review_id)).size).toBe(1);
   });
 

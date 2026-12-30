@@ -53,6 +53,8 @@ export const DRILL_SAVE_ERROR = 'Chưa lưu được đánh giá. Kiểm tra m�
 /** The next card waits for this one's rating, so the shared "vẫn có thể làm tiếp" would be untrue here. */
 export const DRILL_OFFLINE = 'Mất kết nối mạng. Đánh giá sẽ được lưu khi có mạng, rồi bạn học tiếp.';
 export const DRILL_BACK_ONLINE = 'Đã kết nối lại.';
+/** The network is back, but the server did not take the resend: only the card's button sends it now. */
+export const DRILL_NOT_RESENT = 'Đã có mạng lại nhưng chưa lưu được đánh giá. Bấm “Thử lưu lại” trên thẻ.';
 export const DRILL_SAVE_COPY: Record<DrillSaveFailure, string> = {
   retry: DRILL_SAVE_ERROR,
   gone: 'Từ này không còn trong sổ từ của bạn.',
@@ -368,6 +370,7 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
         saveStatus={saveStatus}
         connectionCopy={!publicMode && phase === 'active' ? {
           offline: DRILL_OFFLINE,
+          syncing: failed ? DRILL_NOT_RESENT : undefined,
           // The server answered but did not keep this rating: "đã được lưu" would be untrue.
           online: failure ? DRILL_BACK_ONLINE : undefined,
         } : undefined}

@@ -118,7 +118,12 @@ export interface ExamRoomShellProps {
   /** The room in this page's iframe is on screen and draws the connection strip, so this one leaves it out. */
   connectionShownInFrame?: boolean;
   /** Words of the connection strip where the shared ones would be untrue; the rest keep the shared ones. */
-  connectionCopy?: { offline?: string; online?: string };
+  connectionCopy?: {
+    offline?: string;
+    /** The network is back but work is still unsaved; `offline` when absent. */
+    syncing?: string;
+    online?: string;
+  };
   /**
    * The host page keeps its own top bar (e.g. the Listening 80-day page, 0069 FR-011):
    * no FocusShell bar, leave box or abandon button; the host owns navigation. Banners,

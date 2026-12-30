@@ -50,7 +50,7 @@ export function ConnectionBanner({ state, strings, savedUpTo, keepOpen = false, 
   return (
     <div ref={ref} className={styles.connection} data-connection-banner="">
       <Notice kind={banner.tone === 'warning' ? 'warning' : 'success'} lang={strings.lang === 'en' ? 'en' : 'vi'} live="status">
-        {(banner.tone === 'warning' ? copy?.offline : ownOnline.current) ?? banner.text}{keepOpen && banner.tone === 'warning' ? ` ${strings.shell.keepOpen}` : ''}
+        {(banner.tone === 'warning' ? (state.status === 'syncing' && copy?.syncing) || copy?.offline : ownOnline.current) ?? banner.text}{keepOpen && banner.tone === 'warning' ? ` ${strings.shell.keepOpen}` : ''}
       </Notice>
     </div>
   );
