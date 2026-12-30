@@ -39,3 +39,4 @@ Rules for a reader:
 For local work without the files in this repo, set `AVER_CONTENT_DIR` to the
 root of an `aver-noi-dung` checkout. The server and the import scripts read the
 same setting. `--source` above stays the `backend/content` folder inside it.
+Scripts read the shell environment, not `backend/.env`, so `export` it first.

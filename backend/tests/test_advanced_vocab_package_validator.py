@@ -1915,7 +1915,8 @@ def test_sync_preflights_assets_before_replacing_lesson_snapshot(
     }), encoding="utf-8")
 
     repo = tmp_path / "repo"
-    content = repo / "backend/content/advanced_vocab"
+    private = tmp_path / "private"  # a separate checkout next to this repo
+    content = private / "backend/content/advanced_vocab"
     public = repo / "frontend/public/assets/advanced-vocab"
     monkeypatch.setattr(sync_module, "_EXPECTED_IDS", (lesson_id,))
     monkeypatch.setattr(sync_module, "_REPO", repo)
@@ -1955,10 +1956,26 @@ def test_sync_preflights_assets_before_replacing_lesson_snapshot(
     broken_svg.write_bytes(expected_writing[writing_refs[0]])
     dry_run_report = sync_module.sync(package, write=False)
     assert dry_run_report["lesson_count"] == 1
-    assert not content.exists()
+    assert not private.exists()
     assert not public.exists()
 
+    # Lesson files never go to a public code checkout, however the path gets there.
+    other_clone = tmp_path / "other-clone"
+    (other_clone / "backend").mkdir(parents=True)
+    (other_clone / "backend/main.py").touch()
+    linked = tmp_path / "linked"
+    (repo / "backend").mkdir(parents=True)
+    linked.symlink_to(repo)
+    for root in (repo, linked, other_clone):
+        monkeypatch.setattr(sync_module, "_CONTENT", root / "backend/content/advanced_vocab")
+        with pytest.raises(SystemExit, match="AVER_CONTENT_DIR"):
+            sync_module.sync(package, write=True)
+        assert not (root / "backend/content").exists()
+        assert not public.exists()
+    monkeypatch.setattr(sync_module, "_CONTENT", content)
+
     sync_module.sync(package, write=True)
+    assert not (repo / "backend/content").exists()
     checksum = lesson["provenance"]["content_checksum"]
     # MEDIAOUT-0078 D: the legacy rewrite table follows the manifest it wrote.
     table = (repo / "frontend/tooling/advanced-vocab-legacy-table.mjs").read_text()
@@ -1980,6 +1997,8 @@ def test_sync_preflights_assets_before_replacing_lesson_snapshot(
             / f"{review_checksum}.json"
         )
         assert canonical_review.read_bytes() == versioned_review.read_bytes()
+        assert private / review["canonical_path"] == canonical_review
+        assert private / review["versioned_path"] == versioned_review
     for ref, payload in expected_writing.items():
         versioned = public / "versions" / lesson_id / checksum / "writing" / Path(ref).name
         assert versioned.read_bytes() == payload
@@ -2586,19 +2605,3 @@ def test_restore_legacy_refuses_wrong_bytes_and_tampered_snapshot(
     snapshot.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(SystemExit, match="không khớp content_checksum"):
         sync_module.restore_legacy(write=False)
-
-
-@pytest.mark.parametrize("checkout, writes", [(None, False), ("private", True)])
-def test_core30_write_needs_the_private_content_checkout(monkeypatch, tmp_path, checkout, writes):
-    calls = []
-    monkeypatch.setattr(sync_module, "sync", lambda *args, **kwargs: calls.append(kwargs["write"]))
-    monkeypatch.setattr("sys.argv", ["sync", "--source", str(tmp_path), "--write"])
-    if checkout:
-        monkeypatch.setenv("AVER_CONTENT_DIR", str(tmp_path / checkout))
-        assert sync_module.main() == 0
-    else:
-        monkeypatch.delenv("AVER_CONTENT_DIR", raising=False)
-        with pytest.raises(SystemExit) as stop:
-            sync_module.main()
-        assert stop.value.code == 2
-    assert calls == ([True] if writes else [])
