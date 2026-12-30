@@ -42,6 +42,7 @@ activity (PC-J155: a 42703 on `sessions.created_at` blanked Speaking from
 from __future__ import annotations
 
 from services import listening_blackeye as blackeye
+from services import study_day, supabase_paging
 
 import logging
 from collections import Counter
@@ -122,57 +123,106 @@ def _safe_count(q, block: str, failures: list[str]) -> int:
         return 0
 
 
-def _safe_reading_attempt_window(cutoff: str, snapshot_to: str,
-                                 failures: list[str]) -> list[dict]:
-    """Read the complete frozen Reading-attempt window with a stable keyset.
+def _apply_hidden_tests(query, hidden_ids: list[str], *, key: str = "test_id"):
+    for offset in range(0, len(hidden_ids), 100):
+        query = query.or_(f"{key}.is.null,{key}.not.in.({','.join(hidden_ids[offset:offset + 100])})")
+    return query
+
+
+# Tables the overview already reads in full for its own tiles.
+_WINDOWED_ACTIVITY_TABLES = frozenset({
+    "sessions", "reading_test_attempts", "listening_test_attempts", "dictation_sessions",
+})
+
+
+def _safe_time_window(
+    build_query,
+    time_col: str,
+    cutoff: str,
+    snapshot_to: str,
+    block: str,
+    failures: list[str],
+    *,
+    key_col: str = "id",
+    tie_col: str | None = None,
+    optional: bool = False,
+) -> list[dict]:
+    """Read a complete frozen time window with a stable ``(time_col, key_col[, tie_col])`` keyset.
+
+    ``optional`` sources whose table is not migrated yet read as empty, not as a failure.
 
     A bare PostgREST select is capped at roughly 1,000 rows. Offset paging is
-    not safe on this hot table because concurrent inserts can shift later
-    pages, so freeze the upper bound and advance by ``(created_at, id)``.
+    not safe on hot tables because concurrent inserts can shift later pages,
+    so freeze the upper bound and advance by ``(time_col, key_col)`` (and
+    ``tie_col`` when the primary key is composite, e.g. ``(lesson_id, user_id)``).
     Any page failure discards the partial slice rather than returning a
     plausible-but-incomplete aggregate.
     """
     rows: list[dict] = []
-    cursor_created_at: str | None = None
+    cursor_time: str | None = None
     cursor_id: str | None = None
+    cursor_tie: str | None = None
     try:
         while True:
             query = (
-                supabase_admin.table("reading_test_attempts")
-                .select("id, user_id, anon_src, test_id, status, score, grading_details, "
-                        "created_at, submitted_at")
-                .gte("created_at", cutoff)
-                .lte("created_at", snapshot_to)
+                build_query()
+                .gte(time_col, cutoff)
+                .lte(time_col, snapshot_to)
             )
-            if cursor_created_at is not None and cursor_id is not None:
-                query = query.or_(
-                    f"created_at.gt.{cursor_created_at},"
-                    f"and(created_at.eq.{cursor_created_at},id.gt.{cursor_id})"
-                )
-            batch = (
-                query.order("created_at")
-                .order("id")
-                .limit(_READING_ATTEMPT_PAGE)
-                .execute()
-                .data
-                or []
-            )
+            if cursor_time is not None and cursor_id is not None:
+                if tie_col is not None and cursor_tie is not None:
+                    query = query.or_(
+                        f"{time_col}.gt.{cursor_time},"
+                        f"and({time_col}.eq.{cursor_time},{key_col}.gt.{cursor_id}),"
+                        f"and({time_col}.eq.{cursor_time},{key_col}.eq.{cursor_id},{tie_col}.gt.{cursor_tie})"
+                    )
+                else:
+                    query = query.or_(
+                        f"{time_col}.gt.{cursor_time},"
+                        f"and({time_col}.eq.{cursor_time},{key_col}.gt.{cursor_id})"
+                    )
+            query = query.order(time_col).order(key_col)
+            if tie_col is not None:
+                query = query.order(tie_col)
+            batch = query.limit(_READING_ATTEMPT_PAGE).execute().data or []
             if not batch:
                 return rows
             rows.extend(batch)
             if len(batch) < _READING_ATTEMPT_PAGE:
                 return rows
-            next_created_at = batch[-1].get("created_at")
-            next_id = batch[-1].get("id")
-            if not next_created_at or not next_id or (
-                next_created_at == cursor_created_at and next_id == cursor_id
-            ):
-                raise ValueError("Reading attempt pagination cursor did not advance")
-            cursor_created_at = next_created_at
+            next_time = batch[-1].get(time_col)
+            next_id = batch[-1].get(key_col)
+            next_tie = batch[-1].get(tie_col) if tie_col is not None else None
+            stalled = (
+                next_time == cursor_time
+                and str(next_id) == cursor_id
+                and (tie_col is None or str(next_tie) == cursor_tie)
+            )
+            if not next_time or not next_id or (tie_col is not None and not next_tie) or stalled:
+                raise ValueError("pagination cursor did not advance")
+            cursor_time = next_time
             cursor_id = str(next_id)
+            cursor_tie = str(next_tie) if tie_col is not None else None
     except Exception as exc:
-        _record_partial(failures, "reading_recent", exc)
+        if optional and study_day.is_missing_relation_error(exc):
+            return []
+        _record_partial(failures, block, exc)
         return []
+
+
+def _safe_reading_attempt_window(cutoff: str, snapshot_to: str,
+                                 failures: list[str]) -> list[dict]:
+    """Read the complete frozen Reading-attempt window via the shared keyset helper."""
+    return _safe_time_window(
+        lambda: supabase_admin.table("reading_test_attempts")
+        .select("id, user_id, anon_src, test_id, status, score, grading_details, "
+                "created_at, submitted_at"),
+        "created_at",
+        cutoff,
+        snapshot_to,
+        "reading_recent",
+        failures,
+    )
 
 
 def _first_attempt_only(rows: list[dict]) -> list[dict]:
@@ -343,11 +393,11 @@ def _build_admin_overview() -> JSONResponse:
 
     # Sessions provides Speaking activity AND active-user signal. The table
     # has no created_at column — started_at is its age anchor (PC-J155).
-    sessions_recent = _safe_select(
-        supabase_admin.table("sessions")
-        .select("id, user_id, overall_band, started_at, completed_at, status")
-        .gte("started_at", iso_30d),
-        "sessions_recent", partial_failures,
+    sessions_recent = _safe_time_window(
+        lambda: supabase_admin.table("sessions").select(
+            "id, user_id, overall_band, started_at, completed_at, status"
+        ),
+        "started_at", iso_30d, snapshot_to, "sessions_recent", partial_failures,
     )
     sessions_total = _safe_count(
         supabase_admin.table("sessions").select("id", count="exact", head=True),
@@ -366,12 +416,14 @@ def _build_admin_overview() -> JSONResponse:
         essays_total = 0
         essays_pending = 0
     else:
-        essays_recent_q = (
-            supabase_admin.table("writing_essays")
-            .select("id, student_id, status, delivered_at, created_at")
-            .is_("deleted_at", "null")          # exclude soft-deleted
-            .gte("created_at", iso_30d)
-        )
+        def _build_essays_recent_q():
+            q = (
+                supabase_admin.table("writing_essays")
+                .select("id, student_id, status, delivered_at, created_at")
+                .is_("deleted_at", "null")          # exclude soft-deleted
+            )
+            return apply_committed_essay_filter(q) if has_sp_cols else q
+
         essays_total_q = (
             supabase_admin.table("writing_essays")
             .select("id", count="exact")
@@ -386,10 +438,12 @@ def _build_admin_overview() -> JSONResponse:
             .limit(1)
         )
         if has_sp_cols:
-            essays_recent_q = apply_committed_essay_filter(essays_recent_q)
             essays_total_q = apply_committed_essay_filter(essays_total_q)
             essays_pending_q = apply_committed_essay_filter(essays_pending_q)
-        essays_recent = _safe_select(essays_recent_q, "essays_recent", partial_failures)
+        essays_recent = _safe_time_window(
+            _build_essays_recent_q, "created_at", iso_30d, snapshot_to,
+            "essays_recent", partial_failures,
+        )
         essays_total = _safe_count(essays_total_q, "essays_total", partial_failures)
         essays_pending = _safe_count(essays_pending_q, "essays_pending", partial_failures)
 
@@ -397,43 +451,46 @@ def _build_admin_overview() -> JSONResponse:
     # Nguồn: listening_test_attempts — nơi lesson/mini + drill + full test
     # thật sự ghi (audit 2026-07-17; listening_attempts cũ đã chết từ 05/2026).
     # Identity lookup failures must omit Listening data, never read unfiltered rows.
+    # Read the hidden test IDs ONCE and reuse across all pages and listening_total.
+    hidden_listening_exc: Exception | None = None
     try:
-        listening_recent = _safe_select(
-            blackeye.exclude_tests(
-                supabase_admin,
+        hidden_listening_ids = blackeye.hidden_test_ids(supabase_admin)
+    except Exception as exc:
+        hidden_listening_exc = exc
+        hidden_listening_ids = None
+        _record_partial(partial_failures, "listening_recent", exc)
+        _record_partial(partial_failures, "listening_total", exc)
+        listening_recent = []
+        listening_total = 0
+    else:
+        listening_recent = _safe_time_window(
+            lambda: _apply_hidden_tests(
                 supabase_admin.table("listening_test_attempts")
                 .select("id, user_id, test_id, status, score, grading_details, "
                         "created_at, submitted_at"),
-            )
-            .gte("created_at", iso_30d),
-            "listening_recent", partial_failures,
+                hidden_listening_ids,
+            ),
+            "created_at", iso_30d, snapshot_to, "listening_recent", partial_failures,
         )
-    except Exception as exc:
-        _record_partial(partial_failures, "listening_recent", exc)
-        listening_recent = []
-    try:
         listening_total = _safe_count(
-            blackeye.exclude_tests(
-                supabase_admin,
+            _apply_hidden_tests(
                 supabase_admin.table("listening_test_attempts")
                 .select("id", count="exact", head=True),
+                hidden_listening_ids,
             ),
             "listening_total", partial_failures,
         )
-    except Exception as exc:
-        _record_partial(partial_failures, "listening_total", exc)
-        listening_total = 0
     reading_recent = _safe_reading_attempt_window(iso_30d, snapshot_to, partial_failures)
     reading_total = _safe_count(
         supabase_admin.table("reading_test_attempts")
         .select("id", count="exact", head=True),
         "reading_total", partial_failures,
     )
-    dictation_recent = _safe_select(
-        supabase_admin.table("dictation_sessions")
-        .select("id, user_id, accuracy, section_title, test_id_external, completed_at, created_at")
-        .gte("created_at", iso_30d),
-        "dictation_recent", partial_failures,
+    dictation_recent = _safe_time_window(
+        lambda: supabase_admin.table("dictation_sessions").select(
+            "id, user_id, accuracy, section_title, test_id_external, completed_at, created_at"
+        ),
+        "created_at", iso_30d, snapshot_to, "dictation_recent", partial_failures,
     )
     dictation_total = _safe_count(
         supabase_admin.table("dictation_sessions").select("id", count="exact", head=True),
@@ -508,12 +565,27 @@ def _build_admin_overview() -> JSONResponse:
         "errors_7d", partial_failures,
     )
 
-    # Access codes — counts by type + active total.
-    ac_rows = _safe_select(
-        supabase_admin.table("access_codes")
-        .select("id, code_type, is_active, is_revoked"),
-        "access_codes", partial_failures,
-    )
+    # Access codes — counts by type + active total. Paginated via fetch_all ordered
+    # by id so >1,000 codes are never silently truncated; hitting the 20-page cap
+    # marks partial_failures rather than returning incomplete totals.
+    ac_page = _READING_ATTEMPT_PAGE
+    ac_max_pages = 20
+    try:
+        ac_rows = supabase_paging.fetch_all(
+            lambda: (
+                supabase_admin.table("access_codes")
+                .select("id, code_type, is_active, is_revoked")
+                .order("id")
+            ),
+            page=ac_page,
+            max_pages=ac_max_pages,
+            label="admin_overview.access_codes",
+        )
+        if len(ac_rows) >= ac_page * ac_max_pages:
+            raise ValueError("access_codes pagination reached cap")
+    except Exception as exc:
+        _record_partial(partial_failures, "access_codes", exc)
+        ac_rows = []
     ac_active = sum(
         1 for r in ac_rows
         if r.get("is_active") and not r.get("is_revoked")
@@ -558,6 +630,43 @@ def _build_admin_overview() -> JSONResponse:
         uid = student_user_by_id.get(e.get("student_id"))
         if uid:
             active_30d.add(uid)
+
+    # Everything else that counts as study elsewhere (streaks): course exercises,
+    # quizzes, pronunciation, lessons, flashcards. study_day owns the list.
+    student_sources = [(t, ts, "student_id") for t, ts in study_day.STUDENT_STUDY_SOURCES]
+    user_sources = [(t, ts, "user_id") for t, ts in study_day.STUDY_USER_SOURCES
+                    if t not in _WINDOWED_ACTIVITY_TABLES]
+    optional_tables = {t for t, _ in study_day.OPTIONAL_STUDY_USER_SOURCES}
+    for table, ts_col, owner_col in user_sources + student_sources:
+        if table == "class_assignment_items" and hidden_listening_ids is None:
+            _record_partial(partial_failures, "study_sources", hidden_listening_exc or RuntimeError("hidden_test_ids unavailable"))
+            continue
+        key_col = study_day.table_key_column(table)
+
+        def _build_study_query(t=table, k=key_col, o=owner_col, ts=ts_col):
+            q = supabase_admin.table(t).select(f"{k}, {o}, {ts}")
+            if t == "class_assignment_items":
+                q = blackeye.exclude_assignments(
+                    supabase_admin, q, key="assignment_id", hidden_ids=hidden_listening_ids,
+                )
+            return q
+
+        rows = _safe_time_window(
+            _build_study_query,
+            ts_col, iso_30d, snapshot_to, "study_sources", partial_failures,
+            key_col=key_col,
+            tie_col="user_id" if table == "course_lesson_progress" else None,
+            optional=table in optional_tables,
+        )
+        for row in rows:
+            uid = row.get(owner_col)
+            if owner_col == "student_id":
+                uid = student_user_by_id.get(uid)
+            if not uid:
+                continue
+            active_30d.add(uid)
+            if (row.get(ts_col) or "") >= iso_7d:
+                active_7d.add(uid)
 
     # Speaking avg band — only sessions with overall_band populated +
     # status=completed (defensive — pending sessions can carry NULL).

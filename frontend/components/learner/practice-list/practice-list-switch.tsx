@@ -10,6 +10,7 @@ import dynamic from 'next/dynamic';
 import type { ComponentType, ReactNode } from 'react';
 
 import { EarlyTreeBoundary } from '@/components/learner/early-tree-boundary';
+import { lazyPage } from '@/components/learner/lazy-page';
 import { useLearnerV2HintWait, useLocationSearch } from '@/components/learner/skill-hub/use-learner-v2';
 import { wantsClassicView } from '@/lib/skill-hub-model.mjs';
 
@@ -18,55 +19,55 @@ const WaitingFrame = dynamic(() => import('@/components/learner/learner-v2-waiti
 const PAGES = {
   'vocabulary-hub': {
     title: 'Đang mở Từ vựng',
-    View: dynamic(() => import('../vocabulary/vocab-hub-v2').then((m) => m.VocabHubV2), { ssr: false }),
+    View: lazyPage(() => import('../vocabulary/vocab-hub-v2').then((m) => m.VocabHubV2)),
   },
   'vocabulary-learn': {
     title: 'Đang mở Học từ có chủ đích',
-    View: dynamic(() => import('../vocabulary/vocab-learn-v2').then((m) => m.VocabLearnV2), { ssr: false }),
+    View: lazyPage(() => import('../vocabulary/vocab-learn-v2').then((m) => m.VocabLearnV2)),
   },
   'vocabulary-practice': {
     title: 'Đang mở Luyện tập từ vựng',
-    View: dynamic(() => import('../vocabulary/vocab-practice-v2').then((m) => m.VocabPracticeV2), { ssr: false }),
+    View: lazyPage(() => import('../vocabulary/vocab-practice-v2').then((m) => m.VocabPracticeV2)),
   },
   'vocabulary-exam': {
     title: 'Đang mở Từ vựng luyện thi',
-    View: dynamic(() => import('../vocabulary/vocab-exam-v2').then((m) => m.VocabExamV2), { ssr: false }),
+    View: lazyPage(() => import('../vocabulary/vocab-exam-v2').then((m) => m.VocabExamV2)),
   },
   'listening-tests': {
     title: 'Đang mở danh sách đề',
-    View: dynamic(() => import('./listening-test-list-v2').then((m) => m.ListeningFullTestsV2), { ssr: false }),
+    View: lazyPage(() => import('./listening-test-list-v2').then((m) => m.ListeningFullTestsV2)),
   },
   'listening-mini-test': {
     title: 'Đang mở Mini test Listening',
-    View: dynamic(() => import('./listening-test-list-v2').then((m) => m.ListeningMiniTestsV2), { ssr: false }),
+    View: lazyPage(() => import('./listening-test-list-v2').then((m) => m.ListeningMiniTestsV2)),
   },
   'listening-practice': {
     title: 'Đang mở Luyện nhanh',
-    View: dynamic(() => import('./listening-practice-v2').then((m) => m.ListeningPracticeV2), { ssr: false }),
+    View: lazyPage(() => import('./listening-practice-v2').then((m) => m.ListeningPracticeV2)),
   },
   'listening-browse': {
     title: 'Đang mở Kho bài nghe',
-    View: dynamic(() => import('./listening-browse-v2').then((m) => m.ListeningBrowseV2), { ssr: false }),
+    View: lazyPage(() => import('./listening-browse-v2').then((m) => m.ListeningBrowseV2)),
   },
   'listening-analytics': {
     title: 'Đang mở Thống kê Listening',
-    View: dynamic(() => import('./listening-analytics-v2').then((m) => m.ListeningAnalyticsV2), { ssr: false }),
+    View: lazyPage(() => import('./listening-analytics-v2').then((m) => m.ListeningAnalyticsV2)),
   },
   'reading-tests': {
     title: 'Đang mở đề Reading đầy đủ',
-    View: dynamic(() => import('./reading-test-list-v2').then((m) => m.ReadingFullTestsV2), { ssr: false }),
+    View: lazyPage(() => import('./reading-test-list-v2').then((m) => m.ReadingFullTestsV2)),
   },
   'reading-mini-test': {
     title: 'Đang mở đề Reading ngắn',
-    View: dynamic(() => import('./reading-test-list-v2').then((m) => m.ReadingMiniTestsV2), { ssr: false }),
+    View: lazyPage(() => import('./reading-test-list-v2').then((m) => m.ReadingMiniTestsV2)),
   },
   'reading-vocab': {
     title: 'Đang mở Đọc theo từ vựng',
-    View: dynamic(() => import('./reading-vocab-list-v2').then((m) => m.ReadingVocabListV2), { ssr: false }),
+    View: lazyPage(() => import('./reading-vocab-list-v2').then((m) => m.ReadingVocabListV2)),
   },
   'reading-skill': {
     title: 'Đang mở Luyện theo dạng',
-    View: dynamic(() => import('./reading-skill-list-v2').then((m) => m.ReadingSkillListV2), { ssr: false }),
+    View: lazyPage(() => import('./reading-skill-list-v2').then((m) => m.ReadingSkillListV2)),
   },
 } satisfies Record<string, { title: string; View: ComponentType<{ accountId: string }> }>;
 

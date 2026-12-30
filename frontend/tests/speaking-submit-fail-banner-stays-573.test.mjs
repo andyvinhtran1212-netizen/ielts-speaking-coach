@@ -108,6 +108,7 @@ function makeSandbox({ part = 1, native = true, examRoomMode = false, upload = n
     recTimerSlice,
     retryHelperSlice,
     slice('  function _startManagedTimeout(', '  function _startManagedCountdown('),
+    slice('  function _isFollowupQuestion(', '  function _updateHeader('),
     slice('  function _showPrep(', '  // Called by prep button'),
     slice('  function _showRecError(', '  // ── STATE: Processing'),
     slice('  function _startProcessing(', '  async function _uploadAndGrade('),

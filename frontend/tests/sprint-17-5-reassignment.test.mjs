@@ -33,7 +33,8 @@ describe('Sprint 17.5 — codes UI refill (reassign replaced by edit-perms)', ()
   test('refill button calls /refill', () => {
     // #2665: refill and edit-perms are items of the row "⋯" menu.
     assert.match(CODES, /label: 'Cấp mã mới',/);
-    assert.match(CODES, /window\.api\.post\(`\/admin\/access-codes\/\$\{encodeURIComponent\(code\.id\)\}\/refill`, \{\}\)/);
+    assert.match(CODES, /`\/admin\/access-codes\/\$\{encodeURIComponent\(code\.id\)\}\/refill`/);
+    assert.match(CODES, /client_request_id: clientRequestId/);
   });
   test('row actions open edit-perms + refill', () => {
     assert.match(CODES, /onSelect: \(\) => setEdit\(\{ code, permissions:/);

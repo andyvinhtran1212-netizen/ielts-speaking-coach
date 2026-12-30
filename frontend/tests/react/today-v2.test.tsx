@@ -148,7 +148,14 @@ it('repeat_error renders distinct-session frequency, review link, and hides when
   expect(within(block).getByText('Gặp ở 1 trên 4 bài gần đây.')).toBeTruthy();
   expect(within(block).getByRole('link', { name: 'Ôn 10 phút' }).getAttribute('href')).toBe('/grammar/tenses/present-perfect-vs-past');
   expect(within(block).getByRole('link', { name: 'Xem cả 2 lỗi' }).getAttribute('href')).toBe('/grammar?mode=learning#diem-can-cung-co');
+  expect(within(block).queryByText(/Chưa đọc được/)).toBeNull();
   view.unmount();
+
+  const unread = mount(payload({
+    repeat_error: { label: 'Mạo từ', count: 1, of: 4, review_href: null, total_errors: 2, practice_events_unavailable: true },
+  }));
+  expect(await screen.findByText(/Chưa đọc được kết quả luyện tập gần đây/)).toBeTruthy();
+  unread.unmount();
 
   mount(payload({ repeat_error: null }));
   await screen.findByRole('heading', { level: 1 });
@@ -982,6 +989,23 @@ it.each(['no_course', 'order_pending'])('%s: work given personally shows above t
   expect(within(work).getByText('Bài rieng')).toBeTruthy();
   const all = [...document.querySelectorAll('section')];
   expect(all.indexOf(work as HTMLElement)).toBeLessThan(all.length - 1);
+});
+
+/** Item 927: [what, the two server fields, the line]. */
+const CLASS_LINES = [
+  ['still open', { class_due_at: '2026-12-25T12:00:00Z', class_closed: false }, 'Bài của lớp · hạn 19:00, 25/12'],
+  ['past the deadline', { class_due_at: '2026-12-25T12:00:00Z', class_closed: true }, 'Đã quá hạn nộp cho lớp. Bạn vẫn làm tiếp được để luyện.'],
+  ['fields left out', {}, null],
+  ['fields empty', { class_due_at: null, class_closed: null }, null],
+] as const;
+
+it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  mount(payload({ resume: [{ kind: 'listening', title: 'Test 2', href: '/listening/x', progress: null, ...fields }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp khi rảnh' });
+  const row = within(block).getByRole('listitem');
+  expect(within(row).getByRole('link', { name: 'Làm tiếp' })).toBeTruthy();
+  if (line) expect(within(row).getByText(line)).toBeTruthy();
+  else expect(row.textContent).not.toMatch(/lớp|hạn/);
 });
 
 // TODAY-RESULTS-NO-COURSE-1 (item 1180): work just returned shows without a course too.

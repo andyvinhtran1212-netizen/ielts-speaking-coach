@@ -9,9 +9,12 @@ only when backend confirms all 3 parts (1, 2, 3) exist under the same
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlencode
+
+logger = logging.getLogger(__name__)
 
 _FULL_TEST_EXPECTED_QUESTION_COUNTS = (9, 1, 5)
 
@@ -68,7 +71,8 @@ def resolve_complete_full_test_p1_map(
                 .in_("full_test_attempt_id", attempts_to_fetch)
                 .execute()
             ).data or []
-        except Exception:
+        except Exception as exc:
+            logger.warning("[speaking_links] full test parts lookup failed: %s", exc)
             return {}
         fetched_by_attempt: dict[str, list[dict[str, Any]]] = {att: [] for att in attempts_to_fetch}
         for sibling in siblings:
@@ -97,7 +101,8 @@ def resolve_complete_full_test_p1_map(
             .in_("session_id", candidate_sids)
             .execute()
         ).data or []
-    except Exception:
+    except Exception as exc:
+        logger.warning("[speaking_links] full test questions lookup failed: %s", exc)
         return {}
 
     counts = Counter(
@@ -127,14 +132,16 @@ _SUMMARY_PAGE_SIZE = 1000
 _SUMMARY_ATTEMPT_CHUNK = 100
 
 
-def _is_full_test_with_attempt(row: Mapping[str, Any]) -> bool:
+def is_full_test_with_attempt(row: Mapping[str, Any]) -> bool:
+    """True when ``row`` belongs to a 3-part ``test_full`` attempt."""
     return row.get("mode") == "test_full" and bool(row.get("full_test_attempt_id"))
 
 
-def _attempt_complete_band(
+def attempt_complete_band(
     att_rows: Sequence[Mapping[str, Any]],
     sealed: set[str],
 ) -> float | None:
+    """Return ``canonical_average`` only when all 3 parts are completed, banded, and unsealed."""
     from services.speaking_band_math import canonical_average
 
     if len(att_rows) != 3:
@@ -154,6 +161,11 @@ def _attempt_complete_band(
         return None
     avg = canonical_average(att_rows, "overall_band")
     return float(avg) if avg is not None else None
+
+
+# Backward-compatible private aliases.
+_is_full_test_with_attempt = is_full_test_with_attempt
+_attempt_complete_band = attempt_complete_band
 
 
 def learner_speaking_summary(db: Any, user_id: str) -> dict[str, Any]:
@@ -182,6 +194,7 @@ def learner_speaking_summary(db: Any, user_id: str) -> dict[str, Any]:
             .eq("user_id", user_id)
             .eq("status", "completed")
             .order("started_at", desc=True)
+            .order("id")
             .range(start, start + _SUMMARY_PAGE_SIZE - 1)
             .execute()
         ).data or []

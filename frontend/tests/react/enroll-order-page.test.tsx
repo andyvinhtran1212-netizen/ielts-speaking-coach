@@ -1,6 +1,7 @@
 // ENROLL-0060 FR-037…FR-040, FR-055, FR-056 (sheet ThanhToan screens 2–6):
 // /enroll/[orderCode].
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { Activity } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({
@@ -14,7 +15,7 @@ vi.mock('@/lib/site-info', () => ({ getSiteInfo: siteInfoMock.fn }));
 
 import * as learnerSections from '@/components/ui/shell/learner-sections';
 import OrderRoutePage from '@/app/(authed-v2-enroll)/enroll/[orderCode]/page';
-import { EnrollOrderPage, POLL_LIMIT_MS, POLL_MS } from '@/app/(authed-v2-enroll)/enroll/[orderCode]/enroll-order-page';
+import { AFTER_HOLD_MS, EnrollOrderPage, POLL_LIMIT_MS, POLL_MS, RETURN_READ_GAP_MS } from '@/app/(authed-v2-enroll)/enroll/[orderCode]/enroll-order-page';
 import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 const CODE = 'AVER-ABC234';
@@ -357,7 +358,8 @@ describe('/enroll/[orderCode] screen 3 (transfer_reported, needs_info)', () => {
     await mount();
     expect(screen.getByRole('heading', { name: 'Thiếu tiền · chưa mở khoá' })).toBeTruthy();
     expect(screen.getByText(/Đã nhận 1\.000\.000 đ, đơn cần 1\.200\.000 đ, còn thiếu/)).toBeTruthy();
-    expect(screen.getByText('200.000 đ')).toBeTruthy();
+    // Once in the sentence, once in the transfer block (item 1041).
+    expect(screen.getAllByText('200.000 đ')).toHaveLength(2);
     expect(screen.getByText(/trước 12:00, ngày 26\/11\/2026/)).toBeTruthy();
     expect(screen.getByText('Bạn chuyển thêm <b>200.000 đ</b> nhé.')).toBeTruthy();
     expect(document.querySelector('b')).toBeNull();
@@ -397,6 +399,183 @@ describe('/enroll/[orderCode] screen 3 (transfer_reported, needs_info)', () => {
     await mount();
     expect(screen.getByRole('heading', { name: 'Chưa tìm thấy khoản chuyển khớp mã đơn' })).toBeTruthy();
     expect(screen.getByText(/Bạn không cần chuyển lại\./)).toBeTruthy();
+  });
+});
+
+describe('ORDER-UNDERPAID-NO-ACCOUNT-1 (item 1041): where to send the missing part', () => {
+  const underpaid = (over: object = {}) => order({
+    status: 'needs_info', info_kind: 'underpaid', tuition_vnd: 1200000, received_vnd: 1000000,
+    admin_message: 'Bạn chuyển thêm giúp nhé.', supplement_by: '2026-11-26T05:00:00Z',
+    transfer: {
+      bank_name: 'Ngân hàng thử', account_no: '0123 4567 89', account_name: 'AVER THU', amount_vnd: 1200000, memo: CODE,
+      vietqr_payload: '000201', qr_image_url: 'https://qr.invalid/full-tuition.png',
+    },
+    ...over,
+  });
+  const block = () => screen.queryByRole('region', { name: 'Chuyển phần còn thiếu theo thông tin này' });
+  const ONCE = /Đã chuyển phần này rồi thì đừng chuyển lại/;
+  const NO_ACCOUNT = /Chưa có thông tin tài khoản nhận trên trang này/;
+  const row = (label: string) => within(block()!).getByText(label).closest('div')!;
+
+  it('shows the account with the missing amount, never the tuition, and no QR', async () => {
+    current = underpaid();
+    await mount();
+    expect(within(block()!).getByRole('heading', { level: 3 })).toBeTruthy();
+    expect([...block()!.querySelectorAll('dt')].map((dt) => dt.textContent))
+      .toEqual(['Ngân hàng', 'Số tài khoản', 'Chủ tài khoản', 'Số tiền còn thiếu', 'Nội dung']);
+    expect(row('Số tiền còn thiếu').textContent).toContain('200.000 đ');
+    expect(block()!.textContent).not.toContain('1.200.000');
+    expect(within(block()!).getByText(`Ghi đúng nội dung chuyển khoản: ${CODE}.`)).toBeTruthy();
+    expect(within(block()!).getByText(ONCE)).toBeTruthy();
+    expect(document.querySelector('img, canvas')).toBeNull();
+    expect(screen.queryByText(/trong một lần/)).toBeNull();
+    // Above the admin's words.
+    expect(block()!.compareDocumentPosition(screen.getByText('Lời nhắn của admin')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('copies the raw account number, the missing amount as digits, and the code', async () => {
+    current = underpaid();
+    await mount();
+    for (const label of ['Số tài khoản', 'Số tiền còn thiếu', 'Nội dung']) {
+      await act(async () => { fireEvent.click(within(row(label)).getByRole('button', { name: 'Sao chép' })); });
+    }
+    expect(writeText.mock.calls).toEqual([['0123456789'], ['200000'], [CODE]]);
+    expect(within(row('Số tiền còn thiếu')).getByRole('status').textContent).toBe('Đã sao chép số tiền còn thiếu.');
+  });
+
+  it('a passed deadline keeps the block', async () => {
+    current = underpaid({ supplement_by: '2020-01-01T00:00:00Z' });
+    await mount();
+    expect(block()).toBeTruthy();
+  });
+
+  it('once the supplement is sent, the page stops asking for money and says not to transfer again', async () => {
+    current = underpaid();
+    replies[`${ORDER_PATH}/supplement`] = { order: current };
+    await mount();
+    fireEvent.change(screen.getByLabelText('Bạn đã bổ sung gì?'), { target: { value: 'Đã chuyển thêm' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Tôi đã bổ sung' })); });
+    await settle();
+    expect(screen.getByText(/Bạn đã báo bổ sung, đang chờ admin đối chiếu\. Đừng chuyển lại phần này/)).toBeTruthy();
+    expect(block()).toBeNull();
+    expect(screen.queryByText(/Chuyển thêm phần còn thiếu/)).toBeNull();
+    expect(screen.queryByText('0123 4567 89')).toBeNull();
+  });
+
+  it('the server moves a supplemented order to transfer_reported: the waiting screen, no account, no amount', async () => {
+    current = underpaid();
+    replies[`${ORDER_PATH}/supplement`] = { order: { ...current, status: 'transfer_reported', transfer_reported_at: '2026-12-30T15:00:00Z' } };
+    await mount();
+    fireEvent.change(screen.getByLabelText('Bạn đã bổ sung gì?'), { target: { value: 'Đã chuyển thêm' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Tôi đã bổ sung' })); });
+    await settle();
+    expect(screen.getByText('Đã ghi nhận, đang chờ xác nhận')).toBeTruthy();
+    expect(block()).toBeNull();
+  });
+  it('no account from the server: says to ask first, and not "Bạn chưa cần chuyển"', async () => {
+    current = underpaid({ transfer: null });
+    await mount();
+    expect(screen.getByText(NO_ACCOUNT)).toBeTruthy();
+    expect(block()).toBeNull();
+    expect(screen.queryByText(ONCE)).toBeNull();
+    expect(screen.queryByText(/chưa cần chuyển/)).toBeNull();
+  });
+
+  it.each([
+    ['not_found', { info_kind: 'not_found' }],
+    ['other', { info_kind: 'other' }],
+    ['underpaid with no received amount', { received_vnd: null }],
+  ])('%s: neither the block nor the line about a missing account', async (_name, over) => {
+    current = underpaid(over);
+    const view = await mount();
+    expect(block()).toBeNull();
+    expect(screen.queryByText('0123 4567 89')).toBeNull();
+    view.unmount();
+    current = underpaid({ ...over, transfer: null });
+    await mount();
+    expect(screen.queryByText(NO_ACCOUNT)).toBeNull();
+  });
+
+  describe('after the 30 minutes of polling', () => {
+    const orderReads = () => reads.filter((p) => p === ORDER_PATH).length;
+    const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const turn = async (to: DocumentVisibilityState) => {
+      visibility = to;
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0); });
+    };
+    const UNLOCKED = 'Khoá Writing for IELTS đã mở';
+    const open = async (value: Record<string, unknown>) => {
+      vi.useFakeTimers({ now: new Date('2026-11-25T06:00:00Z') });
+      current = value;
+      render(<EnrollOrderPage code={CODE} />);
+      await tick(0);
+    };
+
+    it('back after the bank app, the order is confirmed: one read opens the course', async () => {
+      await open(underpaid());
+      await turn('hidden');
+      await tick(POLL_LIMIT_MS + POLL_MS);
+      expect(orderReads()).toBe(1);
+      current = order({ status: 'confirmed', confirmed_at: '2026-11-25T06:20:00Z', credits_granted: 40 });
+      await turn('visible');
+      expect(orderReads()).toBe(2);
+      expect(screen.getByRole('heading', { level: 1, name: UNLOCKED })).toBeTruthy();
+    });
+
+    it('a phone that froze the hidden tab: the first event after the limit still reads once', async () => {
+      await open(underpaid());
+      await turn('hidden');
+      // The clock moves on but no timer ran.
+      vi.setSystemTime(Date.now() + POLL_LIMIT_MS + 60_000);
+      await turn('visible');
+      expect(orderReads()).toBe(2);
+    });
+
+    it('nothing new: one read per return, what is typed stays, and polling does not start again', async () => {
+      await open(underpaid());
+      await tick(POLL_LIMIT_MS + POLL_MS);
+      fireEvent.change(screen.getByLabelText('Bạn đã bổ sung gì?'), { target: { value: 'đang gõ' } });
+      const before = orderReads();
+      await turn('hidden');
+      await turn('visible');
+      expect(orderReads()).toBe(before + 1);
+      await tick(POLL_MS * 5);
+      expect(orderReads()).toBe(before + 1);
+      expect((screen.getByLabelText('Bạn đã bổ sung gì?') as HTMLTextAreaElement).value).toBe('đang gõ');
+      await turn('hidden');
+      await turn('visible');
+      expect(orderReads()).toBe(before + 2);
+    });
+
+    it('before the limit a return is read once, not twice', async () => {
+      await open(underpaid());
+      await turn('hidden');
+      await tick(60_000);
+      const before = orderReads();
+      await turn('visible');
+      expect(orderReads()).toBe(before + 1);
+    });
+
+    it('an order only waiting to be checked is still not read (FR-040)', async () => {
+      await open(order({ status: 'transfer_reported' }));
+      await tick(POLL_LIMIT_MS + POLL_MS);
+      const before = orderReads();
+      await turn('hidden');
+      await turn('visible');
+      expect(orderReads()).toBe(before);
+    });
+  });
+
+  it('409 and the order cannot be read again: says so instead of "Trang đã cập nhật"', async () => {
+    current = underpaid();
+    postErrors[`${ORDER_PATH}/supplement`] = apiError(409, { error_code: 'invalid_transition' });
+    await mount();
+    readError = apiError(503, 'down');
+    fireEvent.change(screen.getByLabelText('Bạn đã bổ sung gì?'), { target: { value: 'Đã chuyển thêm' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Tôi đã bổ sung' })); });
+    await settle();
+    expect(screen.getByText('Đơn vừa đổi trạng thái nhưng trang chưa tải lại được. Bạn tải lại trang nhé.')).toBeTruthy();
+    expect(screen.queryByText(/Trang đã cập nhật/)).toBeNull();
   });
 });
 
@@ -504,6 +683,232 @@ describe('/enroll/[orderCode] screen 5 (expired, cancelled)', () => {
     expect(screen.getByText('Đã gửi kèm ghi chú cho admin.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Lỡ ghi sai hoặc thiếu nội dung?' })).toBeNull();
     expect(screen.queryByLabelText('Ghi chú cho admin')).toBeNull();
+  });
+});
+
+describe('ORDER-TRANSFER-SCREEN-STALE-1 (item 940): coming back from the bank app', () => {
+  const MOVED = 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.';
+  const orderReads = () => reads.filter((p) => p === ORDER_PATH).length;
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const leave = () => { visibility = 'hidden'; act(() => { document.dispatchEvent(new Event('visibilitychange')); }); };
+  const comeBack = async () => {
+    visibility = 'visible';
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(0); });
+  };
+  const openAt = async (now = '2026-11-23T06:00:00Z') => {
+    vi.useFakeTimers({ now: new Date(now) });
+    render(<EnrollOrderPage code={CODE} />);
+    await tick(0);
+    expect(orderReads()).toBe(1);
+  };
+  const heading = (name: string) => screen.queryByRole('heading', { level: 1, name });
+  const TRANSFER = `Chuyển khoản cho đơn ${CODE}`;
+  const EXPIRED = `Đơn ${CODE} đã hết thời gian giữ`;
+  const UNLOCKED = 'Khoá Writing for IELTS đã mở';
+
+  it.each([
+    ['transfer_reported', 'Đã ghi nhận, đang chờ xác nhận'],
+    ['confirmed', UNLOCKED],
+    ['expired', EXPIRED],
+  ])('screen 2, the order is now %s: one read shows its screen and says it moved on', async (status, title) => {
+    await openAt();
+    leave();
+    current = order({ status });
+    await comeBack();
+    expect(orderReads()).toBe(2);
+    expect(heading(title)).toBeTruthy();
+    expect(heading(TRANSFER)).toBeNull();
+    expect(screen.getByText(MOVED)).toBeTruthy();
+  });
+
+  it('same status: the note being typed and the open cancel question stay, no message and no loading screen', async () => {
+    await openAt();
+    fireEvent.click(screen.getByRole('button', { name: 'Lỡ ghi sai hoặc thiếu nội dung?' }));
+    fireEvent.change(screen.getByLabelText('Ghi chú cho admin'), { target: { value: 'chuyển lúc 14:30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Huỷ đơn này' }));
+    leave();
+    let answer!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    await comeBack();
+    expect(heading(TRANSFER)).toBeTruthy();
+    expect(screen.queryByText('Đang tải đơn đăng ký…')).toBeNull();
+    await act(async () => { answer({ order: order() }); });
+    expect((screen.getByLabelText('Ghi chú cho admin') as HTMLTextAreaElement).value).toBe('chuyển lúc 14:30');
+    expect(document.querySelector('dialog[open]')?.textContent).toContain(`Huỷ đơn ${CODE}?`);
+    expect(screen.queryByText(MOVED)).toBeNull();
+  });
+
+  it('a status change closes the open cancel question for good', async () => {
+    await openAt();
+    fireEvent.click(screen.getByRole('button', { name: 'Huỷ đơn này' }));
+    current = order({ status: 'expired' });
+    await comeBack();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    current = order();
+    await tick(RETURN_READ_GAP_MS);
+    await comeBack();
+    expect(heading(TRANSFER)).toBeTruthy();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+  });
+
+  it('a failed read changes nothing and says nothing', async () => {
+    await openAt();
+    readError = apiError(503, 'down');
+    await comeBack();
+    expect(orderReads()).toBe(2);
+    expect(heading(TRANSFER)).toBeTruthy();
+    expect(screen.queryByText(MOVED)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a button pressed while the read is out wins, whichever answers first', async () => {
+    await openAt();
+    let finishRead!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { finishRead = r; }));
+    await comeBack();
+    let finishPost!: (value: unknown) => void;
+    postWith.mockImplementationOnce(() => new Promise((r) => { finishPost = r; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tôi đã chuyển khoản' }));
+    await act(async () => { finishRead({ order: order({ status: 'expired' }) }); });
+    expect(heading(TRANSFER)).toBeTruthy();
+    await act(async () => { finishPost({ order: order({ status: 'transfer_reported' }) }); });
+    expect(heading('Đã ghi nhận, đang chờ xác nhận')).toBeTruthy();
+    expect(screen.queryByText(MOVED)).toBeNull();
+  });
+
+  it('an old read that answers after the button did does not bring screen 2 back', async () => {
+    await openAt();
+    let finishRead!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { finishRead = r; }));
+    await comeBack();
+    replies[`${ORDER_PATH}/report-transfer`] = { order: order({ status: 'transfer_reported' }) };
+    fireEvent.click(screen.getByRole('button', { name: 'Tôi đã chuyển khoản' }));
+    await tick(0);
+    await act(async () => { finishRead({ order: order() }); });
+    expect(heading('Đã ghi nhận, đang chờ xác nhận')).toBeTruthy();
+  });
+
+  it('coming back twice within 5 seconds reads once; after 5 seconds it reads again', async () => {
+    await openAt();
+    await comeBack();
+    await tick(RETURN_READ_GAP_MS - 1);
+    leave();
+    await comeBack();
+    expect(orderReads()).toBe(2);
+    await tick(1);
+    await comeBack();
+    expect(orderReads()).toBe(3);
+  });
+
+  it('a new return drops the earlier read that is still out', async () => {
+    await openAt();
+    let finishOld!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { finishOld = r; }));
+    await comeBack();
+    await tick(RETURN_READ_GAP_MS);
+    current = order({ status: 'confirmed' });
+    await comeBack();
+    expect(heading(UNLOCKED)).toBeTruthy();
+    await act(async () => { finishOld({ order: order({ status: 'expired' }) }); });
+    expect(heading(UNLOCKED)).toBeTruthy();
+  });
+
+  it('staying on the tab: no read before pay_by, one read when it passes, none after', async () => {
+    await openAt('2026-11-25T04:50:00Z');
+    await tick(10 * 60_000 - 1);
+    expect(orderReads()).toBe(1);
+    current = order({ status: 'expired' });
+    await tick(1);
+    expect(orderReads()).toBe(2);
+    expect(heading(EXPIRED)).toBeTruthy();
+    await tick(60 * 60_000);
+    expect(orderReads()).toBe(2);
+  });
+
+  it('the order still open at pay_by: one more read 6 minutes later shows it expired, then none (item 951)', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    await tick(60_000);
+    expect(orderReads()).toBe(2);
+    expect(heading(TRANSFER)).toBeTruthy();
+    current = order({ status: 'expired' });
+    await tick(AFTER_HOLD_MS - 1);
+    expect(orderReads()).toBe(2);
+    await tick(1);
+    expect(orderReads()).toBe(3);
+    expect(heading(EXPIRED)).toBeTruthy();
+    expect(screen.getByText(MOVED)).toBeTruthy();
+    await tick(60 * 60_000);
+    expect(orderReads()).toBe(3);
+  });
+
+  it('the second read finds nothing new: screen 2 stays and there is no third read', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    await tick(60_000);
+    readError = apiError(503, 'down');
+    await tick(AFTER_HOLD_MS);
+    expect(orderReads()).toBe(3);
+    expect(heading(TRANSFER)).toBeTruthy();
+    expect(screen.queryByText(MOVED)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await tick(60 * 60_000);
+    expect(orderReads()).toBe(3);
+  });
+
+  it('opened just after pay_by while the order is not closed yet: only the later read', async () => {
+    await openAt('2026-11-25T05:02:00Z');
+    await tick(AFTER_HOLD_MS - 2 * 60_000 - 1);
+    expect(orderReads()).toBe(1);
+    await tick(1);
+    expect(orderReads()).toBe(2);
+    await tick(60 * 60_000);
+    expect(orderReads()).toBe(2);
+  });
+
+  it('leaving the page before the second read: no read', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    await tick(60_000);
+    cleanup();
+    await tick(AFTER_HOLD_MS * 2);
+    expect(orderReads()).toBe(2);
+  });
+
+  it('a button pressed while the second read is out wins', async () => {
+    await openAt('2026-11-25T04:59:00Z');
+    await tick(60_000);
+    let finishRead!: (value: unknown) => void;
+    getWith.mockImplementationOnce(() => new Promise((r) => { finishRead = r; }));
+    await tick(AFTER_HOLD_MS);
+    replies[`${ORDER_PATH}/report-transfer`] = { order: order({ status: 'transfer_reported' }) };
+    fireEvent.click(screen.getByRole('button', { name: 'Tôi đã chuyển khoản' }));
+    await tick(0);
+    await act(async () => { finishRead({ order: order({ status: 'expired' }) }); });
+    expect(heading('Đã ghi nhận, đang chờ xác nhận')).toBeTruthy();
+  });
+
+  it('a hold longer than a browser timer can wait is not read early', async () => {
+    current = order({ pay_by: '2027-01-25T05:00:00Z' });
+    await openAt();
+    await tick(60_000);
+    expect(orderReads()).toBe(1);
+  });
+
+  it('screen 5: an expired order confirmed meanwhile opens the course; a cancelled one is not read again', async () => {
+    current = order({ status: 'expired' });
+    await openAt('2026-11-26T05:00:00Z');
+    current = order({ status: 'confirmed' });
+    await comeBack();
+    expect(heading(UNLOCKED)).toBeTruthy();
+    const after = orderReads();
+    await tick(RETURN_READ_GAP_MS);
+    await comeBack();
+    expect(orderReads()).toBe(after);
+    cleanup();
+    reads.length = 0;
+    current = order({ status: 'cancelled', cancel_reason: 'learner' });
+    render(<EnrollOrderPage code={CODE} />);
+    await tick(0);
+    await comeBack();
+    expect(orderReads()).toBe(1);
   });
 });
 
@@ -741,5 +1146,43 @@ describe('D-286 ENROLL-AFTER-TRANSFER-CONTACT-1 on /enroll/[orderCode]', () => {
     await settle();
     expect(screen.getByText('Thời gian xác nhận: trong 12 giờ · Giờ làm việc: 8:00–22:00.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'support@averlearning.com' }).getAttribute('href')).toBe('mailto:support@averlearning.com');
+  });
+});
+
+describe('/enroll/[orderCode] left inside the app and opened again (item 940)', () => {
+  const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}><EnrollOrderPage code={CODE} /></Activity>;
+
+  it('does not repeat the old "vừa đổi trạng thái" notice', async () => {
+    const view = render(page('visible'));
+    await settle();
+    current = order({ status: 'expired' });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await settle();
+    expect(screen.getByText('Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.')).toBeTruthy();
+    view.rerender(page('hidden'));
+    await settle();
+    view.rerender(page('visible'));
+    await settle();
+    expect(screen.queryByText('Đang tải đơn đăng ký…')).toBeNull();
+    expect(screen.queryByText('Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.')).toBeNull();
+  });
+
+  it('a report cut off by leaving does not leave the buttons locked', async () => {
+    postWith.mockImplementationOnce((_path, _body, _headers, options) => new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    }));
+    const view = render(page('visible'));
+    await settle();
+    const report = () => screen.getByRole('button', { name: /đã chuyển|Đang/ }) as HTMLButtonElement;
+    fireEvent.click(report());
+    await settle();
+    expect(report().disabled || report().getAttribute('aria-busy') === 'true' || report().getAttribute('aria-disabled') === 'true').toBe(true);
+    view.rerender(page('hidden'));
+    await settle();
+    view.rerender(page('visible'));
+    await settle();
+    fireEvent.click(report());
+    await settle();
+    expect(postWith).toHaveBeenCalledTimes(2);
   });
 });
