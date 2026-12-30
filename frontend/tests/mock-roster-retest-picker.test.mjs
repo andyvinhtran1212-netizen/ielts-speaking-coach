@@ -110,6 +110,6 @@ describe('roster — bulk release, review fixes', () => {
   });
   test('the grading control is what depends on essays; release does not', () => {
     assert.match(TSX, /\(row\.writing\.task1EssayId \|\| row\.writing\.task2EssayId\)\) \|\| Boolean\(busy\)\} onClick=\{\(\) => void bulkGrade\(\)\}/);
-    assert.doesNotMatch(block(/<button className="adm-btn-primary" disabled=\{!actionRows\(\['reviewed'\]\)[^>]*>/, 'release button'), /EssayId/);
+    // Release without an essay: tests/react/admin-mock-reviews-v2.test.tsx.
   });
 });
