@@ -9,9 +9,12 @@ only when backend confirms all 3 parts (1, 2, 3) exist under the same
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from typing import Any, Mapping, Sequence
 from urllib.parse import urlencode
+
+logger = logging.getLogger(__name__)
 
 _FULL_TEST_EXPECTED_QUESTION_COUNTS = (9, 1, 5)
 
@@ -68,7 +71,8 @@ def resolve_complete_full_test_p1_map(
                 .in_("full_test_attempt_id", attempts_to_fetch)
                 .execute()
             ).data or []
-        except Exception:
+        except Exception as exc:
+            logger.warning("[speaking_links] full test parts lookup failed: %s", exc)
             return {}
         fetched_by_attempt: dict[str, list[dict[str, Any]]] = {att: [] for att in attempts_to_fetch}
         for sibling in siblings:
@@ -97,7 +101,8 @@ def resolve_complete_full_test_p1_map(
             .in_("session_id", candidate_sids)
             .execute()
         ).data or []
-    except Exception:
+    except Exception as exc:
+        logger.warning("[speaking_links] full test questions lookup failed: %s", exc)
         return {}
 
     counts = Counter(

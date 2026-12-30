@@ -1734,6 +1734,22 @@ def _load_full_test_parts_sync(owner_id: str, attempt_id: str) -> tuple[list[dic
     return rows, False
 
 
+# A session in one of these states never takes another answer.
+_CLOSED_SESSION_STATUSES = frozenset({"completed", "submitted", "analysis_failed"})
+
+
+def _full_test_p1_id_sync(owner_id: str, session: dict) -> str | None:
+    """Part 1 of a finished three-Part attempt, by the same rule as the list."""
+    from services.speaking_session_links import resolve_complete_full_test_p1_map
+
+    try:
+        p1_by_attempt = resolve_complete_full_test_p1_map(supabase_admin, owner_id, [session])
+    except Exception as exc:
+        logger.warning("[get_session] full_test_p1_id lookup failed: %s", exc)
+        return None
+    return p1_by_attempt.get(str(session["full_test_attempt_id"]))
+
+
 @router.get("/{session_id}", response_model=SessionDetailResponse)
 async def get_session(
     session_id: str,
@@ -1861,6 +1877,14 @@ async def get_session(
         if not full_test_parts_lookup_failed:
             full_test_parts = parts
 
+    full_test_p1_id = None
+    if (
+        session.get("mode") == "test_full"
+        and session.get("full_test_attempt_id")
+        and session.get("status") in _CLOSED_SESSION_STATUSES
+    ):
+        full_test_p1_id = await asyncio.to_thread(_full_test_p1_id_sync, owner_id, session)
+
     out = {
         **session,
         "session_id": session["id"],   # alias so frontend can use either field
@@ -1878,6 +1902,7 @@ async def get_session(
         ),
         "full_test_parts": full_test_parts,
         "full_test_parts_lookup_failed": full_test_parts_lookup_failed,
+        "full_test_p1_id": full_test_p1_id,
         "previous_same_topic": (
             await run_in_threadpool(_previous_same_topic, session, owner_id, window)
             if _eligible_for_previous_same_topic(session)
