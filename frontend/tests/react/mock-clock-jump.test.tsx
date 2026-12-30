@@ -331,6 +331,24 @@ it('self-paced: "Submit section" with time left hands in at once, as before', as
   expect(server.handed[0].body.task1_text).toBe('mine');
 });
 
+it.each([5_500, 6_500])('every state read takes %d ms: the right time is back after one or two of them', async (delay) => {
+  const server = fakeServer('sequential', ['writing'], 2400);
+  await open('writing');
+  const api = (window as any).api;
+  const { get } = api;
+  const slow = async (...args: any[]) => {
+    const answer = await get(...args);
+    await new Promise<void>((done) => { setTimeout(done, delay); });
+    return answer;
+  };
+  Object.assign(api, { get: slow, getWith: slow });
+  await pass(500);
+  jump(7);
+  await pass(20 * SECOND);
+  // An answer this slow is itself some seconds old.
+  expect(Math.abs(seconds() - server.left())).toBeLessThanOrEqual(8);
+});
+
 /** Every state read hangs from now on, except the ones let through. */
 function holdReads(pick: (index: number) => boolean) {
   const api = (window as any).api;
