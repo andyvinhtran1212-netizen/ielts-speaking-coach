@@ -360,3 +360,106 @@ passages:
     assert rep.skill == "reading"
     assert rep.stats["question_count"] == 1
     assert rep.count_by_severity()["phải sửa"] == 0
+
+
+# ── Shapes the importers really produce ───────────────────────────────────────
+
+_WORDS = "carbon tax boat dog northern noise ivory even flow"
+
+
+def _r4(*questions, body=f"**A**  The {_WORDS} were there."):
+    return {f.q_num: f.detail["claimed"] for f in check_reading_test(_fake_paper([{
+        "passage_order": 1, "body_markdown": body, "questions": list(questions),
+    }])).by_rule("R4")}
+
+
+def _gap(q_num, answer, steps):
+    return {"q_num": q_num, "question_type": "sentence_completion", "prompt": f"Gap {q_num} ____.",
+            "answer": answer, "alternatives": [], "word_limit": "ONE WORD ONLY", "solution": {"steps": steps}}
+
+
+def test_r4_does_not_read_the_first_letters_of_a_word_as_a_label():
+    assert _r4(*[_gap(i, w, f"Đáp án là {w}. Chốt: {w}.") for i, w in enumerate(_WORDS.split(), 1)]) == {}
+
+
+@pytest.mark.parametrize("steps", [
+    "The answer is clearly stated.", "The answer is clear.", "Đáp án là rõ ràng.", "The answer is in line 4.", "The answer is found in paragraph A.", "The answer is not hard to find.",
+    "Đáp án là boat vì câu cuối nói rõ.", "Chốt: 3.5 boat.", "The wrong answer is dog.",
+])
+def test_r4_ignores_prose_and_accepts_a_key_followed_by_a_reason(steps):
+    assert _r4(_gap(1, "boat", steps)) == {}
+
+
+def test_r4_reads_the_house_closing_line_and_bold_labels():
+    tfng = {"q_num": 2, "question_type": "true_false_not_given", "prompt": "S2", "answer": "TRUE"}
+    options = [{"label": "A", "text": "Coal"}, {"label": "B", "text": "Clean energy"}]
+    mcq = {"q_num": 3, "question_type": "mcq_single", "prompt": "S3", "answer": "B", "options": options}
+    assert _r4(
+        _gap(1, "boat", "(3) Chốt: dog."),
+        _gap(6, "boat", "The answer is lake."),
+        {**tfng, "solution": {"steps": "(3) Chốt: NOT GIVEN."}},
+        {**mcq, "solution": {"steps": "Đáp án là **A**."}},
+        {**mcq, "q_num": 4, "solution": {"steps": "Đáp án là Clean energy."}},
+        {**mcq, "q_num": 5, "solution": {"steps": "Đáp án là Coal."}},
+    ) == {1: "dog", 2: "NOT GIVEN", 3: "A", 5: "Coal", 6: "lake"}
+
+
+@pytest.mark.parametrize("steps, claimed", [
+    ("Đáp án là B, C.", None), ("Đáp án là C và B.", None), ("Đáp án là B.", None), ("Đáp án là A, D.", "A, D"),
+])
+def test_r4_reads_the_list_key_of_a_choose_two_question(steps, claimed):
+    found = _r4({"q_num": 1, "question_type": "mcq_multi", "prompt": "Choose TWO letters.", "answer": ["B", "C"],
+                 "options": [{"label": x, "text": f"Text {x}"} for x in "ABCD"], "solution": {"steps": steps}})
+    assert found == ({1: claimed} if claimed else {})
+
+
+def test_r4_catches_every_swapped_key_of_the_sample_paper_and_nothing_else():
+    tdir = Path(__file__).resolve().parents[2] / "frontend/public/templates/reading"
+    parsed = build_parsed_reading_test_from_prose(
+        (tdir / "IELTS_Reading_Test_06.md").read_text(encoding="utf-8"),
+        (tdir / "IELTS_Reading_Test_06_Solution.md").read_text(encoding="utf-8"),
+    )
+    assert check_reading_test(parsed).by_rule("R4") == []
+    swapped = set()
+    for passage in parsed.passages:
+        rows = passage["questions"]
+        keys = [q["answer"] for q in rows]
+        for q, other in zip(rows, keys[1:] + keys[:1]):
+            if q["answer"] != other:
+                q["answer"], q["alternatives"] = other, []
+                swapped.add(q["q_num"])
+    assert {f.q_num for f in check_reading_test(parsed).by_rule("R4")} == swapped
+
+
+def test_limit_is_read_from_the_instruction_field_and_from_other_number_wordings():
+    base = {"question_type": "sentence_completion", "alternatives": [], "prompt": "Ran for ____."}
+    paper = _fake_paper([{"passage_order": 1, "body_markdown": "**A**  It ran for 3 days.", "questions": [
+        {**base, "q_num": 1, "answer": "3 days", "instruction": "Write **ONE WORD AND/OR A NUMBER**."},
+        {**base, "q_num": 2, "answer": "ran for 3 days", "instruction": "Write NO MORE THAN **TWO WORDS**."},
+        {**base, "q_num": 3, "answer": "3 days", "instruction": "Write ONE WORD AND/OR ONE NUMBER."},
+    ]}])
+    rep = check_reading_test(paper)
+    assert [f.q_num for f in rep.by_rule("R1")] == [2]
+    assert not [u for u in rep.unchecked if u.rule == "R1"]
+
+
+def test_r6_reads_imported_paragraph_labels_and_says_when_it_cannot():
+    q = {"q_num": 1, "question_type": "mcq_single", "prompt": "See Paragraph F.", "answer": "A"}
+
+    def run(body, **extra):
+        return check_reading_test(_fake_paper([{"passage_order": 1, "body_markdown": body, "questions": [{**q, **extra}]}]))
+
+    imported = run("**A**  One.\n\n**B**  Two.")
+    assert [f.detail["label"] for f in imported.by_rule("R6")] == ["F"]
+    assert [f.detail["label"] for f in run("One.\n\nTwo.", paragraph_labels=["A", "B"]).by_rule("R6")] == ["F"]
+    unlabelled = run("One.\n\nTwo.")
+    assert unlabelled.by_rule("R6") == []
+    assert [u.q_num for u in unlabelled.unchecked if u.rule == "R6"] == [1]
+
+
+def test_r6_does_not_read_an_image_address_as_question_text():
+    paper = _fake_paper([{"passage_order": 1, "body_markdown": "**A**  A wheel turns.", "questions": [{
+        "q_num": 1, "question_type": "diagram_label_completion", "prompt": "Part 1 ____", "answer": "wheel",
+        "word_limit": "ONE WORD ONLY", "template": {"image_url": "https://x.test/wheel-diagram.png"},
+    }]}])
+    assert check_reading_test(paper).by_rule("R6") == []

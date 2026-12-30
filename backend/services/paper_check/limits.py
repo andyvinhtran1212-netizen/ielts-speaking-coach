@@ -94,25 +94,35 @@ def count_words_and_numbers(text: str | None) -> tuple[int, int]:
     return words, numbers
 
 
+# Wordings LIMIT_RE reads only up to the number of words: "AND/OR NUMBERS", "OR ONE NUMBER".
+_NUMBER_TAIL_RE = re.compile(r"\s*,?\s*(?:AND\s*/\s*OR|AND|OR)(?:\s+(?:A|ONE))?\s+NUMBERS?\b", re.I)
+
+
+def _read_limit(text: str) -> tuple[int | None, bool] | None:
+    clean = re.sub(r"[*_]", "", text)
+    match = LIMIT_RE.search(clean)
+    if not match:
+        return None
+    words, number = _MAX_WORDS_BY_PHRASE.get(canon_limit(match.group(1)), (None, False))
+    return words, number or bool(_NUMBER_TAIL_RE.match(clean, match.end()))
+
+
 def parse_word_limit(limit_value: str | int | None, *extra_texts: str | None) -> tuple[int | None, bool]:
     """Parse ``(max_words, allows_number)`` from a question's ``word_limit`` or instructions."""
     if isinstance(limit_value, str) and limit_value.strip():
-        match = LIMIT_RE.search(limit_value)
-        if match:
-            return _MAX_WORDS_BY_PHRASE.get(canon_limit(match.group(1)), (None, False))
+        parsed = _read_limit(limit_value)
+        if parsed:
+            return parsed
 
     allows_number = False
     matched_words: int | None = None
     for text in extra_texts:
         if not text:
             continue
-        match = LIMIT_RE.search(str(text))
-        if match:
-            w, num = _MAX_WORDS_BY_PHRASE.get(canon_limit(match.group(1)), (None, False))
-            if w is not None:
-                matched_words = w
-                allows_number = num
-                break
+        parsed = _read_limit(str(text))
+        if parsed and parsed[0] is not None:
+            matched_words, allows_number = parsed
+            break
 
     if isinstance(limit_value, int) and not isinstance(limit_value, bool) and limit_value > 0:
         if matched_words == limit_value:
