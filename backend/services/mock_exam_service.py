@@ -68,7 +68,9 @@ _SECTION_ATTEMPT = {
 # Default fallback if a listening test's audio duration is unknown (should not
 # happen for a published test, but a mock must never divide by/anchor on None).
 _DEFAULT_LISTENING_MINUTES = 30
-_LISTENING_BUFFER_SECONDS = 120
+# Mục 1270 (D-1665): 10 seconds shorter than fn_mock_section_valid's 120s buffer
+# so the client's final save fired at 0:00 still lands inside the DB window.
+_LISTENING_BUFFER_SECONDS = 110
 # No early manual submit: submit_section rejects unless the section's shared
 # clock has (about) run out. A few seconds of grace absorbs the gap between
 # the client's local tick hitting 0 and the request actually landing.
