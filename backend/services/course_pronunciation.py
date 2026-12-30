@@ -420,9 +420,9 @@ async def submit(
     *, user_id: str, bank_id: str, client_id: str, recordings: list[Recording],
     duration_sec: int = 0, assignment_item_id: str | None = None,
 ) -> dict:
-    item = _assignment_item(bank_id, user_id, assignment_item_id)
+    item = await asyncio.to_thread(lambda: _assignment_item(bank_id, user_id, assignment_item_id))
     attempt_no = quiz_service.course_section_attempt_no(item)
-    exercise = _set_for_bank(bank_id)
+    exercise = await asyncio.to_thread(lambda: _set_for_bank(bank_id))
     sentences = sorted(exercise.get("sentences") or [], key=lambda row: int(row.get("order") or 0))
     if not sentences or len(sentences) > MAX_RECORDINGS:
         raise CoursePronunciationError(500, "Bộ câu phát âm chưa hợp lệ")
@@ -438,7 +438,7 @@ async def submit(
     if sum(len(recording.data) for recording in recordings) > MAX_TOTAL_BYTES:
         raise CoursePronunciationError(413, "Tổng dung lượng ghi âm quá lớn")
 
-    existing = _existing_by_client(client_id, user_id)
+    existing = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
     if existing:
         if existing.get("bank_id") != bank_id:
             raise CoursePronunciationError(409, "Mã lượt nộp đã được dùng cho bài khác")
@@ -480,35 +480,35 @@ async def submit(
     try:
         if existing:
             saved = (
-                supabase_admin.table("course_pronunciation_submissions")
+                (await asyncio.to_thread(lambda: supabase_admin.table("course_pronunciation_submissions")
                 .update(pending)
                 .eq("id", existing["id"])
                 .eq("user_id", user_id)
                 # Compare-and-set: two retries of the same failed client_id must
                 # not both spend four Azure calls.
                 .eq("status", "failed")
-                .execute()
+                .execute()))
                 .data
                 or []
             )
             if not saved:
-                raced = _existing_by_client(client_id, user_id)
+                raced = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
                 if raced and raced.get("status") == "completed":
                     return _public_attempt(raced) or {}
                 raise CoursePronunciationError(409, "Lượt nộp này đang được chấm")
             saved = saved[0]
         else:
             saved = (
-                supabase_admin.table("course_pronunciation_submissions")
+                (await asyncio.to_thread(lambda: supabase_admin.table("course_pronunciation_submissions")
                 .insert(pending)
-                .execute()
+                .execute()))
                 .data
                 or []
             )[0]
     except Exception as exc:  # noqa: BLE001
         if isinstance(exc, CoursePronunciationError):
             raise
-        raced = _existing_by_client(client_id, user_id)
+        raced = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
         if raced and raced.get("status") == "completed":
             return _public_attempt(raced) or {}
         if raced and raced.get("status") == "processing":
@@ -557,11 +557,11 @@ async def submit(
             "updated_at": _now(),
         }
         rows = (
-            supabase_admin.table("course_pronunciation_submissions")
+            (await asyncio.to_thread(lambda: supabase_admin.table("course_pronunciation_submissions")
             .update(finished)
             .eq("id", saved["id"])
             .eq("user_id", user_id)
-            .execute()
+            .execute()))
             .data
             or []
         )
@@ -581,11 +581,11 @@ async def submit(
             else "Chưa chấm được audio. Có thể gửi lại cùng lượt mà không cần thu lại."
         )
         try:
-            supabase_admin.table("course_pronunciation_submissions").update({
+            await asyncio.to_thread(lambda: supabase_admin.table("course_pronunciation_submissions").update({
                 "status": "failed",
                 "error_message": error_message,
                 "updated_at": _now(),
-            }).eq("id", saved["id"]).eq("user_id", user_id).execute()
+            }).eq("id", saved["id"]).eq("user_id", user_id).execute())
         except Exception as persist_exc:  # noqa: BLE001
             logger.warning("[course-pronunciation] failed-state write failed: %s", persist_exc)
         if no_speech:
@@ -595,9 +595,9 @@ async def submit(
     # Kết quả Azure đã lưu là bất biến. Lỗi cập nhật checklist không được đổi
     # nó thành một submission `failed` rồi tốn thêm tiền chấm ở lần retry.
     try:
-        public["course"] = quiz_service.refresh_course_completion(
+        public["course"] = await asyncio.to_thread(lambda: quiz_service.refresh_course_completion(
             user_id=user_id, bank_id=bank_id, item_id=item["id"],
-        )
+        ))
     except Exception as exc:  # noqa: BLE001
         logger.warning("[course-pronunciation] completion refresh failed item=%s: %s",
                        item.get("id"), exc)

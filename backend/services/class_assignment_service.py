@@ -780,6 +780,42 @@ def _flips(submitted: List[str], old_due, new_due) -> Dict[str, int]:
     return {"to_ontime": to_ontime, "to_late": to_late}
 
 
+def _filter_left_opened_unsubmitted(
+    db,
+    cohort_id: str,
+    opened_unsubmitted_sids: List[Optional[str]],
+) -> int:
+    """Count opened-but-unsubmitted items excluding learners who left the cohort.
+
+    If reading left memberships fails, keeps the raw count (D-1172 / Mục 900 & 918).
+    """
+    if not opened_unsubmitted_sids:
+        return 0
+    from services.class_membership_service import left_memberships_for_cohort
+    sids = {sid for sid in opened_unsubmitted_sids if sid}
+    left_map: Dict[str, str] = {}
+    if sids:
+        try:
+            left_map = left_memberships_for_cohort(db, cohort_id, sids)
+        except Exception as exc:
+            logger.warning("[class] left membership lookup failed cohort=%s: %s", cohort_id, exc)
+            left_map = {}
+    return sum(1 for sid in opened_unsubmitted_sids if not sid or sid not in left_map)
+
+
+def count_opened_unsubmitted(db, cohort_id: str, assignment_id: str) -> int:
+    """Shared opened-unsubmitted counter used by due-earlier (900) and close (918)."""
+    opened_sids: List[Optional[str]] = []
+    for row in _paged(
+        db, "class_assignment_items", "id, student_id, submitted_at, opened_at",
+        lambda q: q.eq("assignment_id", assignment_id),
+    ):
+        if row.get("opened_at") and not row.get("submitted_at"):
+            sid = row.get("student_id")
+            opened_sids.append(str(sid) if sid else None)
+    return _filter_left_opened_unsubmitted(db, cohort_id, opened_sids)
+
+
 def change_assignment_due_at(
     db,
     *,
@@ -817,7 +853,7 @@ def change_assignment_due_at(
       với lần đổi hạn không lọt qua khe giữa hai request.
     """
     rows = (db.table("class_assignments")
-            .select("id, cohort_id, due_at, status, title, skill, content_config")
+            .select("id, cohort_id, due_at, status, title, skill, recipient_scope, content_config")
             .eq("id", assignment_id).limit(1).execute().data) or []
     if not rows or rows[0].get("cohort_id") != cohort_id:
         raise DueChangeRefused("Không tìm thấy bài giao của lớp này.")
@@ -869,18 +905,7 @@ def change_assignment_due_at(
     moved_earlier = new_due is not None and (old_due is None or new_due < old_due)
     opened_unsubmitted = 0
     if moved_earlier and old_still_active and opened_unsubmitted_sids:
-        from services.class_membership_service import left_memberships_for_cohort
-        sids = {sid for sid in opened_unsubmitted_sids if sid}
-        left_map: Dict[str, str] = {}
-        if sids:
-            try:
-                left_map = left_memberships_for_cohort(db, cohort_id, sids)
-            except Exception as exc:
-                logger.warning("[class] left membership lookup failed cohort=%s: %s", cohort_id, exc)
-                left_map = {}
-        opened_unsubmitted = sum(
-            1 for sid in opened_unsubmitted_sids if not sid or sid not in left_map
-        )
+        opened_unsubmitted = _filter_left_opened_unsubmitted(db, cohort_id, opened_unsubmitted_sids)
 
     need_flips = bool(flips["to_ontime"] or flips["to_late"])
     need_opened = opened_unsubmitted > 0
@@ -970,9 +995,66 @@ def change_assignment_due_at(
             # Tên đọc sẵn ở đầu hàm — trả kèm để nơi gọi chép vào nhật ký mà
             # không phải đọc lại bảng lần nữa.
             "assignment_title": asg.get("title"),
+            "status": asg.get("status"),
+            "recipient_scope": asg.get("recipient_scope"),
             # Mốc lượt ghi THẬT — nhật ký dùng nó thay cho giờ chèn dòng.
             "changed_at": changed_at,
             "submitted_count": len(submitted)}
+
+
+def count_missing_assignment_students(
+    db,
+    *,
+    assignment_id: str,
+    cohort_id: str,
+    status: Optional[str],
+    recipient_scope: Optional[str],
+    due_at: Optional[str],
+    now: Optional[datetime] = None,
+) -> int:
+    """Count learners active in the cohort (the roster ``fn_backfill_assignment_items``
+    adds from, unactivated accounts included) who still lack a
+    ``class_assignment_items`` row.
+
+    Returns 0 whenever the assignment cannot be backfilled for the whole class
+    after the change: non-published, subset scope, archived cohort, or due_at
+    already past. Pages all reads so cohorts >1,000 rows remain exact.
+    """
+    if (status or "") != "published":
+        return 0
+    if (recipient_scope or "class") != "class":
+        return 0
+    now_dt = now or datetime.now(timezone.utc)
+    if due_at is not None and str(due_at).strip() != "":
+        due_dt = _at(due_at)
+        if due_dt is None or due_dt <= now_dt:
+            return 0
+
+    from services.class_archive_service import is_cohort_archived
+    cohort_rows = (
+        db.table("cohorts")
+        .select("id, is_active, archived_at")
+        .eq("id", cohort_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not cohort_rows or is_cohort_archived(cohort_rows[0]):
+        return 0
+
+    # Same roster as fn_backfill_assignment_items (mig 227): active memberships.
+    # students.cohort_id misses a learner whose first class is another one.
+    from services.class_membership_service import active_student_ids_for_cohort
+    cohort_student_ids = set(active_student_ids_for_cohort(db, cohort_id))
+    if not cohort_student_ids:
+        return 0
+
+    item_rows = _paged(
+        db, "class_assignment_items", "id, student_id",
+        lambda q: q.eq("assignment_id", assignment_id),
+    )
+    existing_student_ids = {str(r["student_id"]) for r in item_rows if r.get("student_id")}
+    return len(cohort_student_ids - existing_student_ids)
 
 
 class ReturnNotPossible(Exception):

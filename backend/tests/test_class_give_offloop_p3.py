@@ -270,7 +270,7 @@ def test_condition_3_delete_and_due_preserve_409_and_404(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(mod.delete_assignment(CID, AID, authorization="x"))
     assert exc.value.status_code == 409
-    assert exc.value.detail == "Đã có học viên nộp bài này — không xoá được. Hãy lưu trữ bài giao thay vì xoá."
+    assert exc.value.detail == "Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài."
 
     # Delete: RPC returns None -> 404
     db_miss = FakeDB(_base_tables())
