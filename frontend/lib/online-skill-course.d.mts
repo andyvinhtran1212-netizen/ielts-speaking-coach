@@ -1,7 +1,10 @@
 export type OnlineSkillCourse = {
+  slug: string | null;
   canRenew: boolean;
   renewOrderCode: string | null;
   renewCredits: number | null;
+  nextStartsAt?: string | null;
+  nextCredits?: number | null;
 };
 export function onlineCoursesWithSkill(raw: unknown, skill: string, now?: number): Record<string, unknown>[];
 export function selectOnlineSkillCourse(raw: unknown, skill: string, now?: number): OnlineSkillCourse | null;

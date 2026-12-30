@@ -33,6 +33,7 @@ from sqlalchemy import text
 from config import settings
 from database import supabase_admin
 from routers.auth import get_supabase_user
+from services import content_read_monitor
 from services import course_outline as outline
 from services import entitlements as ent
 
@@ -91,16 +92,23 @@ def _access_verdict(user_id: str, course_id: str) -> dict:
     """``{"ok": True, "item"}`` or ``{"ok": False, "expired": bool, "can_renew": bool}``.
     Raises on any read failure (the route turns that into 503)."""
     if ent.has_course_access(user_id, course_id):
-        item = next((i for i in ent.list_access(user_id) if i.course_id == course_id and i.status == "active"), None)
+        all_items = ent.list_access(user_id)
+        active = [i for i in all_items if i.course_id == course_id and i.status == "active"]
+        if active:
+            far = datetime.max.replace(tzinfo=timezone.utc)
+            item = max(active, key=lambda i: i.expires_at or far)
+        else:
+            item = None
         return {"ok": True, "item": item}
     now = datetime.now(timezone.utc)
-    items = [i for i in ent.list_access(user_id) if i.course_id == course_id]
+    all_items = ent.list_access(user_id)
+    items = [i for i in all_items if i.course_id == course_id]
     expired = [i for i in items if i.status == "expired"]
     if not expired:
         return {"ok": False, "expired": False, "can_renew": False}
     latest = max(expired, key=lambda i: i.expires_at or now)
     can_renew = False
-    if latest.is_entitlement:
+    if latest.is_entitlement and not ent.has_later_entitlement(all_items, latest):
         orders = ent.fetch_open_orders(user_id)
         can_renew = ent.can_renew(product=latest.product or {}, state="expired", expires_at=latest.expires_at,
                                   has_open_order=bool(orders.get(latest.product_id or "")),
@@ -308,6 +316,7 @@ async def course_lesson(course_code: str, lesson_code: str,
         raise _read_failed(exc) from None
     if found is None:
         raise _error(404, "lesson_not_found", "Không tìm thấy bài học.")
+    content_read_monitor.note_open(user["id"], "course_lesson", f"{course_code}:{lesson_code}")
     return found
 
 

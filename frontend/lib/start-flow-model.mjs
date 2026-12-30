@@ -50,16 +50,64 @@ export function startingPoint({ online, inClass }) {
   return online ? 'online' : 'none';
 }
 
+/** Years a goal date may fall in: from this one to ten years after the current year in Vietnam. */
+const FIRST_GOAL_YEAR = 2020;
+const GOAL_YEARS_AHEAD = 10;
+
 /**
- * Body of the step-2 save: only the fields the learner set. A band outside
- * the choices or a malformed date is left out rather than sent.
- * @param {{ band: string, examDate: string }} goal
- * @returns {{ target_band?: number, exam_date?: string }}
+ * True for a real calendar day in the form the server keeps (YYYY-MM-DD), in a year an
+ * exam can be in. A date box takes "30/12/26" as the year 0026 and calls it valid
+ * (item 1154). Ask only when saving: typing 2026 passes through 0002, 0020 and 0202.
+ * @param {string} value @param {number} [nowMs]
  */
-export function goalPayload({ band, examDate }) {
-  /** @type {{ target_band?: number, exam_date?: string }} */
+export function isGoalDate(value, nowMs = Date.now()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) return false;
+  const year = Number(value.slice(0, 4));
+  const thisYear = new Date(nowMs + 7 * 3_600_000).getUTCFullYear();
+  return year >= FIRST_GOAL_YEAR && year <= thisYear + GOAL_YEARS_AHEAD;
+}
+
+/**
+ * A saved goal date as the date boxes show it: one that could not be saved today shows as
+ * empty, so saving the form clears it. Keep the raw value to compare with.
+ * @param {string | null | undefined} saved @param {number} [nowMs]
+ */
+export function shownGoalDate(saved, nowMs = Date.now()) {
+  return saved && isGoalDate(saved, nowMs) ? saved : '';
+}
+
+/**
+ * The choices of "Band muốn đạt", at /start and /progress. A goal saved elsewhere (a teacher
+ * can set any band up to 9) joins them, so it is shown and can be chosen again; it is never
+ * sent back from here. `emptyLabel` null leaves the blank choice out: the server cannot
+ * clear a band.
+ * @param {string} savedBand @param {string | null} emptyLabel
+ */
+export function bandOptions(savedBand, emptyLabel) {
+  const saved = Number(savedBand);
+  const extra = saved > 0 && saved <= 9 && !START_BANDS.includes(savedBand) ? [savedBand] : [];
+  const bands = [...START_BANDS, ...extra].sort((a, b) => Number(a) - Number(b));
+  return [
+    ...(emptyLabel === null ? [] : [{ value: '', label: emptyLabel }]),
+    ...bands.map((b) => ({ value: b, label: b })),
+  ];
+}
+
+/**
+ * Body of the step-2 save: only the fields that differ from the goal already saved.
+ * Emptying a saved date sends `exam_date: null`; a band outside the choices or a
+ * malformed date is left out rather than sent.
+ * @param {{ band: string, examDate: string }} goal
+ * @param {{ band: string, examDate: string }} [saved]
+ * @returns {{ target_band?: number, exam_date?: string | null }}
+ */
+export function goalPayload({ band, examDate }, saved = { band: '', examDate: '' }) {
+  /** @type {{ target_band?: number, exam_date?: string | null }} */
   const body = {};
-  if (START_BANDS.includes(band)) body.target_band = Number(band);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(examDate) && !Number.isNaN(Date.parse(`${examDate}T00:00:00Z`))) body.exam_date = examDate;
+  if (band !== saved.band && START_BANDS.includes(band)) body.target_band = Number(band);
+  if (examDate !== saved.examDate) {
+    if (!examDate) body.exam_date = null;
+    else if (isGoalDate(examDate)) body.exam_date = examDate;
+  }
   return body;
 }

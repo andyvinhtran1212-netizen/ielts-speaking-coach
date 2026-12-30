@@ -15,9 +15,12 @@ class CourseProgress(BaseModel):
 class CourseOnlineRow(BaseModel):
     course_code: str
     product_slug: Optional[str] = None
+    # Every product of this course the learner holds, for /course?product=<slug>.
+    product_slugs: list[str] = Field(default_factory=list)
     title: str
     state: Literal["active", "expired"]
     days_left: Optional[int] = None
+    starts_at: Optional[str] = None
     expires_at: Optional[str] = None
     can_renew: bool = False
     # Code of this course's open renewal order (/me/access), so the page can
@@ -25,6 +28,9 @@ class CourseOnlineRow(BaseModel):
     renew_order_code: Optional[str] = None
     progress: Optional[CourseProgress] = None
     credits_left: Optional[int] = None
+    # Earliest upcoming renewal term for this course (COURSE-RENEWED-TWO-ROWS-1).
+    next_starts_at: Optional[str] = None
+    next_credits: Optional[int] = None
 
 
 class CourseOtherProduct(BaseModel):

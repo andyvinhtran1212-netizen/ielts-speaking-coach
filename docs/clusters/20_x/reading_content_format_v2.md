@@ -2,7 +2,7 @@
 
 **Sprint:** 20.6.5 (unified authoring spec — supersedes v1)
 **Status:** All three reading content types (L1, L2, L3) are **LIVE** and importable.
-**Authority:** Reverse-documented from the live importer (`backend/services/content_import_service.py` + `backend/routers/admin_reading.py`). Every claim in this document is checked against the parser/validator/builder code paths that the import endpoint actually runs. The three worked examples in `content_examples/` dry-run-validate clean against the live importer (see `backend/tests/test_reading_content_format_v2_examples.py`).
+**Authority:** Reverse-documented from the live importer (`backend/services/content_import_service.py` + `backend/routers/admin_reading.py`). Every claim in this document is checked against the parser/validator/builder code paths that the import endpoint actually runs. The three worked examples in `backend/tests/reading_samples.py` dry-run-validate clean against the live importer (see `backend/tests/test_reading_content_format_v2_examples.py`).
 **What changed since v1:**
 - L1 questions, L2 skill exercises, and L3 full tests are all importable now (v1 had only L1 live).
 - **Question YAML is FLAT, not nested.** v1's JSON example showed the *stored* DB shape (`payload: {options}` + `answer: {answer, alternatives}`); authors write the **flat** shape (`options:` and `answer:` at the question's top level). The builder transforms flat-author → nested-storage. See §4 for the worked diff.
@@ -147,12 +147,12 @@ A list of vocabulary entries shown beside the passage. Each entry must carry `te
 
 ```yaml
 glossary:
-  - term: apex predator
-    definition: một loài đứng đầu chuỗi thức ăn, không có kẻ thù tự nhiên nào săn nó
-    example: Wolves are apex predators in many northern ecosystems.   # optional
+  - term: breeze
+    definition: gió nhẹ
+    example: A breeze moved the kites.   # optional
     audio_url: https://…                                              # optional
-  - term: ecosystem
-    definition: a community of living things interacting with their environment
+  - term: spool
+    definition: a small wheel that holds string
 ```
 
 | Field | Required | Type | Notes |
@@ -185,19 +185,19 @@ All three libraries use the **same flat YAML** for a question (L1 ships them in 
 questions:
   - q_num: 1
     question_type: mcq_single                      # see §4.2 enum
-    prompt: "According to the passage, what surprised scientists most?"
+    prompt: "According to the passage, what surprised the visitors most?"
     options:                                       # ← top-level, not nested under payload:
       - label: A
-        text: How quickly the wolves bred
+        text: How quickly the kites broke
       - label: B
-        text: How far the effects spread through the ecosystem
+        text: How high the kites could fly
       - label: C
-        text: How little the wolves ate
+        text: How little the kites cost
     answer: "B"                                    # ← top-level string (or list — see §4.3)
     alternatives: []                               # ← top-level list (optional, default [])
     skill_tag: main_idea                           # ← D2 enum, REQUIRED
     sub_skill: locate-claim                        # optional free-form label
-    explanation: "Para 3 builds to the 'far beyond the wolves themselves' conclusion."
+    explanation: "Para 3 builds to the 'higher than the church tower' conclusion."
 ```
 
 ### Storage-side (what the importer writes to `reading_questions` — NESTED)
@@ -209,12 +209,12 @@ The builder `build_reading_question_payloads()` takes the flat author input and 
   "passage_id": "<uuid>",          // filled by the router post-insert
   "q_num": 1,
   "question_type": "mcq_single",
-  "prompt": "According to the passage, what surprised scientists most?",
+  "prompt": "According to the passage, what surprised the visitors most?",
   "payload": {                     // render-time data (NEVER includes the answer)
     "options": [
-      {"label": "A", "text": "How quickly the wolves bred"},
-      {"label": "B", "text": "How far the effects spread through the ecosystem"},
-      {"label": "C", "text": "How little the wolves ate"}
+      {"label": "A", "text": "How quickly the kites broke"},
+      {"label": "B", "text": "How high the kites could fly"},
+      {"label": "C", "text": "How little the kites cost"}
     ]
   },
   "answer": {                      // answer-key JSONB column — stripped from student fetches
@@ -223,7 +223,7 @@ The builder `build_reading_question_payloads()` takes the flat author input and 
   },
   "skill_tag": "main_idea",
   "sub_skill": "locate-claim",
-  "explanation": "Para 3 builds to the 'far beyond the wolves themselves' conclusion.",
+  "explanation": "Para 3 builds to the 'higher than the church tower' conclusion.",
   "order_num": 1
 }
 ```
@@ -290,18 +290,15 @@ Authoring shape: the **first** `summary_completion` question in a consecutive ru
   prompt: "(see summary above)"
   template:
     summary_text: |
-      During slow-wave sleep, the hippocampus appears to {{36}} fragments
-      learned earlier. Long-term storage of memories happens in the {{37}}.
-      A nap that consolidates memory should usually last about {{38}}
-      minutes. REM sleep may be where {{39}} originates, by linking
-      unrelated knowledge. What the writer says is no longer debated is
-      that sleep is an essential {{40}} of mental activity.
-  answer: "replay"
+      A kite needs a light {{36}} made of bamboo. A long {{37}} keeps it
+      steady, and the flyer holds a strong {{38}}. Bright {{39}} makes the
+      kite easy to see, but it will not fly without a {{40}}.
+  answer: "frame"
   skill_tag: detail
 - q_num: 37
   question_type: summary_completion
   prompt: "(see summary above)"
-  answer: "cortex"
+  answer: "tail"
   skill_tag: detail
 # … Qs 38–40 same pattern: prompt is a placeholder, answer is per-Q,
 # no `template:` on the follow-up questions
@@ -349,8 +346,8 @@ The admin upload tags the payload with:
 # (the first Q of the diagram run), and the student fetch signs it.
 - q_num: 38
   question_type: diagram_label_completion
-  prompt: "Label 1 (input side): pre-graded ____"
-  answer: "seeds"
+  prompt: "Label 1 (top of the kite): wooden ____"
+  answer: "spine"
   skill_tag: scanning
 ```
 
@@ -402,12 +399,12 @@ fallback. Structured fields are validated for *shape* at import; whether each
 solution:
   solution_steps:                    # ordered micro-steps
     - action: locate                 # one of: locate | decode_vocab | parse_syntax | eliminate | infer | confirm
-      instruction_vi: "Tìm 'reintroduced' ở đoạn 1."
+      instruction_vi: "Tìm 'rebuilt' ở đoạn 1."
     - action: decode_vocab
-      instruction_vi: "re- (lại) + introduce → được đưa trở lại."
-      kp_refs: [{type: vocab, slug: reintroduce}]
+      instruction_vi: "re- (lại) + build → được làm lại."
+      kp_refs: [{type: vocab, slug: rebuild}]
     - action: parse_syntax
-      instruction_vi: "'once eaten to stubs' là mệnh đề rút gọn."
+      instruction_vi: "'once kept in the attic' là mệnh đề rút gọn."
       kp_refs: [{type: grammar, slug: participle-clauses, anchor: participle-clauses.overview}]
   distractor_analysis:               # why each wrong option is wrong
     - option: "A"
@@ -481,7 +478,7 @@ Recommendation for the content-production agent: keep the closing `---` followed
 | `passage_count` | optional | int | Default `3`. 1–3. Must equal `len(passages)`. |
 | `total_questions` | optional | int | Default `40`. 1–40. Must equal the sum of `len(passages[i].questions)`. |
 | `band_target` | optional | number | 1.0–9.0. Informational only. |
-| `published` | optional | bool | Default `false`. |
+| `published` | optional | bool | Default `false`. **Re-import note (Mục 1251 · D-1647):** setting `published: false` on a single-file re-import no longer reverts an already-`published` L3 test back to `draft`. |
 | `passages` | ✅ | object[] | 1–3 entries — see §6.3. |
 
 ### 6.3 Per-passage block (inside `passages:`)
@@ -489,27 +486,27 @@ Recommendation for the content-production agent: keep the closing `---` followed
 ```yaml
 passages:
   - passage_order: 1
-    slug: l3-t1-p1-hand-made-goods
-    title: "The Return of Hand-Made Goods"
+    slug: sample-t1-p1-kites
+    title: "The Return of the Kite"
     word_count: 520                        # optional
     estimated_minutes: 18                  # optional
     topic_tags: [economy, culture]         # optional
     body_markdown: |
-      A The high street of any large city used to look the same...
-      B Several factors lie behind the shift...
+      A For years nobody in the village flew a kite...
+      B Two things brought the kites back...
     questions:
       - q_num: 1
         question_type: matching_headings
         prompt: "Choose the best heading for paragraph A."
         options:                           # ← FLAT, not under payload:
           - label: i
-            text: "A measurable, growing industry"
+            text: "Two reasons for a change"
           - label: ii
-            text: "Why uniformity once seemed like progress"
+            text: "A forgotten hobby"
         answer: "ii"                       # ← FLAT string, not nested dict
         alternatives: []
         skill_tag: skimming
-        explanation: "Paragraph A sets up uniformity as the older default."
+        explanation: "Paragraph A says that nobody flew kites."
       # ... more Qs for passage 1
   - passage_order: 2
     # ...
@@ -534,9 +531,8 @@ Use a literal block scalar `|` so newlines, indentation, and special characters 
 
 ```yaml
     body_markdown: |
-      A The high street of any large city used to look the same. A row of
-      familiar shop signs, the same goods in every window, the same prices
-      to within a few pence...
+      A For years nobody in the village flew a kite. The old frames stayed in
+      the attic, and the river path was empty on windy days...
 ```
 
 The `|` keeps newlines. Indent every body line by **the same amount of spaces** (the parser strips the common prefix). Do **not** use `>` (folded — it joins lines into paragraphs) unless you want that.
@@ -551,11 +547,12 @@ The `|` keeps newlines. Indent every body line by **the same amount of spaces** 
 
 ### 6.6 L3 import side-effects (idempotent re-import)
 
-When committed with `?dry_run=false`:
-1. `reading_tests` row is upserted by `test_id`.
+When committed with `?dry_run=false` (API query parameter `audience=exam_only|library`, defaulting to `exam_only` with a warning when omitted for new/draft tests — **Mục 1251 · D-1647**):
+1. `reading_tests` row is upserted by `test_id`. New rows and re-imported `draft` rows are always written closed first (`status='draft'`, `is_public=false`, `exam_only=true`). Already-`published` rows keep their existing `status`, `is_public`, and `exam_only` unchanged regardless of `published` or `audience` (so `published: false` in a single-file re-import never pulls a live test back to `draft`). To switch visibility on an existing published test, use the admin `"Ẩn khỏi web"` / `"Mở công khai"` controls.
 2. **Passage reconciliation (Sprint 20.9 D1):** the importer enumerates every `reading_passages` row currently attached to the test (`test_id` FK, `library='l3_test'`) and **deletes any whose `slug` is missing from the new payload**. Their `reading_questions` go with them via `ON DELETE CASCADE`. The slugs that were deleted are returned in `response.removed_passage_slugs` for operator visibility.
 3. Each `reading_passages` row in the incoming payload is upserted by `slug` (with `test_id` FK + `library='l3_test'` stamped).
 4. For each passage, `reading_questions` are **deleted then re-inserted** (delete-by-`passage_id`, then insert). The question set for each incoming passage is fully replaced.
+5. **Finalize last (Mục 698 · D-822 & Mục 1251 · D-1647):** only after all passages and questions succeed is `status` finalized (`draft` → target status). If `audience=library` and the test finalized to `published`, `is_public=true, exam_only=false` is applied as the final step; if opening fails, the test stays closed and the response warns `"đã lưu, chưa mở"`. Responses read back canonical `status`, `is_public`, and `exam_only` from the database.
 
 Together, steps 2–4 make "fully overwrites" accurate: an L3 file with a removed or renamed passage leaves no orphan rows after re-upload. (Before Sprint 20.9 / Codex audit P1-1, only steps 1, 3, and 4 ran; an operator removing a passage would silently leave stale passage + question rows attached to the test.)
 
@@ -565,13 +562,13 @@ Together, steps 2–4 make "fully overwrites" accurate: an L3 file with a remove
 
 ## 7. Complete worked examples
 
-The three import-ready examples live in `content_examples/` next to this file:
+Real papers live in the private content repository (`docs/PRIVATE_CONTENT.md`), so this repository keeps only invented examples, as builders in `backend/tests/reading_samples.py`:
 
-- `content_examples/l1-the-paper-trail-of-money.md` — L1 vocab passage, 6 glossary entries, 4 questions covering 4 question types.
-- `content_examples/l2-scanning-public-transport.md` — L2 skill drill, `skill_focus: scanning`, 6 questions.
-- `content_examples/l3-academic-reading-test-2.md` — L3 full test, 3 passages × 13/13/14 Qs = 40, mixed question types, Academic module.
+- `l1_passage()`: L1 vocab passage with a glossary and 2 questions.
+- `l2_exercise()`: L2 skill drill, `skill_focus: skimming`.
+- `l3_basic_test()` and `l3_all_types_test()`: L3 full tests, 3 passages with 13/13/14 questions, together using every question type.
 
-Each example has been dry-run-validated against the live importer (`backend/tests/test_reading_content_format_v2_examples.py` — runs `validate_*` on each file and asserts `validation_errors: []`). Drift in the importer breaks that test, so the examples stay accurate.
+`print(l1_passage())` gives an import-ready file. `backend/tests/test_reading_content_format_v2_examples.py` runs each one through `validate_*` and the payload builder, so drift in the importer breaks the test.
 
 ---
 

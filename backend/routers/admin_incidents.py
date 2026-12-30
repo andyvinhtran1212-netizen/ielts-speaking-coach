@@ -15,6 +15,10 @@
   HTTP 409. Closing stores the checked snapshot's newest record as the
   group's watermark, so a record written after the check reopens it.
 
+Closing an ``errors`` group (resolve) or a ``feedback`` group (resolve or
+ignore) also closes its open source rows, and reopening a feedback group opens
+the ones it closed. Row writes that failed are listed in ``dismiss_failed``.
+
 Grouping rules and states: ``services.error_log_grouping`` and
 ``services.incident_inbox``. The ``incident_group_action`` log line records
 the action and counts, never note text.
@@ -39,6 +43,7 @@ from models.admin_incidents import (
 from routers.admin import require_admin
 from services import incident_inbox as inbox
 from services import ops_thresholds
+from services.access_code_gen import is_uncertain_write_error
 from services.error_log_grouping import SOURCES, Group
 
 logger = logging.getLogger(__name__)
@@ -140,6 +145,8 @@ async def list_groups(
 def _description(group: Group) -> str:
     learners = len(group.learner_ids)
     impact = f"{group.count} lần ghi nhận, {learners} học viên bị ảnh hưởng."
+    if group.source == "grading" and group.recovered_count > 0:
+        impact += f" Trong đó {group.recovered_count} lần học viên đã làm lại được và có điểm."
     tech = group.technical
     if group.source == "errors":
         where = f" ở {tech['path']}" if tech.get("path") else ""
@@ -199,7 +206,39 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-@router.post("/groups/bulk", response_model=IncidentBulkOut)
+_TRANSITION_RECOVERY: dict[str, tuple[str, str, str]] = {
+    "claim": ("in_review", "claimed_by", "claimed_at"),
+    "resolve": ("resolved", "resolved_by", "resolved_at"),
+    "ignore": ("ignored", "resolved_by", "resolved_at"),
+}
+
+
+def _same_timestamp(after_val, before_val) -> bool:
+    if after_val is None or before_val is None:
+        return after_val == before_val
+    parsed_after = inbox._parse(after_val)
+    parsed_before = inbox._parse(before_val)
+    if parsed_after is not None and parsed_before is not None:
+        return parsed_after == parsed_before
+    return str(after_val) == str(before_val)
+
+
+def _recovered_transition(action: str, actor_id: str, before: Optional[dict], after: Optional[dict]) -> bool:
+    spec = _TRANSITION_RECOVERY.get(action)
+    if not spec or not after:
+        return False
+    target_status, actor_col, ts_col = spec
+    if after.get("status") != target_status:
+        return False
+    if str(after.get(actor_col) or "") != str(actor_id):
+        return False
+    after_ts = after.get(ts_col)
+    if not after_ts:
+        return False
+    return not _same_timestamp(after_ts, (before or {}).get(ts_col))
+
+
+@router.post("/groups/bulk", response_model=IncidentBulkOut, response_model_exclude_unset=True)
 async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Header(default=None)):
     admin = await require_admin(authorization)
     sources = sorted({g.source for g in body.groups})
@@ -215,7 +254,7 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
         raise HTTPException(503, {"code": "source_unavailable",
                                   "message": "Chưa tải được nguồn sự cố để kiểm số lần. Thử lại sau ít phút."})
 
-    changed, conflicts, dismiss_failed, write_failed = 0, [], [], 0
+    changed, conflicts, dismiss_failed, reopen_warnings, write_failed = 0, [], [], [], 0
     note = (body.note or "").strip() or None
     seen: set = set()
     for ref in body.groups:
@@ -248,18 +287,64 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
             continue
         try:
             closed_before = row is None and group is not None and group.all_closed
+            if body.action == "reopen" and ref.source == "feedback":
+                await asyncio.to_thread(inbox.reopen_feedback_rows, group, row)
             result = await asyncio.to_thread(inbox.transition, ref.source, ref.fingerprint, body.action,
                                              admin["id"], last_seen, note, closed_before)
-        except Exception:
-            logger.exception("incident inbox: transition failed")
-            write_failed += 1
-            conflicts.append({"source": ref.source, "fingerprint": ref.fingerprint, "status": 503,
-                              "code": "write_failed"})
-            continue
-        if not result.get("changed"):
-            continue
-        changed += 1
+        except Exception as exc:
+            recovered = False
+            if body.action in _TRANSITION_RECOVERY and is_uncertain_write_error(exc):
+                try:
+                    after_map = await asyncio.to_thread(inbox.stored_states, [key])
+                    recovered = _recovered_transition(body.action, admin["id"], row, after_map.get(key))
+                except Exception:
+                    logger.exception("incident inbox: transition read-back failed")
+                    recovered = False
+            if not recovered:
+                logger.exception("incident inbox: transition failed")
+                write_failed += 1
+                conflicts.append({"source": ref.source, "fingerprint": ref.fingerprint, "status": 503,
+                                  "code": "write_failed"})
+                continue
+            logger.warning("incident inbox: transition outcome recovered via read-back action=%s key=%s",
+                           body.action, key)
+            result = {"status": _TRANSITION_RECOVERY[body.action][0], "changed": True}
+        if body.action == "reopen" and ref.source == "feedback":
+            # Mục 1275 (D-1671): second pass after the group reopens, using the
+            # pre-transition snapshot (row) whose resolved_at = T was cleared by
+            # transition(); retry once, then warn + log instead of staying silent.
+            reopen_ok = False
+            for attempt in range(2):
+                try:
+                    await asyncio.to_thread(inbox.reopen_feedback_rows, group, row)
+                    reopen_ok = True
+                    break
+                except Exception:
+                    if attempt == 0:
+                        logger.warning(
+                            "incident inbox: post-transition reopen failed, retrying key=%s", key,
+                            exc_info=True,
+                        )
+                    else:
+                        logger.exception(
+                            "incident inbox: post-transition reopen failed after retry key=%s", key,
+                        )
+            if not reopen_ok:
+                reopen_warnings.append(
+                    "Đã mở lại nhóm nhưng chưa mở lại được hết dòng phản hồi. Hãy kiểm tra trang Phản hồi."
+                )
+        if body.action in ("resolve", "ignore") and ref.source == "feedback" and group:
+            # Also when nothing changed: the group is then already closed this
+            # way, and its rows may be open from a failed or older closing.
+            try:
+                await asyncio.to_thread(inbox.close_feedback_rows, ref.fingerprint,
+                                        group.open_record_ids, admin["id"])
+            except Exception:
+                logger.exception("incident inbox: closing user_feedback rows failed")
+                dismiss_failed.append(ref.fingerprint)
         if body.action == "resolve" and ref.source == "errors" and group:
+            # Also when nothing changed: the group is then already resolved,
+            # and its rows may still be open from a failed or older closing.
             try:
                 ids = group.open_record_ids
                 if "errors" in snap.truncated:   # rows past the scan window too (CR nit c)
@@ -269,12 +354,16 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
             except Exception:
                 logger.exception("incident inbox: dismissing error_logs rows failed")
                 dismiss_failed.append(ref.fingerprint)
+        if result.get("changed"):
+            changed += 1
 
     logger.info("incident_group_action action=%s groups=%d changed=%d conflicts=%d dismiss_failed=%d",
                 body.action, len(seen), changed, len(conflicts), len(dismiss_failed))
     out = {"changed": changed, "conflicts": conflicts, "dismiss_failed": dismiss_failed}
+    if reopen_warnings:
+        out["warnings"] = reopen_warnings
     processed_ok = len(seen) - len(conflicts)
     if conflicts and processed_ok == 0:
         status_code = 503 if write_failed and write_failed == len(conflicts) else 409
-        return JSONResponse(status_code=status_code, content=IncidentBulkOut(**out).model_dump())
+        return JSONResponse(status_code=status_code, content=IncidentBulkOut(**out).model_dump(exclude_unset=True))
     return out

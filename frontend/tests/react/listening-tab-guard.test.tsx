@@ -214,6 +214,9 @@ async function mountTab(examRoom = false, url = `/listening/test/session?id=${cu
   fireEvent.click(await tab.findByRole('button', { name: 'Resume test' }));
   await tab.findByLabelText('Answer 1');
   await flushMicrotasks();
+  // A second tab asks for the write right three times before it says "another tab".
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  await flushMicrotasks();
   return { container, tab, unmount: rendered.unmount };
 }
 
@@ -472,5 +475,101 @@ describe('LISTENING-TAB-GUARD-1 (D-282): single-writer tab guard outside ExamRoo
     // Finish Tab A submit cleanly.
     resolveSubmit({ attempt_id: server.attemptId, score: 1, total: 2, band_estimate: 6.5, answers: [] });
     await flushMicrotasks();
+  });
+});
+
+describe('item 1255: Back, then Forward', () => {
+  const LOCK = 'exam-room:listening:att-guard-1';
+  const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const show = () => act(async () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })); });
+  const field = (room: { tab: ReturnType<typeof within> }) => room.tab.getByLabelText('Answer 1') as HTMLInputElement;
+
+  it.each([['the current player', false], ['the new room', true]])('%s: a page kept by the browser comes back without its lock; it can be typed in again and unsaved text is kept', async (_name, room) => {
+    const a = await mountTab(room as boolean);
+    await later(300);
+    fireEvent.change(field(a), { target: { value: 'alpha' } });
+    await later(600);
+    expect(server.answers.get(1)).toBe('alpha');
+    server.failNextPatchStatus = 503;
+    fireEvent.change(field(a), { target: { value: 'alpha beta' } });
+    await later(600);
+    const lateError = browser.locks.cancel(LOCK);
+    server.failNextPatchStatus = null;
+    let answer = () => {};
+    const read = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (path: string) => { if (path.includes('/in-progress')) await new Promise<void>((done) => { answer = done; }); return read(path); });
+    await show();
+    lateError();
+    // A retry that comes due while the tab may not write must not count as saved.
+    const sent = server.patchCalls.length;
+    await later(4_000);
+    expect(field(a).matches(':disabled')).toBe(true);
+    expect(a.tab.queryByText(EXAM_ROOM_STRINGS_EN.otherTabStuck)).toBeNull();
+    expect(server.patchCalls).toHaveLength(sent);
+    await act(async () => { answer(); });
+    await later(1_000);
+    expect(field(a)).toMatchObject({ disabled: false, value: 'alpha beta' });
+    expect(server.answers.get(1)).toBe('alpha beta');
+    fireEvent.change(field(a), { target: { value: 'alpha beta c' } });
+    await later(600);
+    expect(server.answers.get(1)).toBe('alpha beta c');
+  });
+
+  it('an answer another tab changed meanwhile is not overwritten', async () => {
+    const a = await mountTab(false);
+    fireEvent.change(field(a), { target: { value: 'alpha' } });
+    await later(600);
+    server.failNextPatchStatus = 503;
+    fireEvent.change(field(a), { target: { value: 'alpha beta' } });
+    await later(600);
+    server.failNextPatchStatus = null;
+    const lateError = browser.locks.cancel(LOCK);
+    server.answers.set(1, 'other');
+    await show(); lateError();
+    await later(5_000);
+    expect(field(a)).toMatchObject({ disabled: false, value: 'other' });
+    expect(server.answers.get(1)).toBe('other');
+  });
+
+  it('a browser without locks: the page that comes back reads the server before it can be typed in', async () => {
+    delete (navigator as any).locks;
+    const a = await mountTab(false);
+    fireEvent.change(field(a), { target: { value: 'alpha' } });
+    await later(600);
+    server.answers.set(1, 'other');
+    await show();
+    await later(100);
+    expect(field(a)).toMatchObject({ disabled: false, value: 'other' });
+  });
+
+  it('the answers cannot be read on return: says so, and Reload works once the network is back', async () => {
+    const a = await mountTab(false);
+    const read = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async () => { throw new TypeError('offline'); });
+    const lateError = browser.locks.cancel(LOCK);
+    await show(); lateError(); await later(100);
+    expect(a.tab.getByText('Could not load your saved answers. Check your connection, then select Reload.')).toBeTruthy();
+    expect(field(a).matches(':disabled')).toBe(true);
+    api.getWith.mockImplementation(read);
+    fireEvent.click(a.tab.getByRole('button', { name: 'Reload' }));
+    await later(100);
+    expect(field(a).matches(':disabled')).toBe(false);
+  });
+
+  it('left and entered again in the same page while the last save takes two seconds: waits, no notice, and shows that save', async () => {
+    const a = await mountTab(false);
+    fireEvent.change(field(a), { target: { value: 'alpha' } });
+    await later(600);
+    const save = api.patchWith.getMockImplementation()!;
+    api.patchWith.mockImplementation(async (path: string, body: any) => { await new Promise((done) => { setTimeout(done, 2_000); }); return save(path, body); });
+    fireEvent.change(field(a), { target: { value: 'alpha beta' } });
+    a.unmount();
+    const b = await mountTab(false);
+    await later(500);
+    expect(b.container.querySelector('[data-room-tab-notice]')).toBeNull();
+    expect(field(b).matches(':disabled')).toBe(true);
+    await later(2_500);
+    expect(b.container.querySelector('[data-room-tab-notice]')).toBeNull();
+    expect(field(b)).toMatchObject({ disabled: false, value: 'alpha beta' });
   });
 });

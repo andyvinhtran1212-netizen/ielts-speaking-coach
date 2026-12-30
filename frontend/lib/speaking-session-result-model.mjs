@@ -5,6 +5,8 @@
 // compatibility fallback for completed legacy rows whose aggregate columns were
 // never backfilled.
 
+import { formatVnDay } from './writing-assignment-deadline.mjs';
+
 const BAND_KEYS = Object.freeze(['fc', 'lr', 'gra', 'p']);
 
 const GRAMMAR_CATEGORY_LABELS = Object.freeze({
@@ -676,16 +678,29 @@ function inspectResponseContribution(response) {
   return { hasCrit, hasRowOverall, uncertain };
 }
 
+function isFollowupQuestion(question) {
+  return String(question?.question_type || '') === 'followup';
+}
+
 function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall, isContentPurged = false }) {
   if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
-  const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
+  const followupIds = new Set(
+    questions
+      .filter(isFollowupQuestion)
+      .map((question) => String(question?.id || ''))
+      .filter(Boolean),
+  );
+  const coreQuestions = questions.filter((question) => !isFollowupQuestion(question));
+  if (coreQuestions.length === 0) return null;
+  const coreResponses = responses.filter((response) => !followupIds.has(String(response?.question_id || '')));
+  const byQuestion = new Map(coreResponses.map((response) => [String(response?.question_id || ''), response]));
   const countedRows = [];
-  for (const question of questions) {
+  for (const question of coreQuestions) {
     const response = byQuestion.get(String(question?.id || '')) || null;
     if (isScoredGradedResponse(response, isContentPurged)) countedRows.push(response);
   }
   const graded = countedRows.length;
-  const total = questions.length;
+  const total = coreQuestions.length;
   if (graded <= 0 || graded >= total) return null;
 
   if (isContentPurged) {
@@ -696,7 +711,7 @@ function partialGradingSummary(questions, responses, { isSealed, isCompleted, ov
     };
   }
 
-  const inspected = responses.map((response) => ({
+  const inspected = coreResponses.map((response) => ({
     response,
     ...inspectResponseContribution(response),
   }));
@@ -783,20 +798,6 @@ const CRITERIA_SHORT_LABELS = Object.freeze([
   ['p', 'P'],
 ]);
 
-function formatDayMonth(raw) {
-  if (!raw) return '';
-  const date = new Date(String(raw));
-  if (Number.isNaN(date.getTime())) return '';
-  const parts = new Intl.DateTimeFormat('vi-VN', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-  }).formatToParts(date);
-  const day = parts.find((part) => part.type === 'day')?.value;
-  const month = parts.find((part) => part.type === 'month')?.value;
-  return day && month ? `${day}/${month}` : '';
-}
-
 function compareBandPair(prevRaw, currRaw) {
   const prev = roundHalf(prevRaw);
   const curr = roundHalf(currRaw);
@@ -835,10 +836,34 @@ export function buildPreviousSameTopicComparison(session, currentBands, currentO
   return {
     sessionId: prevSessionId,
     href: `/result?session_id=${encodeURIComponent(prevSessionId)}`,
-    dateLabel: formatDayMonth(prev.completed_at || prev.started_at),
+    dateLabel: formatVnDay(prev.completed_at || prev.started_at),
     overall,
     criteria,
   };
+}
+
+const FINISH_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Every question has its answer on the server, only the session is still open: the completion may be on its way.
+ * Past `resume_expires_at` the server refuses to complete the session, so there is nothing left to wait for.
+ */
+export function awaitsCompletion(session, now = Date.now()) {
+  if (Date.parse(session?.resume_expires_at || '') <= now) return false;
+  const questions = Array.isArray(session?.questions) ? session.questions : [];
+  const answered = new Set((Array.isArray(session?.responses) ? session.responses : [])
+    .map((response) => String(response?.question_id ?? '')));
+  return session?.status !== 'completed' && session?.results_sealed !== true
+    && questions.length > 0 && questions.every((question) => answered.has(String(question?.id ?? question?.question_id)));
+}
+
+/** Where the learner can close such a session: the practice page does it on opening, for 24 hours after the start. */
+export function finishSessionHref(session, now = Date.now()) {
+  const started = Date.parse(session?.started_at || session?.created_at || '');
+  const id = String(session?.id || session?.session_id || '');
+  if (!id || session?.mode !== 'test_part' || !awaitsCompletion(session, now)) return '';
+  if (!(now - started < FINISH_WINDOW_MS)) return '';
+  return `/practice/session?session_id=${encodeURIComponent(id)}`;
 }
 
 export function buildSessionResult(session, categoriesPayload = null, audioItems = []) {
@@ -892,6 +917,7 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     startedAt: session?.started_at || session?.created_at || null,
     completedAt: session?.completed_at || null,
     isCompleted,
+    finishHref: finishSessionHref(session),
     isPractice,
     isSealed,
     isMockSitting: Boolean(session?.sitting_id),

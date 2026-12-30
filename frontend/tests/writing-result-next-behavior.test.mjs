@@ -112,10 +112,13 @@ describe('writing-result pure state contract', () => {
     assert.equal(classifyWritingResult({ essay: { status: 'graded' } }).kind, 'not-delivered');
     assert.equal(classifyWritingResult({ essay: { status: 'delivered' } }).kind, 'not-delivered');
     assert.equal(classifyWritingResult({ essay: { status: 'delivered' }, feedback: { feedback_json: {} } }).kind, 'ready');
+    assert.equal(classifyWritingResult({ essay: { status: 'delivered' }, feedback: null, feedback_unavailable: true }).kind, 'error');
   });
 
   test('keeps band, word-count, tip and regrade mappings deterministic', () => {
     assert.equal(writingBandLabel({}, { overallBandScore: 6.5 }), 'Band 6.5');
+    assert.equal(writingBandLabel({ overall_band_score: 6 }, {}), 'Band 6.0');
+    assert.equal(writingBandLabel({}, {}), 'Band —');
     assert.equal(countWritingWords('  one   two\nthree '), 3);
     assert.equal(essayTaskToTipTask('task1_academic'), 'task_1');
     assert.deepEqual(selectWritingTips([

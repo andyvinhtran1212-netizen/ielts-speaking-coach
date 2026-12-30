@@ -7,6 +7,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Activity } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -45,13 +46,15 @@ vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   },
   sharedAuthMe: (...args: unknown[]) => profile.sharedAuthMe(...(args as [])),
 }));
-vi.mock('next/dynamic', () => ({
-  default: () => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
-    return <p>hub {skill} for {accountId}</p>;
-  },
-}));
+const LazyHub = vi.hoisted(() => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
+  return <p>hub {skill} for {accountId}</p>;
+});
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => LazyHub }));
+// The /reading entry still loads its hub with next/dynamic.
+vi.mock('next/dynamic', () => ({ default: () => LazyHub }));
 
 type Body = Record<string, unknown>;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function payload(skill: string, over: Body = {}): Body {
   return {
@@ -125,6 +128,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   replace.mockReset();
   window.history.replaceState(null, '', '/');
@@ -208,7 +212,7 @@ it('a Speaking starter opens its session through POST /sessions (T25s)', async (
   const button = within(block).getByRole('button', { name: 'Bắt đầu' });
   expect(within(block).queryByRole('link')).toBeNull();
   await act(async () => { fireEvent.click(button); });
-  expect(post).toHaveBeenCalledWith('/sessions', { mode: 'practice', part: 2, topic: 'Hometown' });
+  expect(post).toHaveBeenCalledWith('/sessions', { mode: 'practice', part: 2, topic: 'Hometown', client_session_id: expect.stringMatching(UUID) });
   await waitFor(() => expect(push).toHaveBeenCalledWith('/practice/session?session_id=sess-1'));
   expect(admission).toHaveBeenCalledWith('speaking', { session_id: 'sess-1' });
 });
@@ -271,6 +275,22 @@ it('the Writing catalogue also leads to the guides and the outlines; other skill
   mount('reading', payload('reading', FULL));
   await screen.findByRole('region', { name: 'Kho bài luyện' });
   expect(screen.queryByRole('link', { name: /Dàn bài/ })).toBeNull();
+});
+
+it('an empty Writing catalogue has no "Tất cả đề" link; the reading links, the other skills and the retry stay', async () => {
+  const empty = { ...FULL, catalog: [] };
+  const writing = mount('writing', payload('writing', empty));
+  const block = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(within(block).queryByRole('link', { name: /Tất cả đề/ })).toBeNull();
+  expect(within(block).getAllByRole('link').map((link) => link.getAttribute('href')))
+    .toEqual(['/library/writing-guides', '/writing/dashboard?tab=tips']);
+  writing.unmount();
+  const listening = mount('listening', payload('listening'));
+  expect((await screen.findByRole('link', { name: 'Tất cả đề Listening ›' })).getAttribute('href')).toBe('/listening/tests');
+  listening.unmount();
+  mount('writing', payload('writing', { ...empty, degraded: ['catalog'] }));
+  const failed = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  expect(within(failed).getByRole('button', { name: /Thử lại/ })).toBeTruthy();
 });
 
 it('Listening and Reading never show a credit line', async () => {
@@ -479,6 +499,23 @@ it('HUB-CREDITS-METERING-1: not_metered shows self-chosen no-credit copy without
   }
 });
 
+it('item 1176: with no Writing prompts the hub does not speak of self-chosen Writing; every other credits line stays', async () => {
+  const notMetered = { total: 0, metering: 'not_metered' };
+  const lineOf = async (skill: 'speaking' | 'writing', over: Body) => {
+    const view = mount(skill, payload(skill, { ...FULL, ...over }));
+    await screen.findByRole('region', { name: 'Kho bài luyện' });
+    const text = document.body.textContent ?? '';
+    view.unmount();
+    return text;
+  };
+  expect(await lineOf('writing', { credits: notMetered, catalog: [] })).not.toContain('không trừ lượt chấm AI');
+  expect(await lineOf('writing', { credits: notMetered, catalog: [], degraded: ['catalog'] })).not.toContain('không trừ lượt chấm AI');
+  expect(await lineOf('writing', { credits: notMetered })).toContain('Bài luyện Writing tự chọn hiện không trừ lượt chấm AI.');
+  expect(await lineOf('speaking', { credits: notMetered, catalog: [] })).toContain('Bài luyện Speaking tự chọn hiện không trừ lượt chấm AI.');
+  expect(await lineOf('writing', { credits: { total: 7, metering: 'metered' }, catalog: [] })).toContain('Lượt chấm AI còn lại: 7');
+  expect(await lineOf('writing', { credits: { total: 0, metering: 'metered' }, catalog: [] })).toContain('Bạn đã hết lượt chấm AI.');
+});
+
 it('HUB-CREDITS-METERING-1: unknown metering or null credits prints nothing on Speaking/Writing hubs', async () => {
   for (const credits of [
     { total: 0, metering: 'unknown' },
@@ -538,7 +575,7 @@ it('HUB-V2-FRAME-1: wraps SkillHub in .av2-root + LearnerShell with active Pract
   expect(getComputedStyle(plainLink).textDecoration).toBe('underline');
 });
 
-it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, renders v2 PageState without mounting classic children', async () => {
+it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, opens the v2 hub at once without mounting classic children', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   const { LEARNER_V2_HINT_PREFIX } = await import('@/components/learner/skill-hub/use-learner-v2');
   window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
@@ -560,8 +597,7 @@ it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, renders v2 PageState wi
       <OldSpeaking />
     </SkillHubSwitch>,
   );
-  expect(view.container.querySelector('.av2-root')).toBeTruthy();
-  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+  expect(screen.getByText('hub speaking for learner-1')).toBeTruthy();
   expect(screen.queryByText('old speaking')).toBeNull();
   expect(view.container.querySelector('aver-chrome')).toBeNull();
   expect(classicApiSpy).not.toHaveBeenCalled();
@@ -592,7 +628,7 @@ it('HUB-V2-NO-FLASH-1: hint=on resolving profile=off falls back to classic and u
   expect(profile.sharedAuthMe).toHaveBeenCalledTimes(1);
 });
 
-it('HUB-V2-NO-FLASH-1: hint=on past 4s timeout falls back to classic, and switches to hub if profile=on arrives later', async () => {
+it('HUB-V2-NO-FLASH-1: hint=on past 4s keeps the open hub, and a late profile=off still goes back to classic', async () => {
   vi.useFakeTimers();
   try {
     const { SkillHubSwitch, HUB_HINT_WAIT_MS } = await import('@/components/learner/skill-hub/skill-hub-switch');
@@ -609,17 +645,18 @@ it('HUB-V2-NO-FLASH-1: hint=on past 4s timeout falls back to classic, and switch
         <p>old writing</p>
       </SkillHubSwitch>,
     );
-    expect(screen.getByText('Đang mở Writing')).toBeTruthy();
+    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
     expect(screen.queryByText('old writing')).toBeNull();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 10); });
-    expect(screen.getByText('old writing')).toBeTruthy();
+    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
 
     await act(async () => {
-      profile.current = fullProfile('learner-1', true);
+      profile.current = fullProfile('learner-1', false);
       profile.listeners.forEach((l) => l());
     });
-    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
+    expect(screen.getByText('old writing')).toBeTruthy();
+    expect(window.localStorage.getItem(`${LEARNER_V2_HINT_PREFIX}learner-1`)).toBe('0');
   } finally {
     vi.useRealTimers();
   }
@@ -807,7 +844,7 @@ it('SPEAKING-CARDS-HUB-V2-1: blocked, loading, and error Speaking hub states do 
   const loadingView = render(<SkillHub skill="speaking" accountId="learner-1" />);
   expect(screen.getByText('Đang tải Speaking')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Theo dõi bài nói' })).toBeNull();
-  expect(getWith).not.toHaveBeenCalled();
+  expect(getWith.mock.calls.filter(([url]) => url !== '/api/me/credits/summary')).toHaveLength(0);
   loadingView.unmount();
 
   // 3. Error hub
@@ -817,7 +854,7 @@ it('SPEAKING-CARDS-HUB-V2-1: blocked, loading, and error Speaking hub states do 
   const errorView = render(<SkillHub skill="speaking" accountId="learner-1" />);
   expect(await screen.findByText('Chưa tải được trang Speaking.')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Theo dõi bài nói' })).toBeNull();
-  expect(getWith).not.toHaveBeenCalled();
+  expect(getWith.mock.calls.filter(([url]) => url !== '/api/me/credits/summary')).toHaveLength(0);
   errorView.unmount();
 });
 
@@ -978,5 +1015,139 @@ it('558: a Speaking starter that meets a dead network answers in Vietnamese; a c
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
   await waitFor(() => expect((screen.getByRole('button', { name: 'Bắt đầu' }) as HTMLButtonElement).disabled).toBe(false));
   expect(showToast).toHaveBeenCalledTimes(1);
+  delete (window as { showToast?: unknown }).showToast;
+});
+
+/** Item 927: [what, the two server fields, the line]. */
+const CLASS_LINES = [
+  ['still open', { class_due_at: '2026-12-25T12:00:00Z', class_closed: false }, 'Bài của lớp · hạn 19:00, 25/12'],
+  ['past the deadline', { class_due_at: '2026-12-25T12:00:00Z', class_closed: true }, 'Đã quá hạn nộp cho lớp. Bạn vẫn làm tiếp được để luyện.'],
+  ['fields left out', {}, null],
+  ['fields empty', { class_due_at: null, class_closed: null }, null],
+] as const;
+
+it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  // Dates outside the current year carry the year, so the clock is pinned to the year of the data.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T03:00:00Z') });
+  mount('listening', payload('listening', { resume: [{ kind: 'listening', title: 'Test 2', state: 'in_progress', href: '/listening/x', updated_at: '2026-12-20T03:00:00Z', ...fields }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp' });
+  const row = within(block).getByRole('listitem');
+  expect(within(row).getByRole('link', { name: 'Làm tiếp' })).toBeTruthy();
+  if (line) expect(within(row).getByText(line)).toBeTruthy();
+  else expect(row.textContent).not.toMatch(/lớp|hạn/);
+});
+
+// Item 1047: the ID of a Speaking start, and the button on the way back.
+const speakingStart = (topic = 'Work', part = 1) => payload('speaking', {
+  starter: { title: topic, meta: '', href: '/speaking', session_params: { mode: 'practice', part, topic }, uses_credit: false },
+});
+const startButton = () => screen.getByRole('button', { name: 'Bắt đầu' }) as HTMLButtonElement;
+const free = () => waitFor(() => expect(startButton().disabled).toBe(false));
+/** Presses "Bắt đầu" and gives the ID it sent. */
+async function pressStart() {
+  await free();
+  const sent = post.mock.calls.length;
+  await act(async () => { fireEvent.click(startButton()); });
+  expect(post).toHaveBeenCalledTimes(sent + 1);
+  const id = (post.mock.calls[sent][1] as Body).client_session_id;
+  expect(id).toMatch(UUID);
+  return id;
+}
+const status = (code: number) => Object.assign(new Error(`HTTP ${code}`), { status: code });
+
+it.each<[string, () => Error, boolean]>([
+  ['a dead network', () => new TypeError('Failed to fetch'), true],
+  ['a cancelled request', () => new DOMException('gone', 'AbortError'), true],
+  ['502', () => status(502), true],
+  ['429', () => status(429), true],
+  ['409', () => status(409), false],
+  ['422', () => status(422), false],
+])('1047: pressing again after %s asks for the session it may have made, or a new one if refused', async (_name, failure, same) => {
+  mount('speaking', speakingStart());
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  post.mockRejectedValueOnce(failure());
+  const first = await pressStart();
+  expect(await pressStart() === first).toBe(same);
+});
+
+it('1047: a browser without crypto.randomUUID (Safari 15.0 to 15.3) still starts a session', async () => {
+  const bytes = globalThis.crypto;
+  vi.stubGlobal('crypto', { getRandomValues: (array: Uint8Array<ArrayBuffer>) => bytes.getRandomValues(array) });
+  try {
+    mount('speaking', speakingStart());
+    await screen.findByRole('button', { name: 'Bắt đầu' });
+    await pressStart();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('1047: a session made but not yet opened is asked for again; another part gets its own ID', async () => {
+  const view = mount('speaking', speakingStart());
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  admission.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  const first = await pressStart();
+  post.mockRejectedValueOnce(status(502));
+  expect(await pressStart()).toBe(first);
+  await free();
+  get.mockResolvedValue(speakingStart('Work', 2));
+  view.rerender(<SkillHub skill="speaking" accountId="learner-2" />);
+  await free();
+  expect(await pressStart()).not.toBe(first);
+});
+
+it('1047: Back from the player finds the button free, and the next start is a new session', async () => {
+  push.mockClear();
+  mount('speaking', speakingStart());
+  cleanup();
+  const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}><SkillHub skill="speaking" accountId="learner-1" /></Activity>;
+  const view = render(page('visible'));
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  const first = await pressStart();
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  expect((screen.getByRole('button', { name: 'Đang mở…' }) as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(page('hidden'));
+  view.rerender(page('visible'));
+  expect(await pressStart()).not.toBe(first);
+});
+
+it('1047: a page the browser restores finds the button free', async () => {
+  const assign = vi.fn();
+  vi.stubGlobal('location', { ...window.location, assign });
+  mount('speaking', speakingStart());
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  admission.mockResolvedValueOnce('/pages/practice.html?session_id=sess-1');
+  const first = await pressStart();
+  await waitFor(() => expect(assign).toHaveBeenCalledWith('/pages/practice.html?session_id=sess-1'));
+  const shown = (persisted: boolean) => act(async () => {
+    window.dispatchEvent(Object.defineProperty(new Event('pageshow'), 'persisted', { value: persisted }));
+  });
+  await shown(false);
+  expect(screen.queryByRole('button', { name: 'Bắt đầu' })).toBeNull();
+  await shown(true);
+  expect(await pressStart()).not.toBe(first);
+  vi.unstubAllGlobals();
+});
+
+it('1047: a start that ends after the learner left opens nothing and says nothing', async () => {
+  push.mockClear();
+  const showToast = vi.fn();
+  Object.assign(window, { showToast });
+  mount('speaking', speakingStart());
+  cleanup();
+  const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}><SkillHub skill="speaking" accountId="learner-1" /></Activity>;
+  const view = render(page('visible'));
+  await screen.findByRole('button', { name: 'Bắt đầu' });
+  let made = (_: unknown) => {};
+  post.mockImplementationOnce(() => new Promise((resolve) => { made = resolve; }));
+  const first = await pressStart();
+  view.rerender(page('hidden'));
+  await act(async () => { made({ id: 'sess-1' }); });
+  view.rerender(page('visible'));
+  await free();
+  expect(push).not.toHaveBeenCalled();
+  expect(showToast).not.toHaveBeenCalled();
+  expect(await pressStart()).toBe(first);
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
   delete (window as { showToast?: unknown }).showToast;
 });

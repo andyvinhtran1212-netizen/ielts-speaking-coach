@@ -23,14 +23,14 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   selfPacedNotice: 'Đã bắt đầu thì các phần chạy liền nhau, không dừng giữa các phần.',
 
   timeRemaining: 'Còn lại',
-  fiveLeft: 'Còn 5 phút',
+  fiveLeft: 'Còn dưới 5 phút',
   timeUp: 'Hết giờ',
 
   saving: 'Đang lưu…',
   /** @param {string} t */
   savedAt: (t) => `Đã lưu lúc ${t}`,
   notSaved: 'Chưa lưu được, đang thử lại',
-  notSavedStopped: 'Chưa lưu được',
+  saveFailed: 'Chưa lưu được.',
   retry: 'Thử lưu lại',
 
   /** @param {number} n @param {number} total */
@@ -72,7 +72,10 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   returnToTest: 'Quay lại làm tiếp',
   waitingConnection: 'Chờ kết nối',
   submitBusySaving: 'Đang lưu bài…',
+  submitNotSaved: 'Bài chưa lưu xong',
+  submitSaveFailed: 'Bài chưa lưu được. Hãy bấm Thử lưu lại.',
   submitBusySubmitting: 'Đang nộp…',
+  submitOpening: 'Đang mở bài…',
   submitReadOnly: 'Bài này đang mở ở tab khác',
 
   /** @param {string | null} t */
@@ -98,6 +101,7 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   otherTabOnceAudioWarning: 'Chuyển sang tab này sẽ dừng bài nghe ở tab kia và phát tiếp theo thời gian đã trôi của lượt làm. Phần âm thanh bị lỡ hoặc đã qua sẽ không nghe lại được.',
   useThisTab: 'Dùng tab này',
   otherTabStuck: 'Tab kia không phản hồi. Bạn đóng tab đó rồi bấm Tải lại.',
+  tabLoadFailed: 'Chưa tải được câu trả lời đã lưu. Bạn kiểm tra kết nối rồi bấm Tải lại.',
   reload: 'Tải lại',
 
   submitting: 'Đang nộp bài…',
