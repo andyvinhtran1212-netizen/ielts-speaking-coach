@@ -857,7 +857,7 @@ def _settle_writing_credit_after_grade(
             )
 
         rows = (
-            supabase_admin.table("writing_essays").select("review_mode, sitting_id")
+            supabase_admin.table("writing_essays").select("review_mode, sitting_id, status")
             .eq("id", essay_id).limit(1).execute()
         ).data or []
         if rows and rows[0].get("review_mode") == "ai_instant":
@@ -875,8 +875,9 @@ def _settle_writing_credit_after_grade(
             delivery = credits.deliver_writing_essay_instant(essay_id)
             if delivery is None:
                 return False                      # RPC error, already logged there
-            if delivery == "delivered":
-                writing_assignment_status_sync.mark_assignment_delivered(essay_id)
+            if delivery == "delivered" or rows[0].get("status") == "delivered":
+                if not writing_assignment_status_sync.mark_assignment_delivered(essay_id):
+                    return False
     except Exception as exc:  # noqa: BLE001
         logger.warning("[credits] writing settle after grade failed essay=%s: %s", essay_id, exc)
         return False
@@ -1403,12 +1404,9 @@ def _fence_running_job_for_persist(
     return bool(fence_res.data or [])
 
 
-def _persist_grade(
-    essay_id: str, job_id: str, attempt_no: int, feedback_row: dict, result,
-    fenced_at: Optional[str],
-) -> bool:
-    """Write the graded version, move the pointer, close the job. Sync: run it in
-    one worker thread. True when this attempt still owned the job at the end."""
+def _persist_grade(essay_id: str, job_id: str, feedback_row: dict, result) -> None:
+    """Write the graded version and move the pointer. Sync: run it in one worker
+    thread. An error here still goes to ``_handle_grade_failure``."""
     # GV-1b — versioned write. First grade → version 1; regrade → next
     # version (kept, NOT overwriting prior versions, so they stay
     # compare-able). Idempotent on job_id: a re-invoked BG task for the same
@@ -1462,6 +1460,77 @@ def _persist_grade(
         essay_update,
     ).eq("id", essay_id).execute()
 
+
+def _reopen_review_after_regrade(essay_id: str) -> None:
+    """647 (D-778): an instructor's regrade is saved and its credit settled. While the
+    essay is still 'graded' (not auto-delivered), a delivered instructor_reviews row
+    goes back to 'claimed' so the instructor can deliver again. Idempotent; never
+    touches writing_assignments. Raises on a database error."""
+    cur_rows = (
+        supabase_admin.table("writing_essays")
+        .select("status")
+        .eq("id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if cur_rows and cur_rows[0].get("status") == "graded":
+        from services import instructor_workflow
+        from uuid import UUID
+        instructor_workflow.reopen_review_after_regrade(UUID(essay_id))
+
+
+def _settle_and_close(
+    essay: dict, essay_id: str, job_id: str, attempt_no: int, result,
+    fenced_at: Optional[str], *, reopen_review: bool = False,
+) -> bool:
+    """WRITING-SETTLE-BEFORE-CLOSE-1 (1231, D-1601): run the post-grade steps, then
+    close the job. Same order as ``_reconcile_completed_job_sync``. False leaves the
+    job 'running', so ``reap_stuck_grading_jobs`` finishes the remaining steps."""
+    # 1. Confirm ownership and refresh started_at, so the sweep does not start
+    # while these steps run.
+    close_started_at = fenced_at
+    if fenced_at is not None:
+        close_started_at = _now()
+        if not _fence_running_job_for_persist(job_id, attempt_no, fenced_at, close_started_at):
+            logger.warning(
+                "[grade %s] job=%s lost ownership fence before assignment/credit/review side effects",
+                essay_id, job_id,
+            )
+            return False
+
+    # 2. W-ASSIGN-STATUS — the linked assignment follows the essay to 'graded'.
+    # Idempotent and forward-only (WHERE status='submitted').
+    if not writing_assignment_status_sync.mark_assignment_graded(essay_id):
+        logger.warning(
+            "[grade %s] job=%s assignment sync failed; leaving job running for the sweep",
+            essay_id, job_id,
+        )
+        return False
+
+    # 3. COURSEACCESS-0055 plan 5.6: commit the credit and deliver an ai_instant
+    # essay, only after the grade is saved.
+    if not _settle_writing_credit_after_grade(
+        essay_id, is_self_practice_hint=bool(essay.get("is_self_practice")),
+    ):
+        logger.warning(
+            "[grade %s] job=%s credit/delivery settle incomplete; leaving job running for the sweep",
+            essay_id, job_id,
+        )
+        return False
+
+    # 4. Instructor tier: idempotent instructor_reviews row. An error leaves the
+    # job open, so the sweep retries it.
+    if result.grading_tier == GradingTier.INSTRUCTOR:
+        from services import instructor_workflow
+        from uuid import UUID
+        instructor_workflow.create_review(UUID(essay_id))
+
+    # 4b. 647 (D-778): the review reopens before the job closes. An error leaves the
+    # job open, so the sweep retries it (it reads the same job_payload flag).
+    if reopen_review:
+        _reopen_review_after_regrade(essay_id)
+
+    # 5. Close the job LAST, against the timestamp written in step 1.
     comp_q = (
         supabase_admin.table("writing_jobs")
         .update({
@@ -1472,86 +1541,37 @@ def _persist_grade(
         .eq("status", "running")
         .eq("attempt_count", attempt_no)
     )
-    if fenced_at is not None:
-        comp_q = comp_q.eq("started_at", fenced_at)
-    return bool(comp_q.execute().data or [])
+    if close_started_at is not None:
+        comp_q = comp_q.eq("started_at", close_started_at)
+    closed = bool(comp_q.execute().data or [])
+    if close_started_at is not None and not closed:
+        logger.warning(
+            "[grade %s] job=%s lost completion fence after assignment/credit/review side effects",
+            essay_id, job_id,
+        )
+        return False
+    return True
 
 
 def _persist_grade_and_follow_up(
     essay: dict, job_id: str, attempt_no: int, feedback_row: dict, result,
     fenced_at: Optional[str], *, reopen_review: bool = False,
 ) -> bool:
-    """``_persist_grade``, then the steps that need a committed grade. Sync: run
-    it in one worker thread. False when another attempt took the job over."""
+    """``_persist_grade``, then ``_settle_and_close``. Sync: run it in one worker
+    thread. False when the job was left open or another attempt took it over."""
     essay_id = feedback_row["essay_id"]
-    completed = _persist_grade(essay_id, job_id, attempt_no, feedback_row, result, fenced_at)
-    if fenced_at is not None and not completed:
-        logger.warning(
-            "[grade %s] job=%s lost completion fence before assignment/credit/review side effects",
-            essay_id,
-            job_id,
+    _persist_grade(essay_id, job_id, feedback_row, result)
+    try:
+        return _settle_and_close(
+            essay, essay_id, job_id, attempt_no, result, fenced_at,
+            reopen_review=reopen_review,
+        )
+    except Exception:  # noqa: BLE001 — the grade is saved: never requeue or fail it
+        logger.exception(
+            "[grade %s] job=%s post-grade settle/close failed; leaving job running for the sweep",
+            essay_id, job_id,
         )
         return False
-
-    # W-ASSIGN-STATUS — the linked assignment follows the essay to
-    # 'graded' (+ graded_at). Called only after every grade write above
-    # committed, so a failed pointer/job write cannot leave the assignment
-    # 'graded' over an essay that is then marked failed. Best-effort,
-    # idempotent and forward-only (WHERE status='submitted'): a re-run or a
-    # regrade of a delivered essay never moves the assignment backwards.
-    writing_assignment_status_sync.mark_assignment_graded(essay_id)
-
-    # COURSEACCESS-0055 plan 5.6: commit the credit (and deliver an
-    # ai_instant essay) only after the pointer and job writes above, so a
-    # write that fails and requeues never commits a grade that is retried.
-    _settle_writing_credit_after_grade(
-        essay_id, is_self_practice_hint=bool(essay.get("is_self_practice")),
-    )
-
-    # Sprint 2.7d.1 — Instructor tier: post-grading hook creates
-    # an instructor_reviews queue row so the admin queue page
-    # surfaces this essay for human review. Idempotent — a
-    # retried grade run will see the existing row and no-op.
-    # Failure to create the row logs but does not fail the grade
-    # — the essay still has its AI Pass 1 feedback persisted; an
-    # admin can manually create the review row if needed (or
-    # reschedule the grade so the create_review hook re-runs).
-    if result.grading_tier == GradingTier.INSTRUCTOR:
-        try:
-            from services import instructor_workflow
-            from uuid import UUID
-            instructor_workflow.create_review(UUID(essay_id))
-        except Exception:  # noqa: BLE001 — never block delivery on this
-            logger.exception(
-                "[grade %s] failed to create instructor review row "
-                "post-grading; manual create may be needed",
-                essay_id,
-            )
-
-    # 647 (D-778) — Instructor regrade completed (and credit settled): if
-    # the job requested reopen_review and the essay is still 'graded' (not
-    # auto-delivered), reopen a delivered instructor_reviews row back to
-    # 'claimed' so the instructor can re-deliver without touching
-    # writing_assignments.
-    if reopen_review:
-        try:
-            cur_rows = (
-                supabase_admin.table("writing_essays")
-                .select("status")
-                .eq("id", essay_id)
-                .limit(1)
-                .execute()
-            ).data or []
-            if cur_rows and cur_rows[0].get("status") == "graded":
-                from services import instructor_workflow
-                from uuid import UUID
-                instructor_workflow.reopen_review_after_regrade(UUID(essay_id))
-        except Exception:  # noqa: BLE001 — never fail the grading job on review reopen
-            logger.exception(
-                "[grade %s] failed to reopen instructor review row after regrade",
-                essay_id,
-            )
-    return True
 
 
 # ── Async BG grader task ─────────────────────────────────────────────
@@ -1861,9 +1881,8 @@ async def _bg_grade_essay(
             claim_started_at = persist_ts
 
         # One thread for the grade and everything that follows it: a cancelled
-        # task (shutdown between requests) still finishes both. The sweep only
-        # looks at open jobs, so nothing would repair a step skipped after the
-        # job is closed.
+        # task (shutdown between requests) still finishes both. The job closes
+        # last, so the sweep finishes any step that did not complete.
         completed = await asyncio.to_thread(
             _persist_grade_and_follow_up, essay, job_id, attempt_no, feedback_row, result,
             persist_ts if has_claimed_row else None,
@@ -2313,7 +2332,8 @@ def _reconcile_completed_job_sync(job: dict, essay: dict) -> bool:
     ptr_q.execute()
 
     # Idempotent post-grade steps BEFORE closing the job.
-    writing_assignment_status_sync.mark_assignment_graded(essay_id)
+    if not writing_assignment_status_sync.mark_assignment_graded(essay_id):
+        return False                              # job stays open for the next sweep
     # No hint: the settle reads ``is_self_practice`` itself and copes with an
     # environment that has not applied migration 515.
     if not _settle_writing_credit_after_grade(essay_id):
@@ -2326,6 +2346,10 @@ def _reconcile_completed_job_sync(job: dict, essay: dict) -> bool:
         from services import instructor_workflow
         from uuid import UUID
         instructor_workflow.create_review(UUID(essay_id))
+    # 647: the live run stopped before reopening the instructor's review.
+    payload = job.get("job_payload")
+    if essay_status == "graded" and isinstance(payload, dict) and payload.get("reopen_review"):
+        _reopen_review_after_regrade(essay_id)
 
     # Close writing_jobs LAST under CAS matching the snapshot read by the reaper.
     attempt_no = int(job.get("attempt_count") or 0)

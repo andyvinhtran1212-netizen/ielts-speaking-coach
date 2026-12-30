@@ -1379,7 +1379,10 @@ def release_results(
             clean = _without_lr_bands(stored[0])
             raw_exam_bands = {k: clean.get(k) or {} for k in ("final_bands", "ai_draft")}
 
-    response = supabase_admin.table("mock_exam_reviews").update({
+    # The checks above ran on the review as it was read. One signed off only
+    # since then has not been checked, so it takes the refusal path below.
+    seen_status = (review or {}).get("status")
+    released_rows = supabase_admin.table("mock_exam_reviews").update({
         "status":          "released",
         "released_at":     _now_iso(),
         "released_by":     str(admin_id),
@@ -1388,9 +1391,9 @@ def release_results(
         **raw_exam_bands,
     }).eq("id", str(review_id)).eq("claimed_by", str(admin_id)).eq(
         "status", "reviewed",
-    ).execute()
+    ).execute().data if seen_status == "reviewed" else []
 
-    if not response.data:
+    if not released_rows:
         existing = supabase_admin.table("mock_exam_reviews").select(
             "id, status, claimed_by, sitting_id, final_bands, released_at, released_by, release_channel, delivered_at",
         ).eq("id", str(review_id)).limit(1).execute()
@@ -1445,12 +1448,13 @@ def release_results(
                     review_id, cur["sitting_id"], admin_id, needs_unseal, needs_deliver,
                 )
                 return cur
+        refused_status = seen_status if cur["status"] == "reviewed" else cur["status"]
         raise ConflictError(
-            f"Review {review_id} is in status={cur['status']!r}; must be 'reviewed' "
+            f"Review {review_id} is in status={refused_status!r}; must be 'reviewed' "
             f"(final bands entered) before release."
         )
 
-    review = response.data[0]
+    review = released_rows[0]
     # Lift the seal on the sitting — scores become visible from here. The void
     # check above is a pre-read: a void committing after it (and after the
     # review flip, which void_sitting then leaves alone) must not be unsealed,

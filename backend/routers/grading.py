@@ -66,6 +66,7 @@ from services.length_warning import (
 )
 from services.off_topic_judge import OffTopicVerdict, get_judge
 from services.rate_limit import enforce_grading_rate_limit, record_grading_attempt
+from services.session_gate import device_label_from
 from services.grammar_check import (
     GrammarCheckResult,
     get_grammar_check_service,
@@ -689,6 +690,7 @@ async def grade_response_endpoint(
     background_tasks: BackgroundTasks = BackgroundTasks(),
     submission_id: str | None = Form(default=None),
     expected_revision: str | None = Form(default=None),
+    user_agent: str | None = Header(default=None, include_in_schema=False),
 ):
     """
     Nhận file ghi âm, chạy pipeline Whisper → Claude, trả kết quả chấm điểm đầy đủ.
@@ -787,7 +789,18 @@ async def grade_response_endpoint(
         logger.info("[grading] file size: %.2f MB", file_size / (1024 * 1024))
 
         if file_size == 0:
-            raise HTTPException(422, "File âm thanh trống")
+            # The mic can report itself open and still deliver nothing. Same code
+            # as an unheard answer: the page then asks for a new take instead of
+            # offering to send this empty one again. The label is for support.
+            logger.warning(
+                "[grading] empty recording session=%s question=%s part=%s type=%r browser=%s",
+                session_id, question_id, part, (audio_file.content_type or "")[:80],
+                device_label_from(user_agent) or "unknown",
+            )
+            raise HTTPException(422, {
+                "code": "no_answer",
+                "message": "File âm thanh trống. Hãy kiểm tra microphone và ghi âm lại.",
+            })
         storage_content_type = normalise_audio_content_type(
             audio_file.content_type, _guess_ext(audio_file.filename, audio_file.content_type),
         )
@@ -856,6 +869,19 @@ async def grade_response_endpoint(
             raise
         except Exception as e:
             logger.error("[grading] Whisper thất bại: %s", e)
+            failed_attempts = getattr(e, "stt_attempts", None)
+            if failed_attempts:
+                from services.whisper import record_stt_usage_attempts
+                # Schedules ledger tasks on the running loop: never call it in a thread.
+                record_stt_usage_attempts(
+                    ai_usage_logger,
+                    attempts=failed_attempts,
+                    user_id=user_id,
+                    session_id=session_id,
+                    operation="transcribe_response",
+                    resource_type="question",
+                    resource_id=question_id,
+                )
             await asyncio.to_thread(lambda: _mark_session_error(session_id, "stt_failed", "whisper", str(e)))
             credit_release_reason = "stt_failed"
             # Mục 28 (B4): don't leak the provider name or the raw exception to the
@@ -867,7 +893,9 @@ async def grade_response_endpoint(
         transcript: str       = stt.get("transcript", "").strip()
         duration_sec: float   = stt.get("duration_seconds", 0.0)
         confidence: float     = stt.get("confidence", 0.0)
-        transcript_model: str = stt.get("transcript_model", "whisper-1")
+        transcript_model: str = stt.get("transcript_model") or ""
+        if not transcript_model:
+            logger.error("[stt] missing transcript_model in STT result session=%s", session_id)
         stt_segments: list    = stt.get("segments", [])
         # audit #8 — measured pause/rate from word timestamps (None unless the
         # SPEAKING_WORD_TIMESTAMPS_ENABLED flag produced a `words` list).
@@ -878,21 +906,20 @@ async def grade_response_endpoint(
             len(transcript), duration_sec, confidence, len(stt_segments),
         )
 
-        # Log Whisper usage (best-effort)
-        ai_usage_logger.schedule_usage_log(ai_usage_logger.log_whisper_async(
+        # Log Whisper usage (best-effort; one row per attempt, failed primary = 0s/0$)
+        from services.whisper import record_stt_usage_attempts
+        record_stt_usage_attempts(
+            ai_usage_logger,
+            attempts=stt.get("attempts") or [],
             user_id=user_id,
             session_id=session_id,
-            model=transcript_model,
-            audio_seconds=duration_sec,
-            feature="speaking_stt",
             operation="transcribe_response",
-            latency_ms=stt_latency_ms,
-            # The response row is created only after the duration/reliability
-            # gates below.  At STT time the question is the stable resource
-            # available for correlation; session_id keeps the attempt context.
             resource_type="question",
             resource_id=question_id,
-        ))
+            fallback_model=transcript_model,
+            fallback_audio_seconds=duration_sec,
+            fallback_latency_ms=stt_latency_ms,
+        )
 
         # Reject known short takes before archival; paid STT usage stays logged.
         step = "duration_check"
