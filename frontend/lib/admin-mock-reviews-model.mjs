@@ -447,7 +447,7 @@ export function bandCaption(detail, skill) {
         : 'Chưa chấm đủ 2 bài nên không tính được band — có thể để trống (overall sẽ để trống theo).';
     }
     return reason === 'short_paper'
-      ? 'Đề ngắn này không có band. Bạn có thể để trống (overall sẽ để trống theo).'
+      ? 'Kỳ này báo điểm thô, không có band. Bạn có thể để trống (overall sẽ để trống theo).'
       : 'Điểm thô không có band trong bảng IELTS — có thể để trống (overall sẽ để trống theo).';
   }
   return saved ? '' : 'Chưa có band tự tính — cần bạn nhập.';
