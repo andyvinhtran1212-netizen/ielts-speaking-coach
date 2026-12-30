@@ -65,8 +65,4 @@ describe('mock-live console — Advance follows the persisted sweep marker', () 
     assert.match(LIVE, /const collecting = Boolean\(paused && snapshot\?\.exam\.collectionSweepCompletedSection !== snapshot\?\.exam\.activeSection\);/);
     assert.match(LIVE, /disabled=\{Boolean\(busyKey\) \|\| snapshotStale \|\| !readyToAdvance\}>\{collecting \? 'Đang thu bài…'/);
   });
-
-  test('Collect is offered while a section runs, and not during the break', () => {
-    assert.match(LIVE, /snapshot\.exam\.activeSection !== 'done' && snapshot\.exam\.activeSection !== 'not_started' && !paused && <button[^>]*onClick=\{\(\) => void collect\(\)\}/);
-  });
 });

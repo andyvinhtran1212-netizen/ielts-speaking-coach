@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MOCK_WORKFLOW_STEPS } from '@/components/admin/mock-workflow';
 
 vi.mock('@/components/admin-access-gate', () => ({
@@ -24,6 +24,12 @@ function makeRow(id: string, reviewStatus: string, essay = false) {
     retest_flags: {},
   };
 }
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 afterEach(() => {
   cleanup();
@@ -67,6 +73,23 @@ describe('K-D52-S076-MOCK-REVIEWS-LABELS — localized AdminMockReviews batch/re
     expect(within(dialog).getByText('Mỗi bài bị máy chủ từ chối sẽ được liệt kê theo lượt thi; màn hình chỉ báo thành công sau khi đọc lại trạng thái chuẩn.')).toBeTruthy();
 
     expect(screen.queryByText(/ACK thành công|canonical readback|cho sitting này|Backend xác nhận|essay vào hàng chấm|backend từ chối|theo sitting|trạng thái canonical/)).toBeNull();
+  });
+
+  it('says how many essays could not be queued', async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path === '/admin/mock-exams') return { exams: [{ id: 'exam-1', code: 'M1', title: 'Mock 1', status: 'published' }] };
+      if (path.endsWith('/roster')) return { roster: [makeRow('1', 'queued', true)] };
+      if (path.endsWith('/retest-summary')) return { total_sittings: 1, reviewed_sittings: 0, needs_retest_count: 0, per_skill: { listening: 0, reading: 0, writing: 0, speaking: 0 }, students: [] };
+      return {};
+    });
+    const post = vi.fn(async () => ({ queued: ['essay-1'], skipped: [], short: [], retest_skipped: [], failed: ['essay-2'] }));
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+
+    render(<AdminMockReviews examId="exam-1" embedded={false} />);
+
+    fireEvent.click(await screen.findByLabelText('Chọn Học viên 1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Đưa vào hàng chấm' }));
+    expect(await screen.findByText(/1 bài chưa xếp được do lỗi máy chủ; chọn lại và bấm đưa vào hàng chấm\./)).toBeTruthy();
   });
 
   it('shows localized batch reconciliation warning and post-catch readback error', async () => {

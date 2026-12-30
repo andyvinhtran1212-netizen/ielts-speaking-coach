@@ -19,6 +19,14 @@ from services import student_today as st
 NOW = datetime(2026, 11, 23, 3, 0, tzinfo=timezone.utc)  # 10:00 in Vietnam
 
 
+@pytest.fixture(autouse=True)
+def _no_retention_flag_read(monkeypatch):
+    """The flag lives in the database; a test that needs it on patches it again."""
+    from services import retention_policy
+
+    monkeypatch.setattr(retention_policy, "enabled", lambda: False)
+
+
 def _iso(dt):
     return dt.isoformat()
 
@@ -70,6 +78,10 @@ class _Q:
 
     def gte(self, f, v):
         self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) >= st._parse_ts(v))
+        return self
+
+    def lte(self, f, v):
+        self.filters.append(lambda r: r.get(f) is not None and st._parse_ts(r[f]) <= st._parse_ts(v))
         return self
 
     def order(self, f, desc=False):
@@ -150,6 +162,7 @@ def _run_today(db, monkeypatch, *, assigned=(False, [], False), assigned_error=N
     # degraded, D-337 HOLD), so these tests pin it to "read fine, no lesson"
     # instead of letting it reach the real client.
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     return asyncio.run(st.get_today_concurrent(lambda: db, "u-1", name="Minh Anh", now=NOW))
 
 
@@ -351,8 +364,8 @@ def test_resume_keeps_live_in_progress_only_newest_first_cap_four():
             for i in range(3)
         ],
         "dictation_attempts": [],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1"}],
-        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1", "status": "published"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2", "status": "published"}],
     }
     items = st.build_resume(_DB(tables), "u-1", NOW)
     assert len(items) == 4
@@ -428,8 +441,8 @@ def test_homework_resume_links_keep_the_class_item():
              "class_assignment_item_id": "item-5",
              "started_at": _iso(NOW - timedelta(minutes=4)), "resume_expires_at": future},
         ],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1"}],
-        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1", "status": "published"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2", "status": "published"}],
     }
     items = st.build_resume(_DB(tables), "u-1", NOW)
     assert [i["href"] for i in items] == [
@@ -465,8 +478,8 @@ def test_resume_excludes_mock_sitting_attempts_without_filtering_dictation():
             {"id": "d-free", "user_id": "u-1", "status": "in_progress", "test_id": "lt1",
              "section_num": 1, "started_at": _iso(NOW - timedelta(minutes=4)), "resume_expires_at": future},
         ],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1"}],
-        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1", "status": "published"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2", "status": "published"}],
     }
     db = _DB(tables)
     items = st.build_resume(db, "u-1", NOW)
@@ -515,14 +528,61 @@ def _session(sid, at, band=6.0, user="u-1", status="completed"):
 def test_three_results_same_instant_show_two_then_one_then_zero():
     at = NOW - timedelta(hours=1)
     db = _DB(_results_tables(essays=[_essay("e1", at), _essay("e2", at), _essay("e3", at)]))
-    seen = []
+    unseen_batches = []
+    cursors = []
     for _ in range(3):
         out = st.build_new_results(db, "u-1", NOW)
-        seen.append([r["key"] for r in out["new_results"]])
+        unseen_batches.append([r["key"] for r in out["new_results"] if not r["seen"]])
+        cursors.append(out["new_results_cursor"])
         if out["new_results_cursor"]:
             c = out["new_results_cursor"]
             st.advance_seen_cursor(db, "u-1", st._parse_ts(c["seen_until"]), c["seen_key"])
-    assert seen == [["writing:e2", "writing:e1"], ["writing:e3"], []]
+    assert unseen_batches == [["writing:e2", "writing:e1"], ["writing:e3"], []]
+    assert cursors[0]["seen_key"] == "writing:e2"
+    assert cursors[1]["seen_key"] == "writing:e3"
+    assert cursors[2] is None
+
+
+@pytest.mark.parametrize("flag, ended_days_ago, membership, shown", [
+    (True, 46, [], False),       # the result page answers 410 from here on
+    (True, 44, [], True),        # still inside the 45 days
+    (True, 46, ["c-1"], True),   # still in a class: nothing is hidden
+    (False, 46, [], True),
+    (None, 46, [], True),        # the window cannot be read
+])
+def test_new_results_follow_the_content_window(monkeypatch, flag, ended_days_ago, membership, shown):
+    from services import entitlements as ent
+    from services import retention_policy
+
+    def enabled():
+        if flag is None:
+            raise RuntimeError("flags down")
+        return flag
+
+    ended = NOW - timedelta(days=ended_days_ago)
+    course = ent.AccessItem(
+        entitlement_id="e-1", product_id="p-1", course_id="c-w6", kind="online", source="enrollment_order",
+        status="expired", starts_at=ended - timedelta(days=90), expires_at=ended, review_mode=None,
+    )
+    monkeypatch.setattr(retention_policy, "enabled", enabled)
+    monkeypatch.setattr(retention_policy, "after_expiry_days", lambda: 45)
+    monkeypatch.setattr(ent, "list_access", lambda _uid: [course])
+    monkeypatch.setattr(ent, "fetch_membership_course_ids", lambda _uid: membership)
+    db = _DB(_results_tables(essays=[_essay("e1", NOW - timedelta(hours=1))]))
+    out = st.build_new_results(db, "u-1", NOW)
+    assert [r["key"] for r in out["new_results"]] == (["writing:e1"] if shown else [])
+    assert (out["new_results_cursor"] is not None) is shown
+
+
+def test_no_new_result_never_asks_for_the_content_window(monkeypatch):
+    from services import retention_policy
+
+    asked = []
+    monkeypatch.setattr(retention_policy, "content_window",
+                        lambda *a, **k: asked.append(a) or retention_policy.DEFAULT_WINDOW)
+    out = st.build_new_results(_DB(_results_tables()), "u-1", NOW)
+    assert out == {"new_results": [], "new_results_cursor": None}
+    assert asked == []
 
 
 def test_oldest_two_first_newest_drawn_first_and_cursor_is_newer_of_two():
@@ -553,7 +613,124 @@ def test_only_delivered_writing_and_graded_own_speaking_after_cursor():
         sessions=[_session("noband", NOW, band=None), _session("other", NOW, user="u-2")],
     ))
     out = st.build_new_results(db, "u-1", NOW)
-    assert [r["key"] for r in out["new_results"]] == ["writing:after"]
+    assert [(r["key"], r["seen"]) for r in out["new_results"]] == [
+        ("writing:after", False),
+        ("writing:before", True),
+    ]
+    assert out["new_results_cursor"]["seen_key"] == "writing:after"
+
+
+def test_two_new_results_after_seen_keep_both_with_seen_true_and_null_cursor():
+    db = _DB(_results_tables(essays=[
+        _essay("e1", NOW - timedelta(hours=3)),
+        _essay("e2", NOW - timedelta(hours=2)),
+    ]))
+    first = st.build_new_results(db, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in first["new_results"]] == [
+        ("writing:e2", False),
+        ("writing:e1", False),
+    ]
+    c = first["new_results_cursor"]
+    st.advance_seen_cursor(db, "u-1", st._parse_ts(c["seen_until"]), c["seen_key"])
+
+    second = st.build_new_results(db, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in second["new_results"]] == [
+        ("writing:e2", True),
+        ("writing:e1", True),
+    ]
+    assert second["new_results_cursor"] is None
+
+
+def test_three_and_four_results_after_seeing_two_keep_unseen_on_top():
+    essays_3 = [
+        _essay("e1", NOW - timedelta(hours=5)),
+        _essay("e2", NOW - timedelta(hours=4)),
+        _essay("e3", NOW - timedelta(hours=3)),
+    ]
+    db3 = _DB(_results_tables(essays=essays_3))
+    c3 = st.build_new_results(db3, "u-1", NOW)["new_results_cursor"]
+    st.advance_seen_cursor(db3, "u-1", st._parse_ts(c3["seen_until"]), c3["seen_key"])
+    out3 = st.build_new_results(db3, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in out3["new_results"]] == [
+        ("writing:e3", False),
+        ("writing:e2", True),
+        ("writing:e1", True),
+    ]
+    assert out3["new_results_cursor"]["seen_key"] == "writing:e3"
+
+    essays_4 = essays_3 + [_essay("e4", NOW - timedelta(hours=2))]
+    db4 = _DB(_results_tables(essays=essays_4))
+    c4 = st.build_new_results(db4, "u-1", NOW)["new_results_cursor"]
+    st.advance_seen_cursor(db4, "u-1", st._parse_ts(c4["seen_until"]), c4["seen_key"])
+    out4 = st.build_new_results(db4, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in out4["new_results"]] == [
+        ("writing:e4", False),
+        ("writing:e3", False),
+        ("writing:e2", True),
+        ("writing:e1", True),
+    ]
+    assert out4["new_results_cursor"]["seen_key"] == "writing:e4"
+
+
+def test_more_than_50_seen_results_do_not_hide_unseen_result():
+    seen_at = NOW - timedelta(hours=2)
+    seen_essays = [
+        _essay(f"old-{i:02d}", NOW - timedelta(hours=3 + i // 10) - timedelta(seconds=i))
+        for i in range(55)
+    ]
+    unseen = _essay("fresh", NOW - timedelta(hours=1))
+    db = _DB(_results_tables(
+        seen_at=_iso(seen_at),
+        seen_key="writing:old-00",
+        essays=seen_essays + [unseen],
+    ))
+    out = st.build_new_results(db, "u-1", NOW)
+    assert out["new_results"][0]["key"] == "writing:fresh"
+    assert out["new_results"][0]["seen"] is False
+    seen_rows = [r for r in out["new_results"] if r["seen"]]
+    assert len(seen_rows) == 2
+    assert out["new_results_cursor"]["seen_key"] == "writing:fresh"
+
+
+def test_seen_window_evening_to_morning_and_vn_midnight_boundary():
+    now_vn = datetime(2026, 12, 23, 8, 30, 0, tzinfo=st.VN_TZ)
+    cursor_at = datetime(2026, 12, 22, 23, 0, 0, tzinfo=st.VN_TZ)
+    prev_evening = datetime(2026, 12, 22, 22, 0, 0, tzinfo=st.VN_TZ)
+    exact_floor = datetime(2026, 12, 21, 0, 0, 0, tzinfo=st.VN_TZ)
+    before_floor = datetime(2026, 12, 20, 23, 59, 59, tzinfo=st.VN_TZ)
+
+    db = _DB(_results_tables(
+        seen_at=_iso(cursor_at),
+        seen_key="writing:prev-eve",
+        essays=[
+            _essay("prev-eve", prev_evening),
+            _essay("exact-floor", exact_floor),
+            _essay("too-old", before_floor),
+        ],
+    ))
+    out = st.build_new_results(db, "u-1", now_vn)
+    assert [(r["key"], r["seen"]) for r in out["new_results"]] == [
+        ("writing:prev-eve", True),
+        ("writing:exact-floor", True),
+    ]
+    assert out["new_results_cursor"] is None
+
+
+def test_soft_deleted_and_mock_exam_results_hidden_even_when_seen():
+    seen_at = NOW - timedelta(hours=1)
+    deleted_essay = _essay("deleted-seen", NOW - timedelta(hours=2), deleted_at=_iso(NOW - timedelta(minutes=30)))
+    mock_essay = {**_essay("mock-seen", NOW - timedelta(hours=2)), "sitting_id": "sit-1"}
+    mock_session = {**_session("mock-spk", NOW - timedelta(hours=2)), "sitting_id": "sit-1"}
+    kept_essay = _essay("kept-seen", NOW - timedelta(hours=3))
+    db = _DB(_results_tables(
+        seen_at=_iso(seen_at),
+        seen_key="writing:zzz",
+        essays=[deleted_essay, mock_essay, kept_essay],
+        sessions=[mock_session],
+    ))
+    out = st.build_new_results(db, "u-1", NOW)
+    assert [(r["key"], r["seen"]) for r in out["new_results"]] == [("writing:kept-seen", True)]
+    assert out["new_results_cursor"] is None
 
 
 def test_soft_deleted_writing_is_never_a_new_result():
@@ -728,6 +905,7 @@ def test_get_route_returns_completed_course_when_course_done(monkeypatch, api):
         None,
         {"course_code": "W1", "course_name": "Khoá Writing nền tảng", "lesson_count": 12, "href": "/course?course=W1"},
     ))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -759,6 +937,7 @@ def test_get_route_reports_has_class(monkeypatch, api, has_class, access, expect
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (has_class, [], False))
     monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: (access, None, []))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -781,6 +960,7 @@ def test_course_state_failure_is_degraded_on_http_route(monkeypatch, api):
         raise RuntimeError("lesson read failed")
 
     monkeypatch.setattr(st, "_course_state_for", _boom)
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -973,6 +1153,7 @@ def test_class_learner_who_bought_online_sees_class_work_on_today_v2(monkeypatch
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [class_row], False))
     monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: ([_ONLINE_LIVE], None, []))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     try:
         res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     finally:
@@ -1023,7 +1204,7 @@ def test_reading_resume_uses_the_public_code_and_skips_a_paper_without_one():
             {"id": "r2", "user_id": "u-1", "status": "in_progress", "test_id": "rt1",
              "started_at": _iso(NOW - timedelta(minutes=9)), "resume_expires_at": future},
         ],
-        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1"}],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "C18 T1", "status": "published"}],
         "listening_tests": [],
     }
     items = st.build_resume(_DB(tables), "u-1", NOW)
@@ -1127,6 +1308,7 @@ def _wire_g04(monkeypatch, *, items=(), balance=None, courses=None, order_rows=(
     monkeypatch.setattr(runtime_flags, "is_enabled_strict", _strict_flag)
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (False, [], False))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     return calls
 
 
@@ -1553,6 +1735,7 @@ def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
         calls = _wire_g04(monkeypatch, items=items_new_and_old, courses=courses_map)
         monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (has_class, [], False))
         monkeypatch.setattr(st, "_course_state_for", lambda _uid: (next_card, None))
+        monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
         db = _DB(
             {
                 "users": [{"id": "u-1"}],
@@ -1613,6 +1796,7 @@ def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
     _wire_g04(monkeypatch, items=[])
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [], False))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     db_class_only = _DB({"users": [{"id": "u-1"}]}, fail=("course_lesson_progress",))
     out_class_only = asyncio.run(st.get_today_concurrent(lambda: db_class_only, "u-1", name="Minh", now=NOW))
     assert out_class_only["state"] == "learning" and out_class_only["degraded"] == ["returning"]

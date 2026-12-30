@@ -11,12 +11,14 @@
 // unmount, and a stale answer is never drawn.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { resumeClassNote } from '@/components/learner/resume-class-due';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
 import { normalizeTodayResume, resumeKindCopy, type TodayResume } from '@/lib/today-v2-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './practice-hub.module.css';
@@ -60,6 +62,7 @@ function ResumeBlock({ phase, owned, onRetry }: {
                 {resumeKindCopy(item.kind)}
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
+              {resumeClassNote(item) ? <span className={styles.meta}>{resumeClassNote(item)}</span> : null}
             </div>
             <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>
@@ -87,7 +90,7 @@ export function PracticeHubPage({ accountId }: { accountId: string }) {
     if (stale()) return;
     if (!ok) { setPhase({ kind: 'error' }); return; }
     try {
-      const raw = await getBrowserJson('/api/student/today', new URLSearchParams({ view: 'resume' }), controller.signal);
+      const raw = await withDeadline(getBrowserJson('/api/student/today', new URLSearchParams({ view: 'resume' }), controller.signal));
       if (stale()) return;
       const resume = normalizeTodayResume(raw);
       if (!resume) { setPhase({ kind: 'error' }); return; }

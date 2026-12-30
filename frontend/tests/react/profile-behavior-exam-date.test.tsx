@@ -100,4 +100,42 @@ describe('ProfileBehavior exam_date clear', () => {
     expect(state.profile.exam_date).toBe('2027-05-02');
     expect(document.getElementById('toast')?.textContent).toContain('chưa hợp lệ');
   });
+
+  // Item 1154: "30/12/26" is the year 0026 to a date box, and a valid value.
+  const open = async () => {
+    render(
+      <>
+        <ProfileShell />
+        <ProfileBehavior />
+      </>,
+    );
+    await settle();
+    return document.getElementById('inp-exam-date') as HTMLInputElement;
+  };
+  const settle = () => act(async () => {
+    for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+  });
+  const save = async () => {
+    fireEvent.click(document.getElementById('btn-save') as HTMLButtonElement);
+    await settle();
+  };
+
+  it.each(['0026-12-30', '2005-06-01'])('typed %s: nothing is sent and the page says why; a full year saves', async (typed) => {
+    const input = await open();
+    fireEvent.change(input, { target: { value: typed } });
+    await save();
+    expect(state.patches).toEqual([]);
+    expect(document.getElementById('toast')?.textContent).toContain('chưa hợp lệ');
+    fireEvent.change(input, { target: { value: '2027-12-30' } });
+    await save();
+    expect(state.patches.map((p) => p.body.exam_date)).toEqual(['2027-12-30']);
+  });
+
+  it.each(['0026-12-30', '2005-06-01'])('saved %s: the box is empty and saving clears it', async (saved) => {
+    state.profile.exam_date = saved;
+    const input = await open();
+    expect(input.value).toBe('');
+    await save();
+    expect(state.patches.map((p) => p.body.exam_date)).toEqual([null]);
+  });
 });

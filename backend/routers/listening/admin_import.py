@@ -9,7 +9,6 @@ every name; tests patch ``routers.listening``, never this module (see __init__.p
 from __future__ import annotations
 
 import asyncio
-
 import hashlib
 import uuid
 from typing import Any, Literal, Optional
@@ -136,7 +135,7 @@ async def admin_list_listening_tests(
         q = q.ilike("test_id", f"%{search.strip()}%")
 
     q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="id")
-    res = q.execute()
+    res = await asyncio.to_thread(lambda: q.execute())
     total = getattr(res, "count", None)
     if not isinstance(total, int) or isinstance(total, bool) or total < 0:
         raise HTTPException(503, "Không xác định được tổng số đề Listening. Vui lòng tải lại.")
@@ -149,10 +148,10 @@ async def admin_list_listening_tests(
     section_counts: dict[str, int] = {}
     if test_ids:
         sections = (
-            supabase_admin.table("listening_content")
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
             .select("test_id,audio_storage_path")
             .in_("test_id", test_ids)
-            .execute()
+            .execute())
         )
         for row in sections.data or []:
             tid = row.get("test_id")
@@ -186,22 +185,22 @@ async def admin_get_listening_test(
     await require_admin(authorization)
 
     res = (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .select("*")
         .eq("id", test_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not res.data:
         raise HTTPException(404, "Test bundle not found")
     test = res.data[0]
 
     sections_res = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("id,section_num,title,status,audio_storage_path,transcript")
         .eq("test_id", test_id)
         .order("section_num")
-        .execute()
+        .execute())
     )
     sections = sections_res.data or []
     content_ids = [s["id"] for s in sections]
@@ -209,10 +208,10 @@ async def admin_get_listening_test(
     exercise_counts: dict[str, int] = {}
     if content_ids:
         ex_res = (
-            supabase_admin.table("listening_exercises")
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
             .select("content_id")
             .in_("content_id", content_ids)
-            .execute()
+            .execute())
         )
         for row in ex_res.data or []:
             cid = row["content_id"]
@@ -230,10 +229,10 @@ async def admin_get_listening_test(
     plan_label_exercises: list[dict] = []
     if content_ids:
         pl_res = (
-            supabase_admin.table("listening_exercises")
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
             .select("id,content_id,payload")
             .in_("content_id", content_ids)
-            .execute()
+            .execute())
         )
         section_num_by_id = {s["id"]: s.get("section_num") for s in sections}
         for row in pl_res.data or []:
@@ -292,11 +291,11 @@ async def admin_patch_listening_test(
     actor = await require_admin(authorization)
 
     existing = (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .select("*")
         .eq("id", test_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not existing.data:
         raise HTTPException(404, "Test bundle not found")
@@ -311,11 +310,11 @@ async def admin_patch_listening_test(
         if new_id != current.get("test_id"):
             # UNIQUE — surface 422 before Supabase rejects with 23505.
             dup = (
-                supabase_admin.table("listening_tests")
+                await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
                 .select("id")
                 .eq("test_id", new_id)
                 .limit(1)
-                .execute()
+                .execute())
             )
             if dup.data:
                 raise HTTPException(422, f"Test ID '{clip_user_value(new_id)}' đã tồn tại.")
@@ -358,14 +357,14 @@ async def admin_patch_listening_test(
         from services.mock_paper_policy import mutate, unavailable
         if not isinstance(current.get("policy_revision"), int):
             raise unavailable("policy_update", "listening", test_id)
-        return mutate(supabase_admin, "listening", test_id, update, actor["id"],
-                      expected_revision=current["policy_revision"])
+        return await asyncio.to_thread(lambda: mutate(supabase_admin, "listening", test_id, update, actor["id"],
+                      expected_revision=current["policy_revision"]))
 
     res = (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .update(update)
         .eq("id", test_id)
-        .execute()
+        .execute())
     )
     rows = res.data or []
     return rows[0] if rows else {**current, **update}
@@ -397,20 +396,20 @@ async def admin_patch_listening_test_status(
         )
 
     existing = (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .select("*")
         .eq("id", test_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not existing.data:
         raise HTTPException(404, "Test bundle not found")
     current = existing.data[0]
 
     if new_status != "published" and (current.get("status") or "") == "published":
-        active_gives = active_exam_assignment_references(
+        active_gives = await asyncio.to_thread(lambda: active_exam_assignment_references(
             supabase_admin, "listening", test_id,
-        )
+        ))
         if active_gives:
             names = ", ".join(
                 str(row.get("title") or row["id"]) for row in active_gives[:3]
@@ -427,10 +426,10 @@ async def admin_patch_listening_test_status(
             raise HTTPException(422, reason or "Không thể publish — kiểm tra audio.")
 
     res = (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .update({"status": new_status})
         .eq("id", test_id)
-        .execute()
+        .execute())
     )
     rows = res.data or []
     if rows:
@@ -452,18 +451,18 @@ async def admin_delete_listening_test(
     await require_admin(authorization)
 
     existing = (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .select("id")
         .eq("id", test_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not existing.data:
         raise HTTPException(404, "Test bundle not found")
 
-    active_gives = active_exam_assignment_references(
+    active_gives = await asyncio.to_thread(lambda: active_exam_assignment_references(
         supabase_admin, "listening", test_id,
-    )
+    ))
     if active_gives:
         names = ", ".join(str(row.get("title") or row["id"]) for row in active_gives[:3])
         raise HTTPException(
@@ -473,17 +472,17 @@ async def admin_delete_listening_test(
 
     # Archive the parent.
     (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .update({"status": "archived"})
         .eq("id", test_id)
-        .execute()
+        .execute())
     )
     # Cascade archive the section rows so they drop out of admin views.
     (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .update({"status": "archived"})
         .eq("test_id", test_id)
-        .execute()
+        .execute())
     )
     return {"id": test_id, "status": "archived"}
 
@@ -578,19 +577,19 @@ async def admin_hard_delete_listening_test(
     await require_admin(authorization)
 
     test_row = (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .select("id,test_id,full_audio_storage_path,assembled_audio_storage_path")
         .eq("id", test_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not test_row.data:
         raise HTTPException(404, "Test bundle not found")
     test = test_row.data[0]
 
-    active_gives = active_exam_assignment_references(
+    active_gives = await asyncio.to_thread(lambda: active_exam_assignment_references(
         supabase_admin, "listening", test_id,
-    )
+    ))
     if active_gives:
         names = ", ".join(str(row.get("title") or row["id"]) for row in active_gives[:3])
         raise HTTPException(
@@ -599,10 +598,10 @@ async def admin_hard_delete_listening_test(
         )
 
     content_rows = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("id,audio_storage_path")
         .eq("test_id", test_id)
-        .execute()
+        .execute())
     )
     content_paths = [
         c.get("audio_storage_path")
@@ -623,23 +622,23 @@ async def admin_hard_delete_listening_test(
     exercise_count = 0
     if content_rows.data:
         ex_count_res = (
-            supabase_admin.table("listening_exercises")
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
             .select("id", count="exact")
             .in_("content_id", [c["id"] for c in content_rows.data])
-            .execute()
+            .execute())
         )
         exercise_count = ex_count_res.count or len(ex_count_res.data or [])
     attempt_count_res = (
-        supabase_admin.table("listening_test_attempts")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_test_attempts")
         .select("id", count="exact")
         .eq("test_id", test_id)
-        .execute()
+        .execute())
     )
     attempt_count = attempt_count_res.count or len(attempt_count_res.data or [])
 
     try:
-        del_res = (
-            supabase_admin.table("listening_tests")
+        del_res = await asyncio.to_thread(
+            lambda: supabase_admin.table("listening_tests")
             .delete()
             .eq("id", test_id)
             .execute()
@@ -668,9 +667,11 @@ async def admin_hard_delete_listening_test(
             )
             continue
         try:
-            supabase_admin.storage.from_(
-                settings.LISTENING_AUDIO_BUCKET,
-            ).remove([path])
+            await asyncio.to_thread(
+                lambda p=path: supabase_admin.storage.from_(
+                    settings.LISTENING_AUDIO_BUCKET,
+                ).remove([p])
+            )
             storage_removed += 1
         except Exception as exc:                                          # pragma: no cover
             logger.warning(
@@ -749,6 +750,51 @@ def _read_text_upload(upload: UploadFile, label: str, *, exts: tuple) -> bytes:
     return data
 
 
+def _fulltest_dup_sections(result) -> list[tuple[int | None, str]]:
+    """Match listening_fulltest_import.py:733-740 transcript construction (no placeholder)."""
+    display = result.display_transcript or {}
+    questions = list(getattr(result, "questions", None) or [])
+    by_q = {q["q_num"]: q for q in questions if isinstance(q, dict) and q.get("q_num") is not None}
+    section_nums = sorted(
+        set(display.keys())
+        | {q.get("section_num") for q in questions if isinstance(q, dict) and q.get("section_num") is not None}
+    )
+    sections: list[tuple[int | None, str]] = []
+    for sec_num in section_nums:
+        disp = display.get(sec_num)
+        if disp:
+            text = "\n\n".join(disp)
+        else:
+            script_bits = [
+                (by_q[q].get("solution") or {}).get("script")
+                for q in sorted(by_q)
+                if by_q[q].get("section_num") == sec_num
+            ]
+            text = "\n\n".join(s for s in script_bits if s)
+        sections.append((sec_num, text))
+    return sections
+
+
+def _append_listening_dup_warnings(
+    preview: dict,
+    *,
+    test_id: str,
+    raw_title: str,
+    sections: list[tuple[int | None, str]],
+) -> None:
+    """Append read-only duplicate warnings without altering errors/ok (Mục 722)."""
+    from services.content_duplicate_check import check_listening_duplicates
+
+    _matches, dup_warnings = check_listening_duplicates(
+        supabase_admin,
+        test_id=test_id,
+        raw_title=raw_title,
+        sections=sections,
+    )
+    if dup_warnings:
+        preview["warnings"] = list(preview.get("warnings") or []) + dup_warnings
+
+
 @admin_router.post("/import-fulltest")
 async def admin_import_fulltest_dry_run(
     question_paper: UploadFile = File(...),
@@ -782,9 +828,9 @@ async def admin_import_fulltest_dry_run(
     test_id_external = (result.metadata or {}).get("test_id")
     if test_id_external:
         dup = (
-            supabase_admin.table("listening_tests")
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
             .select("id,status").eq("test_id", test_id_external)
-            .neq("status", "archived").limit(1).execute()
+            .neq("status", "archived").limit(1).execute())
         )
         if dup.data:
             preview.setdefault("warnings", []).append(
@@ -792,6 +838,14 @@ async def admin_import_fulltest_dry_run(
                 f"— archive bản cũ trước khi import lại, hoặc đổi test_id.")
             preview["duplicate_test_id"] = True
 
+    sections = _fulltest_dup_sections(result)
+    await asyncio.to_thread(
+        _append_listening_dup_warnings,
+        preview,
+        test_id=test_id_external or "",
+        raw_title=str((result.metadata or {}).get("title") or ""),
+        sections=sections,
+    )
     return preview
 
 
@@ -855,16 +909,20 @@ async def admin_import_fulltest_commit(
     # return {duration_seconds, size_bytes, errors, warnings}, so downstream use
     # of `av` is unchanged. (Without this, mini commit 422'd on the 300s floor
     # even though validate/preview — which never sees the audio — passed.)
-    av = (listening_audio.validate_section_audio(audio_bytes, test_type="mini") if mini
-          else listening_audio.validate_full_audio(audio_bytes))
+    if mini:
+        av = await asyncio.to_thread(
+            listening_audio.validate_section_audio, audio_bytes, test_type="mini"
+        )
+    else:
+        av = await asyncio.to_thread(listening_audio.validate_full_audio, audio_bytes)
     if av["errors"]:
         raise HTTPException(422, "; ".join(av["errors"]))
 
     # Duplicate ACTIVE test_id guard (archived rows are fine).
     dup = (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .select("id,status").eq("test_id", test_id_external)
-        .neq("status", "archived").limit(1).execute()
+        .neq("status", "archived").limit(1).execute())
     )
     if dup.data:
         raise HTTPException(
@@ -926,8 +984,8 @@ async def admin_import_fulltest_commit(
             logger.exception("[fulltest] rollback cleanup itself failed for test %s", test_uuid)
 
     try:
-        supabase_admin.table("listening_tests").insert(test_payload).execute()           # 1) test row
-        _upload_audio_to_bucket(storage_path, audio_bytes)                               # 2) mp3
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").insert(test_payload).execute())           # 1) test row
+        await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, audio_bytes))                               # 2) mp3
         audio_uploaded = True
         sections = listening_fulltest_import.build_section_persistence(                  # 3) content + exercises
             res, qp_bytes.decode("utf-8"))
@@ -935,11 +993,11 @@ async def admin_import_fulltest_commit(
             content_row = dict(sec["content_row"])
             content_row["id"] = str(uuid.uuid4())
             content_row["test_id"] = test_uuid
-            supabase_admin.table("listening_content").insert(content_row).execute()
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_content").insert(content_row).execute())
             created_content_ids.append(content_row["id"])
             sections_created += 1
             for ex in sec["exercise_rows"]:
-                supabase_admin.table("listening_exercises").insert({
+                await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").insert({
                     "id":            str(uuid.uuid4()),
                     "content_id":    content_row["id"],
                     "exercise_type": ex.get("exercise_type", "dictation"),
@@ -947,7 +1005,7 @@ async def admin_import_fulltest_commit(
                     "order_num":     ex.get("order_num", 1),
                     "cefr_level":    content_row.get("cefr_level"),
                     "status":        "draft",
-                }).execute()
+                }).execute())
                 exercises_created += 1
         # Mini test: a mini has 1 section, a full test has 4. The loader already
         # validated the section count (1–4); here we only guard against a partial
@@ -956,11 +1014,16 @@ async def admin_import_fulltest_commit(
             raise RuntimeError(
                 f"persist incomplete (sections={sections_created}, exercises={exercises_created})")
     except HTTPException:
-        _rollback()
+        await asyncio.to_thread(lambda: _rollback())
         raise
     except Exception as exc:
         logger.exception("[fulltest] commit persist failed — rolling back test %s", test_uuid)
-        _rollback()
+        await asyncio.to_thread(lambda: _rollback())
+        if getattr(exc, "code", None) == "23505" and not audio_uploaded:
+            # Two imports of one pack at the same time: the other one took the test_id.
+            raise HTTPException(
+                422, f"Test ID '{clip_user_value(test_id_external)}' vừa được nhập ở một lượt khác. "
+                     "Tải lại danh sách để xem.") from None
         raise HTTPException(
             500, "Lỗi khi lưu full-test (đã rollback sạch, không để lại rác). Vui lòng thử lại.") from None
 
@@ -993,8 +1056,8 @@ async def _publish_drill(
 
     await require_admin(authorization)
     identifier = str(drill_id)
-    tests = (supabase_admin.table("listening_tests").select("*")
-             .eq("id", identifier).limit(1).execute().data or [])
+    tests = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").select("*")
+             .eq("id", identifier).limit(1).execute())).data or [])
     if not tests or tests[0].get("test_type") != "drill":
         raise HTTPException(404, "Skill drill not found")
     test = tests[0]
@@ -1007,15 +1070,15 @@ async def _publish_drill(
     if not allowed:
         raise HTTPException(422, reason or "Audio chưa sẵn sàng.")
 
-    contents = (supabase_admin.table("listening_content")
+    contents = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
                 .select("id,status,transcript,metadata")
-                .eq("test_id", identifier).execute().data or [])
+                .eq("test_id", identifier).execute())).data or [])
     if len(contents) != 1 or not (contents[0].get("transcript") or "").strip():
         raise HTTPException(422, "Drill phải có đúng một section và transcript.")
     content_id = str(contents[0]["id"])
-    exercises = (supabase_admin.table("listening_exercises")
+    exercises = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
                  .select("id,status,payload,exercise_type")
-                 .eq("content_id", content_id).execute().data or [])
+                 .eq("content_id", content_id).execute())).data or [])
     if not exercises:
         raise HTTPException(422, "Drill chưa có bài tập.")
     answer_count = 0
@@ -1050,18 +1113,18 @@ async def _publish_drill(
     # Publish descendants first. A retry converges after any interrupted write.
     for exercise in exercises:
         if exercise.get("status") != "published":
-            supabase_admin.table("listening_exercises").update({"status": "published"}).eq("id", exercise["id"]).execute()
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").update({"status": "published"}).eq("id", exercise["id"]).execute())
     if contents[0].get("status") != "published":
-        supabase_admin.table("listening_content").update({"status": "published"}).eq("id", content_id).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content").update({"status": "published"}).eq("id", content_id).execute())
     if test.get("status") != "published" or test.get("is_public") is not True:
-        supabase_admin.table("listening_tests").update({"status": "published", "is_public": True}).eq("id", identifier).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").update({"status": "published", "is_public": True}).eq("id", identifier).execute())
 
-    checked_test = (supabase_admin.table("listening_tests").select("id,status,is_public")
-                    .eq("id", identifier).limit(1).execute().data or [])
-    checked_content = (supabase_admin.table("listening_content").select("id,status")
-                       .eq("id", content_id).limit(1).execute().data or [])
-    checked_exercises = (supabase_admin.table("listening_exercises").select("id,status")
-                        .eq("content_id", content_id).execute().data or [])
+    checked_test = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").select("id,status,is_public")
+                    .eq("id", identifier).limit(1).execute())).data or [])
+    checked_content = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_content").select("id,status")
+                       .eq("id", content_id).limit(1).execute())).data or [])
+    checked_exercises = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").select("id,status")
+                        .eq("content_id", content_id).execute())).data or [])
     if (not checked_test or checked_test[0].get("status") != "published"
             or checked_test[0].get("is_public") is not True
             or not checked_content or checked_content[0].get("status") != "published"
@@ -1128,7 +1191,9 @@ async def admin_sync_drill(
         audio, _DRILL_MAX_AUDIO_BYTES,
         lambda _size: upload_error("listening-audio", 413, max_bytes=_DRILL_MAX_AUDIO_BYTES,
                                    message="Audio vượt giới hạn 30 MB."))
-    av = listening_audio.validate_section_audio(audio_bytes, test_type="drill")
+    av = await asyncio.to_thread(
+        listening_audio.validate_section_audio, audio_bytes, test_type="drill"
+    )
     if av["errors"]:
         raise HTTPException(422, "; ".join(av["errors"]))
     sections = timing_dict.get("sections") or []
@@ -1145,8 +1210,8 @@ async def admin_sync_drill(
         raise HTTPException(422, {"message": "Drill không hợp lệ.", "errors": parsed.errors})
 
     identifier = str(drill_id)
-    rows = (supabase_admin.table("listening_tests").select("*")
-            .eq("id", identifier).limit(1).execute().data or [])
+    rows = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").select("*")
+            .eq("id", identifier).limit(1).execute())).data or [])
     if not rows or rows[0].get("test_type") != "drill":
         raise HTTPException(404, "Skill drill not found")
     current = rows[0]
@@ -1154,14 +1219,14 @@ async def admin_sync_drill(
         raise HTTPException(409, "UUID, Test ID hoặc trạng thái drill không khớp nguồn.")
     if (current.get("metadata") or {}).get("sync_owner"):
         raise HTTPException(409, "Drill đang được đồng bộ bởi yêu cầu khác.")
-    contents = (supabase_admin.table("listening_content").select("*")
-                .eq("test_id", identifier).execute().data or [])
+    contents = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_content").select("*")
+                .eq("test_id", identifier).execute())).data or [])
     if len(contents) != 1:
         raise HTTPException(409, "Drill cũ không có đúng một section; cần sửa thủ công.")
     content = contents[0]
-    existing_exercises = (supabase_admin.table("listening_exercises")
+    existing_exercises = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
                           .select("id,content_id,order_num,exercise_type")
-                          .eq("content_id", content["id"]).execute().data or [])
+                          .eq("content_id", content["id"]).execute())).data or [])
     by_order = {row.get("order_num"): row for row in existing_exercises}
     new_orders = [row.get("order_num") for row in parsed.exercise_rows]
     if (len(by_order) != len(existing_exercises) or len(by_order) != len(new_orders)
@@ -1173,12 +1238,12 @@ async def admin_sync_drill(
     # second admin cannot acquire the same drill after it becomes draft.
     owner = uuid.uuid4().hex
     claimed_metadata = {**(current.get("metadata") or {}), "sync_owner": owner}
-    (supabase_admin.table("listening_tests")
+    (await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
      .update({"status": "draft", "is_public": False, "metadata": claimed_metadata})
      .eq("id", identifier).eq("status", current["status"])
-     .is_("metadata->>sync_owner", None).execute())
-    hidden = (supabase_admin.table("listening_tests").select("status,is_public,metadata")
-              .eq("id", identifier).limit(1).execute().data or [])
+     .is_("metadata->>sync_owner", None).execute()))
+    hidden = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").select("status,is_public,metadata")
+              .eq("id", identifier).limit(1).execute())).data or [])
     if (not hidden or hidden[0].get("status") != "draft" or hidden[0].get("is_public") is not False
             or (hidden[0].get("metadata") or {}).get("sync_owner") != owner):
         raise HTTPException(409, "Không chiếm được quyền đồng bộ độc quyền; chưa ghi nội dung.")
@@ -1202,7 +1267,7 @@ async def admin_sync_drill(
         audio_hash = hashlib.sha256(audio_bytes).hexdigest()
         new_path = f"drills/{identifier}/sync-{audio_hash[:16]}.mp3"
         if current.get("full_audio_storage_path") != new_path:
-            _upload_audio_to_bucket(new_path, audio_bytes)
+            await asyncio.to_thread(lambda: _upload_audio_to_bucket(new_path, audio_bytes))
         tm = parsed.test_metadata
         new_test_metadata = {**claimed_metadata, **(tm.get("metadata") or {}),
                              "source_hashes": {"source_json": source_hash,
@@ -1213,12 +1278,12 @@ async def admin_sync_drill(
         new_content["metadata"] = {**(content.get("metadata") or {}), **new_content["metadata"]}
         for fresh in parsed.exercise_rows:
             old = by_order[fresh["order_num"]]
-            supabase_admin.table("listening_exercises").update({
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").update({
                 "exercise_type": fresh["exercise_type"], "payload": fresh["payload"],
                 "order_num": fresh["order_num"], "cefr_level": parsed.content_row.get("cefr_level"),
-            }).eq("id", old["id"]).execute()
-        supabase_admin.table("listening_content").update(new_content).eq("id", content["id"]).execute()
-        supabase_admin.table("listening_tests").update({
+            }).eq("id", old["id"]).execute())
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content").update(new_content).eq("id", content["id"]).execute())
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").update({
             "title": tm.get("title") or current.get("title"),
             "band_target": tm.get("band_target"),
             "accent_profile": list(tm.get("accent_profile") or []),
@@ -1226,13 +1291,13 @@ async def admin_sync_drill(
             "audio_assembly_mode": "full_premixed", "full_audio_storage_path": new_path,
             "full_audio_duration_seconds": av["duration_seconds"],
             "full_audio_size_bytes": av["size_bytes"], "metadata": new_test_metadata,
-        }).eq("id", identifier).execute()
-        checked_test = (supabase_admin.table("listening_tests").select("metadata,full_audio_storage_path")
-                        .eq("id", identifier).limit(1).execute().data or [])
-        checked_content = (supabase_admin.table("listening_content").select("transcript,metadata")
-                           .eq("id", content["id"]).limit(1).execute().data or [])
-        checked_exercises = (supabase_admin.table("listening_exercises")
-                             .select("id,payload,order_num").eq("content_id", content["id"]).execute().data or [])
+        }).eq("id", identifier).execute())
+        checked_test = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").select("metadata,full_audio_storage_path")
+                        .eq("id", identifier).limit(1).execute())).data or [])
+        checked_content = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_content").select("transcript,metadata")
+                           .eq("id", content["id"]).limit(1).execute())).data or [])
+        checked_exercises = ((await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
+                             .select("id,payload,order_num").eq("content_id", content["id"]).execute())).data or [])
         expected_payloads = {by_order[row["order_num"]]["id"]: row["payload"] for row in parsed.exercise_rows}
         if (not checked_test or (checked_test[0].get("metadata") or {}).get("source_hashes") != new_test_metadata["source_hashes"]
                 or checked_test[0].get("full_audio_storage_path") != new_path
@@ -1247,12 +1312,12 @@ async def admin_sync_drill(
     finally:
         if not succeeded:
             try:
-                (supabase_admin.table("listening_tests").update({"status": "draft", "is_public": False})
-                 .eq("id", identifier).eq("metadata->>sync_owner", owner).execute())
+                (await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").update({"status": "draft", "is_public": False})
+                 .eq("id", identifier).eq("metadata->>sync_owner", owner).execute()))
             except Exception:
                 logger.exception("[drill-sync] failed to hide incomplete drill %s", identifier)
         try:
-            release_owner()
+            await asyncio.to_thread(lambda: release_owner())
         except Exception:
             logger.exception("[drill-sync] failed to release owner for %s", identifier)
             if succeeded:
@@ -1299,15 +1364,22 @@ async def admin_import_drill_dry_run(
     }
     if test_ext:
         dup = (
-            supabase_admin.table("listening_tests")
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
             .select("id,status").eq("test_id", test_ext)
-            .neq("status", "archived").limit(1).execute()
+            .neq("status", "archived").limit(1).execute())
         )
         if dup.data:
             preview["duplicate_test_id"] = True
             preview["warnings"] = list(preview["warnings"]) + [
                 f"Test ID '{test_ext}' đang ACTIVE (status={dup.data[0].get('status')}) "
                 f"— archive bản cũ trước khi import lại."]
+    await asyncio.to_thread(
+        _append_listening_dup_warnings,
+        preview,
+        test_id=test_ext,
+        raw_title=str(sj.get("title") or ""),
+        sections=[(res.section_num or 1, str((res.content_row or {}).get("transcript") or ""))],
+    )
     return preview
 
 
@@ -1357,7 +1429,9 @@ async def admin_import_drill_commit(
             audio, _DRILL_MAX_AUDIO_BYTES,
             lambda size: upload_error("listening-audio", 413, max_bytes=_DRILL_MAX_AUDIO_BYTES,
                                       message=f"Audio quá lớn ({size//(1024*1024)} MB > 30 MB)."))
-        av = listening_audio.validate_section_audio(audio_bytes, test_type="drill")
+        av = await asyncio.to_thread(
+            listening_audio.validate_section_audio, audio_bytes, test_type="drill"
+        )
         if av["errors"]:
             raise HTTPException(422, "; ".join(av["errors"]))
 
@@ -1375,9 +1449,9 @@ async def admin_import_drill_commit(
         raise HTTPException(422, "Thiếu test_id / drill_id trong Source JSON.")
 
     dup = (
-        supabase_admin.table("listening_tests")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
         .select("id,status").eq("test_id", test_id_external)
-        .neq("status", "archived").limit(1).execute()
+        .neq("status", "archived").limit(1).execute())
     )
     if dup.data:
         raise HTTPException(
@@ -1434,17 +1508,17 @@ async def admin_import_drill_commit(
 
     exercises_created = 0
     try:
-        supabase_admin.table("listening_tests").insert(test_payload).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests").insert(test_payload).execute())
         if audio_bytes and storage_path:
-            _upload_audio_to_bucket(storage_path, audio_bytes)
+            await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, audio_bytes))
             audio_uploaded = True
         content_row = dict(res.content_row)
         content_row["id"] = str(uuid.uuid4())
         content_row["test_id"] = test_uuid
-        supabase_admin.table("listening_content").insert(content_row).execute()
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content").insert(content_row).execute())
         created_content_ids.append(content_row["id"])
         for ex in res.exercise_rows:
-            supabase_admin.table("listening_exercises").insert({
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").insert({
                 "id":            str(uuid.uuid4()),
                 "content_id":    content_row["id"],
                 "exercise_type": ex.get("exercise_type", "dictation"),
@@ -1452,16 +1526,16 @@ async def admin_import_drill_commit(
                 "order_num":     ex.get("order_num", 1),
                 "cefr_level":    content_row.get("cefr_level"),
                 "status":        "draft",
-            }).execute()
+            }).execute())
             exercises_created += 1
         if exercises_created == 0:
             raise RuntimeError("persist incomplete (0 exercises)")
     except HTTPException:
-        _rollback()
+        await asyncio.to_thread(lambda: _rollback())
         raise
     except Exception as exc:
         logger.exception("[drill] commit persist failed — rolling back %s", test_uuid)
-        _rollback()
+        await asyncio.to_thread(lambda: _rollback())
         raise HTTPException(500, "Lỗi khi lưu drill (đã rollback sạch). Vui lòng thử lại.") from None
 
     return {

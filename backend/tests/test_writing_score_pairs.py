@@ -19,6 +19,15 @@ from scripts import writing_score_pairs_reconcile as reconcile_script
 from services import cohort_assignment_service, instructor_workflow, runtime_flags, writing_score_pairs
 
 
+class _NotProxy:
+    def __init__(self, query: "_FakeQuery"):
+        self._query = query
+
+    def is_(self, col: str, val: object):
+        self._query._filters.append(("not_is", col, val))
+        return self._query
+
+
 class _FakeQuery:
     def __init__(self, db: "_FakeScorePairDB", table: str):
         self._db = db
@@ -31,6 +40,7 @@ class _FakeQuery:
         self._order_by: tuple[str, bool] | None = None
         self._on_conflict: str | None = None
         self._ignore_duplicates = False
+        self.not_ = _NotProxy(self)
 
     def select(self, _cols: str = "*"):
         self._op = "select"
@@ -92,6 +102,9 @@ class _FakeQuery:
                     return False
             elif kind == "is":
                 if val in (None, "null") and rv is not None:
+                    return False
+            elif kind == "not_is":
+                if val in (None, "null") and rv is None:
                     return False
             elif kind == "gte":
                 if rv is None:
@@ -1167,13 +1180,13 @@ def test_late_instructor_deliver_retry_and_revoke_redeliver_use_actual_source_ke
     expected_rev_key = writing_score_pairs.review_delivery_key(rev_id, t1_iso)
     assert patched_db.tables["writing_score_pairs"][0]["delivery_key"] == expected_rev_key
 
-    # Late retry 90s later updates essay.delivered_at to t1_retry_iso while keeping
-    # instructor_reviews.delivered_at == t1_iso.
+    # Late retry 90s later with unchanged feedback preserves both
+    # instructor_reviews.delivered_at == t1_iso and essay.delivered_at == t1_iso (D-1177).
     with patch.object(instructor_workflow, "_now_iso", return_value=t1_retry_iso):
         instructor_workflow.deliver(
             rev_id, inst_id, "Final note", expected_essay_id=seeded["essay_id"],
         )
-    assert seeded["essay"]["delivered_at"] == t1_retry_iso
+    assert seeded["essay"]["delivered_at"] == t1_iso
     assert len(patched_db.tables["writing_score_pairs"]) == 1
 
     # Reconcile sees active instructor_reviews(status='delivered', delivered_at=t1_iso)

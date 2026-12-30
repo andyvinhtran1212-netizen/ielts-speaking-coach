@@ -118,6 +118,7 @@ class CohortRepeatErrorsOut(_StrictOut):
     cohort_id: str
     window_days: int = Field(ge=1)
     items: list[RepeatErrorItemOut]
+    practice_events_unavailable: bool = False
 
 
 class InstructorClassRepeatErrorsOut(CohortRepeatErrorsOut):

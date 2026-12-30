@@ -145,6 +145,8 @@ async function scenario(name, options, run) {
 }
 
 const learner = `${BASE}/listening/dictation/session?test_id=test-1&section=1`;
+// The owned report, and the read-only context for practising it again (D-1016).
+const isOwnedRead = (c) => c.method === 'GET' && [sid, `${sid}/practice-context`].some((tail) => c.path === `/api/listening/tests/dictation/session/${tail}`);
 async function grade(page, answer = g.user_text) { await page.getByLabel('Câu trả lời câu 1').fill(answer); await page.getByRole('button', { name: 'Kiểm tra câu' }).click(); }
 
 async function confirmedOwnedReport(page, action) {
@@ -216,7 +218,7 @@ try {
     check('completion ACK contains immutable policy/hash', state.calls.find((c) => c.path.endsWith('/dictation/session') && c.method === 'POST')?.body.reference_sha256 === g.reference_sha256);
     check('completion URL retains exact report identity', new URL(page.url()).searchParams.get('session_id') === sid);
     const before = state.calls.length; await page.reload(); await page.getByText('✓ Đã lưu & xác nhận', { exact: true }).waitFor();
-    check('completed reload reads only owned persisted report', state.calls.slice(before).filter((c) => c.path.includes('dictation')).every((c) => c.method === 'GET' && c.path === `/api/listening/tests/dictation/session/${sid}`));
+    check('completed reload reads only owned persisted report', state.calls.slice(before).filter((c) => c.path.includes('dictation')).every(isOwnedRead));
     check('completed reload keeps raw v2 source despite current source edits', await page.locator('[data-dictation-side="reference"]').textContent() === g.reference);
     check('mobile report has no horizontal page overflow', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   });
@@ -247,7 +249,7 @@ try {
       && await page.locator('.dict-next-stats').getByText(`${value.correct_words}/${value.total_words}`, { exact: true }).count() >= 1
       && !await page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('av:dictation:v1:'))));
     const before = state.calls.length; await page.reload(); await page.getByText('✓ Đã lưu & xác nhận', { exact: true }).waitFor();
-    check(`${filler} owned reload is GET-only and keeps frozen evidence`, state.calls.slice(before).filter((c) => c.path.includes('dictation')).every((c) => c.method === 'GET' && c.path === `/api/listening/tests/dictation/session/${sid}`)
+    check(`${filler} owned reload is GET-only and keeps frozen evidence`, state.calls.slice(before).filter((c) => c.path.includes('dictation')).every(isOwnedRead)
       && await page.locator('[data-dictation-side="reference"]').textContent() === value.reference
       && await page.locator('.dict-next-stats').getByText(`${Math.round(value.score * 100)}%`, { exact: true }).count() === 1);
   });
@@ -281,9 +283,9 @@ try {
     check('owner legacy nullable sentence keeps unavailable values and original absence', await page.getByText('— · —/—', { exact: true }).count() === 1
       && await page.getByText('0%', { exact: true }).count() === 0 && await page.getByText('Nguyên văn transcript không có trong bản lưu.', { exact: false }).count() === 1
       && await page.getByRole('button', { name: '⚑ Báo lỗi' }).isDisabled()
-      && state.calls.filter((c) => c.path.includes('dictation')).every((c) => c.method === 'GET' && c.path === `/api/listening/tests/dictation/session/${sid}`));
+      && state.calls.filter((c) => c.path.includes('dictation')).every(isOwnedRead));
     const before = state.calls.length; await page.reload(); await page.getByText('— · —/—', { exact: true }).waitFor();
-    check('owner nullable legacy reload stays GET-only without current-source substitution', state.calls.slice(before).filter((c) => c.path.includes('dictation')).every((c) => c.method === 'GET' && c.path === `/api/listening/tests/dictation/session/${sid}`)
+    check('owner nullable legacy reload stays GET-only without current-source substitution', state.calls.slice(before).filter((c) => c.path.includes('dictation')).every(isOwnedRead)
       && await page.getByText('Current source has changed.', { exact: true }).count() === 0);
   });
   await scenario('v2-resume-flag-off-retry', { resume: true, flagOff: true }, async (page, state) => {
@@ -340,7 +342,7 @@ try {
     } else {
       await (failure ? page.getByRole('heading', { name: 'Không mở được bài' }) : page.getByText('✓ Đã lưu & xác nhận', { exact: true })).waitFor();
     }
-    check(`${name} has no learner writes, starts or policy negotiation`, state.calls.filter((c) => c.path.includes('dictation')).every((c) => c.method === 'GET' && c.path === `/api/listening/tests/dictation/session/${sid}`));
+    check(`${name} has no learner writes, starts or policy negotiation`, state.calls.filter((c) => c.path.includes('dictation')).every(isOwnedRead));
     if (options.erasedParent) check('erased owned parent keeps frozen report but cannot guess a content-feedback FK', await page.getByRole('button', { name: '⚑ Báo lỗi' }).isDisabled());
     if (!failure) { await page.reload(); await page.getByText('✓ Đã lưu & xác nhận', { exact: true }).waitFor(); check(`${name} report reload remains policy-specific`, await page.locator(`[data-dictation-policy="${options.legacy ? 'legacy-whitespace-v1' : 'lexical-v2'}"]`).count() === 1); }
   });

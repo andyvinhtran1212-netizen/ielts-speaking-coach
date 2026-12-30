@@ -14,6 +14,7 @@ import { flushSync } from 'react-dom';
 
 import { markQuote } from '@/lib/reading-practice-dom.mjs';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { READING_QUESTION_LABELS } from '@/lib/admin-reading-preview-model.mjs';
 import { WebExplanationPanel, type EvidenceSelection } from '@/components/web-explanation-panel';
@@ -1160,6 +1161,12 @@ export function ReadingReviewWorkspace() {
   // Clearing the error in the same step removes the button, so a second press has nothing to hit.
   const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
 
+  const lateNote = data && !data.preview ? <ClassLateNote
+    kind="reading"
+    attemptId={data.attemptId}
+    classWork={Boolean(data.classAssignmentItemId || params?.classItem) || params?.from === 'my-class'}
+  /> : null;
+
   return <>
     <ReviewNotesLeaveGuard notes={notes} />
     {v2 ? <ReviewV2Head
@@ -1175,6 +1182,7 @@ export function ReadingReviewWorkspace() {
       caption={!data || data.preview ? null
         : data.bandEstimate != null ? `Band ước lượng ${data.bandEstimate}`
           : data.module === 'general_training' ? 'General Training: chỉ có điểm thô, chưa quy ra band.' : 'Bài này không quy ra band.'}
+      note={lateNote}
       back={back}
     /> : null}
     <header className="exam-topbar rr-topbar" role={v2 ? undefined : 'banner'}>
@@ -1318,6 +1326,7 @@ export function ReadingReviewWorkspace() {
               : `${totals.incorrect} câu sai · ${totals.blank} câu bỏ trống · ${totals.correct} câu đúng. ${readingReviewSummaryGuidance(totals)}`}</p></div>
             {filterGroup}{retryToggle}
           </header>}
+          {v2 ? null : <div style={{ paddingInline: 'var(--av-space-4)' }}>{lateNote}</div>}
           <div className="rr-review-tools">
             <span>Passage {currentPart} · {currentItems.length} câu đang hiển thị</span>
             <button type="button" className="rr-expand-all" aria-pressed={allOpen} disabled={!openableItems.length} onClick={() => {
