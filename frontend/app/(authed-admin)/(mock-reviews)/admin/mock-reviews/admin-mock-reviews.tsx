@@ -15,10 +15,12 @@ import {
   buildFinalBandsPayload,
   buildReleaseWritingWarning,
   formatLimitedNames,
+  formatReviewChangedBanner,
   formatRosterName,
   formatWritingText,
   hasSubmittedWritingWithBlankFinalBand,
   initialBandDraft,
+  isReviewChangedError,
   MOCK_REVIEW_SKILLS,
   normalizeBulkAck,
   normalizeEssayStatus,
@@ -60,6 +62,7 @@ type Detail = {
   writingLabels?: Record<string, string> | null;
   speakingMachineBands: SpeakingMachineBands | null;
   releaseIncomplete: boolean;
+  decisionVersion?: string | null;
 };
 type EssayState = { status: string };
 type SkillReview = { score_mode?: string; score?: number | null; max_score?: number; band_estimate?: number; review?: { q_num?: number; user_answer?: string; expected?: string; correct?: boolean }[]; skill_breakdown?: Record<string, { correct?: number; total?: number }>; trap_analytics?: Record<string, { caught?: number; missed?: number }> };
@@ -139,6 +142,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
   const [rosterScope, setRosterScope] = useState('');
   const [summaryError, setSummaryError] = useState('');
   const [notice, setNotice] = useState<PageNotice | null>(null);
+  const [reviewConflict, setReviewConflict] = useState<{ kind: 'bands' | 'release'; canonical: Detail; message: string } | null>(null);
   const [unsavedAfterError, setUnsavedAfterError] = useState(false);
   const [readbackFailed, setReadbackFailed] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -207,6 +211,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     comment: string;
     speaking: Record<string, string>;
   } | null>(null);
+  const decisionVersionRef = useRef<string | null>(null);
   // The save whose readback failed: "Kiểm tra lại" must judge that same save.
   const pendingSettleRef = useRef<((canonical: Detail) => boolean) | null>(null);
   accountRef.current = profile.id;
@@ -253,7 +258,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
   useEffect(() => {
     let dead = false;
     const account = profile.id;
-    setExamTitle(''); setWritingLabels(null); setDetail(null); setUnsavedAfterError(false); setReadbackFailed(false); baselineRef.current = null; setNotice(null); setSkips([]); setSummary(null); setSummaryError(''); setRosterLoaded(false);
+    setExamTitle(''); setWritingLabels(null); setDetail(null); decisionVersionRef.current = null; setReviewConflict(null); setUnsavedAfterError(false); setReadbackFailed(false); baselineRef.current = null; setNotice(null); setSkips([]); setSummary(null); setSummaryError(''); setRosterLoaded(false);
     if (!examId) { setLoading(false); setRosterError('Chọn một kỳ thi để duyệt bài.'); return () => { dead = true; }; }
     void loadRoster(); void loadSummary();
     (async () => {
@@ -319,6 +324,8 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
       commentRef.current = nextBase.comment; setComment(nextBase.comment);
       speakingDraftRef.current = nextBase.speaking; setSpeakingDraft(nextBase.speaking);
       baselineRef.current = nextBase;
+      decisionVersionRef.current = normalized.decisionVersion ?? null;
+      setReviewConflict(null);
       setUnsavedAfterError(false);
       setReadbackFailed(false);
       return;
@@ -365,7 +372,10 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     speakingDraftRef.current = mergedSpeaking; setSpeakingDraft(mergedSpeaking);
     baselineRef.current = nextBase;
     setReadbackFailed(false);
-    if (part === 'bands' || part === 'speaking') setUnsavedAfterError(false);
+    if (part === 'bands' || part === 'speaking') {
+      setUnsavedAfterError(false);
+      setReviewConflict(null);
+    }
   };
 
   const openDetail = async (reviewId: string, keepSkill = 'listening', options?: { reset?: 'all' | 'bands' | 'speaking' | 'none'; keepOnError?: boolean }) => {
@@ -531,9 +541,27 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
         pendingSettleRef.current = null;
         if (check(value)) {
           applyDetailDrafts(value, draftScope, sent);
+          if (draftScope !== 'none' || key === 'claim' || key === 'unclaim') {
+            decisionVersionRef.current = value.decisionVersion ?? null;
+          }
+          setReviewConflict(null);
           const successText = typeof success === 'function' ? success(value) : success;
           setNotice({ kind: 'success', message: operationError ? `${successText} Hệ thống đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : successText });
           return true;
+        }
+        if (isReviewChangedError(operationError) && (draftScope === 'bands' || key === 'release')) {
+          applyDetailDrafts(value, 'none');
+          const conflictMsg = formatReviewChangedBanner(value, bandDraftRef.current, flagDraftRef.current, commentRef.current);
+          if (draftScope === 'bands') {
+            setUnsavedAfterError(true);
+            setReviewConflict({ kind: 'bands', canonical: value, message: conflictMsg });
+            setNotice(null);
+          } else {
+            closeReleaseDialog();
+            setReviewConflict({ kind: 'release', canonical: value, message: conflictMsg });
+            setNotice({ kind: 'warning', message: conflictMsg });
+          }
+          return false;
         }
         applyDetailDrafts(value, 'none');
         if (draftScope === 'bands' || draftScope === 'speaking') setUnsavedAfterError(true);
@@ -571,14 +599,43 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     } finally { setBusy(''); }
   };
 
-  const saveBands = async () => {
+  const useSavedDecision = () => {
+    if (!reviewConflict) return;
+    const canonical = reviewConflict.canonical;
+    const nextBase = makeBaseline(canonical);
+    // Only replace bands, retest flags, and overall comment — NEVER overwrite typed Speaking text.
+    bandDraftRef.current = nextBase.bands; setBandDraft(nextBase.bands);
+    flagDraftRef.current = nextBase.flags; setFlagDraft(nextBase.flags);
+    commentRef.current = nextBase.comment; setComment(nextBase.comment);
+    baselineRef.current = {
+      bands: nextBase.bands,
+      flags: nextBase.flags,
+      comment: nextBase.comment,
+      speaking: baselineRef.current?.speaking ?? nextBase.speaking,
+    };
+    decisionVersionRef.current = canonical.decisionVersion ?? null;
+    setReviewConflict(null);
+    setUnsavedAfterError(false);
+    setNotice({ kind: 'success', message: 'Đã dùng bản đang lưu cho band, cờ test lại và nhận xét tổng.' });
+  };
+
+  const overwriteWithScreenDecision = () => {
+    if (!reviewConflict || busy) return;
+    const nextVersion = reviewConflict.canonical.decisionVersion ?? null;
+    decisionVersionRef.current = nextVersion;
+    setReviewConflict(null);
+    void saveBands(nextVersion);
+  };
+
+  const saveBands = async (versionOverride?: string | null) => {
     if (!detail) return;
     const sentBands = { ...bandDraftRef.current };
     const sentFlags = { ...flagDraftRef.current };
     const sentComment = commentRef.current;
     const built = buildFinalBandsPayload(detail, sentBands, sentFlags, sentComment) as { ok: false; error: string } | { ok: true; value: { final_bands: Record<string, number>; examiner_comment_vi: string | null; retest_flags: Record<string, boolean> } };
     if (!built.ok) { setNotice({ kind: 'error', message: built.error }); return; }
-    const payload = built.value;
+    const activeVersion = versionOverride !== undefined ? versionOverride : decisionVersionRef.current;
+    const payload = activeVersion != null ? { ...built.value, decision_version: activeVersion } : built.value;
     const expectedComment = (payload.examiner_comment_vi ?? '').trim();
     await reconcileDetailMutation(
       'save',
@@ -602,7 +659,8 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     if (releaseTarget.kind === 'bulk') { await reconcileBulk('release', releaseTarget.ids); return; }
     if (!detail) return;
     const id = releaseTarget.id;
-    const done = await reconcileDetailMutation('release', () => window.api.post(`/admin/mock-reviews/${encodeURIComponent(id)}/release`, { channel }), (value) => value.review.status === 'released' && !value.releaseIncomplete, 'Đã công bố kết quả cho học viên.', 'all');
+    const body = decisionVersionRef.current != null ? { channel, decision_version: decisionVersionRef.current } : { channel };
+    const done = await reconcileDetailMutation('release', () => window.api.post(`/admin/mock-reviews/${encodeURIComponent(id)}/release`, body), (value) => value.review.status === 'released' && !value.releaseIncomplete, 'Đã công bố kết quả cho học viên.', 'all');
     if (done) { closeReleaseDialog(); await loadRoster(); await loadSummary(); }
   };
 
@@ -649,7 +707,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     } finally { setBusy(''); }
   };
 
-  const closeDetail = () => { detailRequestRef.current += 1; setDetail(null); baselineRef.current = null; setUnsavedAfterError(false); setReadbackFailed(false); setDetailError(''); setNotice(null); void loadRoster(); void loadSummary(); };
+  const closeDetail = () => { detailRequestRef.current += 1; setDetail(null); decisionVersionRef.current = null; setReviewConflict(null); baselineRef.current = null; setUnsavedAfterError(false); setReadbackFailed(false); setDetailError(''); setNotice(null); void loadRoster(); void loadSummary(); };
   const preview = overallPreview(detail, bandDraft) as number | null;
   const bandSkills = reviewBandSkills(detail) as string[];
   const hasUnsavedChanges = useMemo(() => {
@@ -675,6 +733,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
       ? <h1 className={styles.hidden}>Nhận bài, chấm nháp & trả kết quả</h1>
       : <><AdminV2Header eyebrow="Mock Test · Bàn chấm" title="Nhận bài, chấm nháp & trả kết quả" subtitle="Nhận hồ sơ cho giám khảo, đối chiếu từng kỹ năng, chốt band; chỉ trả kết quả khi hệ thống đã xác nhận." /><MockWorkflow current="review" /></>}
     <section className="mrr-context"><div><span>Kỳ thi đang duyệt</span><strong>{examTitle || (examId ? 'Đang tải định danh…' : 'Chưa chọn')}</strong></div><Button variant="secondary" disabled={!examId || loading || Boolean(busy)} onClick={() => { setNotice(null); void loadRoster(); void loadSummary(); }}>{loading ? 'Đang tải…' : '↻ Tải lại'}</Button></section>
+    {reviewConflict?.kind === 'bands' && <Notice kind="warning" live="alert" action={<><Button variant="secondary" disabled={Boolean(busy)} onClick={useSavedDecision}>Dùng bản đang lưu</Button><Button disabled={Boolean(busy)} onClick={overwriteWithScreenDecision}>Lưu bản đang hiện trên màn hình</Button></>}>{reviewConflict.message}</Notice>}
     {notice && <Notice kind={notice.kind} live={notice.kind === 'error' ? 'alert' : 'status'} action={readbackFailed ? <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void retryReadback()}>Kiểm tra lại</Button> : undefined}>{notice.message}</Notice>}
     {detailError && <Notice kind="error" action={<Button variant="secondary" onClick={() => setDetailError('')}>Đóng</Button>}>{detailError}</Notice>}
     {!detail && <>

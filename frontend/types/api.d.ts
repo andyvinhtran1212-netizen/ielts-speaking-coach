@@ -21504,6 +21504,8 @@ export interface components {
             retest_flags?: {
                 [key: string]: unknown;
             } | null;
+            /** Decision Version */
+            decision_version?: string | null;
         };
         /** FinalizeFullTestBody */
         FinalizeFullTestBody: {
@@ -26577,6 +26579,8 @@ export interface components {
              * @default in_app
              */
             channel: string;
+            /** Decision Version */
+            decision_version?: string | null;
         };
         /** RepeatErrorItemOut */
         RepeatErrorItemOut: {

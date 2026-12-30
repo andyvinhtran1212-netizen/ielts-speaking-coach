@@ -1,6 +1,7 @@
 const TEXT = (value) => typeof value === 'string' ? value.trim() : '';
 const SKILLS = Object.freeze(['listening', 'reading', 'writing', 'speaking']);
 const SKILL_LABELS = Object.freeze({ listening: 'Listening', reading: 'Reading', writing: 'Writing', speaking: 'Speaking' });
+const SKILL_LABELS_VI = Object.freeze({ listening: 'Nghe', reading: 'Đọc', writing: 'Viết', speaking: 'Nói' });
 const REVIEW_STATUSES = new Set(['queued', 'claimed', 'edited', 'reviewed', 'released']);
 const ESSAY_STATUSES = new Set(['pending', 'grading', 'graded', 'reviewed', 'delivered', 'failed']);
 
@@ -395,7 +396,53 @@ export function normalizeReviewDetail(raw) {
   if (!review || !sitting || speakingMachineBands === undefined || review.sittingId !== sitting.id || !requiredSkills.length || requiredSkills.some((skill) => !SKILLS.includes(skill)) || new Set(requiredSkills).size !== requiredSkills.length || blankableSkills.some((skill) => !requiredSkills.includes(skill)) || new Set(blankableSkills).size !== blankableSkills.length) return null;
   const blankableReasons = normalizeBlankableReasons(raw.blankable_reasons, blankableSkills);
   const writingLabels = normalizeWritingLabels(raw.writing_labels);
-  return { review, sitting, requiredSkills, blankableSkills, blankableReasons, speakingMachineBands, writingLabels, releaseIncomplete: raw.release_incomplete === true };
+  const decisionVersion = TEXT(raw.decision_version) || null;
+  return { review, sitting, requiredSkills, blankableSkills, blankableReasons, speakingMachineBands, writingLabels, releaseIncomplete: raw.release_incomplete === true, decisionVersion };
+}
+
+function fmtCompactBand(value) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+export function isReviewChangedError(caught) {
+  if (!caught || typeof caught !== 'object') return false;
+  if (caught.status !== 409) return false;
+  const detail = caught.detail;
+  return (detail && typeof detail === 'object' && detail.code === 'review_changed') || caught.code === 'review_changed';
+}
+
+export function formatReviewChangedBanner(canonical, currentBands, currentFlags, currentComment) {
+  const skills = reviewBandSkills(canonical);
+  const savedParts = [];
+  for (const skill of skills) {
+    const val = canonical?.review?.finalBands?.[skill];
+    if (val != null && Number.isFinite(val)) {
+      savedParts.push(`${SKILL_LABELS_VI[skill] || skill} ${fmtCompactBand(val)}`);
+    }
+  }
+  const savedText = savedParts.length ? savedParts.join(', ') : 'chưa có';
+  const diffs = [];
+  for (const skill of skills) {
+    const savedVal = canonical?.review?.finalBands?.[skill];
+    const savedNorm = savedVal == null ? '' : String(Number(savedVal));
+    const curRaw = TEXT(currentBands?.[skill]);
+    const curNorm = curRaw === '' ? '' : (Number.isFinite(Number(curRaw)) ? String(Number(curRaw)) : curRaw);
+    if (savedNorm !== curNorm) {
+      diffs.push(SKILL_LABELS_VI[skill] || skill);
+    }
+  }
+  for (const skill of skills) {
+    const savedFlag = Boolean(canonical?.review?.retestFlags?.[skill]);
+    const curFlag = Boolean(currentFlags?.[skill]);
+    if (savedFlag !== curFlag) {
+      diffs.push(`Cờ test lại ${SKILL_LABELS_VI[skill] || skill}`);
+    }
+  }
+  if (TEXT(canonical?.review?.examinerComment) !== TEXT(currentComment)) {
+    diffs.push('Nhận xét tổng');
+  }
+  const diffText = diffs.length ? diffs.join(', ') : 'trạng thái hồ sơ';
+  return `Hồ sơ này vừa được lưu ở một tab khác. Band đang lưu: ${savedText}. Ô khác với màn này: ${diffText}.`;
 }
 
 export function draftBandOf(draft, skill) {
