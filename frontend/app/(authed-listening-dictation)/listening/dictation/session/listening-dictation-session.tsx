@@ -970,7 +970,7 @@ export function useListeningDictationSession() {
   // A report opened by link has no section list in memory: the page opens the
   // list by its own address. Homework keeps its own "Xem các phần" link.
   const otherSectionsHref = !classItem && report?.test_id && (practiceContext?.section_count ?? 0) > 1
-    ? `/listening/dictation/session?test_id=${encodeURIComponent(report.test_id)}` : null;
+    ? `/listening/dictation/session?test_id=${encodeURIComponent(report.test_id)}${params?.from ? `&from=${params.from}` : ''}` : null;
   const retryAudioRefetchUrl = practiceContext?.attempt ? dictationPracticeContextPath(practiceContext.sessionId) : null;
   const policyVersion = report?.grading_version || attempt?.grading_version || pendingReceipt?.submission?.grading_version || LEGACY_DICTATION_POLICY;
   const retryActiveIdx = retryWrong?.stage === 'active' ? retryWrong.queue[retryWrong.cursor] : null;
