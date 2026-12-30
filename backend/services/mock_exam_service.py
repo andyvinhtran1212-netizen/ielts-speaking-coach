@@ -710,6 +710,30 @@ _WORK_BEARING_NULLABLE_COLS = tuple(
 )
 
 
+_SUBMITTED_COLS = frozenset(
+    ("listening_submitted_at", "reading_submitted_at", "writing_submitted_at")
+)
+_REAL_WORK_COLS = tuple(c for c in _WORK_BEARING_COLS if c not in _SUBMITTED_COLS)
+_REAL_WORK_NULLABLE_COLS = tuple(c for c in _REAL_WORK_COLS if c != "speaking_session_ids")
+
+
+def _is_late_open_at_done(sitting: dict, exam: dict) -> bool:
+    """Mục 1274 (D-1670): narrow match for a sequential sitting inserted just
+    as the exam transitioned to ``done``, holding earlier submitted stamps but
+    still missing at least one assigned section stamp and carrying zero real
+    work (and not awaiting Speaking)."""
+    if sitting.get("status") != "registered":
+        return False
+    if is_retake(exam) or (exam.get("active_section") or "not_started") != "done":
+        return False
+    if _speaking_required(sitting, exam):
+        return False
+    sections = _sitting_sections(sitting, exam)
+    if not sections or all(sitting.get(_SUBMITTED_COL[s]) for s in sections):
+        return False
+    return not any(sitting.get(c) for c in _REAL_WORK_COLS)
+
+
 def _is_abandoned(sitting: dict, exam: dict) -> bool:
     """A sitting that can never progress and holds NO work.
 
@@ -719,7 +743,8 @@ def _is_abandoned(sitting: dict, exam: dict) -> bool:
       · status still `registered` — never progressed
       · every work-bearing column empty (see _WORK_BEARING_COLS: stamps AND the
         attempt/essay/draft pointers, because for a sequential sitting the
-        pointers are the only signal there is)
+        pointers are the only signal there is) — OR the narrow Mục 1274
+        late-open-at-done case (see _is_late_open_at_done)
       · the exam itself is over: a SEQUENTIAL exam walked to `done`
 
     Deliberately NOT keyed on `is_open`: an invigilator closes the toggle
@@ -735,7 +760,9 @@ def _is_abandoned(sitting: dict, exam: dict) -> bool:
         return False
     if is_retake(exam) or (exam.get("active_section") or "not_started") != "done":
         return False
-    return not any(sitting.get(c) for c in _WORK_BEARING_COLS)
+    if not any(sitting.get(c) for c in _WORK_BEARING_COLS):
+        return True
+    return _is_late_open_at_done(sitting, exam)
 
 
 def _retire_abandoned_sitting(sitting: dict, exam: dict) -> bool:
@@ -760,6 +787,7 @@ def _retire_abandoned_sitting(sitting: dict, exam: dict) -> bool:
     """
     if not _is_abandoned(sitting, exam):
         return False
+    late_open = any(sitting.get(c) for c in _SUBMITTED_COLS)
     now = _now_iso()
     audit = {
         **(sitting.get("integrity") or {}),
@@ -774,13 +802,21 @@ def _retire_abandoned_sitting(sitting: dict, exam: dict) -> bool:
     q = supabase_admin.table("mock_exam_sittings").update({
         "status": "void", "integrity": audit,
     }).eq("id", str(sitting["id"])).eq("status", "registered")
-    for col in _WORK_BEARING_NULLABLE_COLS:
-        # SAME list as the check above (minus the one column that is never
-        # NULL — see the constant). Predicating on a narrower set than
-        # _is_abandoned reads would leave the write able to land on a row the
-        # check would have spared — the guard has to be enforced by the
-        # statement, not only by the branch that leads to it.
-        q = q.is_(col, "null")
+    if late_open:
+        for col in _REAL_WORK_NULLABLE_COLS:
+            q = q.is_(col, "null")
+        for section in _sitting_sections(sitting, exam):
+            sub_col = _SUBMITTED_COL[section]
+            if not sitting.get(sub_col):
+                q = q.is_(sub_col, "null")
+    else:
+        for col in _WORK_BEARING_NULLABLE_COLS:
+            # SAME list as the check above (minus the one column that is never
+            # NULL — see the constant). Predicating on a narrower set than
+            # _is_abandoned reads would leave the write able to land on a row the
+            # check would have spared — the guard has to be enforced by the
+            # statement, not only by the branch that leads to it.
+            q = q.is_(col, "null")
     try:
         won = q.execute()
     except Exception:  # noqa: BLE001 — cleanup must never break the caller
@@ -1304,8 +1340,13 @@ def _read_live_exam_sitting(exam_id, user_id: str) -> Optional[dict]:
 def _resume_existing_sitting(row: dict, exam: dict) -> dict:
     """Return an existing non-terminal sitting with ``created: False``.
 
-    Reconciles speaking-only sittings still in ``registered``/``lrw_in_progress``.
+    Retires abandoned sittings once the room has closed and reconciles
+    speaking-only sittings still in ``registered``/``lrw_in_progress``.
     """
+    if _retire_abandoned_sitting(row, exam):
+        raise WindowClosedError(
+            "Kỳ thi đã kết thúc — không còn phần nào để làm."
+        )
     if row.get("assigned_skills") == ["speaking"] and row["status"] in ("registered", "lrw_in_progress"):
         row = _reconcile_terminal(row["id"], exam)
     return {**row, "created": False}
@@ -1512,6 +1553,17 @@ def create_sitting(user_id: str, code: str) -> dict:
     # freshly-inserted row is made to agree with.
     if not is_retake(exam):
         fresh = get_published_exam_by_id(exam["id"]) or {}
+        if (fresh.get("active_section") or "not_started") == "done":
+            if _retire_abandoned_sitting(row, fresh):
+                raise WindowClosedError(
+                    "Kỳ thi đã kết thúc — không còn phần nào để làm."
+                )
+            refreshed = get_sitting(row["id"]) or row
+            if refreshed.get("status") == "void" or _is_late_open_at_done(refreshed, fresh):
+                raise WindowClosedError(
+                    "Kỳ thi đã kết thúc — không còn phần nào để làm."
+                )
+            row = refreshed
         over_now = _sections_over(fresh)
         for section in _sitting_sections(row, fresh):
             if section not in over_now or row.get(_SUBMITTED_COL[section]):

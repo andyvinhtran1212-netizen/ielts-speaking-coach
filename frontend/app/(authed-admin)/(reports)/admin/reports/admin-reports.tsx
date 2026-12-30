@@ -9,6 +9,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 
 import { ActivityFeed } from '@/components/admin/activity-feed';
 import { AdminV2Header, AdminV2Page, Button } from '@/components/admin/v2';
+import { ExamRoomsDailyPanel } from './exam-rooms-daily-panel';
 import { getBrowserJson } from '@/lib/browser-api';
 
 import styles from './admin-reports.module.css';
@@ -259,6 +260,8 @@ export function AdminReports() {
           </div>
         ) : null}
         {activeLoad.kind === 'ready' ? <ReportView report={activeLoad.report} /> : null}
+        {/* Item 1267: independent read beside /admin/overview so either failing leaves the other visible. */}
+        {state.tab === 'hoat-dong' ? <ExamRoomsDailyPanel /> : null}
         {/* Item 434A: its own read beside /admin/ai-usage, so either source failing leaves the other on screen. */}
         {state.tab === 'chi-phi-ai' ? <WritingRatingSummary /> : null}
       </section>

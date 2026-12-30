@@ -13,6 +13,10 @@ const TOOLING = path.dirname(fileURLToPath(import.meta.url));
 export const NOT_IN_CI = {
   'verify-880-room-same-answers.mjs': 'wraps a Vitest suite that the Tests workflow already runs',
   'verify-assigned-grammar-flow.mjs': 'manual evidence for a released Grammar content version',
+  'verify-combo-exam-admin-1259.mjs': 'manual screen sweep for mock exam combinations (item 1259)',
+  'verify-combo-exam-k6-admin.mjs': 'manual journey for mock exam combinations (item 1259), not a CI step yet',
+  'verify-combo-exam-k8-learner.mjs': 'manual journey for mock exam combinations (item 1259), not a CI step yet',
+  'verify-combo-exam-screens-1259.mjs': 'manual screen sweep for mock exam combinations (item 1259)',
   'verify-flashcard-drill-screens.mjs': 'manual screenshots of the practice room, needs its room flag on',
   'verify-grammar-article-loading-flow.mjs': 'needs an API that is unavailable or slow on purpose',
   'verify-listening-programme-guided-flow.mjs': 'manual evidence run, never wired into CI',

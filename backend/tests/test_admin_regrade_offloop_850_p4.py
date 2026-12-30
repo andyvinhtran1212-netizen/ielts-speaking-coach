@@ -278,7 +278,7 @@ def test_b_g1_reread_rewrites_session_before_class_sync(monkeypatch, route):
     monkeypatch.setattr(admin, "supabase_admin", db)
     monkeypatch.setattr(admin, "require_admin", _fake_admin)
     monkeypatch.setattr(admin, "_regrade_compute_session_bands", fake_compute)
-    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid: [])
+    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid, **_k: [])
     monkeypatch.setattr(admin, "sync_class_item_score", fake_sync)
     monkeypatch.setattr(admin, "_run_regrade_response", fake_run_regrade)
 
@@ -314,7 +314,7 @@ def test_c_rebuild_three_parts_locks_sequentially_and_prunes(monkeypatch):
     monkeypatch.setattr(admin, "supabase_admin", db)
     monkeypatch.setattr(admin, "require_admin", _fake_admin)
     monkeypatch.setattr(admin, "_regrade_compute_session_bands", spy_compute)
-    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid: [])
+    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid, **_k: [])
     monkeypatch.setattr(admin, "sync_class_item_score", lambda *_a: True)
 
     res = asyncio.run(admin.admin_rebuild_summary("s1", p2_id="s2", p3_id="s3", authorization="Bearer t"))
@@ -342,7 +342,7 @@ def test_d_missing_last_regraded_columns_falls_back_cleanly(monkeypatch, route):
 
     monkeypatch.setattr(admin, "supabase_admin", db)
     monkeypatch.setattr(admin, "require_admin", _fake_admin)
-    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid: [])
+    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid, **_k: [])
     monkeypatch.setattr(admin, "sync_class_item_score", lambda _db, sid: synced.append(sid))
     monkeypatch.setattr(admin, "_run_regrade_response", fake_run_regrade)
 
