@@ -20,12 +20,14 @@ if str(BACKEND) not in sys.path:
 
 from scripts import check_paper_readback as cli
 from services.content_import_service import build_reading_test_payloads, parse_reading_test
+from services.listening_fulltest_import import build_section_persistence, parse_fulltest
 from services.paper_check.paths import GitBoundaryError, ensure_outside_git, find_git_root
 from services.paper_check.readback import (
     compare_listening_readback,
     compare_reading_readback,
     load_listening_web_bundle,
 )
+from services.reading_prose_import import build_parsed_reading_test_from_prose
 
 # Distinctive sentinel tokens to assert stdout/stderr never echo paper content.
 SECRET_PROMPT = "SENTINEL_QUESTION_ZEBRA_991"
@@ -331,6 +333,94 @@ def test_listening_reuses_structural_checks():
     exercises[0]["payload"]["answers"][1]["answer"] = ""
     report = compare_listening_readback(sections, web_test, contents, exercises)
     assert any(issue.get("code") == "no_answer" and issue.get("q_num") == 2 for issue in report.structural_issues)
+
+
+# ── The sample papers: every learner-visible text is compared ────────────────
+
+TEMPLATES = BACKEND.parent / "frontend" / "public" / "templates"
+
+
+def _sample_reading() -> tuple[dict, dict]:
+    folder = TEMPLATES / "reading"
+    plan = build_reading_test_payloads(build_parsed_reading_test_from_prose(
+        (folder / "IELTS_Reading_Test_06.md").read_text(encoding="utf-8"),
+        (folder / "IELTS_Reading_Test_06_Solution.md").read_text(encoding="utf-8"),
+    ))
+    passages = [{**copy.deepcopy(p), "id": f"p{i}"} for i, p in enumerate(plan["passage_rows"])]
+    ids = {p["slug"]: p["id"] for p in passages}
+    questions = [{**copy.deepcopy(q), "passage_id": ids[slug]} for slug, rows in plan["passage_questions"] for q in rows]
+    return plan, {"passages": passages, "questions": questions}
+
+
+def _sample_listening() -> tuple[list[dict], dict, list[dict], list[dict]]:
+    folder = TEMPLATES / "listening"
+    paper = (folder / "ILR_LIS_001_Question_Paper.md").read_text(encoding="utf-8")
+    sections = build_section_persistence(parse_fulltest(
+        paper, (folder / "ILR_LIS_001_Solution.md").read_text(encoding="utf-8"),
+        json.loads((folder / "timings.json").read_text(encoding="utf-8")),
+    ), paper)
+    contents, exercises = [], []
+    for sec in sections:
+        cid = f"c{sec['section_num']}"
+        # The content row may come back without its number; test.json still has it.
+        contents.append({**copy.deepcopy(sec["content_row"]), "id": cid, "section_num": None})
+        exercises += [{**copy.deepcopy(ex), "content_id": cid} for ex in sec["exercise_rows"]]
+    test = {"sections": [{"id": f"c{s['section_num']}", "section_num": s["section_num"]} for s in sections]}
+    return sections, test, contents, exercises
+
+
+def _with_template(rows: list[dict], key: str) -> dict:
+    return next(r["payload"]["template"] for r in rows if key in (r["payload"].get("template") or {}))
+
+
+@pytest.mark.parametrize(("change", "field"), [
+    (lambda w: w["passages"][1].update(body_markdown=w["passages"][1]["body_markdown"][:-40]), "body_markdown"),
+    (lambda w: w["passages"][1].update(title="Other"), "title"),
+    (lambda w: _with_template(w["questions"], "summary_text").update(summary_text="Other {{1}}"), "template"),
+    (lambda w: w["questions"][0].update(question_type="short_answer"), "question_type"),
+    (lambda w: w["questions"][0]["payload"].update(instruction="Other"), "instruction"),
+])
+def test_reading_sample_reports_each_changed_text_once(change, field):
+    plan, web = _sample_reading()
+    assert compare_reading_readback(plan, web).mismatches == []
+    change(web)
+    assert [m.field for m in compare_reading_readback(plan, web).mismatches] == [field]
+
+
+@pytest.mark.parametrize(("change", "field"), [
+    (lambda c, e: c[2].update(transcript="Other"), "transcript"),
+    (lambda c, e: c[2]["metadata"]["dictation_segments"][3].update(text="Other"), "dictation_segments"),
+    (lambda c, e: e[0]["payload"].update(instruction=e[0]["payload"]["instruction"] + " Now."), "instruction"),
+    (lambda c, e: _with_template(e, "rows")["rows"][0].update(label="Other"), "template"),
+    (lambda c, e: _with_template(e, "sentences")["sentences"][0].update(prefix="Other"), "template"),
+    (lambda c, e: _with_template(e, "paragraph").update(paragraph="Other"), "template"),
+    (lambda c, e: next(x for x in e if x["payload"]["questions"][0].get("options"))
+        ["payload"]["questions"][0]["options"][0].update(letter="Z"), "options"),
+    (lambda c, e: next(x for x in e if (x["payload"].get("metadata") or {}).get("letter_options"))
+        ["payload"]["metadata"].update(letter_options=["A", "B"]), "letter_options"),
+])
+def test_listening_sample_reports_each_changed_text_once(change, field):
+    sections, test, contents, exercises = _sample_listening()
+    assert compare_listening_readback(sections, test, contents, exercises).mismatches == []
+    change(contents, exercises)
+    assert [m.field for m in compare_listening_readback(sections, test, contents, exercises).mismatches] == [field]
+
+
+def test_a_signed_picture_address_is_not_a_difference():
+    plan, web = _sample_reading()
+    for rows in (plan["passage_questions"][0][1], web["questions"]):
+        rows[0]["payload"]["template"] = {"image_url": f"https://x.test/{id(rows)}.png", "image_alt": "Map"}
+    assert compare_reading_readback(plan, web).mismatches == []
+
+
+def test_cli_refuses_a_source_folder_with_two_papers(tmp_path: Path, capsys):
+    source, web = tmp_path / "src", tmp_path / "web"
+    source.mkdir()
+    web.mkdir()
+    for name in ("a.md", "b.md"):
+        (source / name).write_text(_fake_reading_markdown(), encoding="utf-8")
+    assert cli.main(["--source", str(source), "--web", str(web), "--out", str(tmp_path / "out")]) == 1
+    assert "more_than_one_paper_in_source" in capsys.readouterr().err
 
 
 # ── Git boundary & CLI privacy ───────────────────────────────────────────────

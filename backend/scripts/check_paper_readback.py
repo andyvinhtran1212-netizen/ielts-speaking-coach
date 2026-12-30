@@ -46,11 +46,15 @@ def _load_reading_plan(source_dir: Path) -> dict[str, Any]:
         test_candidates = [p for p in md_files if p != sol_path]
         if not test_candidates:
             raise ValueError("missing_reading_test_file")
+        if len(sol_files) > 1 or len(test_candidates) > 1:
+            raise ValueError("more_than_one_paper_in_source")
         parsed = build_parsed_reading_test_from_prose(
             test_candidates[0].read_text(encoding="utf-8"),
             sol_path.read_text(encoding="utf-8"),
         )
     else:
+        if len(md_files) > 1:
+            raise ValueError("more_than_one_paper_in_source")
         parsed = parse_reading_test(md_files[0].read_text(encoding="utf-8"))
     return build_reading_test_payloads(parsed)
 

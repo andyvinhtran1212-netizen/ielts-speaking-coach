@@ -104,7 +104,7 @@ def _norm_options(options: Any) -> list[dict[str, str]] | list[str] | None:
     normed: list[Any] = []
     for item in options:
         if isinstance(item, dict):
-            key = _norm_text(item.get("label") or item.get("key") or item.get("id") or "")
+            key = _norm_text(item.get("label") or item.get("letter") or item.get("key") or item.get("id") or "")
             val = _norm_text(item.get("text") or item.get("value") or item.get("content") or "")
             normed.append({"key": key.upper(), "text": val})
         else:
@@ -126,6 +126,47 @@ def _norm_dict(value: Any) -> Any:
     if isinstance(value, str):
         return _norm_text(value)
     return value
+
+
+def _norm_template(value: Any) -> Any:
+    """A template without its picture addresses, which the server signs or renames."""
+    if isinstance(value, dict):
+        kept = {k: _norm_template(v) for k, v in value.items() if not str(k).endswith(("_url", "_storage_path"))}
+        return _norm_dict(kept)
+    if isinstance(value, list):
+        return [_norm_template(v) for v in value]
+    return _norm_dict(value)
+
+
+def _shared_text(kind: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    """What the learner reads around the questions. Form, table, note and summary questions
+    keep their whole wording in ``template`` and leave ``prompt`` empty."""
+    meta = payload.get("metadata") or {}
+    return {
+        "question_type": _norm_text(kind),
+        "instruction": _norm_text(payload.get("instruction")),
+        "template": _norm_template(payload.get("template") or {}),
+        "paragraph_labels": _norm_dict(payload.get("paragraph_labels") or []),
+        "letter_options": _norm_dict(meta.get("letter_options") or []),
+        "map_description": _norm_text(meta.get("map_description")),
+    }
+
+
+def _compare_fields(
+    expected: dict[str, Any],
+    actual: dict[str, Any],
+    *,
+    scope: str,
+    q_num: int | None,
+    section_num: int | None,
+    mismatches: list[ReadbackMismatch],
+) -> None:
+    for name, value in expected.items():
+        if value != actual.get(name):
+            mismatches.append(ReadbackMismatch(
+                scope=scope, field=name, q_num=q_num, section_num=section_num,
+                expected=value, actual=actual.get(name),
+            ))
 
 
 def _compare_answer_and_alternatives(
@@ -262,6 +303,19 @@ def compare_reading_readback(
             expected=len(exp_passages), actual=len(web_passages),
         ))
 
+    web_passage_by_order = {_to_int(p.get("passage_order")): p for p in web_passages}
+    for passage in exp_passages:
+        order = _to_int(passage.get("passage_order"))
+        web_passage = web_passage_by_order.get(order)
+        if web_passage is None:
+            continue  # already counted by section_count
+        exp_text, web_text = (
+            {"title": _norm_text(p.get("title")), "body_markdown": _norm_text(p.get("body_markdown"))}
+            for p in (passage, web_passage)
+        )
+        _compare_fields(exp_text, web_text, scope="section", q_num=None, section_num=order,
+                        mismatches=report.mismatches)
+
     # Build expected question map from passage_questions tuples (slug, [q_row]).
     slug_to_order = {
         p.get("slug"): _to_int(p.get("passage_order")) for p in exp_passages
@@ -323,6 +377,12 @@ def compare_reading_readback(
 
         exp_payload = exp_q.get("payload") or {}
         web_payload = web_q.get("payload") or {}
+
+        _compare_fields(
+            _shared_text(exp_q.get("question_type"), exp_payload),
+            _shared_text(web_q.get("question_type"), web_payload),
+            scope="question", q_num=qn, section_num=sec_order, mismatches=report.mismatches,
+        )
 
         exp_opts = _norm_options(exp_payload.get("options"))
         web_opts = _norm_options(web_payload.get("options"))
@@ -425,6 +485,8 @@ def _extract_listening_questions_from_sections(
                     "word_limit": word_limit,
                     "solution": sols.get(qn) or {},
                     "has_image": bool(p.get("map_image_storage_path") or p.get("has_map_image")),
+                    "shared": _shared_text(tk, p),
+                    "first_in_block": q is p["questions"][0],
                 }
     return by_q, dur_by_sec, has_img_by_sec
 
@@ -585,9 +647,30 @@ def compare_listening_readback(
                 ))
 
     # Build web question & map-image maps from active exercises.
-    content_sec_map = {c.get("id"): _to_int(c.get("section_num")) for c in web_active_contents}
+    content_sec_map = {
+        c.get("id"): _to_int(c.get("section_num")) for c in web_active_contents if c.get("section_num") is not None
+    }
     for s in web_sec_meta_active:
         content_sec_map.setdefault(s.get("id"), _to_int(s.get("section_num")))
+
+    web_content_by_sec = {content_sec_map.get(c.get("id")): c for c in web_active_contents}
+    for sec in exp_active_sections:
+        sec_num = _to_int(sec.get("section_num"))
+        web_content = web_content_by_sec.get(sec_num)
+        if web_content is None:
+            continue  # its missing file is already listed as not compared
+        exp_text, web_text = (
+            {
+                "transcript": _norm_text(c.get("transcript")),
+                "dictation_segments": [
+                    _norm_text(seg.get("text"))
+                    for seg in ((c.get("metadata") or {}).get("dictation_segments") or [])
+                ],
+            }
+            for c in (sec.get("content_row") or {}, web_content)
+        )
+        _compare_fields(exp_text, web_text, scope="section", q_num=None, section_num=sec_num,
+                        mismatches=report.mismatches)
 
     plan_label_has_img: dict[str, bool] = {
         str(pl.get("id")): bool(pl.get("has_map_image"))
@@ -636,6 +719,7 @@ def compare_listening_readback(
                 "word_limit": word_limit,
                 "solution": sols.get(qn) or {},
                 "has_image": has_img,
+                "shared": _shared_text(tk, p),
             }
 
     # Only compare sections whose exercises file was loaded (avoid false "absent" when file missing).
@@ -679,6 +763,11 @@ def compare_listening_readback(
                 scope="question", field="prompt", q_num=qn, section_num=sec_num,
                 expected=_norm_text(exp_q["prompt"]), actual=_norm_text(web_q["prompt"]),
             ))
+
+        # One block shares its instruction and template: report a difference once.
+        if exp_q["first_in_block"]:
+            _compare_fields(exp_q["shared"], web_q["shared"], scope="question", q_num=qn,
+                            section_num=sec_num, mismatches=report.mismatches)
 
         exp_opts = _norm_options(exp_q["options"])
         web_opts = _norm_options(web_q["options"])
