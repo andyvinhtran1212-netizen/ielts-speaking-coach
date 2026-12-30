@@ -15,7 +15,7 @@ import { messageOf } from './admin-user-ui';
 
 // ADMINIA-0074 FR-048: activation codes moved to their own ledger page,
 // /admin/activation-codes; /admin/users?tab=codes redirects there (307).
-export function AdminUsers() {
+export function AdminUsers({ initialUserId = '' }: { initialUserId?: string } = {}) {
   const profile = useAdminProfile();
   const [cohorts, setCohorts] = useState<AdminCohort[]>([]);
   const [cohortsError, setCohortsError] = useState<string | null>(null);
@@ -57,7 +57,7 @@ export function AdminUsers() {
 
       <p className={cx('au-related-link', styles.relatedLink)}>Mã kích hoạt nằm ở trang riêng: <a href="/admin/activation-codes">Mở sổ tra cứu mã kích hoạt</a> · Hồ sơ học viên, xếp lớp và nhập CSV nằm ở trang riêng: <a href="/admin/students">Mở danh bạ học viên</a></p>
 
-      <AdminUsersPanel profileId={profile.id} cohorts={cohorts} cohortsError={cohortsError} />
+      <AdminUsersPanel profileId={profile.id} cohorts={cohorts} cohortsError={cohortsError} initialUserId={initialUserId} />
     </AdminV2Page>
   );
 }

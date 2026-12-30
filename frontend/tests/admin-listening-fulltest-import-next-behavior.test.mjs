@@ -64,7 +64,8 @@ describe('Admin Listening full-test import canonical model', () => {
     assert.match(validateFulltestFiles(files({ audio: null })).errors.audio, /Chưa chọn Audio đầy đủ \(Full audio\)/);
     assert.match(validateFulltestFiles(files({ solution: file('solution.txt') })).errors.solution, /Đáp án & giải thích \(Solution & answer key\) phải là \.md/);
     assert.match(validateFulltestFiles(files({ timings: null })).errors.timings, /Chưa chọn Bảng mốc thời gian \(Timing map\)/);
-    assert.match(validateFulltestFiles(files({ audio: file('full.mp3', 61 * 1024 * 1024) })).errors.audio, /60 MB/);
+    assert.equal(validateFulltestFiles(files({ audio: file('full.mp3', 50 * 1024 * 1024) })).ok, true);
+    assert.match(validateFulltestFiles(files({ audio: file('full.mp3', 50 * 1024 * 1024 + 1) })).errors.audio, /50 MB/);
   });
 
   test('builds a content-bound fingerprint only from four SHA-256 descriptors and mode', () => {

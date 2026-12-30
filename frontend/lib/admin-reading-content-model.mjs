@@ -74,6 +74,13 @@ export function normalizeReadingImport(raw, expectedDryRun) {
   const warnings = Array.isArray(value.warnings) ? value.warnings.map(textOf).filter(Boolean) : [];
   const parsed = objectOf(value.parsed_data);
   if (expectedDryRun && !parsed && validationErrors.length === 0) return null;
+  const existingRaw = objectOf(value.existing_test);
+  const existingTest = existingRaw && textOf(existingRaw.id) ? {
+    id: textOf(existingRaw.id),
+    status: nullableText(existingRaw.status),
+    isPublic: typeof existingRaw.is_public === 'boolean' ? existingRaw.is_public : null,
+    examOnly: typeof existingRaw.exam_only === 'boolean' ? existingRaw.exam_only : null,
+  } : null;
   return {
     dryRun: expectedDryRun,
     parsed,
@@ -82,6 +89,10 @@ export function normalizeReadingImport(raw, expectedDryRun) {
     bundleSummary: objectOf(value.bundle_summary),
     action: nullableText(value.action),
     committedId: nullableText(value.committed_id),
+    existingTest,
+    status: nullableText(value.status),
+    isPublic: typeof value.is_public === 'boolean' ? value.is_public : null,
+    examOnly: typeof value.exam_only === 'boolean' ? value.exam_only : null,
   };
 }
 

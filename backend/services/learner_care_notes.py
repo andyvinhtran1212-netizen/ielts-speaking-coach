@@ -227,10 +227,13 @@ def add(person: Person, author_id: str, *, body: str, next_action: Optional[str]
     row = {"student_id": person.student_id, "user_id": str(person.user["id"]) if person.user else None,
            "author_id": author_id, "body": body.strip(), "next_action": _clean(next_action),
            "due_on": due_on.isoformat() if due_on else None, "source": "manual"}
-    stored = (supabase_admin.table(TABLE).insert(row).execute().data or [])
-    if not stored:
+    from services.access_code_gen import insert_row_idempotent
+    created = insert_row_idempotent(
+        lambda: supabase_admin.table(TABLE), row, select_cols=_COLS,
+    )
+    if not created:
         raise RuntimeError("care note insert returned no row")
-    return _out(stored[0], _names_after_write({author_id}), author_id, now)
+    return _out(created, _names_after_write({author_id}), author_id, now)
 
 
 def _get(note_id: str) -> dict:

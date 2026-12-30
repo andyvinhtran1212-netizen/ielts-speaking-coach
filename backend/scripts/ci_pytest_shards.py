@@ -31,19 +31,38 @@ PC-J582: the PostgreSQL 17 advisory job shards its own subset the same way.
 `--files` limits `collect`/`run` to the given test files (the shell expands the
 workflow's globs) and `--weights` points `run` at that job's measured snapshot
 `ci_pytest_pg17_shard_weights.json`, so `verify` proves the PG17 split too.
+
+Item 1328: `run --lane-ports 5432 5433` runs one shard as two pytest processes
+("lanes") on the same runner, one per local Postgres service. The lanes must
+never share a cluster, because tests create roles and databases, which a cluster
+shares; `lane_environment` stops the run when it cannot give a lane its own.
+The lanes' reports are merged into the usual `shard-<n>.json`, so `verify` is
+unchanged.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import statistics
+import subprocess
 import sys
+import tempfile
+import threading
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 WEIGHTS_FILE = Path(__file__).with_name("ci_pytest_shard_weights.json")
 TESTS_DIR = "tests"
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+POSTGRES_URL = re.compile(r"postgres(?:ql)?(?:\+\w+)?://", re.IGNORECASE)
+# libpq reads these when an address leaves something out, so they could send two
+# lanes to one cluster without any URL saying so.
+LIBPQ_ADDRESS_VARS = ("PGHOST", "PGHOSTADDR", "PGPORT", "PGSERVICE", "PGSERVICEFILE")
+HEARTBEAT_SECONDS = 60
 
 
 def test_files(root: Path = Path(".")) -> list[str]:
@@ -143,7 +162,155 @@ def cmd_run(ns) -> int:
         print(f"  {name}")
     sys.stdout.flush()
     out = Path(ns.out) / f"shard-{ns.index}.json"
-    return _pytest([*files, *ns.pytest_args], out)
+    if not ns.lane_ports:
+        return _pytest([*files, *ns.pytest_args], out)
+    return _run_lanes(files, weights, ns.lane_ports, ns.pytest_args, out)
+
+
+def _lane_url(name: str, value: str, first: int, port: int) -> str:
+    """The same Postgres URL on this lane's port, or a stop. Never echoes the value."""
+    def refuse(why: str):
+        raise SystemExit(f"--lane-ports: {name} holds a Postgres address that cannot be "
+                         f"moved to port {port}: {why}")
+
+    if not POSTGRES_URL.match(value) or len(POSTGRES_URL.findall(value)) != 1:
+        refuse("it is not exactly one URL")
+    try:
+        url = urlsplit(value)
+        current = url.port
+    except ValueError:
+        refuse("its host or port cannot be read")
+    if url.hostname not in LOCAL_HOSTS:
+        refuse("its host is not this machine")
+    if current is None:
+        refuse("it names no port")
+    if current != first:
+        refuse(f"its port is not {first}, the first of --lane-ports")
+    if {key.lower() for key, _ in parse_qsl(url.query, keep_blank_values=True)} & {
+            "host", "hostaddr", "port", "service"}:
+        refuse("its query overrides the host or port")
+    netloc = url.netloc.removesuffix(f":{current}") + f":{port}"
+    return url._replace(netloc=netloc).geturl()
+
+
+def lane_environment(environ: dict[str, str], ports: list[int], index: int) -> dict[str, str]:
+    """`environ` with every Postgres address moved to this lane's own cluster.
+
+    An address left on the shared port would let two lanes drop each other's
+    roles and databases, which shows up as random red tests. So anything that
+    names Postgres and cannot be moved stops the run, on every lane, before a
+    test starts.
+    """
+    preset = [name for name in LIBPQ_ADDRESS_VARS if environ.get(name)]
+    if preset:
+        raise SystemExit(f"--lane-ports: unset {', '.join(preset)}; "
+                         "libpq would use it for every lane")
+    moved = {name: _lane_url(name, value, ports[0], ports[index])
+             for name, value in environ.items() if POSTGRES_URL.search(value)}
+    if not moved:
+        raise SystemExit("--lane-ports: no variable holds a Postgres URL, so the lanes "
+                         "would not know their clusters")
+    return {**environ, **moved}
+
+
+class _LaneLog(threading.Thread):
+    """Prints a lane's output as it arrives, each line with the lane's name.
+
+    pytest -v writes a test's name first and its result later on the same line,
+    so a hung test is a line without an end. `heartbeat` prints such a line.
+    """
+
+    def __init__(self, label: str, stream, lock: threading.Lock):
+        super().__init__(daemon=True)
+        self.label, self.stream, self.lock = label, stream, lock
+        self.pending = b""
+        self.reported = b""
+
+    def run(self):
+        while chunk := os.read(self.stream.fileno(), 65536):
+            *lines, self.pending = (self.pending + chunk).split(b"\n")
+            if lines:
+                self._print(lines)
+        if self.pending:
+            self._print([self.pending])
+            self.pending = b""
+
+    def _print(self, lines: list[bytes]):
+        with self.lock:
+            for line in lines:
+                print(f"{self.label} {line.decode('utf-8', 'replace')}")
+            sys.stdout.flush()
+
+    def heartbeat(self):
+        pending = self.pending
+        if pending and pending == self.reported:
+            self._print([b"still running: " + pending])
+        self.reported = pending
+
+
+def _run_lanes(files, weights, ports, pytest_args, out: Path) -> int:
+    """One pytest process per Postgres port; one merged shard report.
+
+    Whole files stay together inside a lane, as they do inside a shard.
+    """
+    lanes = [lane for lane in partition(files, weights, len(ports)) if lane]
+    environments = [lane_environment(dict(os.environ), ports, i) for i in range(len(lanes))]
+    work = Path(tempfile.mkdtemp(prefix="pytest-lanes-"))
+    lock = threading.Lock()
+    started = time.monotonic()
+    running = []
+    for index, (lane, env) in enumerate(zip(lanes, environments), 1):
+        # Tests that write to a fixed name under the temp directory stay apart.
+        env["TMPDIR"] = str(work / f"tmp-{index}")
+        Path(env["TMPDIR"]).mkdir()
+        report = work / f"lane-{index}.json"
+        print(f"[lane {index}] Postgres port {ports[index - 1]}, {len(lane)} test files:")
+        for name in lane:
+            print(f"[lane {index}]   {name}")
+        sys.stdout.flush()
+        process = subprocess.Popen(
+            [sys.executable, "-u", __file__, "lane", "--out", str(report), "--files", *lane,
+             "--", *pytest_args, "-o", f"cache_dir={work / f'cache-{index}'}"],
+            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        log = _LaneLog(f"[lane {index}]", process.stdout, lock)
+        log.start()
+        running.append((index, process, log, report))
+
+    waiting = list(running)
+    beat = started
+    ended = {}
+    while waiting:
+        time.sleep(0.2)
+        for entry in list(waiting):
+            index, process, log, _ = entry
+            if process.poll() is not None:
+                ended[index] = time.monotonic() - started
+                waiting.remove(entry)
+        if time.monotonic() - beat >= HEARTBEAT_SECONDS:
+            beat = time.monotonic()
+            for _, _, log, _ in waiting:
+                log.heartbeat()
+
+    codes, collected, results = [], [], {}
+    for index, process, log, report in running:
+        log.join(timeout=10)
+        code = process.returncode
+        if report.is_file():
+            data = json.loads(report.read_text(encoding="utf-8"))
+            collected += data["collected"]
+            results.update(data["results"])
+        else:
+            print(f"::error::lane {index} ended without a report")
+            code = code or 1
+        codes.append(code)
+        print(f"[lane {index}] exit {code} after {ended[index]:.0f}s")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"collected": collected, "results": results}), encoding="utf-8")
+    return next((code for code in codes if code), 0)
+
+
+def cmd_lane(ns) -> int:
+    return _pytest([*ns.files, *ns.pytest_args], Path(ns.out))
 
 
 def cmd_verify(ns) -> int:
@@ -231,8 +398,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True)
     p.add_argument("--files", nargs="+", help="shard only these test files")
     p.add_argument("--weights", default=str(WEIGHTS_FILE), help="per-file seconds snapshot")
+    p.add_argument("--lane-ports", nargs="+", type=int, default=[],
+                   help="local Postgres ports; one pytest process runs per port")
     p.add_argument("pytest_args", nargs="*")
     p.set_defaults(func=cmd_run)
+    p = sub.add_parser("lane")  # started by `run --lane-ports`
+    p.add_argument("--out", required=True)
+    p.add_argument("--files", nargs="+", required=True)
+    p.add_argument("pytest_args", nargs="*")
+    p.set_defaults(func=cmd_lane)
     p = sub.add_parser("verify")
     p.add_argument("--dir", required=True)
     p.add_argument("--total", type=int, default=0)
@@ -241,6 +415,9 @@ def main(argv: list[str] | None = None) -> int:
     ns = parser.parse_args(argv)
     if ns.cmd == "run" and not 1 <= ns.index <= ns.total:
         parser.error("--index must be within 1..--total")
+    if ns.cmd == "run" and ns.lane_ports and (
+            len(ns.lane_ports) < 2 or len(set(ns.lane_ports)) != len(ns.lane_ports)):
+        parser.error("--lane-ports needs at least two different ports")
     return ns.func(ns)
 
 

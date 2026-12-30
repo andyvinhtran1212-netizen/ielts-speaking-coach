@@ -204,7 +204,7 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
       expect(btn).toBeTruthy();
       expect(btn!.disabled).toBe(true);
     });
-    expect(document.getElementById('pb-self-practice-banner')!.textContent).toContain('đủ 3 bài tự luyện');
+    expect(document.getElementById('pb-self-practice-banner')!.textContent).toContain('Bạn đã nộp đủ 3 bài hôm nay');
   });
 
   it('renders Viết lại bài này link in WritingNextStepsV2 only when retry_eligible && retry_prompt_id', async () => {

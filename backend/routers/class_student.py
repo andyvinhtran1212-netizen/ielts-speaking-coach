@@ -729,8 +729,9 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     # nhau, nên gộp chung nghĩa là bộ này hỏng thì bộ kia không được thử.
     stale = False
     _t_rec = perf_counter()
-    # The new assigned route repairs only the authenticated student's ledger.
-    # Existing callers keep their original repair scope.
+    # Student-facing routes (/my-assignments, /me, /api/student/assigned) pass
+    # reconcile_student_only=True so opening a class page only repairs the
+    # authenticated student's own ledger rows, never a classmate's.
     course_repair_ids = [
         aid for aid, row in by_id.items() if row.get("skill") == "course"
     ]
@@ -818,18 +819,8 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     return out, stale
 
 
-@router.get("/my-assignments")
-async def my_assignments(authorization: str | None = Header(default=None)):
-    """Bài tập của học viên đang đăng nhập.
-
-    A user with no linked student row, or a student in no class, gets an empty
-    list and `has_class: false` — not a 404. Not being in a class is an ordinary
-    state, and the home page needs to tell the two apart to decide whether to
-    show the class card at all.
-    """
-    auth_user = await get_supabase_user(authorization)
-    from services.student_service import account_display_name
-    student = _student_for_user(auth_user["id"], account_display_name(auth_user))
+def _my_assignments_sync(user_id: str, display_name: str | None) -> Dict[str, Any]:
+    student = _student_for_user(user_id, display_name)
 
     if not student:
         return {"has_class": False, "assignments": []}
@@ -846,7 +837,9 @@ async def my_assignments(authorization: str | None = Header(default=None)):
 
     now = datetime.now(timezone.utc)
     try:
-        rows, stale = _visible_assignments(student, now, cohort_ids)
+        rows, stale = _visible_assignments(
+            student, now, cohort_ids, reconcile_student_only=True,
+        )
         out: Dict[str, Any] = {
             "has_class": True, "class_count": len(cohort_ids), "assignments": rows,
         }
@@ -856,6 +849,22 @@ async def my_assignments(authorization: str | None = Header(default=None)):
     except Exception as exc:
         logger.error("[class] my assignments failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải bài tập. Vui lòng thử lại.") from None
+
+
+@router.get("/my-assignments")
+async def my_assignments(authorization: str | None = Header(default=None)):
+    """Bài tập của học viên đang đăng nhập.
+
+    A user with no linked student row, or a student in no class, gets an empty
+    list and `has_class: false` — not a 404. Not being in a class is an ordinary
+    state, and the home page needs to tell the two apart to decide whether to
+    show the class card at all.
+    """
+    auth_user = await get_supabase_user(authorization)
+    from services.student_service import account_display_name
+    return await asyncio.to_thread(
+        _my_assignments_sync, auth_user["id"], account_display_name(auth_user),
+    )
 
 
 class SelfPracticeSessionParams(BaseModel):
@@ -1298,35 +1307,12 @@ async def start_assignment(
     }
 
 
-@router.get("/me")
-async def my_class(
-    summary: bool = False,
-    authorization: str | None = Header(default=None),
-):
-    """Trang lớp của học viên — lớp, buổi học, bài tập, tiến độ, trong một lượt gọi.
-
-    `summary=true` trả bản GỌN cho thẻ ở trang chủ: chỉ tên lớp, khoá, và các con
-    số tiến độ. Thẻ đó chỉ đọc bấy nhiêu, nhưng bản đầy đủ kéo về MỌI buổi học đã
-    đăng — kể cả `body_md` không giới hạn độ dài và danh sách tài liệu — nên mỗi
-    lần mở trang chủ lại nặng thêm theo lượng nội dung giảng viên soạn. Bản gọn
-    bỏ hẳn phần buổi học và không trả mảng bài tập, chỉ trả phần đếm.
-
-    Shaped for the page rather than the tables: one round-trip, because the class
-    page shows all four together and three sequential fetches would make it
-    flash through three half-states.
-
-    `has_class: false` is an ordinary answer, not a 404 — most learners are on a
-    mass code and belong to no class. The page shows a plain explanation and the
-    home card hides itself.
-
-    Each block is built independently and a failure downgrades only that block
-    (`degraded: [...]`), mirroring services/student_home_aggregator: a class page
-    that 500s because the lessons query hiccuped would hide the homework too,
-    which is the part the student actually needs.
-    """
-    auth_user = await get_supabase_user(authorization)
-    from services.student_service import account_display_name
-    student = _student_for_user(auth_user["id"], account_display_name(auth_user))
+def _my_class_sync(
+    user_id: str,
+    display_name: str | None,
+    summary: bool,
+) -> Dict[str, Any]:
+    student = _student_for_user(user_id, display_name)
 
     if not student:
         return {"has_class": False}
@@ -1342,8 +1328,9 @@ async def my_class(
         cohort_ids = active_cohort_ids_for_student(supabase_admin, student)
     except Exception as exc:
         logger.warning("[class] archived-class filter read failed: %s", exc)
-        cohort_ids = await asyncio.to_thread(
-            active_cohort_ids_for_student, supabase_admin, student, include_archived=True)
+        cohort_ids = active_cohort_ids_for_student(
+            supabase_admin, student, include_archived=True,
+        )
         degraded.append("class")
     if not cohort_ids:
         return {"has_class": False}
@@ -1378,7 +1365,7 @@ async def my_class(
     # LEARNERCORE-0063 FR-120 (OQ17): teacher and weekly schedule from mig 441.
     # A failed read empties both fields and says so through `class_meta`; it
     # never reads as "this class has no teacher".
-    meta, meta_ok = await asyncio.to_thread(_class_meta_for, [row.get("id") for row in cohorts])
+    meta, meta_ok = _class_meta_for([row.get("id") for row in cohorts])
     for row in cohorts:
         instructor, schedule = meta.get(str(row.get("id") or ""), (None, []))
         row["instructor"] = instructor
@@ -1411,7 +1398,9 @@ async def my_class(
 
     assignments: list = []
     try:
-        assignments, homework_stale = _visible_assignments(student, now, cohort_ids)
+        assignments, homework_stale = _visible_assignments(
+            student, now, cohort_ids, reconcile_student_only=True,
+        )
         for row in assignments:
             assignment = row.get("assignment") or {}
             assignment["cohort_name"] = cohort_names.get(
@@ -1443,6 +1432,39 @@ async def my_class(
     if degraded:
         result["degraded"] = degraded
     return result
+
+
+@router.get("/me")
+async def my_class(
+    summary: bool = False,
+    authorization: str | None = Header(default=None),
+):
+    """Trang lớp của học viên — lớp, buổi học, bài tập, tiến độ, trong một lượt gọi.
+
+    `summary=true` trả bản GỌN cho thẻ ở trang chủ: chỉ tên lớp, khoá, và các con
+    số tiến độ. Thẻ đó chỉ đọc bấy nhiêu, nhưng bản đầy đủ kéo về MỌI buổi học đã
+    đăng — kể cả `body_md` không giới hạn độ dài và danh sách tài liệu — nên mỗi
+    lần mở trang chủ lại nặng thêm theo lượng nội dung giảng viên soạn. Bản gọn
+    bỏ hẳn phần buổi học và không trả mảng bài tập, chỉ trả phần đếm.
+
+    Shaped for the page rather than the tables: one round-trip, because the class
+    page shows all four together and three sequential fetches would make it
+    flash through three half-states.
+
+    `has_class: false` is an ordinary answer, not a 404 — most learners are on a
+    mass code and belong to no class. The page shows a plain explanation and the
+    home card hides itself.
+
+    Each block is built independently and a failure downgrades only that block
+    (`degraded: [...]`), mirroring services/student_home_aggregator: a class page
+    that 500s because the lessons query hiccuped would hide the homework too,
+    which is the part the student actually needs.
+    """
+    auth_user = await get_supabase_user(authorization)
+    from services.student_service import account_display_name
+    return await asyncio.to_thread(
+        _my_class_sync, auth_user["id"], account_display_name(auth_user), summary,
+    )
 
 
 _START_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -1549,6 +1571,120 @@ def _paged_items_of(table: str, apply_filters, columns: str = "*") -> list:
         if len(page) < _PAGE:
             return rows
         start += _PAGE
+
+
+class ClassLateNoteResponse(BaseModel):
+    late: bool
+    due_at: Optional[str] = None
+
+
+_LATE_NOTE_SOURCES: dict[str, tuple[str, str, str]] = {
+    "reading": ("reading_test_attempts", "submitted", "submitted_at"),
+    "listening": ("listening_test_attempts", "submitted", "submitted_at"),
+    "speaking": ("sessions", "completed", "completed_at"),
+}
+
+
+def _compute_late_note_sync(user_id: str, kind: str, attempt_id: str) -> ClassLateNoteResponse:
+    """Mục 929 · D-1202: chỉ đọc để báo kết quả nộp sau hạn không được lớp ghi nhận."""
+    if kind == "writing":
+        return ClassLateNoteResponse(late=False, due_at=None)
+    table, done_status, ts_col = _LATE_NOTE_SOURCES[kind]
+    try:
+        rows = (
+            supabase_admin.table(table)
+            .select(f"id, user_id, status, {ts_col}, class_assignment_item_id, sitting_id")
+            .eq("id", attempt_id)
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+    except Exception as exc:
+        code = str(getattr(exc, "code", "") or "").strip()
+        if code == "22P02" or "invalid input syntax for type uuid" in str(exc).lower():
+            raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.") from exc
+        raise
+    if not rows or str(rows[0].get("user_id") or "") != user_id:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.")
+    attempt = rows[0]
+    if attempt.get("sitting_id"):
+        return ClassLateNoteResponse(late=False, due_at=None)
+    if attempt.get("status") != done_status:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    item_id = attempt.get("class_assignment_item_id")
+    if not item_id:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    submitted_dt = _at(attempt.get(ts_col))
+    if submitted_dt is None:
+        return ClassLateNoteResponse(late=False, due_at=None)
+
+    item_rows = (
+        supabase_admin.table("class_assignment_items")
+        .select("id, assignment_id, submitted_at")
+        .eq("id", item_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not item_rows:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    item = item_rows[0]
+    if item.get("submitted_at"):
+        return ClassLateNoteResponse(late=False, due_at=None)
+
+    assignment_rows = (
+        supabase_admin.table("class_assignments")
+        .select("id, due_at, status")
+        .eq("id", item["assignment_id"])
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not assignment_rows:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    due_raw = assignment_rows[0].get("due_at")
+    due_dt = _at(due_raw)
+    if due_dt is None:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    if submitted_dt <= due_dt:
+        return ClassLateNoteResponse(late=False, due_at=due_raw)
+
+    others = _paged_items_of(
+        table,
+        lambda q: (
+            q.eq("user_id", user_id)
+            .eq("class_assignment_item_id", item_id)
+            .eq("status", done_status)
+        ),
+        columns=f"id, {ts_col}",
+    )
+    for other in others:
+        if str(other.get("id") or "") == str(attempt_id):
+            continue
+        other_dt = _at(other.get(ts_col))
+        if other_dt is not None and other_dt <= due_dt:
+            return ClassLateNoteResponse(late=False, due_at=due_raw)
+    return ClassLateNoteResponse(late=True, due_at=due_raw)
+
+
+@router.get("/late-note", response_model=ClassLateNoteResponse)
+async def get_class_late_note(
+    kind: Literal["reading", "listening", "speaking", "writing"],
+    attempt_id: str,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    """Báo lượt làm bài lớp có nộp sau hạn mà chưa được ghi nhận vào sổ lớp hay không."""
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    user_id = str(auth_user["id"])
+    try:
+        return await asyncio.to_thread(_compute_late_note_sync, user_id, kind, attempt_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("[class] late-note read failed user=%s kind=%s: %s", user_id, kind, exc)
+        raise HTTPException(status_code=500, detail="Không kiểm tra được hạn nộp bài lớp.") from exc
 
 
 def _reread_items(student_id: str, item_ids: list) -> list:

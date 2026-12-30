@@ -8,7 +8,7 @@ const stringList = (value) => Array.isArray(value) && value.every((item) => type
   ? value.map((item) => item.trim()).filter(Boolean) : null;
 
 export const FULLTEST_MAX_TEXT_BYTES = 2 * 1024 * 1024;
-export const FULLTEST_MAX_AUDIO_BYTES = 60 * 1024 * 1024;
+export const FULLTEST_MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 
 export const FULLTEST_FILE_SLOTS = Object.freeze([
   { field: 'questionPaper', label: 'Đề thi (Question Paper)', accept: '.md,.markdown', extensions: ['.md', '.markdown'], kind: 'text' },
@@ -39,7 +39,7 @@ export function validateFulltestFiles(files) {
     }
     const size = integer(file.size);
     if (size == null || size <= 0) errors[slot.field] = `${slot.label} đang rỗng.`;
-    else if (slot.kind === 'audio' && size > FULLTEST_MAX_AUDIO_BYTES) errors[slot.field] = `${slot.label} vượt giới hạn 60 MB.`;
+    else if (slot.kind === 'audio' && size > FULLTEST_MAX_AUDIO_BYTES) errors[slot.field] = `${slot.label} vượt giới hạn 50 MB.`;
     else if (slot.kind === 'text' && size > FULLTEST_MAX_TEXT_BYTES) errors[slot.field] = `${slot.label} vượt giới hạn 2 MB.`;
   }
   return { ok: Object.keys(errors).length === 0, errors };
