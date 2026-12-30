@@ -286,10 +286,10 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   if (phase === 'prestart') {
     // FR-005: English pre-start screen; "Start a new attempt" asks in the page.
     return <main className={SCREEN} data-exam-room-prestart>
-      {admissionRequired ? <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>
+      {admissionRequired ? <section className="ft-prestart av2-always-light"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>
         {soundCheck}
         <div className="listening-next-actions"><Button onClick={onStartFresh}>Start test</Button><Button variant="secondary" href={backHref}>← Back</Button></div>
-      </section> : <section className="ft-prestart">
+      </section> : <section className="ft-prestart av2-always-light">
         <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>
         <h1>{title}</h1><p>{sectionNums.length} parts · {total} questions</p>
         <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? RULES_PRACTICE : RULES_FULL}</li></ul></div>
