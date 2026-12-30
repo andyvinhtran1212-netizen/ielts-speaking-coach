@@ -26,7 +26,7 @@ from uuid import UUID
 
 from database import supabase_admin
 from services import access_code_permissions as acp
-from services.study_day import VN_TZ
+from services.study_day import VN_TZ, vn_day, vn_today
 
 _PRODUCT_COLUMNS = (
     "id, course_id, slug, kind, title, short_title, features, review_mode, status, is_public, archived_at"
@@ -248,12 +248,16 @@ def has_course_entitlement(user_id: UUID | str, course_id: UUID | str,
     return any((products.get(str(r.get("product_id"))) or {}).get("kind") in wanted for r in rows)
 
 
-def describe_code_grant(access_code_row: dict, user_id: UUID | str) -> dict:
+def describe_code_grant(access_code_row: dict, user_id: UUID | str, *,
+                        now: datetime | None = None) -> dict:
     """COURSEACCESS-0055 FR-006/FR-009 (G04-T06): what redeeming this code would
     give ``user_id``, for the pre-check route of ENROLL-0060 (G05-T09). Writes
     nothing. A legacy code (no ``product_id``) → ``kind``/``days``/``ai_credits``
-    all ``None``. ``days = coalesce(grant_days, product.access_days)`` (``None`` =
+    all ``None``, while ``cohort_label`` is still populated when ``cohort_id``
+    is set. ``days = coalesce(grant_days, product.access_days)`` (``None`` =
     no end date); ``ai_credits = grant_credits`` (never ``product.ai_credits``).
+    Calendar dates use Vietnam time (``services.study_day``), matching
+    migration 518's end-of-day rounding.
     Hardened for G05-T09 (SA L4): inputs are validated here (``ValueError``), but the
     route that calls it still owns authentication (``user_id`` from the token),
     rate-limiting and refusing an unusable code before it describes one."""
@@ -267,11 +271,16 @@ def describe_code_grant(access_code_row: dict, user_id: UUID | str) -> dict:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int)
                                   or not low <= value <= high):
             raise ValueError(f"{key} out of range")
-    code_expires = parse_ts(access_code_row.get("expires_at"))
+    code_expires_day = vn_day(access_code_row.get("expires_at"))
     out = {"kind": None, "course_label": None, "cohort_label": None, "days": None,
            "expires_on": None, "ai_credits": None,
-           "code_expires_on": code_expires.astimezone(VN_TZ).date().isoformat() if code_expires else None,
+           "code_expires_on": code_expires_day.isoformat() if code_expires_day else None,
            "already_has_course": False}
+    cohort_id = access_code_row.get("cohort_id")
+    if cohort_id:
+        cohort = (supabase_admin.table("cohorts").select("name").eq("id", str(cohort_id))
+                  .limit(1).execute().data or [None])[0]
+        out["cohort_label"] = (cohort or {}).get("name")
     product_id = access_code_row.get("product_id")
     if not product_id:
         return out
@@ -288,12 +297,7 @@ def describe_code_grant(access_code_row: dict, user_id: UUID | str) -> dict:
                days=days, ai_credits=access_code_row.get("grant_credits"),
                already_has_course=has_course_entitlement(user_id, product["course_id"]))
     if days is not None:
-        out["expires_on"] = (datetime.now(VN_TZ) + timedelta(days=int(days))).date().isoformat()
-    cohort_id = access_code_row.get("cohort_id")
-    if cohort_id:
-        cohort = (supabase_admin.table("cohorts").select("name").eq("id", str(cohort_id))
-                  .limit(1).execute().data or [None])[0]
-        out["cohort_label"] = (cohort or {}).get("name")
+        out["expires_on"] = (vn_today(now) + timedelta(days=int(days))).isoformat()
     return out
 
 

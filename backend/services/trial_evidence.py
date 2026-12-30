@@ -151,6 +151,7 @@ REVIEWED_EXEMPT_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/reading/test/share/{share_token}/attempts"),
     ("POST", "/api/contact"),
     ("POST", "/auth/activate"),
+    ("POST", "/auth/activate/preview"),
 })
 
 # Allowlisted tables the view reads only for the rows that prove activation. An
@@ -169,6 +170,7 @@ EXEMPT_ROUTE_WRITES: dict[tuple[str, str], frozenset[str]] = {
     ("POST", "/api/analytics/events"): frozenset({"analytics_events"}),
     ("POST", "/api/feedback"): frozenset({"user_feedback"}),
     ("POST", "/auth/activate"): frozenset({"activation_attempts", "access_code_audit"}),
+    ("POST", "/auth/activate/preview"): frozenset({"activation_attempts", "access_code_audit"}),
     ("POST", "/api/contact"): frozenset({"contact_messages"}),
     ("POST", "/api/enrollment-orders"): frozenset({"enrollment_orders"}),
     ("POST", "/api/account/deletion-request"): frozenset({"account_deletion_requests"}),
