@@ -45,7 +45,11 @@ export function refusedStart(caught, resumedId) {
   const closes = (other?.closes || []).filter((item) => item.attempt_id !== resumedId);
   if (!other || !closes.length) return { other: null };
   const most = Math.max(...closes.map((item) => item.answered));
-  return { other: { ...other, closes, answered: most } };
+  // The server names the one with the most work, which may be the attempt left out here.
+  const top = closes.find((item) => item.answered === most);
+  const named = caught.detail.other_open_attempt.closes.find((/** @type {any} */ item) => item?.attempt_id === top?.attempt_id);
+  const source = named?.source === 'class' || named?.source === 'self' ? named.source : other.source;
+  return { other: { ...other, source, closes, answered: most } };
 }
 
 /**

@@ -282,6 +282,44 @@ describe.each(both)('%s, room %s: the server checks again', (skill, room) => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
+  it('a second refusal asks a second time', async () => {
+    refusal = refuseOnce({ source: 'self', answered: 25, closes: closes(['a', 25]) });
+    const confirm = vi.fn(() => true);
+    Object.assign(window, { confirm });
+    const button = await openPage(skill, room, CLASS);
+    const send = (window as any).api.postWith; // a reply that takes time, as on a network
+    (window as any).api.postWith = async (...args: unknown[]) => { await new Promise((r) => setTimeout(r, 20)); return send(...args); };
+    fireEvent.click(button);
+    if (!room) confirm.mockImplementationOnce(() => { refusal = refuseOnce({ source: 'self', answered: 26, closes: closes(['a', 26]) }); return true; });
+    else {
+      await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain('25 questions answered'));
+      refusal = refuseOnce({ source: 'self', answered: 26, closes: closes(['a', 26]) });
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Start class work' }));
+    }
+    await waitFor(() => expect(created.length).toBeGreaterThanOrEqual(2));
+    if (room) {
+      await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain('26 questions answered'));
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Start class work' }));
+    } else await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(created).toHaveLength(3));
+    expect(agreed.at(-1)).toEqual([{ attempt_id: 'a', answered: 26 }]);
+  });
+
+  it('starting over: the other attempt is named by its own source, not by the attempt on this page', async () => {
+    own = attempt('old', { source: 'class' });
+    refusal = refuseOnce({ source: 'class', class_item: 'ci-1', answered: 5, closes: [
+      { attempt_id: 'old', source: 'class', answered: 5 }, { attempt_id: 'b', source: 'self', answered: 2 }] });
+    const button = await openPage(skill, room, CLASS);
+    const confirm = vi.fn(() => true);
+    Object.assign(window, { confirm });
+    fireEvent.click(button);
+    if (room) fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Start (a )?(new attempt|class work)$/ }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    const text = await asked(room, confirm, /^Start (a )?(new attempt|class work)$/);
+    expect(text).toContain('in your own practice (2 questions answered)');
+    expect(text).not.toContain('another class assignment');
+  });
+
   it('two attempts with answers are both named', async () => {
     other = { source: 'self', answered: 7, updated_at: null, closable: true, closes: closes(['a', 7], ['b', 3], ['c', 0]) };
     const text = await press(await openPage(skill, room, CLASS), room, 'Start class work');
