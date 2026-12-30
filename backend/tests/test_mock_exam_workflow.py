@@ -2580,6 +2580,7 @@ def test_unconvertible_ignores_a_missing_attempt_rather_than_blanking_it(fake_db
 
 
 def _seed_releasable(fake_db, sid, rid, admin, status="reviewed", claimed_by=None):
+    fake_db.seed("mock_exams", {"id": "ex-1", "exam_mode": "sequential"})
     fake_db.seed("mock_exam_sittings", {"id": sid, "mock_exam_id": "ex-1",
                                         "status": "submitted", "user_id": "u-" + sid,
                                         "sealed": True, "needs_retest": False})
@@ -5563,6 +5564,7 @@ def test_writing_blank_leaves_the_overall_blank_and_saves(fake_db, svc, wf, monk
 # protect.
 
 def _seed_release(fake_db, admin, final_bands):
+    fake_db.seed("mock_exams", {"id": "ex-1", "exam_mode": "sequential"})
     fake_db.seed("mock_exam_sittings", {"id": "sit-r", "mock_exam_id": "ex-1",
                                         "status": "submitted", "user_id": "u-r",
                                         "sealed": True, "needs_retest": False})

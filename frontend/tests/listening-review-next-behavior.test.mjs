@@ -230,6 +230,8 @@ describe('Listening review native model', () => {
     assert.equal(label(35), 'Không quy đổi band');
     assert.equal(label(4), 'Không quy đổi band');
     assert.equal(label(3), 'Dưới band 2.5');
+    // A paper imported without a band table, sat in a raw-score exam.
+    assert.equal(listeningBandLabel({ score: 20, maxScore: 40, scoreMode: 'scored', bandEstimate: null, bandConversion: [] }), 'Không quy đổi band');
   });
 
   test('derives band floor, transcript labels, weak skills and section anchors deterministically', () => {

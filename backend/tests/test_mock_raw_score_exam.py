@@ -11,6 +11,7 @@ from tests.test_mock_review_short_exam_1241 import _seed_sitting_and_review
 
 RAW = dict(listening=("full", 40), reading=("mini", 39), writing=("task1_academic", "task1_academic"))
 FULL = dict(listening=("full", 40), reading=("full", 40), writing=("task1_academic", "task2"))
+SHORT_LISTENING = {**FULL, "listening": ("mini", 10)}
 
 
 def _seed(fake, shape, **kw):
@@ -99,6 +100,67 @@ def test_release_drops_a_listening_band_signed_off_earlier(fake_db, wf):
     assert row["final_bands"] == {"writing": 7.0, "overall": None}
     attempt = next(r for r in fake_db.rows("listening_test_attempts") if r["id"] == sitting["listening_attempt_id"])
     assert attempt["band_estimate"] is None and attempt["score"] == 25
+
+
+def test_released_review_reopens_without_the_old_draft_band(fake_db, wf, monkeypatch):
+    """The review page falls back to the draft band, so release must clean it on
+    the row, without losing a Writing draft that is only hidden from staff."""
+    admin_id = str(uuid4())
+    _exam_row, _sitting, row = _reviewed_with_old_band(fake_db, RAW, admin_id)
+    row["final_bands"] = {"listening": 6.0, "overall": None}
+    row["ai_draft"]["writing"] = {"band": 5.5}
+    monkeypatch.setattr(wf, "_blind_trial_active", lambda: True)
+    assert "writing" not in wf.get_review(row["id"])["ai_draft"]
+
+    wf.release_results(row["id"], admin_id)
+    assert row["ai_draft"]["writing"] == {"band": 5.5}
+    reopened = wf.get_review(row["id"])
+    assert reopened["status"] == "released"
+    assert reopened["ai_draft"]["listening"] == {"raw": 25, "band": None}
+    assert reopened["final_bands"].get("listening") is None
+
+
+def test_release_cleans_bands_the_first_read_failed_to_hide(fake_db, svc, wf, monkeypatch):
+    admin_id = str(uuid4())
+    _exam_row, _sitting, row = _reviewed_with_old_band(fake_db, RAW, admin_id)
+    real = svc.exam_reports_raw_scores
+    monkeypatch.setattr(svc, "exam_reports_raw_scores",
+                        lambda exam, *, strict=False: strict and real(exam, strict=True))
+    assert wf.get_review(row["id"])["final_bands"]["listening"] == 6.0
+    wf.release_results(row["id"], admin_id)
+    assert row["final_bands"] == {"writing": 7.0, "overall": None}
+    assert row["ai_draft"]["listening"] == {"raw": 25, "band": None}
+
+
+@pytest.mark.parametrize("shape", [FULL, SHORT_LISTENING], ids=["full", "short-listening"])
+@pytest.mark.parametrize("table, change", [
+    ("reading_tests", {"total_questions": None}),
+    ("listening_exercises", {"payload": {}}),
+    ("listening_content", {"test_id": "another-paper"}),
+])
+def test_release_waits_when_a_paper_has_no_countable_question(fake_db, wf, table, change, shape):
+    """An empty count is not "40 questions": the bands must not go out on a guess."""
+    admin_id = str(uuid4())
+    _exam_row, sitting, row = _reviewed_with_old_band(fake_db, shape, admin_id)
+    attempt = next(a for a in fake_db.rows("listening_test_attempts") if a["id"] == sitting["listening_attempt_id"])
+    for stored in fake_db.rows(table):
+        stored.update(change)
+    with pytest.raises(wf.ConflictError, match="số câu"):
+        wf.release_results(row["id"], admin_id)
+    assert row["status"] == "reviewed" and row["final_bands"]["listening"] == 6.0
+    kept = next(s for s in fake_db.rows("mock_exam_sittings") if s["id"] == sitting["id"])
+    assert kept["status"] != "released" and kept.get("sealed") is not False
+    assert attempt["band_estimate"] == 6.0 and attempt["score"] == 25
+
+
+def test_self_check_listening_does_not_block_release(fake_db, wf):
+    admin_id = str(uuid4())
+    _exam_row, _sitting, row = _reviewed_with_old_band(fake_db, FULL, admin_id)
+    for stored in fake_db.rows("listening_exercises"):
+        for answer in stored["payload"]["answers"]:
+            answer["scoring"] = "self_check"
+    wf.release_results(row["id"], admin_id)
+    assert row["status"] == "released"
 
 
 def test_released_and_full_exams_keep_their_bands(fake_db, wf):

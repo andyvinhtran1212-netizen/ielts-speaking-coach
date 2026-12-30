@@ -1182,8 +1182,15 @@ def release_results(
             )
         if (review.get("status") == "reviewed" and review.get("claimed_by") == str(admin_id)
                 and _clear_raw_exam_attempt_bands(_sitting)):
-            # get_review already removed the Listening/Reading bands.
-            raw_exam_bands = {"final_bands": review.get("final_bands") or {}}
+            # Clean the stored row itself, not get_review's copy: that one keeps
+            # the bands when its own paper lookup fails, and may hide an
+            # unreviewed Writing draft that must stay on the row.
+            stored = supabase_admin.table("mock_exam_reviews").select(
+                "final_bands, ai_draft").eq("id", str(review_id)).limit(1).execute().data
+            if not stored:
+                raise NotFoundError(f"Review {review_id} not found")
+            clean = _without_lr_bands(stored[0])
+            raw_exam_bands = {k: clean.get(k) or {} for k in ("final_bands", "ai_draft")}
 
     response = supabase_admin.table("mock_exam_reviews").update({
         "status":          "released",

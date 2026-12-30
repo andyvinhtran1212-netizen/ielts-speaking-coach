@@ -317,7 +317,8 @@ export function listeningBandLabel(review) {
   if (review?.score >= lowestRaw) return 'Không quy đổi band';
   const bands = (review?.bandConversion || []).map((row) => finiteNumber(row?.band))
     .filter((value) => value !== null);
-  if (!bands.length) return 'Chưa đủ band';
+  // No table stored with the paper: nothing says the score is below the lowest band.
+  if (!bands.length) return 'Không quy đổi band';
   return `Dưới band ${Math.min(...bands).toFixed(1)}`;
 }
 

@@ -2188,17 +2188,19 @@ def exam_reports_raw_scores(exam: Optional[dict], *, strict: bool = False) -> bo
     table (the grader's `has_band_table` rule). Both papers then report raw
     scores: the 40-question one must not be the only one converted.
 
-    A paper with no countable question decides nothing. A failed read counts as
-    "not raw", so bands stay required; pass ``strict`` to get the error instead."""
+    A paper with only self-check questions decides nothing. An unread exam or
+    count means "not raw", so bands stay required; ``strict`` raises instead."""
     kwargs = {"strict": True} if strict else {}
+    if strict and not exam:
+        raise LookupError("mock exam not found")
+    raw = False
     for tid, count, has_band_table in (
         ((exam or {}).get("listening_test_id"), _listening_total_questions, listening_has_band_table),
         ((exam or {}).get("reading_test_id"), _reading_total_questions, reading_has_band_table),
     ):
         total = count(tid, **kwargs) if tid else None
-        if total is not None and not has_band_table(total):
-            return True
-    return False
+        raw = raw or (total is not None and not has_band_table(total))
+    return raw
 
 
 def exam_lr_short_paper(exam: Optional[dict], skill: str) -> bool:
@@ -6203,13 +6205,14 @@ def _listening_total_questions(test_id, *, strict: bool = False) -> Optional[int
             supabase_admin.table("listening_content").select("id")
             .eq("test_id", str(test_id)).execute().data or []
         )]
-        if not section_ids:
-            return None
         rows = (supabase_admin.table("listening_exercises").select("payload")
-                .in_("content_id", section_ids).execute().data or [])
+                .in_("content_id", section_ids).execute().data or []) if section_ids else []
         key = grader.collect_answer_key(rows)
+        if strict and not key:
+            raise LookupError(f"listening test {test_id} has no answer key")
         # The grader expands self_check to the whole mcq_multi selection group.
-        return grader.grade_attempt([], key)["max_score"] or None
+        # 0 = every question is self-check: a real paper that has no score.
+        return (grader.grade_attempt([], key)["max_score"] or None) if key else None
     except Exception:  # noqa: BLE001 — a denominator is never worth a 500
         if strict:
             raise
@@ -6227,7 +6230,10 @@ def _reading_total_questions(test_id, *, strict: bool = False) -> Optional[int]:
     try:
         row = supabase_admin.table("reading_tests").select("total_questions").eq(
             "id", str(test_id)).limit(1).execute().data or []
-        return (row[0].get("total_questions") if row else None) or None
+        total = (row[0].get("total_questions") if row else None) or None
+        if strict and total is None:
+            raise LookupError(f"reading test {test_id} has no question count")
+        return total
     except Exception:  # noqa: BLE001
         if strict:
             raise
