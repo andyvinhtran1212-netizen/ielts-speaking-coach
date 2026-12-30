@@ -71,6 +71,7 @@ async def admin_mfa_status(authorization: str | None = Header(default=None)):
 
 @router.patch("/users/{user_id}/active", response_model=StaffActiveOut,
               responses=staff_guard.STEP_UP_RESPONSES)
+@staff_security.finish_once_started
 async def admin_set_staff_active(
     user_id: str,
     payload: StaffActiveIn,
@@ -190,6 +191,7 @@ async def admin_set_staff_active(
 
 @router.post("/users/{user_id}/revoke-sessions", response_model=RevokeSessionsOut,
              responses=staff_guard.STEP_UP_RESPONSES)
+@staff_security.finish_once_started
 async def admin_revoke_staff_sessions(
     user_id: str,
     background_tasks: BackgroundTasks,

@@ -117,10 +117,8 @@ describe('/admin/writing/grade v2 (mục 677 · D-799)', () => {
     const shell = screen.getByTestId('shell');
     expect(shell.dataset.tailwind).toBe('false');
     const sheets = shell.dataset.sheets?.split(' ') ?? [];
-    expect(sheets).toContain('/css/aver-design/admin-surface.css');
-    expect(sheets).toContain('/css/image-lightbox.css');
-    expect(sheets).not.toContain('/css/admin-writing.css');
-    expect(sheets).not.toContain('/css/admin-writing-grade.css');
+    // Exact list and order: admin-surface first, no legacy writing stylesheet.
+    expect(sheets).toEqual(['/css/aver-design/admin-surface.css', '/css/image-lightbox.css']);
   });
 
   it('wraps loading, error and ready states in av2-root with frameV2 on and off', async () => {

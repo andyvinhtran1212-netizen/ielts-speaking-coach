@@ -35,6 +35,7 @@ from routers.auth import get_supabase_user
 from services.maintenance_guard import MAINTENANCE_RESPONSES, ablock_new_work_unless_resuming
 from services.quiz_service import (
     bank_has_writing,
+    prefetch_banks_have_writing,
     course_assignment_action_with_session_truth,
     course_start_archive_refused,
     course_item_handins,
@@ -275,7 +276,8 @@ def _display_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def _decorate(item: Dict[str, Any], assignment: Dict[str, Any], now: datetime,
-              writing_memo: Dict[str, bool | None] | None = None) -> Dict[str, Any]:
+              writing_memo: Dict[str, bool | None] | None = None,
+              session_memo: Dict[str, list[Dict[str, Any]]] | None = None) -> Dict[str, Any]:
     """Attach the two derived states the UI needs. Both come from timestamps, so
     they stay correct without any job keeping them so."""
     due_raw = assignment.get("due_at")
@@ -292,6 +294,7 @@ def _decorate(item: Dict[str, Any], assignment: Dict[str, Any], now: datetime,
     course_action = (course_assignment_action_with_session_truth(
         item, assignment, now=now, writing_expected=writing_expected,
         bank_id=str(assignment.get("content_id") or ""), db=supabase_admin,
+        session_memo=session_memo,
     ) if assignment.get("skill") == "course" else None)
 
     return {
@@ -626,7 +629,13 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     # they are fetched alongside — and merged below — rather than through the
     # class_assignment_items reads. A learner who has ONLY writing homework must
     # still see it, so this cannot sit behind the "no ledger items" early return.
+    from services import server_timing
+    from time import perf_counter
+
+    _t_w = perf_counter()
     writing_out, writing_stale = _visible_writing_gives(student["id"], cohort_ids, now)
+    server_timing.record_detail("assigned_writing", (perf_counter() - _t_w) * 1000)
+    _t_items = perf_counter()
     outstanding = _paged_items(
         lambda q: q.eq("student_id", student["id"]).is_("submitted_at", "null")
     )
@@ -705,6 +714,7 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
             if is_assignment_open(a, now=now):
                 by_id[a["id"]] = a
 
+    server_timing.record_detail("assigned_items", (perf_counter() - _t_items) * 1000)
     # Record any Reading/Listening hand-in before deciding what this student
     # still owes: their test submission does not touch the class ledger, so
     # without this they would see work they have already done sitting under
@@ -718,6 +728,7 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     # Một khối riêng cho mỗi bộ đối chiếu: chúng đọc hai nguồn bằng chứng rời
     # nhau, nên gộp chung nghĩa là bộ này hỏng thì bộ kia không được thử.
     stale = False
+    _t_rec = perf_counter()
     # The new assigned route repairs only the authenticated student's ledger.
     # Existing callers keep their original repair scope.
     course_repair_ids = [
@@ -753,12 +764,39 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
         # không bao giờ ghi sổ phía học viên (FR-103 / FR-078).
         items, speaking_stale = _project_speaking_handins(items, list(by_id.values()))
         stale = stale or speaking_stale
+    server_timing.record_detail("assigned_reconcile", (perf_counter() - _t_rec) * 1000)
 
     # MỘT chỗ nhớ cho cả lượt gọi: trang lớp hỏi cùng một bank cho nhiều mục,
     # và một lượt đọc là đủ cho cả trang.
+    _t_dec = perf_counter()
     writing_memo: Dict[str, bool | None] = {}
-    out = [_decorate(i, by_id[i["assignment_id"]], now, writing_memo)
+    visible_course_pairs = [
+        (i, by_id[i["assignment_id"]])
+        for i in items
+        if i["assignment_id"] in by_id and by_id[i["assignment_id"]].get("skill") == "course"
+    ]
+    if visible_course_pairs:
+        prefetch_banks_have_writing(
+            [a.get("content_id") for _, a in visible_course_pairs],
+            writing_memo,
+        )
+    expired_retry_item_ids = [
+        str(i["id"])
+        for i, a in visible_course_pairs
+        if i.get("id")
+        and i.get("timed_expires_at")
+        and isinstance((i.get("mastery") or {}).get("attempts"), list)
+        and (i.get("mastery") or {}).get("attempts")
+    ]
+    session_memo: Dict[str, list[Dict[str, Any]]] = {}
+    if expired_retry_item_ids:
+        from services.quiz_service.read_play import prefetch_expired_course_sessions
+        session_memo = prefetch_expired_course_sessions(
+            expired_retry_item_ids, db=supabase_admin,
+        )
+    out = [_decorate(i, by_id[i["assignment_id"]], now, writing_memo, session_memo=session_memo)
            for i in items if i["assignment_id"] in by_id]
+    server_timing.record_detail("assigned_decorate", (perf_counter() - _t_dec) * 1000)
     out = [row for row in out
            if row["item_id"] in capped_item_ids
            or row.get("course_action") in _COURSE_WORK_ACTIONS]
@@ -1511,6 +1549,120 @@ def _paged_items_of(table: str, apply_filters, columns: str = "*") -> list:
         if len(page) < _PAGE:
             return rows
         start += _PAGE
+
+
+class ClassLateNoteResponse(BaseModel):
+    late: bool
+    due_at: Optional[str] = None
+
+
+_LATE_NOTE_SOURCES: dict[str, tuple[str, str, str]] = {
+    "reading": ("reading_test_attempts", "submitted", "submitted_at"),
+    "listening": ("listening_test_attempts", "submitted", "submitted_at"),
+    "speaking": ("sessions", "completed", "completed_at"),
+}
+
+
+def _compute_late_note_sync(user_id: str, kind: str, attempt_id: str) -> ClassLateNoteResponse:
+    """Mục 929 · D-1202: chỉ đọc để báo kết quả nộp sau hạn không được lớp ghi nhận."""
+    if kind == "writing":
+        return ClassLateNoteResponse(late=False, due_at=None)
+    table, done_status, ts_col = _LATE_NOTE_SOURCES[kind]
+    try:
+        rows = (
+            supabase_admin.table(table)
+            .select(f"id, user_id, status, {ts_col}, class_assignment_item_id, sitting_id")
+            .eq("id", attempt_id)
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+    except Exception as exc:
+        code = str(getattr(exc, "code", "") or "").strip()
+        if code == "22P02" or "invalid input syntax for type uuid" in str(exc).lower():
+            raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.") from exc
+        raise
+    if not rows or str(rows[0].get("user_id") or "") != user_id:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.")
+    attempt = rows[0]
+    if attempt.get("sitting_id"):
+        return ClassLateNoteResponse(late=False, due_at=None)
+    if attempt.get("status") != done_status:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    item_id = attempt.get("class_assignment_item_id")
+    if not item_id:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    submitted_dt = _at(attempt.get(ts_col))
+    if submitted_dt is None:
+        return ClassLateNoteResponse(late=False, due_at=None)
+
+    item_rows = (
+        supabase_admin.table("class_assignment_items")
+        .select("id, assignment_id, submitted_at")
+        .eq("id", item_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not item_rows:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    item = item_rows[0]
+    if item.get("submitted_at"):
+        return ClassLateNoteResponse(late=False, due_at=None)
+
+    assignment_rows = (
+        supabase_admin.table("class_assignments")
+        .select("id, due_at, status")
+        .eq("id", item["assignment_id"])
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not assignment_rows:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    due_raw = assignment_rows[0].get("due_at")
+    due_dt = _at(due_raw)
+    if due_dt is None:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    if submitted_dt <= due_dt:
+        return ClassLateNoteResponse(late=False, due_at=due_raw)
+
+    others = _paged_items_of(
+        table,
+        lambda q: (
+            q.eq("user_id", user_id)
+            .eq("class_assignment_item_id", item_id)
+            .eq("status", done_status)
+        ),
+        columns=f"id, {ts_col}",
+    )
+    for other in others:
+        if str(other.get("id") or "") == str(attempt_id):
+            continue
+        other_dt = _at(other.get(ts_col))
+        if other_dt is not None and other_dt <= due_dt:
+            return ClassLateNoteResponse(late=False, due_at=due_raw)
+    return ClassLateNoteResponse(late=True, due_at=due_raw)
+
+
+@router.get("/late-note", response_model=ClassLateNoteResponse)
+async def get_class_late_note(
+    kind: Literal["reading", "listening", "speaking", "writing"],
+    attempt_id: str,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    """Báo lượt làm bài lớp có nộp sau hạn mà chưa được ghi nhận vào sổ lớp hay không."""
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    user_id = str(auth_user["id"])
+    try:
+        return await asyncio.to_thread(_compute_late_note_sync, user_id, kind, attempt_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("[class] late-note read failed user=%s kind=%s: %s", user_id, kind, exc)
+        raise HTTPException(status_code=500, detail="Không kiểm tra được hạn nộp bài lớp.") from exc
 
 
 def _reread_items(student_id: str, item_ids: list) -> list:

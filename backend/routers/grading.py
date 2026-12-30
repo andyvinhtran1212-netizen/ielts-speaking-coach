@@ -681,16 +681,11 @@ async def grade_response_endpoint(
         require_speaking_entitlement(user_id, session)
         part: int = session["part"]
         session_mode: str = session.get("mode", "practice") or "practice"
-        # Plan 5.6 step 1. Flag off → ChargePlan(metered=False), no credit RPC.
-        # A read error with the flag on is 503 credits_unavailable (FR-017).
-        step = "credit_plan"
-        credit_plan = await credits.acharge_plan(user_id, "speaking_grading", session=session)
-
         step = "load_question"
         try:
             q_res = await aexecute(
                 lambda db: db.table("questions")
-                .select("id, question_text")
+                .select("id, question_text, question_type")
                 .eq("id", question_id)
                 .eq("session_id", session_id)
                 .limit(1)
@@ -702,7 +697,18 @@ async def grade_response_endpoint(
         if not q_res.data:
             raise HTTPException(404, "Câu hỏi không tồn tại trong session này")
 
-        question_text: str = q_res.data[0]["question_text"]
+        question_row = q_res.data[0]
+        question_text: str = question_row["question_text"]
+        is_followup: bool = question_row.get("question_type") == "followup"
+
+        # Plan 5.6 step 1. Loaded AFTER question so SPK-FOLLOWUP-1 (D-085 /
+        # D-475) never deducts a credit or opens a cluster hold for follow-up
+        # answers. MAX_GRADINGS_PER_USER_PER_DAY still counts them intentionally.
+        step = "credit_plan"
+        if is_followup:
+            credit_plan = credits.ChargePlan(metered=False, reason="speaking_followup")
+        else:
+            credit_plan = await credits.acharge_plan(user_id, "speaking_grading", session=session)
         bind_owned_attempt(session)
 
         retry_safe = isinstance(submission_id, str) and bool(submission_id)

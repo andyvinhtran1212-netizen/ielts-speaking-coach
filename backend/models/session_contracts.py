@@ -173,6 +173,7 @@ class SessionDetailResponse(SessionRow):
     full_test_parts_lookup_failed: bool = False
     class_task: SessionClassTask | None = None
     previous_same_topic: SessionPreviousSameTopic | None = None
+    followup_enabled: bool = False
 
 
 class SessionAudioUrl(BaseModel):

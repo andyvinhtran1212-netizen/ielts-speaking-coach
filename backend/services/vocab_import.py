@@ -189,6 +189,36 @@ def _present_fields(p: VocabParsed) -> set[str]:
     return present
 
 
+def _effective_update(payload: dict, prev: dict, present_fields: Optional[set[str]]) -> dict:
+    """The fields an UPDATE of ``prev`` really writes. The dry-run preview and the
+    commit both use it, so "Sẽ xoá" never announces a clear that does not happen."""
+    if present_fields is None:
+        update = dict(payload)
+    else:
+        keep = present_fields | {"slug", "category", "topic_id", "import_batch_id"}
+        update = {k: v for k, v in payload.items() if k in keep}
+    # Preserve an existing LESSON provenance stamp (source "L## Group X") when the
+    # incoming card doesn't carry one. Exam-list content (AWL/TOEIC/THPT) omits
+    # `source`, so the importer sets it to "" — without this, an exam-list import
+    # that collides on (category, slug) with a lesson word would WIPE the L## stamp
+    # and the dual-membership topic gate (_is_exam_only) would drop the lesson word
+    # from its topic again (the exact regression that required a manual restore).
+    prev_src = str(prev.get("source") or "").strip()
+    if "source" in update or present_fields is None:
+        if _is_lesson_source(prev_src) and not _is_lesson_source(update.get("source")):
+            update["source"] = prev_src
+    return update
+
+
+def reset_stale_audio(update: dict, prev: dict) -> None:
+    """Drop a recording whose spoken text changes, and mark the card ``pending`` so
+    the admin table and pregen_vocab_audio.py both see that audio is missing."""
+    for field in ("headword", "example"):
+        if field in update and str(update.get(field) or "") != str(prev.get(field) or ""):
+            update[f"audio_{field}"] = None
+            update["audio_status"] = "pending"
+
+
 def upsert_vocab_card(payload: dict, *, present_fields: Optional[set[str]] = None) -> dict:
     """Idempotent upsert-by-(category, slug) (read-then-write — robust vs
     on_conflict + the partial-index gotcha). Returns {slug, action}.
@@ -218,25 +248,8 @@ def upsert_vocab_card(payload: dict, *, present_fields: Optional[set[str]] = Non
         .eq("slug", slug).eq("category", category).limit(1).execute()
     ).data
     if existing:
-        if present_fields is not None:
-            keep = present_fields | {"slug", "category", "topic_id", "import_batch_id"}
-            update_payload = {k: v for k, v in payload.items() if k in keep}
-        else:
-            update_payload = dict(payload)
-        # Preserve an existing LESSON provenance stamp (source "L## Group X") when the
-        # incoming card doesn't carry one. Exam-list content (AWL/TOEIC/THPT) omits
-        # `source`, so the importer sets it to "" — without this, an exam-list import
-        # that collides on (category, slug) with a lesson word would WIPE the L## stamp
-        # and the dual-membership topic gate (_is_exam_only) would drop the lesson word
-        # from its topic again (the exact regression that required a manual restore).
-        prev_src = str(existing[0].get("source") or "").strip()
-        if _is_lesson_source(prev_src) and not _is_lesson_source(update_payload.get("source")):
-            if "source" in update_payload or present_fields is None:
-                update_payload["source"] = prev_src
-        if "example" in update_payload and str(update_payload.get("example") or "") != str(existing[0].get("example") or ""):
-            update_payload["audio_example"] = None
-        if "headword" in update_payload and str(update_payload.get("headword") or "") != str(existing[0].get("headword") or ""):
-            update_payload["audio_headword"] = None
+        update_payload = _effective_update(payload, existing[0], present_fields)
+        reset_stale_audio(update_payload, existing[0])
         supabase_admin.table("vocab_cards").update(update_payload).eq(
             "slug", slug).eq("category", category).execute()
         return {"slug": slug, "action": "updated"}
@@ -408,9 +421,10 @@ def import_vocab_file(
                         parsed = b["_parsed"]
                         payload = build_vocab_payload(parsed, import_batch_id=import_batch_id)
                         present = _present_fields(parsed)
+                        effective = _effective_update(payload, prev, present)
                         b["will_clear"] = sorted(
                             k for k in present
-                            if _is_filled(prev.get(k)) and not _is_filled(payload.get(k))
+                            if _is_filled(prev.get(k)) and not _is_filled(effective.get(k))
                         )
                     else:
                         b["db_action"] = "created"
