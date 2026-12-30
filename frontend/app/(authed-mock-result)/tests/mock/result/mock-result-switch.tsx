@@ -1,11 +1,11 @@
 'use client';
 
-import dynamic from 'next/dynamic';
 import type { ReactNode } from 'react';
 
+import { lazyPage } from '@/components/learner/lazy-page';
 import { LearnerPageSwitch } from '@/components/learner/learner-page-switch';
 
-const MockResultPageV2 = dynamic(() => import('./mock-result-page-v2').then((m) => m.MockResultPageV2), { ssr: false });
+const MockResultPageV2 = lazyPage(() => import('./mock-result-page-v2').then((m) => m.MockResultPageV2));
 
 /** `/tests/mock/result`: the old page unless learner_v2 is on. */
 export function MockResultSwitch({ children }: { children: ReactNode }) {

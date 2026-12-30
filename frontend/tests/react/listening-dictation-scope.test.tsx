@@ -118,7 +118,10 @@ async function navigateToB(view: ReturnType<typeof render>) {
   await screen.findByText('✓ Đã lưu & xác nhận');
   await waitFor(() => expect(view.container.querySelector('[data-dictation-side="reference"]')?.textContent).toBe(gradeB.reference));
   expect(calls.filter((call) => call.path === `/api/listening/tests/dictation/session/${REPORT_B}`)).toHaveLength(1);
-  expect(calls.at(-1)).toMatchObject({ method: 'GET', path: `/api/listening/tests/dictation/session/${REPORT_B}` });
+  expect(calls.slice(-2).map((call) => `${call.method} ${call.path}`)).toEqual([
+    `GET /api/listening/tests/dictation/session/${REPORT_B}`,
+    `GET /api/listening/tests/dictation/session/${REPORT_B}/practice-context`,
+  ]);
 }
 
 function assertBUnchanged(view: ReturnType<typeof render>, writesBeforeRelease: number) {

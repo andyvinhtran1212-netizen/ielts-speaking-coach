@@ -1868,47 +1868,21 @@ async def admin_delete_diagram_image(
     question_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Sprint 20.14f-α — remove the diagram image so the admin can
-    re-upload (e.g. after a new render). Both the Storage object and
-    the `payload.template.image_*` metadata are cleared.
+    """Mục 941 · D-1215 — unlink the `payload.template.image_*` metadata so the
+    admin can re-upload. The Storage object is intentionally kept because
+    other questions and historical attempt snapshots may still reference it.
 
     Status codes:
-      • 200 — deleted (or no-op if no image was present)
+      • 200 — unlinked (or no-op if no image was present)
       • 404 — question_id not found
       • 422 — wrong question_type
     """
-    from config import settings
-
     admin_user = await require_admin(authorization)
     question = await asyncio.to_thread(lambda: _fetch_question_or_404(question_id))
 
     payload = dict(question.get("payload") or {})
     template = dict(payload.get("template") or {})
     storage_path = template.get("image_storage_path")
-
-    if storage_path:
-        try:
-            await asyncio.to_thread(lambda: supabase_admin.storage.from_(
-                settings.READING_IMAGES_BUCKET,
-            ).remove([storage_path]))
-        except Exception as exc:                                              # pragma: no cover
-            logger.warning(
-                "[reading_image] delete bytes failed q=%s path=%s: %s",
-                question_id, storage_path, exc,
-            )
-            # Continue — clearing the row metadata is the primary
-            # source of truth, the stale bytes can be reaped later.
-        # The delete took a while: read the payload again so an edit or a newer
-        # image saved meanwhile is kept.
-        question = await asyncio.to_thread(lambda: _fetch_question_or_404(question_id))
-        payload = dict(question.get("payload") or {})
-        template = dict(payload.get("template") or {})
-        if template.get("image_storage_path") != storage_path:
-            logger.info(
-                "[reading_image] delete skipped stale path q=%s path=%s by=%s",
-                question_id, storage_path, admin_user.get("id"),
-            )
-            return {"question_id": question_id, "deleted": False}
 
     # Strip every image_* key from template; keep unrelated template
     # fields (e.g. a future summary_text) intact.
@@ -1920,12 +1894,14 @@ async def admin_delete_diagram_image(
     else:
         payload.pop("template", None)
 
-    (
+    res = (
         await asyncio.to_thread(lambda: supabase_admin.table("reading_questions")
         .update({"payload": payload})
         .eq("id", question_id)
         .execute())
     )
+    if not res.data:
+        raise HTTPException(404, "Question not found.")
 
     logger.info(
         "[reading_image] delete q=%s by=%s",
