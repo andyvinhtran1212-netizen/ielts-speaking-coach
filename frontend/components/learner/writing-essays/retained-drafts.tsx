@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { clearLocalDraft, listLocalDrafts } from '@/lib/writing-local-draft.mjs';
 import { isClosedByArchive, retainedDraftsHint, showsRetainedDraft } from '@/lib/writing-submit-conflict.mjs';
 
-import { receiptStore, tabStorage, type WritingAssignment } from './use-writing-essays';
+import { receiptStore, tabStorage } from './reconcile-submissions';
+import type { WritingAssignment } from './use-writing-essays';
 import styles from './writing-essays.module.css';
 
 /** The blank practice sheet keeps its text under this id; it is not a submission. */

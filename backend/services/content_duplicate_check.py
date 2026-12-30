@@ -286,6 +286,8 @@ def check_reading_passage_duplicates(
                 warnings.append(
                     f"Slug '{hit['ma_trung']}' đang thuộc đề '{owner_code}', lệnh ghi sẽ bị từ chối (409)."
                 )
+            elif hit["status"] == "archived":
+                warnings.append("Mã này là bài đã cất. Hãy dùng mã khác.")
             else:
                 warnings.append(
                     f"Slug '{hit['ma_trung']}' đã có (status={hit['status']}), nhập sẽ ghi đè bài này."
@@ -349,9 +351,10 @@ def check_reading_test_duplicates(
     for hit in code_hits:
         matches.append(_public_match(hit))
         if hit["exact"]:
-            warnings.append(
-                f"Mã '{hit['ma_trung']}' đã có (status={hit['status']}), nhập sẽ ghi đè đề này."
-            )
+            if hit["status"] != "archived":
+                warnings.append(
+                    f"Mã '{hit['ma_trung']}' đã có (status={hit['status']}), nhập sẽ ghi đè đề này."
+                )
         else:
             warnings.append(
                 f"Mã chỉ khác chữ hoa thường với '{hit['ma_trung']}', nhập sẽ tạo đề mới."
