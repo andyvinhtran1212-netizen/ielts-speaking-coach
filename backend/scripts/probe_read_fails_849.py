@@ -15,8 +15,8 @@ route). Reuses the in-process PostgREST/socket patching approach from mục 835
      (otherwise recorded as ``unmeasured``, never ``pass``).
   5. Flags ``silent_swallow`` when a faulted run still returns HTTP 200 with
      changed JSON (excluding volatile fields) and NO error signal
-     (``failed``, ``unavailable``, ``degraded``, ``failures``, ``partial``,
-     changed ``status``, or non-null -> ``null``).
+     (``failed``, ``unavailable``, ``degraded``, ``failures``, ``partial`` with a
+     value that asserts a failure, a ``status`` naming one, or number -> ``null``).
 """
 
 from __future__ import annotations
@@ -48,12 +48,14 @@ FAKE_USER = {
     "app_metadata": {"role": "admin"},
     "feature_flags": {
         "vocab_enabled": True,
-        "flashcards_enabled": True,
+        "flashcard_enabled": True,
+        "vocab_curated_enabled": True,
         "vocab_book_enabled": True,
     },
 }
 
 ERROR_KEY_MARKERS = ("failed", "unavailable", "degraded", "failures", "partial", "status", "error")
+FAILURE_STATUS_WORDS = ("fail", "unavailable", "degraded", "partial", "error", "stale", "unknown")
 OUT_OF_SCOPE_PREFIXES = ("/openapi", "/docs", "/redoc", "/health", "/webhooks")
 
 
@@ -110,7 +112,8 @@ def _fake_row_for_target(target: str) -> dict[str, Any]:
         "definition": "able to recover quickly",
         "feature_flags": {
             "vocab_enabled": True,
-            "flashcards_enabled": True,
+            "flashcard_enabled": True,
+            "vocab_curated_enabled": True,
             "vocab_book_enabled": True,
         },
         "transcript": "The speaker discusses urban transport improvements.",
@@ -168,7 +171,8 @@ def _fake_row_for_target(target: str) -> dict[str, Any]:
             "is_active": True,
             "feature_flags": {
                 "vocab_enabled": True,
-                "flashcards_enabled": True,
+                "flashcard_enabled": True,
+                "vocab_curated_enabled": True,
                 "vocab_book_enabled": True,
             },
         })
@@ -178,7 +182,7 @@ def _fake_row_for_target(target: str) -> dict[str, Any]:
             "is_revoked": False,
             "is_used": True,
             "used_by": FAKE_USER_ID,
-            "feature_flags": {"vocab_enabled": True, "flashcards_enabled": True},
+            "feature_flags": {"vocab_enabled": True, "flashcard_enabled": True},
             "permissions": {"vocab": True, "flashcards": True, "speaking": True},
         })
     elif t in ("feature_flags", "runtime_flags"):
@@ -331,6 +335,24 @@ def _leaf_key(path: str) -> str:
     return re.sub(r"\[\d+\]$", "", seg).lower()
 
 
+def _asserts_failure(leaf_key: str, before: Any, after: Any) -> bool:
+    """True when an error-named field now SAYS something failed.
+
+    The name alone is not enough: ``failed_calls`` 1 -> 0 is a zeroed counter and
+    ``lookup_failed`` True -> False a cleared flag, both of which hide a swallow.
+    """
+    if isinstance(after, bool):
+        return after and before is not True
+    if isinstance(after, (int, float)):
+        was = before if isinstance(before, (int, float)) and not isinstance(before, bool) else 0
+        return after > was
+    if isinstance(after, str):
+        if "status" in leaf_key:
+            return any(word in after.lower() for word in FAILURE_STATUS_WORDS)
+        return bool(after.strip())
+    return False
+
+
 def classify_fault_result(
     *,
     base1: Any,
@@ -364,8 +386,8 @@ def classify_fault_result(
             # A field that disappeared says nothing: a list row dropped by a
             # swallowed read takes its own "status" along.
             continue
-        if "._errors." in k or any(marker in lk for marker in ERROR_KEY_MARKERS):
-            # Ignore normal baseline "status" staying unchanged; it's only here when changed.
+        error_named = "._errors." in k or any(marker in lk for marker in ERROR_KEY_MARKERS)
+        if error_named and _asserts_failure(lk, b_val, f_val):
             signals.append(f"key:{k}={f_val!r}")
         elif (lk == "stale" or lk.endswith("_stale")) and b_val in ("__MISSING__", False) and f_val is True:
             # Explicit degraded-data flag used by class assignments & quiz report endpoints.
@@ -477,6 +499,14 @@ def _install_patches(stack: ExitStack, state: FaultProbeState) -> None:
     stack.enter_context(patch.object(httpx.AsyncClient, "send", _fake_async_send))
 
 
+def _enable_learner_gates(stack: ExitStack) -> None:
+    """Open the two global gates (default off) inside this process only."""
+    from config import settings
+
+    for name in ("VOCAB_BANK_FEATURE_FLAG_ENABLED", "FLASHCARD_ENABLED"):
+        stack.enter_context(patch.object(settings, name, True))
+
+
 def _patch_auth(stack: ExitStack, main_mod: Any) -> None:
     from fastapi import Header
 
@@ -556,9 +586,11 @@ def _walk_get_routes(app: Any) -> list[tuple[str, str, str]]:
     return sorted(out, key=lambda x: x[0])
 
 
-async def run_probe(backend_dir: Path) -> dict[str, Any]:
+async def run_probe(backend_dir: Path, only: tuple[str, ...] = ()) -> dict[str, Any]:
     os.environ["SUPABASE_URL"] = "https://example.supabase.co"
     os.environ["SUPABASE_SERVICE_KEY"] = "test-service-key"
+    # Vocabulary bank and flashcards build a per-learner client from this key.
+    os.environ["SUPABASE_ANON_KEY"] = "test-anon-key"
     os.environ["OPENAI_API_KEY"] = "test-openai-key"
     os.environ["ANTHROPIC_API_KEY"] = "test-anthropic-key"
     os.environ["ENVIRONMENT"] = "test"
@@ -578,9 +610,13 @@ async def run_probe(backend_dir: Path) -> dict[str, Any]:
         import main as main_mod
 
         _patch_auth(stack, main_mod)
+        _enable_learner_gates(stack)
         openapi = main_mod.app.openapi()
         paths_spec = openapi.get("paths", {})
-        routes = _walk_get_routes(main_mod.app)
+        routes = [
+            route for route in _walk_get_routes(main_mod.app)
+            if not only or route[0].startswith(only)
+        ]
 
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=main_mod.app, raise_app_exceptions=False),
@@ -676,6 +712,7 @@ async def run_probe(backend_dir: Path) -> dict[str, Any]:
 
     return {
         "measured_200_count": len(measured_routes),
+        "measured_routes": sorted(measured_routes),
         "unmeasured_count": len(unmeasured_routes),
         "out_of_scope_count": len(out_of_scope_routes),
         "findings": findings,
@@ -690,7 +727,7 @@ def render_markdown(report: dict[str, Any], base_sha: str) -> str:
         "# Bảng đo Mục 849 Nhánh 3 (D-1079) — Tự động tìm chỗ nuốt lỗi khi đọc DB/RPC hỏng",
         "",
         f"- **Nền đo:** `staging` @ `{base_sha}` (môi trường giả lập in-process, 0 mạng, 0 AI, 0 ghi DB).",
-        "- **Tuân thủ F-5:** dữ liệu giả `sessions.mode='test_full'`, bật quyền `vocab_enabled`/`flashcards_enabled`, chạy baseline 2 lần loại trường dao động, xoá cache trước mỗi lượt, xác nhận chạm bảng/RPC hỏng trước khi chấm, `null` chỉ tính là dấu lỗi khi baseline khác `null`, và `stale`/`*_stale` chỉ tính là dấu lỗi khi đổi từ `False`/vắng sang `True`.",
+        "- **Tuân thủ F-5:** dữ liệu giả `sessions.mode='test_full'`, bật quyền `vocab_enabled`/`flashcard_enabled` cùng hai công tắc chung trong tiến trình đo, chạy baseline 2 lần loại trường dao động, xoá cache trước mỗi lượt, xác nhận chạm bảng/RPC hỏng trước khi chấm, trường có tên báo lỗi chỉ tính khi giá trị mới báo lỗi (cờ bật, bộ đếm tăng, có chữ), `null` chỉ tính là dấu lỗi khi baseline khác `null`, và `stale`/`*_stale` chỉ tính là dấu lỗi khi đổi từ `False`/vắng sang `True`.",
         "",
         "## Tổng hợp phạm vi",
         "",
@@ -744,13 +781,15 @@ def main() -> int:
     parser.add_argument("--backend", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--out-md", type=Path, required=True)
     parser.add_argument("--base-sha", default="997a22762eb8ac6a35cbdefc7d3b780ce0ee9604")
+    parser.add_argument("--only", nargs="*", default=[], help="Route prefixes; default: every GET route.")
     args = parser.parse_args()
 
-    report = asyncio.run(run_probe(args.backend.resolve()))
+    report = asyncio.run(run_probe(args.backend.resolve(), tuple(args.only)))
     md = render_markdown(report, args.base_sha)
     args.out_md.write_text(md, encoding="utf-8")
     print(json.dumps({
         "measured_200_count": report["measured_200_count"],
+        "measured_routes": report["measured_routes"],
         "unmeasured_count": report["unmeasured_count"],
         "out_of_scope_count": report["out_of_scope_count"],
         "findings_count": len(report["findings"]),
