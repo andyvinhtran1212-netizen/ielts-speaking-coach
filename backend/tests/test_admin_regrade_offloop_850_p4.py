@@ -385,7 +385,7 @@ def test_e_slow_ai_and_db_do_not_block_health_or_hold_session_lock(monkeypatch):
     monkeypatch.setattr(admin, "require_admin", _fake_admin)
     monkeypatch.setattr(admin, "_claude_grade", slow_fake_grade)
     monkeypatch.setattr(admin, "log_fallback_events", lambda **_k: None)
-    monkeypatch.setattr(admin, "_reattach_pronunciation_for_regrade", lambda *_a: None)
+    monkeypatch.setattr(admin, "_reattach_pronunciation_for_regrade", lambda *_a, **_k: None)
     monkeypatch.setattr(admin, "sync_class_item_score", lambda *_a: True)
 
     async def _run():

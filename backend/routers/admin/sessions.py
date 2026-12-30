@@ -440,6 +440,54 @@ async def admin_get_alerts(
 
 _REGRADE_AUDIO_BUCKET = "audio-responses"
 
+# Mục 688 Phần A (D-810): keys preserved from prior feedback on admin regrade.
+# `off_topic_verdict` is intentionally omitted (Bản 1.1 condition 1): Part B
+# (regrade off-topic cap) is on HOLD, so keeping the verdict would misreport a
+# cap that was not applied.
+_REGRADE_KEEP_SIGNAL_KEYS = (
+    "length_warning",
+    "audio_duration_seconds",
+    "length_soft_threshold",
+    "grammar_check",
+    "pronunciation",
+    "vocab_recommendations",
+)
+_REGRADE_KEEP_SIGNAL_KEYS_RETRANSCRIBED = (
+    "length_warning",
+    "audio_duration_seconds",
+    "length_soft_threshold",
+    "pronunciation",
+)
+
+
+def _parse_old_feedback(raw_fb: object) -> dict:
+    if not raw_fb:
+        return {}
+    try:
+        parsed = json.loads(raw_fb) if isinstance(raw_fb, str) else raw_fb
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    if not isinstance(parsed, dict) or parsed.get("_failed"):
+        return {}
+    return parsed
+
+
+def _oldest_iso_timestamp(values: list[str]) -> str | None:
+    parsed: list[tuple[datetime, str]] = []
+    for raw in values:
+        if not raw:
+            continue
+        try:
+            dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            parsed.append((dt, str(raw)))
+        except ValueError:
+            continue
+    if parsed:
+        return min(parsed, key=lambda item: item[0])[1]
+    return min(values) if values else None
+
 # In-process per-session lock table (single-process deployment only; does NOT
 # coordinate across multiple worker processes or replicas).
 #
@@ -528,7 +576,13 @@ def _regrade_round_band(v: float) -> float:
     return max(1.0, min(9.0, rounded))
 
 
-def _reattach_pronunciation_for_regrade(grading: dict, response_id: str, mode: str) -> None:
+def _reattach_pronunciation_for_regrade(
+    grading: dict,
+    response_id: str,
+    mode: str,
+    *,
+    prefetched_row: dict | None = None,
+) -> None:
     """Audit 2026-07-02 (P1) — re-attach the audio-measured pronunciation band to
     a regraded response, in place. The grader no longer scores pronunciation
     (Azure does, during the original grade); a regrade only re-scores FC/LR/GRA,
@@ -539,14 +593,17 @@ def _reattach_pronunciation_for_regrade(grading: dict, response_id: str, mode: s
         return
     try:
         from routers.grading import _pron_band_from_scores
-        row = (
-            supabase_admin.table("responses")
-            .select("pronunciation_score, pronunciation_fluency, feedback")
-            .eq("id", response_id)
-            .limit(1)
-            .execute()
-        )
-        r = (row.data or [{}])[0]
+        if prefetched_row is not None:
+            r = prefetched_row
+        else:
+            row = (
+                supabase_admin.table("responses")
+                .select("pronunciation_score, pronunciation_fluency, feedback")
+                .eq("id", response_id)
+                .limit(1)
+                .execute()
+            )
+            r = (row.data or [{}])[0]
         band_p = _pron_band_from_scores(r.get("pronunciation_score"), r.get("pronunciation_fluency"))
         if band_p is None:
             return
@@ -699,6 +756,27 @@ def _regrade_incomplete_response_ids(session_id: str) -> list[str]:
     return list(dict.fromkeys(incomplete))
 
 
+def _load_regrade_prior_row_sync(response_id: str) -> dict:
+    try:
+        prev_res = (
+            supabase_admin.table("responses")
+            .select("feedback, recorded_at, persisted_at, pronunciation_score, pronunciation_fluency")
+            .eq("id", response_id)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        logger.warning(
+            "[regrade] prior response read failed response=%s: %s",
+            response_id, type(exc).__name__,
+        )
+        raise HTTPException(
+            503,
+            f"Response {response_id}: chưa đọc được dữ liệu bài cũ. Vui lòng thử lại.",
+        ) from None
+    return (prev_res.data or [{}])[0] if prev_res.data else {}
+
+
 def _persist_regraded_response_sync(
     grading: dict,
     response_id: str,
@@ -710,17 +788,74 @@ def _persist_regraded_response_sync(
     transcript: str,
     re_transcribed: bool,
     session_id: str | None = None,
+    *,
+    prev_row: dict | None = None,
+    user_id: str | None = None,
 ) -> dict:
-    # Audit 2026-07-02 (P1) — the grader no longer scores pronunciation (Azure
-    # measures it server-side during the original grade). A regrade re-grades
-    # FC/LR/GRA only; the audio is UNCHANGED, so re-attach the previously
-    # audio-measured P band instead of dropping it — otherwise result/history
-    # pages and _regrade_compute_session_bands lose pronunciation after a regrade.
-    _reattach_pronunciation_for_regrade(grading, response_id, mode)
+    # Audit 2026-07-02 (P1) — re-attach previously audio-measured P band.
+    _reattach_pronunciation_for_regrade(grading, response_id, mode, prefetched_row=prev_row)
     grading = _regrade_apply_heuristic_caps(grading, word_count, part)  # recomputes overall incl. P
 
     now = datetime.now(timezone.utc).isoformat()
     old_count = resp.get("regrade_count") or 0
+
+    # Recheck session content retention right before overwriting response feedback
+    # or inserting replacement grammar recommendations.
+    if session_id:
+        _assert_session_unpurged_in_db(session_id)
+
+    # Mục 688 Phần A (D-810): practice mode only — remember old rec ids, insert
+    # new rows anchored to the original timestamp, write responses, then delete
+    # the remembered old ids. On responses write failure, roll back the new rows.
+    old_rec_ids: list[str] = []
+    inserted_rec_ids: list[str] = []
+    can_replace_old_recs = False
+    if mode == "practice" and session_id and user_id:
+        from routers.grading import _insert_grammar_recommendations, _premint_grammar_rec_ids
+
+        old_rec_rows: list[dict] = []
+        try:
+            old_rec_rows = (
+                supabase_admin.table("grammar_recommendations")
+                .select("id, created_at")
+                .eq("response_id", response_id)
+                .execute()
+            ).data or []
+            old_rec_ids = [str(r["id"]) for r in old_rec_rows if r.get("id")]
+            can_replace_old_recs = True
+        except Exception as exc:
+            logger.warning(
+                "[regrade] grammar_recommendations read failed response=%s: %s",
+                response_id, type(exc).__name__,
+            )
+
+        new_recs = grading.get("grammar_recommendations") or []
+        # Without the old ids the old rows cannot be removed, so adding new ones
+        # would leave two sets for one response. Keep the old set, as when the
+        # insert itself fails.
+        if new_recs and can_replace_old_recs:
+            _premint_grammar_rec_ids(grading)
+            prior = prev_row or {}
+            rec_created_at = (
+                _oldest_iso_timestamp([str(r["created_at"]) for r in old_rec_rows if r.get("created_at")])
+                or prior.get("recorded_at")
+                or prior.get("persisted_at")
+            )
+            try:
+                _insert_grammar_recommendations(
+                    new_recs,
+                    user_id=user_id,
+                    session_id=session_id,
+                    response_id=response_id,
+                    created_at=rec_created_at,
+                )
+                inserted_rec_ids = [str(r["rec_id"]) for r in new_recs if r.get("rec_id")]
+            except Exception as exc:
+                logger.warning(
+                    "[regrade] grammar_recommendations insert failed response=%s: %s",
+                    response_id, type(exc).__name__,
+                )
+                can_replace_old_recs = False
 
     # Persist the preserved P as the canonical final_band_p so the session
     # aggregator (final_band_p precedence) keeps pronunciation. None (test mode
@@ -736,21 +871,47 @@ def _persist_regraded_response_sync(
     if re_transcribed:
         update["transcript"] = transcript
 
-    # Recheck session content retention right before overwriting response feedback.
-    if session_id:
-        _assert_session_unpurged_in_db(session_id)
-
     # Best-effort: save regrade metadata (columns may not exist on old deployments)
     try:
-        full_update = {
-            **update,
-            "last_regraded_at": now,
-            "last_regraded_by": admin_email,
-            "regrade_count":    old_count + 1,
-        }
-        supabase_admin.table("responses").update(full_update).eq("id", response_id).execute()
+        try:
+            full_update = {
+                **update,
+                "last_regraded_at": now,
+                "last_regraded_by": admin_email,
+                "regrade_count":    old_count + 1,
+            }
+            supabase_admin.table("responses").update(full_update).eq("id", response_id).execute()
+        except Exception:
+            supabase_admin.table("responses").update(update).eq("id", response_id).execute()
     except Exception:
-        supabase_admin.table("responses").update(update).eq("id", response_id).execute()
+        if inserted_rec_ids:
+            try:
+                (
+                    supabase_admin.table("grammar_recommendations")
+                    .delete()
+                    .in_("id", inserted_rec_ids)
+                    .execute()
+                )
+            except Exception as del_exc:
+                logger.warning(
+                    "[regrade] could not roll back new grammar_recommendations response=%s: %s",
+                    response_id, type(del_exc).__name__,
+                )
+        raise
+
+    if mode == "practice" and can_replace_old_recs and old_rec_ids:
+        try:
+            (
+                supabase_admin.table("grammar_recommendations")
+                .delete()
+                .in_("id", old_rec_ids)
+                .execute()
+            )
+        except Exception as exc:
+            logger.warning(
+                "[regrade] old grammar_recommendations cleanup failed response=%s: %s",
+                response_id, type(exc).__name__,
+            )
 
     return {"overall_band": grading["overall_band"], "re_transcribed": re_transcribed}
 
@@ -1130,6 +1291,11 @@ async def _run_regrade_response(
     user_id  = session["user_id"]
     response_id = resp["id"]
 
+    # Mục 688 (D-810): read the prior row ONCE before any AI call. Fail closed
+    # with 503 so we never spend AI budget and overwrite signals we could not read.
+    prev_row = await asyncio.to_thread(_load_regrade_prior_row_sync, response_id)
+    old_fb = _parse_old_feedback(prev_row.get("feedback"))
+
     transcript = (resp.get("transcript") or "").strip()
     word_count = len(transcript.split()) if transcript else 0
     re_transcribed = False
@@ -1203,6 +1369,21 @@ async def _run_regrade_response(
             "[admin/regrade-response] graded response=%s outcome=%s latency_ms=%d attempts=%d",
             response_id, outcome, int((time.monotonic() - started) * 1000), len(fallback_events),
         )
+    # Strip internal evidence payload just like live grading (grading.py:1213).
+    grading.pop("vocabulary_evidence", None)
+
+    # Carry over prior signals that the regrade path does not recompute; never
+    # keep off_topic_verdict (Part B HOLD), model_used, prompt_version, or
+    # off_topic_penalty_applied. Fresh grading keys always win.
+    keep_keys = (
+        _REGRADE_KEEP_SIGNAL_KEYS_RETRANSCRIBED
+        if re_transcribed
+        else _REGRADE_KEEP_SIGNAL_KEYS
+    )
+    for key in keep_keys:
+        if key in old_fb and key not in grading:
+            grading[key] = old_fb[key]
+
     return await asyncio.to_thread(
         _persist_regraded_response_sync,
         grading,
@@ -1215,6 +1396,8 @@ async def _run_regrade_response(
         transcript,
         re_transcribed,
         session["id"],
+        prev_row=prev_row,
+        user_id=user_id,
     )
 
 
