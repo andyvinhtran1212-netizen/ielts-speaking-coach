@@ -88,11 +88,11 @@ def _require_cohort(cohort_id: str) -> dict[str, Any]:
     return rows[0]
 
 
-def _parse_iso_date(raw: str, label: str) -> date:
+def _parse_iso_date(raw: str) -> date:
     try:
         return date.fromisoformat(str(raw).strip())
     except ValueError as exc:
-        raise HTTPException(422, f"{label} không hợp lệ (cần dạng YYYY-MM-DD).") from exc
+        raise HTTPException(422, "Ngày không hợp lệ (cần dạng YYYY-MM-DD).") from exc
 
 
 def _shift_iso(raw: str, shift_days: int) -> tuple[datetime, str]:
@@ -148,8 +148,8 @@ def _preview_due_shift_sync(
     now: Optional[datetime] = None,
 ) -> dict[str, Any]:
     _require_cohort(cohort_id)
-    start_d = _parse_iso_date(body.from_date, "Ngày bắt đầu")
-    end_d = _parse_iso_date(body.to_date, "Ngày kết thúc")
+    start_d = _parse_iso_date(body.from_date)
+    end_d = _parse_iso_date(body.to_date)
     if start_d > end_d:
         raise HTTPException(422, "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.")
 
@@ -296,7 +296,7 @@ def _validate_shift_pair(old_raw: Optional[str], new_raw: Optional[str], shift_d
     if new_dt != expected_dt:
         raise HTTPException(
             422,
-            f"Hạn mới không khớp với hạn cũ cộng {shift_days} ngày.",
+            "Hạn mới không khớp với hạn cũ cộng số ngày dời.",
         )
     return expected_dt, expected_dt.astimezone(CLASS_TZ).isoformat()
 
