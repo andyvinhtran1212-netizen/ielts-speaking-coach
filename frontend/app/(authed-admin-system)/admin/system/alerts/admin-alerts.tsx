@@ -18,8 +18,10 @@ function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught || 'lỗi không xác định');
 }
 
-function identity(email: string | null, userId?: string | null) {
-  return email || userId || 'Không lấy được danh tính';
+function identity(email: string | null, userId?: string | null, userLookupFailed = false) {
+  if (email) return email;
+  if (userId) return userId;
+  return userLookupFailed ? 'Không đọc được hồ sơ học viên' : 'Không có email học viên';
 }
 
 function validDateTime(value: string | null) {
@@ -40,7 +42,7 @@ function SessionCard({ row }: { row: SessionAlert }) {
         <time dateTime={validDateTime(row.occurredAt)}>{formatAlertTime(row.occurredAt)}</time>
       </div>
       <dl className="aln-facts">
-        <div><dt>Học viên</dt><dd>{identity(row.userEmail, row.userId)}</dd></div>
+        <div><dt>Học viên</dt><dd>{identity(row.userEmail, row.userId, row.userLookupFailed)}</dd></div>
         <div><dt>Mã phiên</dt><dd><code title={row.id}>{shortId(row.id)}</code></dd></div>
         <div><dt>Bước lỗi</dt><dd><code>{row.failedStep || 'Chưa rõ'}</code></dd></div>
         <div><dt>Ngữ cảnh</dt><dd>{[row.mode, row.part && `Part ${row.part}`].filter(Boolean).join(' · ') || 'Chưa rõ'}</dd></div>
@@ -59,7 +61,7 @@ function GradingCard({ row }: { row: GradingAlert }) {
       <div className="aln-item__head">
         <div>
           <span className="adm-status-pill is-revoked">Response chưa chấm được</span>
-          <h3>{identity(row.userEmail)}</h3>
+          <h3>{identity(row.userEmail, null, row.userLookupFailed)}</h3>
         </div>
         <a className="btn-secondary" href={href}>Mở phiên</a>
       </div>
@@ -116,6 +118,8 @@ export function AdminAlerts() {
     [payload, scope],
   );
   const total = (payload?.sessionErrors.length || 0) + (payload?.gradingFailures.length || 0);
+  const hasUserLookupFailure = visible.sessionErrors.some((row) => row.userLookupFailed && !row.userEmail)
+    || visible.gradingFailures.some((row) => row.userLookupFailed && !row.userEmail);
 
   const updateScope = (next: AlertScope) => {
     setScope(next);
@@ -166,6 +170,11 @@ export function AdminAlerts() {
       {payload && payload.malformedCount > 0 && (
         <div className="aln-banner is-warning" role="status">
           {payload.malformedCount} bản ghi không đúng định dạng đã bị loại. Các số liệu bên dưới có thể chưa đầy đủ.
+        </div>
+      )}
+      {hasUserLookupFailure && (
+        <div className="aln-banner is-warning" role="status">
+          Không đọc được hồ sơ của một số học viên. Bấm &quot;Làm mới&quot; để thử lại.
         </div>
       )}
       {loading && !payload && <div className="aln-state" role="status">Đang tải dữ liệu sự cố…</div>}

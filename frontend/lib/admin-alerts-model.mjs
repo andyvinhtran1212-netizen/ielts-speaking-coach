@@ -16,6 +16,7 @@ export function normalizeSessionAlert(value) {
     id,
     userId: text(value.user_id),
     userEmail: text(value.user_email),
+    userLookupFailed: value.user_lookup_failed === true,
     mode: text(value.mode),
     part: labelValue(value.part),
     topic: text(value.topic),
@@ -37,6 +38,7 @@ export function normalizeGradingAlert(value) {
     sessionId,
     questionId: text(value.question_id),
     userEmail: text(value.user_email),
+    userLookupFailed: value.user_lookup_failed === true,
     gradingStatus: text(value.grading_status),
     sttStatus: text(value.stt_status),
   };
