@@ -17,7 +17,8 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({
   whenGlobalReady: async () => true,
 }));
 
-import { HUB_HINT_WAIT_MS, SkillHubSwitch } from '@/components/learner/skill-hub/skill-hub-switch';
+import { SkillHubSwitch } from '@/components/learner/skill-hub/skill-hub-switch';
+import { LEARNER_V2_ACCOUNT_WAIT_MS } from '@/components/learner/skill-hub/use-learner-v2';
 import { LEARNER_V2_HINT_PREFIX, useLearnerV2Hint } from '@/components/learner/skill-hub/use-learner-v2';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
@@ -430,7 +431,7 @@ it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, opens an 
   }
   window.history.replaceState(null, '', '/speaking');
 
-  // 3. Stalled initial-loading falls back to classic after HUB_HINT_WAIT_MS
+  // 3. Stalled initial-loading falls back to classic after the longer wait for an unknown account (item 1224)
   vi.useFakeTimers();
   render(
     <AuthProvider>
@@ -442,6 +443,6 @@ it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, opens an 
   expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
   expect(screen.queryByText('classic speaking')).toBeNull();
 
-  await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 10); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(LEARNER_V2_ACCOUNT_WAIT_MS + 10); });
   expect(screen.getByText('classic speaking')).toBeTruthy();
 });

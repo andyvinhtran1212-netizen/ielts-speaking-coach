@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+import math
 import os
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,7 +18,10 @@ from eval.stt_ab.ledger import (
     completed_keys,
     cumulative_spent_usd,
     read_jsonl,
+    row_turn_key,
+    run_lock,
     turn_key,
+    unsettled_calls,
 )
 from eval.stt_ab.metrics import evaluate_ab_report, render_report_markdown
 from eval.stt_ab.privacy import SttAbError, ensure_private_dir, validate_local_audio_path
@@ -31,6 +37,7 @@ from services import (
 
 _STT_LEDGER_FILE = "stt_ab_ledger.jsonl"
 _REGRADE_LEDGER_FILE = "regrade_ledger.jsonl"
+_RESERVATION_FILE = "reservations.jsonl"
 _REPORT_JSON_FILE = "report.json"
 _REPORT_MD_FILE = "report.md"
 # Reserved for one grading call until the first real cost is known. Deliberately high:
@@ -53,6 +60,7 @@ class SampleSpec:
             "part": self.part,
             "bad_audio": self.bad_audio,
             "reference": self.reference,
+            "audio_hash": _file_hash(self.audio_path),
         }
 
 
@@ -128,6 +136,43 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _file_hash(path: Path) -> str | None:
+    """Hash of the recording on disk now; ``None`` once it has been deleted."""
+    try:
+        return _sha256_bytes(path.read_bytes())
+    except OSError:
+        return None
+
+
+def _exclusive_run(run):
+    """Refuse an unusable cap or fixture mode, then hold ``out_dir`` for the whole run."""
+
+    @functools.wraps(run)
+    async def wrapper(*, out_dir, max_usd, repo_root=None, **kwargs):
+        # NaN compares false with everything and infinity is no cap at all.
+        if max_usd is None or not math.isfinite(max_usd) or max_usd <= 0:
+            raise SttAbError("--max-usd is required and must be a finite number > 0.")
+        _refuse_fixture_mode()
+        with run_lock(ensure_private_dir(out_dir, repo_root=repo_root)):
+            return await run(out_dir=out_dir, max_usd=max_usd, repo_root=repo_root, **kwargs)
+
+    return wrapper
+
+
+def _reserve(out_dir: Path, usd: float) -> str:
+    """Record the money before the call, so a crash during it cannot hide the charge."""
+    call_id = uuid.uuid4().hex
+    append_jsonl(out_dir / _RESERVATION_FILE, {"call_id": call_id, "charged_usd": usd})
+    return call_id
+
+
+def _spent_so_far(out_dir: Path, stt_rows: list[dict[str, Any]], regrade_rows: list[dict[str, Any]]) -> float:
+    unsettled = unsettled_calls(read_jsonl(out_dir / _RESERVATION_FILE), stt_rows, regrade_rows)
+    if unsettled:
+        print(f"[stt_ab] {len(unsettled)} interrupted call(s) counted at their full reserve")
+    return sum(cumulative_spent_usd(rows) for rows in (stt_rows, regrade_rows, unsettled))
+
+
 def _error_code(exc: Exception) -> str:
     if isinstance(exc, (TimeoutError,)):
         return "timeout"
@@ -150,6 +195,7 @@ def _save_report(out_dir: Path, report: dict[str, Any]) -> None:
     (out_dir / _REPORT_MD_FILE).write_text(render_report_markdown(report), encoding="utf-8")
 
 
+@_exclusive_run
 async def run_stt_ab(
     *,
     samples: list[SampleSpec],
@@ -163,9 +209,6 @@ async def run_stt_ab(
     repo_root: Path | None = None,
 ) -> dict[str, Any]:
     """Run interleaved sequential A/B transcription through ``whisper.transcribe_from_bytes``."""
-    if max_usd is None or max_usd <= 0:
-        raise SttAbError("--max-usd is required and must be > 0.")
-    _refuse_fixture_mode()
 
     # Verify both models exist in ai_pricing before spending a cent.
     stt_price_usd(baseline_model, 1.0)
@@ -175,9 +218,7 @@ async def run_stt_ab(
     ledger_path = safe_dir / _STT_LEDGER_FILE
     existing_rows = read_jsonl(ledger_path)
     done = completed_keys(existing_rows)
-    spent = cumulative_spent_usd(existing_rows) + cumulative_spent_usd(
-        read_jsonl(safe_dir / _REGRADE_LEDGER_FILE)
-    )
+    spent = _spent_so_far(safe_dir, existing_rows, read_jsonl(safe_dir / _REGRADE_LEDGER_FILE))
     stopped_reason: str | None = None
 
     prober = probe_duration_fn or (lambda b, m: whisper._probe_duration_seconds(audio_bytes=b, model=m))
@@ -222,6 +263,7 @@ async def run_stt_ab(
 
             whisper.settings.WHISPER_STT_MODEL = model
             whisper.settings.STT_FALLBACK_MODEL = ""
+            call_id = _reserve(safe_dir, est_cost)
             started = time.monotonic()
             try:
                 # Always call transcribe_from_bytes with sample_id as logical filename (Condition 1).
@@ -274,6 +316,7 @@ async def run_stt_ab(
                     "probed_duration_seconds": dur,
                     "charged_usd": charged,
                 }
+            row["call_id"] = call_id
             append_jsonl(ledger_path, row)
             rows.append(row)
             spent += float(row["charged_usd"])
@@ -299,6 +342,7 @@ async def run_stt_ab(
     return report
 
 
+@_exclusive_run
 async def run_regrade(
     *,
     samples: list[SampleSpec],
@@ -313,9 +357,6 @@ async def run_regrade(
 
     ``max_usd`` covers transcription and grading together, across every run on ``out_dir``.
     """
-    if max_usd is None or max_usd <= 0:
-        raise SttAbError("--max-usd is required and must be > 0.")
-    _refuse_fixture_mode()
     from services import claude_grader
 
     safe_dir = ensure_private_dir(out_dir, repo_root=repo_root)
@@ -323,22 +364,22 @@ async def run_regrade(
     regrade_path = safe_dir / _REGRADE_LEDGER_FILE
     existing_regrade = read_jsonl(regrade_path)
     done = {
-        (str(r.get("sample_id")), str(r.get("stt_model")), int(r.get("round_idx", 0)))
+        turn_key(r.get("sample_id"), r.get("audio_hash"), r.get("stt_model"), r.get("round_idx", 0))
         for r in existing_regrade
         if r.get("status") == "success"
     }
 
-    # Index latest success transcript per (sample_id, model, round_idx).
-    transcripts: dict[tuple[str, str, int], str] = {}
+    # Index latest success transcript per (sample_id, audio_hash, model, round_idx).
+    transcripts: dict[tuple[str, str, str, int], str] = {}
+    last_heard: dict[str, str] = {}
     for row in stt_rows:
         if row.get("status") == "success":
-            transcripts[(str(row["sample_id"]), str(row["model"]), int(row["round_idx"]))] = str(
-                row.get("transcript") or ""
-            )
+            transcripts[row_turn_key(row)] = str(row.get("transcript") or "")
+            last_heard[str(row["sample_id"])] = str(row.get("audio_hash") or "")
 
     in_memory_usage: list[dict[str, Any]] = []
     pending_usage: list[Any] = []
-    spent = cumulative_spent_usd(stt_rows) + cumulative_spent_usd(existing_regrade)
+    spent = _spent_so_far(safe_dir, stt_rows, existing_regrade)
     known_costs = [float(r["charged_usd"]) for r in existing_regrade if r.get("charged_usd")]
     stopped_reason: str | None = None
     grade_impl = grader_fn or claude_grader.grade_response
@@ -371,8 +412,9 @@ async def run_regrade(
         for sample in samples:
             if stopped_reason:
                 break
+            audio_hash = _file_hash(sample.audio_path) or last_heard.get(sample.sample_id, "")
             for stt_model, r_idx in ((baseline_model, 0), (baseline_model, 1), (candidate_model, 0)):
-                key = (sample.sample_id, stt_model, r_idx)
+                key = turn_key(sample.sample_id, audio_hash, stt_model, r_idx)
                 if key in done:
                     continue
                 transcript = transcripts.get(key)
@@ -382,6 +424,7 @@ async def run_regrade(
                 if spent + reserve > max_usd + 1e-12:
                     stopped_reason = "dừng vì chạm trần"
                     break
+                call_id = _reserve(safe_dir, reserve)
                 usage_before = len(in_memory_usage)
                 try:
                     result = await grade_impl(
@@ -417,7 +460,7 @@ async def run_regrade(
                 charged = known if known > 0 else reserve
                 if known > 0:
                     known_costs.append(known)
-                row["charged_usd"] = charged
+                row.update(audio_hash=audio_hash, call_id=call_id, charged_usd=charged)
                 spent += charged
                 append_jsonl(regrade_path, row)
                 rows.append(row)
@@ -468,7 +511,7 @@ def recompute_report(
         baseline_model=baseline_model,
         candidate_model=candidate_model,
         max_usd=max_usd,
-        cumulative_usd=cumulative_spent_usd(stt_rows) + cumulative_spent_usd(regrade_rows),
+        cumulative_usd=_spent_so_far(safe_dir, stt_rows, regrade_rows),
     )
     _save_report(safe_dir, report)
     return report

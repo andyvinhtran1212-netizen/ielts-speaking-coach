@@ -123,6 +123,17 @@
     return 'other';
   }
 
+  // True when a word runs across the gap before norm[at]: "t|he", "go|vernment",
+  // "it|'s". A quote mark at the edge of a word is not part of it.
+  var WORD_CHAR = /[\p{L}\p{N}\p{M}]/u;
+  function isWordAt(text, i) {
+    return i >= 0 && i < text.length && WORD_CHAR.test(text[i]);
+  }
+  function insideWord(text, at) {
+    if (!isWordAt(text, at - 1) && !(text[at - 1] === "'" && isWordAt(text, at - 2))) return false;
+    return isWordAt(text, at) || (text[at] === "'" && isWordAt(text, at + 1) && isWordAt(text, at - 1));
+  }
+
   // ── Compute the spans to highlight (RAW offsets) ─────────────────────
   // Sequential-consume per identical `original` (the Nth flag of "the" grabs
   // the Nth occurrence). Overlap → earlier array index wins (HTML can't nest).
@@ -142,12 +153,12 @@
       while (true) {
         var idx = norm.indexOf(normOrig, from);
         if (idx === -1) break;
-        var clash = false;
-        for (var k = idx; k < idx + normOrig.length; k++) {
+        var clash = insideWord(norm, idx) || insideWord(norm, idx + normOrig.length);
+        for (var k = idx; !clash && k < idx + normOrig.length; k++) {
           if (claimed[k]) { clash = true; break; }
         }
         if (!clash) { pos = idx; break; }
-        from = idx + 1; // this occurrence overlaps a claimed span — try next
+        from = idx + 1; // this occurrence cuts a word or overlaps a claimed span — try next
       }
       if (pos === -1) return; // not found / all occurrences overlap → skip
       for (var k2 = pos; k2 < pos + normOrig.length; k2++) claimed[k2] = true;

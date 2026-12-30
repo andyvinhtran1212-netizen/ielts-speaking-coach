@@ -23,6 +23,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["export"])
 
 
+def _lookup_owned_session_sync(session_id: str, user_id: str):
+    return (
+        supabase_admin.table("sessions")
+        .select("id, started_at, sitting_id")
+        .eq("id", session_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+
+
 @router.get("/sessions/{session_id}/export/pdf")
 async def export_session_pdf(
     session_id: str,
@@ -38,16 +49,9 @@ async def export_session_pdf(
     auth_user = await get_supabase_user(authorization)
     user_id   = auth_user["id"]
 
-    # ── Ownership check ────────────────────────────────────────────────────────
+    # ── Ownership check (off event loop) ──────────────────────────────────────
     try:
-        s_res = (
-            supabase_admin.table("sessions")
-            .select("id, started_at, sitting_id")
-            .eq("id", session_id)
-            .eq("user_id", user_id)
-            .limit(1)
-            .execute()
-        )
+        s_res = await asyncio.to_thread(_lookup_owned_session_sync, session_id, user_id)
     except Exception as exc:
         logger.error("[export] session lookup failed session=%s: %s", session_id, exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi kiểm tra session. Vui lòng thử lại.") from None

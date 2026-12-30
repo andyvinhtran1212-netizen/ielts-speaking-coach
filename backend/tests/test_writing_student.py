@@ -361,7 +361,7 @@ def test_get_essay_returns_feedback_when_delivered(monkeypatch):
     out = _run(ws_module.get_my_essay(_ESSAY_ID, student=student))
 
     assert out["essay"]["status"] == "delivered"
-    assert out["feedback"] == fb_payload
+    assert out["feedback"] == {**fb_payload, "band_source": "unknown"}
 
 
 def test_get_essay_signals_hide_subbands_redacts_scores(monkeypatch):

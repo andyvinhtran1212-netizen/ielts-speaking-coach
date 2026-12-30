@@ -117,6 +117,15 @@ export function holdHours(order) {
   return hours > 0 ? hours : null;
 }
 
+/**
+ * True when an order still waiting for the transfer is past `pay_by` on the
+ * learner's clock: the server closes overdue orders on a schedule, so it can
+ * say `awaiting_transfer` for a while longer (ORDER-PAST-DUE-SCREEN-1).
+ */
+export function isPastDue(order, nowMs = Date.now()) {
+  return order?.status === 'awaiting_transfer' && Boolean(order.payBy) && Date.parse(order.payBy) <= nowMs;
+}
+
 /** Screen 6 numbers for an underpaid order: received, needed, missing. */
 export function shortfall(order) {
   if (order?.infoKind !== 'underpaid' || order.received === null || order.tuition === null) return null;

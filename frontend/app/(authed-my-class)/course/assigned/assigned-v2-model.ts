@@ -4,6 +4,7 @@
 // `action`, `accepting` and `self_practice_available` (FR-099: the page never
 // derives the hand-in rule from the deadline); this module only validates the
 // payload, sorts inside a group, writes the copy and filters in the browser.
+import { formatBand } from '@/components/ui/band-score';
 import { awaitingWriting, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
 import { formatDeadlineDate } from '@/lib/writing-assignment-deadline.mjs';
 
@@ -17,6 +18,7 @@ export type AssignedItem = {
   action: AssignedAction;
   accepting: boolean;
   selfPractice: boolean;
+  dictationLeft: boolean;
 };
 
 export type Repractice = { key: string; code: string | null; title: string };
@@ -24,6 +26,8 @@ export type Repractice = { key: string; code: string | null; title: string };
 export type Assigned = {
   hasClass: boolean;
   items: AssignedItem[];
+  /** The server's number for the card; `null` from an older server or when it is not a count. */
+  totalOpen: number | null;
   repractice: Repractice[];
   stale: boolean;
   degraded: Set<'items' | 'repractice'>;
@@ -84,6 +88,7 @@ function item(value: unknown): AssignedItem | null {
     action: action as AssignedAction,
     accepting: raw.accepting,
     selfPractice: raw.self_practice_available,
+    dictationLeft: raw.dictation_left === true,
   };
 }
 
@@ -105,6 +110,8 @@ export function normalizeAssigned(value: unknown): Assigned | null {
   return {
     hasClass: body.has_class,
     items: body.items.map(item).filter((entry): entry is AssignedItem => entry !== null),
+    totalOpen: Number.isInteger(body.assigned_total_open) && (body.assigned_total_open as number) >= 0
+      ? body.assigned_total_open as number : null,
     repractice,
     stale: body.homework_stale === true,
     degraded,
@@ -129,19 +136,23 @@ export function skillLabel(skill: string): string {
 }
 
 /**
- * The status in words (FR-097, FR-099; item 609). A course hand-in that still
- * owes its essay part says so whatever its `course_action` is.
+ * The status in words (FR-097, FR-099; item 609, item 1022). A course hand-in
+ * that still owes its essay part or a listening drill that still owes required
+ * dictation says so.
  */
 export function statusCopy(entry: AssignedItem): string {
   const essayLeft = awaitingWriting(entry.row);
+  const dictationLeft = entry.dictationLeft;
   switch (entry.group) {
     case 'overdue': {
       const status = entry.row.courseAction === 'expired_pending' ? 'Đang thu bài'
         : entry.accepting ? 'Quá hạn' : 'Không còn nhận bài';
-      return essayLeft ? `${status} · chưa hoàn tất · còn phần tự luận` : status;
+      if (essayLeft) return `${status} · chưa hoàn tất · còn phần tự luận`;
+      return dictationLeft ? `${status} · chưa hoàn tất · còn phần chép chính tả` : status;
     }
     case 'todo':
       if (essayLeft) return 'Chưa hoàn tất · còn phần tự luận';
+      if (dictationLeft) return 'Đã nộp phần nghe · còn phần chép chính tả';
       if (entry.row.courseAction === 'retake') return 'Chưa đạt · cần ôn lại';
       if (entry.row.courseAction === 'retry_full') return 'Chưa đạt · làm lại toàn bộ';
       return entry.row.state === 'opened' || entry.row.courseAction === 'continue' ? 'Đang làm' : 'Chưa làm';
@@ -180,7 +191,7 @@ export function bandCopy(entry: AssignedItem): string | null {
   const { row } = entry;
   const band = row.assignment.skill === 'writing' ? row.band
     : SCORE_IS_BAND.has(row.assignment.skill) ? row.score : null;
-  return typeof band === 'number' ? `Band ${band}` : null;
+  return typeof band === 'number' ? `Band ${formatBand(band)}` : null;
 }
 
 function time(value: string | null | undefined, fallback: number): number {
@@ -215,9 +226,13 @@ export function closedFoldLabel(closed: readonly AssignedItem[]): string {
   return `Xem ${closed.length} bài không còn nhận${practice ? ' (vẫn tự luyện được)' : ''}`;
 }
 
-/** The number on the "Bài được giao" card: work not handed in that the server still takes. */
-export function openCount(items: readonly AssignedItem[]): number {
-  return items.filter((entry) => entry.group === 'todo' || (entry.group === 'overdue' && entry.accepting)).length;
+/**
+ * The number on the "Bài được giao" card, the same as on /course: the server
+ * leaves out work more than 14 days overdue. Without the server's number, work
+ * not handed in that the server still takes.
+ */
+export function openCount({ items, totalOpen }: Pick<Assigned, 'items' | 'totalOpen'>): number {
+  return totalOpen ?? items.filter((entry) => entry.group === 'todo' || (entry.group === 'overdue' && entry.accepting)).length;
 }
 
 // ── filters (FR-098) ──────────────────────────────────────────────────────────

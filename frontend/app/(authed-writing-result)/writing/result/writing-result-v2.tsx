@@ -40,6 +40,7 @@ import styles from '@/components/ui/result/result-sheet.module.css';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { courseRenewAction, onlineSkillRenewOrder, selectOnlineSkillCourse } from '@/lib/online-skill-course.mjs';
+import { courseRenewTarget } from '@/lib/public-commerce.mjs';
 import { normalizeSiteInfo, type SiteContact } from '@/lib/site-info-model.mjs';
 import {
   creditsEmpty,
@@ -91,7 +92,7 @@ async function loadRenewal(signal: AbortSignal): Promise<Renewal> {
   const resolve = (path: string) => liveHref({ href: path, today: null });
   const action = orderCode
     ? courseRenewAction({ renewOrderCode: orderCode, canRenew: false }, resolve)
-    : courseRenewAction(course, resolve);
+    : courseRenewAction(course, resolve, () => courseRenewTarget(course?.slug, resolve));
   if (orderCode) {
     return {
       // Order page not live: no single action to name, the generic line.

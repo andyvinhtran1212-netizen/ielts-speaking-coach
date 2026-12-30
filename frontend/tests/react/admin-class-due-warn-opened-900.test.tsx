@@ -134,6 +134,58 @@ it('D-1172 merges flips and opened_unsubmitted into one warning dialog and reset
   expect(within(dialog).getByRole('button', { name: 'Đổi hạn' })).toBeTruthy();
 });
 
+it('D-1172 keeps the dialog open and says the count changed when the confirmed numbers are stale', async () => {
+  const refuse = (openedUnsubmitted: number, flips: { to_ontime: number; to_late: number }, stale: boolean) => ({
+    detail: {
+      needs_confirm: true,
+      stale_confirmation: stale,
+      flips,
+      opened_unsubmitted: openedUnsubmitted,
+      current_due_at: ASSIGNMENT.due_at,
+    },
+  });
+  const patch = vi.fn()
+    .mockRejectedValueOnce(refuse(1, { to_ontime: 1, to_late: 2 }, false))
+    .mockRejectedValueOnce(refuse(4, { to_ontime: 0, to_late: 3 }, true))
+    .mockResolvedValueOnce({ due_at: '2026-12-28T12:00:00+00:00', audit_logged: true });
+
+  setupApi(patch);
+  render(
+    <AdminClassHomework
+      cohortId="cohort-a"
+      courseId="course-1"
+      members={MEMBERS}
+      refreshKey={0}
+      onMutation={vi.fn()}
+    />,
+  );
+
+  await screen.findByText('Education Part 1');
+  fireEvent.click(screen.getByRole('button', { name: 'Đổi hạn' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Đổi hạn nộp' });
+  fireEvent.change(within(dialog).getByLabelText('Ngày hạn'), { target: { value: '2026-12-28' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Đổi hạn' }));
+
+  const first = await within(dialog).findByText(/1 lượt trễ sẽ thành đúng hạn; 2 lượt đúng hạn sẽ thành trễ\./);
+  expect(first.textContent).not.toContain('Số lượt vừa thay đổi');
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Vẫn đổi hạn' }));
+  const second = await within(dialog).findByText(/Số lượt vừa thay đổi\./);
+  expect(second.textContent).toContain('0 lượt trễ sẽ thành đúng hạn; 3 lượt đúng hạn sẽ thành trễ.');
+  expect(second.textContent).toContain('4 em đã mở bài mà chưa nộp.');
+
+  // The next press confirms the NEW numbers, for the same date and time.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Vẫn đổi hạn' }));
+  await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
+  expect(patch.mock.calls[2][1]).toMatchObject({
+    due_date: '2026-12-28',
+    due_time: patch.mock.calls[0][1].due_time,
+    confirm_rewrites: true,
+    confirmed_flips: { to_ontime: 0, to_late: 3 },
+    confirmed_opened_unsubmitted: 4,
+  });
+});
+
 it('D-1172 renders opened_unsubmitted in the action log detail', async () => {
   const patch = vi.fn();
   setupApi(patch, [

@@ -7,11 +7,26 @@ offloaded via ``asyncio.to_thread``, /health responds in well under 100 ms.
 from __future__ import annotations
 
 import asyncio
+import gc
 import time
 from types import SimpleNamespace
 
 import httpx
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_gc_pause():
+    """A full (gen 2) collection can pause the loop ~0.4 s late in a long run. It is
+    not sync I/O, so keep the collector out of the /health timing."""
+    was_enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
 
 
 def _slow_db(delay: float = 0.35, rows=None, count: int = 0):
