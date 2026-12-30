@@ -556,14 +556,18 @@ def diff_real_db_snapshots(
 def compare_response_bodies(
     clean_body: Any,
     fault_body: Any,
+    *,
+    keep: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[bool, str]:
     """Compare HTTP response payloads (ordinalized IDs + recursive timestamp presence).
+
+    ``keep``: seeded IDs, compared literally; only IDs the request created are numbered.
 
     Returns `(equal, summary)`. Catches HTTP 200 responses with wrong score,
     wrong correct count, or wrong paper/test ID.
     """
-    map_clean: dict[str, str] = {}
-    map_fault: dict[str, str] = {}
+    map_clean: dict[str, str] = {u: u for u in keep}
+    map_fault: dict[str, str] = {u: u for u in keep}
     nc = _ordinalize_value(clean_body, map_clean)
     nf = _ordinalize_value(fault_body, map_fault)
     if nc == nf:
@@ -627,7 +631,7 @@ def classify_real_db_fault(
     fault_is_2xx = isinstance(fault_status, int) and 200 <= fault_status < 300
     if fault_is_2xx:
         if check_response:
-            body_ok, body_note = compare_response_bodies(clean_body, fault_body)
+            body_ok, body_note = compare_response_bodies(clean_body, fault_body, keep=_uuids_in(seed_snap))
             if not body_ok:
                 detail = f"{body_note}; {summary}" if diff_vs_clean else body_note
                 return LABEL_WRONG_WRITE_OK, detail, replay_diff_s
@@ -697,6 +701,12 @@ def verify_milestones(
         two_runs_identical=identical,
         notes=merged_notes,
     )
+
+
+def suite_exit_code(rows: Sequence["RealDbRow"], milestones: MilestoneReport) -> int:
+    """Non-zero when a read was not measured or the two measurements disagree."""
+    unmeasured = any(r.label == LABEL_UNMEASURED for r in rows)
+    return 1 if unmeasured or milestones.two_runs_identical is False else 0
 
 
 async def wait_background_tasks(timeout_seconds: float = 5.0) -> None:
@@ -1849,8 +1859,7 @@ def run_real_db_suite(
         render_real_db_table(rows, base_label=base_label, milestones=milestones),
         encoding="utf-8",
     )
-    has_unmeasured = any(r.label == LABEL_UNMEASURED for r in rows)
-    return rows, milestones, (1 if has_unmeasured else 0)
+    return rows, milestones, suite_exit_code(rows, milestones)
 
 
 def run_real_db_cli(env: Mapping[str, str] | None = None) -> int:

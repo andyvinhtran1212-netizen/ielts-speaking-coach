@@ -17,14 +17,19 @@ KHOA="${REAL_DB_JWT_SECRET:-khoa-bia-chi-dung-cho-may-thu-1216-khong-phai-khoa-t
 OUTPUT_PATH="${REAL_DB_OUTPUT_PATH:-/Volumes/Kingston SSD/Code/_xuong-tmp/1216-bang.md}"
 PRIVATE_PATH="${REAL_DB_PRIVATE_CASES_PATH:-/Volumes/Kingston SSD/Code/_xuong-tmp/1216-ca-rieng.md}"
 
-case "$REAL_DB_PG_URL" in
-  *@127.0.0.1:*|*@localhost:*|*@\[::1\]:*) ;;
-  *) echo "refusing non-local REAL_DB_PG_URL"; exit 2;;
-esac
+# Everything below drops a database, so check the whole URL and both names first.
+LOCAL_URL='^postgres(ql)?://[A-Za-z0-9_]+(:[A-Za-z0-9_]+)?@(127\.0\.0\.1|localhost|\[::1\]):[0-9]+$'
+[[ "$REAL_DB_PG_URL" =~ $LOCAL_URL ]] || { echo "refusing non-local REAL_DB_PG_URL"; exit 2; }
+for name in "$REAL_DB_NAME" "$MAU"; do
+  [[ "$name" =~ ^[A-Za-z0-9_]+$ ]] || { echo "unsafe database name"; exit 2; }
+done
 case "$REAL_DB_NAME" in
+  "$MAU") echo "REAL_DB_NAME must differ from the template"; exit 2;;
   *1216*|*85*|*test*) ;;
   *) echo "REAL_DB_NAME must contain 1216, 85, or test"; exit 2;;
 esac
+# libpq lets these redirect a loopback URL to another server.
+unset PGHOST PGHOSTADDR PGPORT PGSERVICE PGSERVICEFILE PGOPTIONS
 
 Q="psql -X -q -v ON_ERROR_STOP=1"
 $Q "$REAL_DB_PG_URL/postgres" \
