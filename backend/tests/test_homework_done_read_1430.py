@@ -48,30 +48,11 @@ T1 = "2026-12-30T10:00:00+00:00"
 T2 = "2026-12-30T12:00:00+00:00"
 
 
-class _TrackingQuery(_Query):
-    def is_(self, key, val):
-        if val == "null":
-            self._filters.append(lambda row, k=key: row.get(k) is None)
-        else:
-            self._filters.append(lambda row, k=key, v=val: row.get(k) == v)
-        return self
-
-    def order(self, key, desc=False):
-        self._orders.append((key, desc))
-        return self
-
-    def execute(self):
-        res = super().execute()
-        if hasattr(self, "_orders") and self._orders and isinstance(res.data, list):
-            # Apply order stably from last key to first.
-            pass
-        return res
-
-
 class _HwFakeDB(FakeDB):
-    def __init__(self, tables, *, fail_ledger_read: bool = False):
+    def __init__(self, tables, *, fail_ledger_read: bool = False, fail_table: str | None = None):
         super().__init__(tables=tables)
         self.fail_ledger_read = fail_ledger_read
+        self.fail_table = fail_table
         self.queried_tables: list[str] = []
 
     def table(self, name):
@@ -109,6 +90,8 @@ class _HwFakeDB(FakeDB):
                 return self
 
             def execute(self):
+                if name == db_ref.fail_table:
+                    raise RuntimeError("database unavailable")
                 if (
                     db_ref.fail_ledger_read
                     and name == "class_assignment_items"
@@ -349,6 +332,25 @@ def test_submitted_but_ledger_unrecorded_and_ledger_read_error(monkeypatch, skil
     assert r_err.json() == {
         "attempt": {"attempt_id": "att-1", "submitted_at": T1, "class_result_recorded": False}
     }
+
+
+@pytest.mark.parametrize("skill", ["listening", "reading"])
+@pytest.mark.parametrize("table", ["students", "class_assignment_items", "class_assignments", "attempts"])
+def test_failed_read_is_an_error_not_an_answer_of_nothing_submitted(monkeypatch, skill, table):
+    is_lis = skill == "listening"
+    item_a = ITEM_A_LIS if is_lis else ITEM_A_RDG
+    att_table = "listening_test_attempts" if is_lis else "reading_test_attempts"
+    db = _HwFakeDB(
+        _base_tables(skill=skill, item_a_submitted_at=T1, attempts=[{
+            "id": "att-1", "user_id": USER_A, "test_id": LIS_TEST_ID if is_lis else RDG_TEST_UUID,
+            "class_assignment_item_id": item_a, "status": "submitted",
+            "sitting_id": None, "submitted_at": T1,
+        }]),
+        fail_table=att_table if table == "attempts" else table,
+    )
+    client = _client(monkeypatch, skill, db)
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        client.get(_url(skill, LIS_TEST_ID if is_lis else RDG_TEST_CODE, item_a))
 
 
 @pytest.mark.parametrize("skill", ["listening", "reading"])

@@ -151,23 +151,15 @@ def read_homework_done(
 ) -> HomeworkDoneReadResponse:
     """Return the caller's latest submitted attempt for ``(skill, test_id, class_item_id)``."""
     attempt_table = _ATTEMPT_TABLES[skill]
-    try:
-        student_id = _verify_owned_class_item(
-            db,
-            skill=skill,
-            user_id=user_id,
-            test_id=test_id,
-            class_item_id=class_item_id,
-        )
-    except Exception as exc:
-        logger.warning(
-            "[homework_done_read] ownership check failed skill=%s item=%s err=%s",
-            skill,
-            class_item_id,
-            type(exc).__name__,
-        )
-        return HomeworkDoneReadResponse(attempt=None)
-
+    # A failed ownership read is raised, not answered as "nothing handed in": the room
+    # would offer "Start test" to a learner who has already submitted.
+    student_id = _verify_owned_class_item(
+        db,
+        skill=skill,
+        user_id=user_id,
+        test_id=test_id,
+        class_item_id=class_item_id,
+    )
     if not student_id:
         return HomeworkDoneReadResponse(attempt=None)
 

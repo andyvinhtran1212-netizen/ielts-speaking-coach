@@ -306,6 +306,7 @@ GET /api/listening/tests/attempts/{attempt_id}/guided-state
 GET /api/listening/tests/attempts/{attempt_id}/review
 GET /api/listening/tests/attempts/{attempt_id}/review-flags
 GET /api/listening/tests/{test_id}
+GET /api/listening/tests/{test_id}/attempts/homework-done
 GET /api/listening/tests/{test_id}/attempts/in-progress
 GET /api/listening/tests/{test_id}/dictation
 GET /api/listening/tests/{test_id}/dictation/attempts/in-progress
@@ -634,6 +635,7 @@ GET /api/exercises/d1/{exercise_id}
 GET /api/reading/test/attempts/{attempt_id}/review
 GET /api/reading/test/attempts/{attempt_id}/review-flags
 GET /api/reading/test/{test_id}
+GET /api/reading/test/{test_id}/attempts/homework-done
 GET /api/reading/test/{test_id}/attempts/in-progress
 GET /api/reading/test/{test_id}/boot
 PATCH /admin/cohorts/{cohort_id}/lessons/{lesson_id}
