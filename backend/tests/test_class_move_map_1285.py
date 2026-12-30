@@ -34,7 +34,8 @@ from services.quiz_service import _common as quiz_common
 from tests._fake_db_909 import block_network
 from tests._membership_366_fake import Membership366FakeDB
 
-NOW = datetime(2026, 12, 28, 10, 0, 0, tzinfo=timezone.utc)
+# Some of the code under test reads the real clock, so the data follows it.
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
 JOIN_A = NOW - timedelta(days=30)
 JOIN_B = NOW - timedelta(days=10)
 DUE_FUTURE = NOW + timedelta(days=5)
