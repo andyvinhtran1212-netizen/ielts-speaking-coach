@@ -51,14 +51,13 @@ def _sample_data() -> dict[str, list[dict]]:
                 "user_id": "u1",
                 "status": "released",
                 "sealed": False,
+                "lrw_started_at": "2026-12-01T01:00:00Z",
                 "listening_started_at": "2026-12-01T01:00:00Z",
                 "listening_submitted_at": "2026-12-01T01:35:00Z",
                 "reading_started_at": "2026-12-01T01:40:00Z",
                 "reading_submitted_at": "2026-12-01T02:40:00Z",
                 "writing_started_at": "2026-12-01T02:45:00Z",
                 "writing_submitted_at": "2026-12-01T03:45:00Z",
-                "speaking_started_at": None,
-                "speaking_submitted_at": None,
                 "speaking_completed_at": "2026-12-01T04:00:00Z",
                 "listening_attempt_id": "la-1",
                 "reading_attempt_id": "ra-1",
@@ -149,6 +148,7 @@ def test_allowed_columns_strip_unlisted_and_keep_allowed_in_zip():
     assert u["display_name"] == "Learner One"
 
     s = data["mock_exam_sittings.user_id"][0]
+    assert s["lrw_started_at"] == "2026-12-01T01:00:00Z"
     assert s["writing_submission"] == {
         "task1": {
             "text": "Chart summary.",
