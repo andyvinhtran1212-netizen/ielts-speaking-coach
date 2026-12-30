@@ -157,7 +157,14 @@ export function AdminVocabTopics() {
     mutationLock.current = true; setBusy(true); setNotice(null);
     const requestId = ++sequence.current; const account = profile.id;
     try {
-      const body = { title, title_vi: draft.titleVi.trim() || null, description: draft.description.trim() || null, order, is_published: draft.published };
+      const beforeDraft = draftOf(bundle.topic);
+      const beforeBody = { title: beforeDraft.title.trim(), title_vi: beforeDraft.titleVi.trim() || null, description: beforeDraft.description.trim() || null, order: Number(beforeDraft.order), is_published: beforeDraft.published };
+      const nextBody = { title, title_vi: draft.titleVi.trim() || null, description: draft.description.trim() || null, order, is_published: draft.published };
+      const body: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(nextBody)) {
+        if (val !== (beforeBody as Record<string, unknown>)[key]) body[key] = val;
+      }
+      if (!Object.keys(body).length) { setNotice(null); return; }
       const ack = normalizeTopicAck(await window.api.patch<unknown>(`/admin/content-topics/${encodeURIComponent(bundle.topic.id)}`, body), skill, bundle.topic.id);
       if (!ack) throw new Error('Backend không xác nhận đúng topic đã cập nhật.');
       const [rows, canonical] = await Promise.all([fetchTopics(skill), fetchBundle(skill, bundle.topic.id)]);

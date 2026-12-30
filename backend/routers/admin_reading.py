@@ -57,6 +57,7 @@ from services.content_import_service import (
     build_reading_passage_payload,
     build_reading_question_payloads,
     build_reading_test_payloads,
+    decode_utf8_upload,
     parse_reading_passage,
     parse_reading_test,
     slugify,
@@ -489,7 +490,7 @@ async def import_reading_content(
     admin = await require_admin(authorization)
 
     raw = await file.read()
-    text = raw.decode("utf-8", errors="replace")
+    text = decode_utf8_upload(raw)
 
     # Peek the content_type once before committing to a parser. Frontmatter
     # parse errors short-circuit the same way for both L1/L2 and L3.
@@ -682,8 +683,8 @@ async def import_reading_test_bundle(
     admin = await require_admin(authorization)
     from services.reading_prose_import import build_parsed_reading_test_from_prose
 
-    test_text = (await test_file.read()).decode("utf-8", errors="replace")
-    sol_text = (await solution_file.read()).decode("utf-8", errors="replace")
+    test_text = decode_utf8_upload(await test_file.read())
+    sol_text = decode_utf8_upload(await solution_file.read())
     try:
         parsed = build_parsed_reading_test_from_prose(
             test_text, sol_text, published=published,

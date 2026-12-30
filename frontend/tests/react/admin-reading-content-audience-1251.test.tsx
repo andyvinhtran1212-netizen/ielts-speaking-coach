@@ -217,3 +217,52 @@ it('1251: an existing test whose visibility could not be read is not called hidd
   expect(await screen.findByText(/Đề này đã có.*chưa đọc được/)).toBeTruthy();
   expect(screen.queryByText(/: đang ẩn/)).toBeNull();
 });
+
+it.each([
+  ['published: false', { published: false }, null],
+  ['no published line', {}, null],
+  ['a stored draft', { published: false }, { id: 'uuid-draft', status: 'draft', is_public: false, exam_only: true }],
+])('1251: a single file with %s offers no library choice and says it stays a draft', async (_label, extra, existing) => {
+  const dryRun = {
+    dry_run: true,
+    parsed_data: { content_type: 'reading_full_test', library: 'l3_test', test_id: 'AVR-DRAFT', title: 'Draft Test', ...extra },
+    validation_errors: [],
+    warnings: [],
+    existing_test: existing,
+  };
+  const commit = {
+    dry_run: false, validation_errors: [], warnings: [], committed_id: 'uuid-draft',
+    action: 'created', status: 'draft', is_public: false, exam_only: true,
+  };
+  const canonical = { id: 'uuid-draft', slug: 'AVR-DRAFT', library: 'l3_test', title: 'Draft Test', status: 'draft', is_public: false, exam_only: true, locked: false, share_active: false };
+  const api = makeUploadApi(dryRun, commit, canonical);
+  (window as any).api = api;
+
+  render(<AdminReadingContent />);
+  fireEvent.change(screen.getByLabelText(/Chọn tệp Markdown/), { target: { files: [new File(['---'], 'l3.md', { type: 'text/markdown' })] } });
+
+  expect((await screen.findByRole('status')).textContent).toMatch(/lưu xong đề là bản nháp/);
+  expect(screen.queryByRole('radio')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu và xác minh' }));
+  expect(await screen.findByText(/Đã tạo “Draft Test” \(bản nháp, học viên chưa thấy\)/)).toBeTruthy();
+  expect(api.upload).toHaveBeenLastCalledWith(
+    '/admin/reading/content/import?dry_run=false&audience=exam_only',
+    expect.any(FormData),
+  );
+});
+
+it('1251: a bundle is always saved as published, so the choice stays even when the check says published=false', async () => {
+  const dryRun = {
+    dry_run: true,
+    parsed_data: { content_type: 'reading_full_test', library: 'l3_test', test_id: 'AVR-BUN', title: 'Bundle', published: false },
+    validation_errors: [],
+    warnings: [],
+    existing_test: null,
+  };
+  (window as any).api = makeUploadApi(dryRun, dryRun, {});
+  render(<AdminReadingContent />);
+  fireEvent.change(screen.getByLabelText(/^Tệp đề/), { target: { files: [new File(['# T'], 'test.md', { type: 'text/markdown' })] } });
+  fireEvent.change(screen.getByLabelText(/^Tệp giải/), { target: { files: [new File(['# S'], 'sol.md', { type: 'text/markdown' })] } });
+  expect(await screen.findByRole('radio', { name: /Đưa ra thư viện/ })).toBeTruthy();
+});

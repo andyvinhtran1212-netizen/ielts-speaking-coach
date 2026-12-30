@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -967,3 +968,147 @@ def test_refill_that_loses_the_insert_race_returns_the_winning_code(monkeypatch)
     monkeypatch.setattr(aca, "_find_code_by_id", first_lookup_is_too_early)
     replay = _refill("src-1", request_id)
     assert replay["replayed"] is True and replay["new_code"] == winner["code"]
+
+
+def test_replay_code_id_retries_uncertain_assignment_and_revokes_orphan_on_double_failure(monkeypatch):
+    import httpx
+
+    db = _setup(monkeypatch)
+    attempts = []
+
+    def _flaky_ensure(cid, uid, aid, reason, code):
+        attempts.append((cid, uid, code))
+        if len(attempts) == 1:
+            raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(aca, "_ensure_assignment_for_replay", _flaky_ensure)
+    cid_ok = str(uuid.uuid4())
+    created = aca._issue_code_and_assign(
+        user_id="u-1", admin_id="adm-1", reason="replay", code_id=cid_ok,
+    )
+    assert len(attempts) == 2
+    row_ok = next(r for r in db.tables["access_codes"] if r["id"] == created["id"])
+    assert row_ok.get("is_revoked") is not True
+    assert row_ok.get("is_active") is True
+
+    # Double uncertain failure revokes the newly inserted orphan code.
+    attempts.clear()
+
+    def _always_timeout(cid, uid, aid, reason, code):
+        attempts.append((cid, uid, code))
+        raise httpx.ReadTimeout("timed out again")
+
+    monkeypatch.setattr(aca, "_ensure_assignment_for_replay", _always_timeout)
+    cid_fail = str(uuid.uuid4())
+    with pytest.raises(httpx.ReadTimeout):
+        aca._issue_code_and_assign(
+            user_id="u-1", admin_id="adm-1", reason="replay", code_id=cid_fail,
+        )
+    assert len(attempts) == 2
+    row_fail = next(r for r in db.tables["access_codes"] if r["id"] == cid_fail)
+    assert row_fail["is_revoked"] is True
+    assert row_fail["is_active"] is False
+
+
+# ── Assignment fails twice inside one issuance (1210 + 1219 on the 916 path) ─
+
+
+class _Lost(httpx.ReadTimeout):
+    """The reply never came back, so the write may or may not have landed."""
+
+
+def _issue(req_id):
+    return _run(aca.generate_and_assign_code(
+        aca.GenerateAndAssignRequest(user_id="u-1", client_request_id=req_id), authorization="Bearer x",
+    ))
+
+
+def test_resending_after_the_assignment_failed_twice_never_reports_the_revoked_code(monkeypatch):
+    db = _setup(monkeypatch)
+    req_id = str(uuid.uuid4())
+
+    def _fail(_query):
+        raise _Lost("timed out")
+
+    db.hooks[("user_code_assignments", "insert")] = _fail
+    with pytest.raises(_Lost):
+        _issue(req_id)
+    assert db.tables["access_codes"][0]["is_revoked"] is True
+
+    db.hooks.clear()
+    with pytest.raises(HTTPException) as exc:
+        _issue(req_id)
+    assert exc.value.status_code == 409
+    assert exc.value.detail["error_code"] == "client_request_id_revoked"
+    assert db.tables["user_code_assignments"] == []
+    assert db.tables["users"][0]["is_active"] is False
+
+    fresh = _issue(str(uuid.uuid4()))
+    assert not fresh.get("replayed")
+    assert [r["is_revoked"] for r in db.tables["access_codes"]] == [True, False]
+
+
+@pytest.mark.parametrize("already_active", [False, True])
+def test_a_slow_first_send_does_not_revoke_the_code_its_resend_already_delivered(monkeypatch, already_active):
+    """The browser gave up on the first send and sent it again; the second one finished first."""
+    db = _setup(monkeypatch)
+    db.tables["users"][0]["is_active"] = already_active
+    req_id = str(uuid.uuid4())
+    seen: list = []
+
+    def _slow_first_send(_query):
+        if len(seen) >= 2:
+            return None
+        seen.append(None)
+        if len(seen) == 2:
+            seen.append(None)
+            seen.append(_issue(req_id))
+        raise _Lost("timed out")
+
+    db.hooks[("user_code_assignments", "insert")] = _slow_first_send
+    first = _issue(req_id)
+
+    assert seen[-1]["replayed"] is True
+    assert first["code_id"] == seen[-1]["code_id"]
+    assert len(db.tables["access_codes"]) == 1
+    assert db.tables["access_codes"][0]["is_revoked"] is False
+    assert db.tables["user_code_assignments"][0]["is_active"] is True
+    assert db.tables["users"][0]["is_active"] is True
+
+
+@pytest.mark.parametrize("rival_lands", ["before_the_collision", "after_the_collision"])
+@pytest.mark.parametrize("rival_user", ["u-1", "u-2"])
+def test_a_rival_request_is_never_taken_for_our_own_row_after_a_code_collision(monkeypatch, rival_lands, rival_user):
+    """The first code is taken; before the second try a rival stores a row under our request id."""
+    db = _setup(monkeypatch)
+    db.tables["users"].append({**db.tables["users"][0], "id": "u-2"})
+    req_id, tries = str(uuid.uuid4()), []
+
+    def _rival(row):
+        db.tables["access_codes"].append({
+            **row, "code": "RIVAL-CODE", "used_by": rival_user, "is_revoked": False,
+        })
+
+    def _insert(query):
+        tries.append(dict(query.payload))
+        if len(tries) == 1:
+            if rival_lands == "before_the_collision":
+                _rival(tries[0])
+            raise _PGError('duplicate key value violates unique constraint "access_codes_code_key"',
+                           details=f"Key (code)=({query.payload['code']}) already exists.")
+        if len(tries) == 2 and rival_lands == "after_the_collision":
+            _rival(tries[0])
+        return None
+
+    db.hooks[("access_codes", "insert")] = _insert
+    if rival_user == "u-1":
+        out = _issue(req_id)
+        assert out["replayed"] is True and out["code"] == "RIVAL-CODE"
+    else:
+        with pytest.raises(HTTPException) as exc:
+            _issue(req_id)
+        assert exc.value.status_code == 409
+        assert db.tables["user_code_assignments"] == []
+    assert len(tries) == 2
+    assert [r["code"] for r in db.tables["access_codes"]] == ["RIVAL-CODE"]
+    assert db.tables["access_codes"][0]["is_revoked"] is False

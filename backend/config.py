@@ -388,6 +388,11 @@ class Settings(BaseSettings):
     # ffprobe when metadata is unavailable. Keep whisper-1 until A/B verification.
     WHISPER_STT_MODEL: str = "whisper-1"
 
+    # Optional single-shot fallback STT model (AUDIODEPR-0051 T006 / Mục 998).
+    # Empty by default (preserves existing single-model SDK retry behavior).
+    # When set, both primary and fallback use max_retries=0 within a 120 s total budget.
+    STT_FALLBACK_MODEL: str = ""
+
     # audit #8 — request Whisper WORD-level timestamps and feed measured pause/
     # articulation-rate into the FC prompt (services.fluency_signals) instead of
     # the coarse total-words/total-duration heuristic. Default OFF: turning it on

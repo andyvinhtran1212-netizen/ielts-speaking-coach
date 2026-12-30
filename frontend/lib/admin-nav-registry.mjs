@@ -155,7 +155,7 @@ export const ADMIN_ROUTES = Object.freeze([
   r('/admin/grammar/analytics', 'context', 'reports', 'activity'),
   r('/admin/grammar/recommend-test', 'context', 'system', 'qa-tools'),
   r('/admin/mock-tests', 'nav', 'mock', 'mock-tests'),
-  r('/admin/mock-exams', 'redirect', 'mock', 'mock-tests', '/admin/mock-tests'),
+  r('/admin/mock-exams', 'context', 'mock', 'mock-tests'),
   r('/admin/mock-exams/corrections', 'context', 'system', 'qa-tools'),
   r('/admin/mock-live', 'redirect', 'mock', 'mock-tests', '/admin/mock-tests'),
   r('/admin/mock-pacing', 'redirect', 'mock', 'mock-tests', '/admin/mock-tests'),

@@ -226,16 +226,20 @@ async def set_public_visibility(
 ):
     actor = await require_admin(authorization)
     await _guard_listening(kind, content_id)
-    try:
-        row = svc.set_public_visibility(kind, content_id, body.is_public,
-            actor_id=actor["id"], expected_revision=body.expected_revision,
-            overlap=body.overlap.model_dump(mode="json") if body.overlap else None)
-    except svc.UnknownKindError as e:
-        raise HTTPException(422, str(e))
-    except LookupError as e:
-        raise HTTPException(404, str(e))
-    return {"id": row.get("id"), "is_public": bool(row.get("is_public")),
-            "policy_revision": row.get("policy_revision")}
+
+    def _set_public_visibility_sync():
+        try:
+            row = svc.set_public_visibility(kind, content_id, body.is_public,
+                actor_id=actor["id"], expected_revision=body.expected_revision,
+                overlap=body.overlap.model_dump(mode="json") if body.overlap else None)
+        except svc.UnknownKindError as e:
+            raise HTTPException(422, str(e))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        return {"id": row.get("id"), "is_public": bool(row.get("is_public")),
+                "policy_revision": row.get("policy_revision")}
+
+    return await asyncio.to_thread(_set_public_visibility_sync)
 
 
 @router.patch("/{kind}/{content_id}/status", response_model=PaperPolicyReceipt)
@@ -246,24 +250,28 @@ async def set_status(
     """Publish/archive from the one admin catalog used to assign papers."""
     actor = await require_admin(authorization)
     await _guard_listening(kind, content_id)
-    try:
-        row = svc.set_status(kind, content_id, body.status,
-                             actor_id=actor["id"], expected_revision=body.expected_revision)
-    except svc.UnknownKindError as e:
-        raise HTTPException(422, str(e))
-    except svc.ContentNotReadyError as e:
-        raise HTTPException(422, str(e))
-    except svc.ActiveAssignmentError as e:
-        raise HTTPException(409, str(e))
-    except svc.ActiveMockExamError as e:
-        raise HTTPException(409, str(e))
-    except svc.LifecycleLookupError as e:
-        raise HTTPException(503, str(e))
-    except ValueError as e:
-        raise HTTPException(422, str(e))
-    except LookupError as e:
-        raise HTTPException(404, str(e))
-    return {"id": row.get("id"), "status": row.get("status"), "policy_revision": row.get("policy_revision")}
+
+    def _set_status_sync():
+        try:
+            row = svc.set_status(kind, content_id, body.status,
+                                 actor_id=actor["id"], expected_revision=body.expected_revision)
+        except svc.UnknownKindError as e:
+            raise HTTPException(422, str(e))
+        except svc.ContentNotReadyError as e:
+            raise HTTPException(422, str(e))
+        except svc.ActiveAssignmentError as e:
+            raise HTTPException(409, str(e))
+        except svc.ActiveMockExamError as e:
+            raise HTTPException(409, str(e))
+        except svc.LifecycleLookupError as e:
+            raise HTTPException(503, str(e))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        return {"id": row.get("id"), "status": row.get("status"), "policy_revision": row.get("policy_revision")}
+
+    return await asyncio.to_thread(_set_status_sync)
 
 
 @router.get("/{kind}/{content_id}/policy", response_model=PaperPolicyInspection)
@@ -282,8 +290,10 @@ async def restore_paper_policy(kind: Literal["reading", "listening"], content_id
     actor = await require_admin(authorization)
     await _guard_listening(kind, content_id)
     from services.mock_paper_policy import mutate
-    row = mutate(svc.supabase_admin,kind,str(content_id),{},actor["id"],
-        expected_revision=body.expected_revision,snapshot_id=body.snapshot_id)
+    row = await asyncio.to_thread(
+        mutate, svc.supabase_admin, kind, str(content_id), {}, actor["id"],
+        expected_revision=body.expected_revision, snapshot_id=body.snapshot_id,
+    )
     return {"id":row["id"],"status":row["status"],"is_public":row["is_public"],
             "policy_revision":row["policy_revision"]}
 
@@ -295,13 +305,17 @@ async def set_course_level(
 ):
     await require_admin(authorization)
     await _guard_listening(kind, content_id)
-    try:
-        row = svc.set_course_level(kind, content_id, body.course_level)
-    except svc.UnknownKindError as e:
-        raise HTTPException(422, str(e))
-    except LookupError as e:
-        raise HTTPException(404, str(e))
-    return {"id": row.get("id"), "course_level": row.get("course_level")}
+
+    def _set_course_level_sync():
+        try:
+            row = svc.set_course_level(kind, content_id, body.course_level)
+        except svc.UnknownKindError as e:
+            raise HTTPException(422, str(e))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        return {"id": row.get("id"), "course_level": row.get("course_level")}
+
+    return await asyncio.to_thread(_set_course_level_sync)
 
 
 @router.patch("/{kind}/{content_id}/cohorts")
@@ -319,10 +333,14 @@ async def set_cohorts(
     """
     admin = await require_admin(authorization)
     await _guard_listening(kind, content_id)
-    try:
-        return svc.set_cohorts(kind, content_id, body.cohort_ids,
-                               created_by=admin.get("id"))
-    except svc.UnknownKindError as e:
-        raise HTTPException(422, str(e))
-    except LookupError as e:
-        raise HTTPException(404, str(e))
+
+    def _set_cohorts_sync():
+        try:
+            return svc.set_cohorts(kind, content_id, body.cohort_ids,
+                                   created_by=admin.get("id"))
+        except svc.UnknownKindError as e:
+            raise HTTPException(422, str(e))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+
+    return await asyncio.to_thread(_set_cohorts_sync)
