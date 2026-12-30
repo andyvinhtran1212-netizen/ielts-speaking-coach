@@ -10,7 +10,7 @@
 -- and service_role-only EXECUTE grant. Keeps 358's search_path pin
 -- (pg_catalog, pg_temp) so pg_temp is listed and last.
 --
--- Order: apply ONLY after 334 (and 358 on hosted environments). File only —
+-- Order: apply ONLY after 334 (works before or after 358). File only —
 -- not applied anywhere on merge. The backend (1419 Part 1) works before and
 -- after 392 because its user-facing messages never hardcode window minutes.
 --

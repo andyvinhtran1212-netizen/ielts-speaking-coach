@@ -182,7 +182,7 @@ from `334` to tighten the limit from 10 attempts per rolling 10 minutes to 5
 attempts per rolling 15 minutes per user, keeping `334`'s signature, advisory
 lock, 1-day pruning, `READ COMMITTED` and `NULL` guards, and `service_role`-only
 EXECUTE grant, and preserving `358`'s `search_path = pg_catalog, pg_temp` pin.
-Needs `334` (and `358` on hosted environments); file only, not applied anywhere
+Needs `334` (works before or after `358`); file only, not applied anywhere
 on merge. The rollback restores `334`'s 10/10-minute body with the same
 `pg_catalog, pg_temp` pin.
 `394` is `pending_feature course_open_alerts` (ENROLL-0060 T22, G05 band 390–399,

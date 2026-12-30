@@ -115,10 +115,12 @@ def _exc_tag(exc: BaseException) -> str:
 
 
 def _activation_error(exc: BaseException, *, context: str, ref: str,
-                      status_code: int = 500, message: str | None = None) -> HTTPException:
+                      status_code: int = 500, message: str | None = None,
+                      error_code: str = "internal_error") -> HTTPException:
     """safe_error() for /activate without logging the raw DB exception (SA-3)."""
     logger.error("[auth] activation failed ref=%s %s: %s", ref, context, _exc_tag(exc))
-    return safe_error(status_code=status_code, message=message, context=context, ref=ref)
+    return safe_error(status_code=status_code, message=message, context=context, ref=ref,
+                      error_code=error_code)
 
 
 def _audit_promote_attempt(
@@ -847,6 +849,288 @@ def _code_unusable_exc(*, preview: bool) -> HTTPException:
     return HTTPException(status_code=400, detail=_ACTIVATE_GENERIC_MESSAGE)
 
 
+async def _precheck_activation(
+    payload: ActivateRequest,
+    auth_user: dict,
+    *,
+    request_id: str,
+    preview: bool = False,
+) -> dict:
+    """Shared read-only pre-checks for POST /auth/activate and /auth/activate/preview.
+
+    Preserves the exact rejection order of ``activate_account`` and runs every DB
+    read off the event loop. Preview writes rejection audits only at the two
+    places ``activate_account`` already audits (instructor email mismatch and
+    archived cohort), tagged with ``preview: true``. Server logs never contain
+    the access code.
+    """
+    user_id = auth_user["id"]
+    email = auth_user.get("email")
+
+    # Audit 2026-07-03 S5 — anti-enumeration. Distinct messages for
+    # not-found / used / revoked / expired let a caller distinguish a code that
+    # EXISTS-but-is-unusable from one that never existed (36^8 keyspace probe).
+    # Collapse all of those to ONE generic message so existence isn't revealed.
+    # The one exception is the caller's OWN already-activated code: telling them
+    # "you already activated this" leaks nothing (they clearly possess the code)
+    # and is the common, legitimate confusion — so keep that message specific.
+    code = normalize_access_code(payload.access_code)
+    candidates = access_code_candidates(payload.access_code)
+    unused_message = "Mã CHƯA được sử dụng — vui lòng thử lại"
+
+    def read_error(exc: Exception, **kw) -> HTTPException:
+        if preview:
+            kw.update(status_code=503, message=unused_message, error_code="activation_unavailable")
+        return _activation_error(exc, **kw)
+
+    if not candidates or not all(_CODE_RE.fullmatch(c) for c in candidates):
+        raise _code_unusable_exc(preview=preview)
+
+    # ── Step 1: look up the access code ──────────────────────────────────────
+    try:
+        code_result = (
+            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
+            .select("*")
+            .in_("code", candidates)
+            .limit(2)
+            .execute())
+        )
+    except Exception as e:
+        raise read_error(e, context="activation code lookup", ref=request_id) from None
+
+    matched_rows = [row for row in (code_result.data or []) if row.get("code") in candidates]
+    if not matched_rows:
+        raise _code_unusable_exc(preview=preview)
+
+    access_code_row = next(
+        (row for row in matched_rows if row.get("code") == code),
+        matched_rows[0],
+    )
+    # Rebind to the canonical stored code so Step 1c (students.student_code)
+    # matches hyphenated rows even when pasted without hyphens.
+    code = str(access_code_row["code"])
+
+    if access_code_row.get("is_used") and access_code_row.get("used_by") == user_id:
+        if preview:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error_code": "already_used_by_you",
+                    "message": _ACTIVATE_ALREADY_USED_BY_YOU_MESSAGE,
+                },
+            )
+        raise HTTPException(status_code=400, detail=_ACTIVATE_ALREADY_USED_BY_YOU_MESSAGE)
+
+    if access_code_row.get("is_used"):
+        raise _code_unusable_exc(preview=preview)
+
+    if access_code_row.get("is_revoked"):
+        raise _code_unusable_exc(preview=preview)
+
+    # Sprint 5.2.1 RED hotfix — refuse activation of a code past its
+    # expiry. Activating an expired code would create a "ghost" link in
+    # user_code_assignments that the live permission lookup correctly
+    # ignores (post-Sprint 5.2.1) but that admins can't easily explain.
+    # (Message collapsed into the generic anti-enumeration string above.)
+    from services.access_code_permissions import _is_expired  # local — avoid cycle
+    if _is_expired(access_code_row.get("expires_at"), datetime.now(timezone.utc)):
+        raise _code_unusable_exc(preview=preview)
+
+    # ── Step 1a (COURSEACCESS-0055 FR-009, G04-T06): a product code for a course
+    # the user already holds ──────────────────────────────────────────────────
+    # Only a live ``entitlements`` row counts (has_course_entitlement), never the
+    # access derived from a legacy-code class: a member of such a class must be
+    # able to redeem the new code that carries credits for the very same course.
+    # Refuses BEFORE fn_activation_serialize, so the code stays unused. A failed
+    # read fails closed (503) with the code unspent. Legacy codes (no product_id)
+    # skip this whole block (FR-008).
+    if access_code_row.get("product_id"):
+        from services import entitlements as _entitlements  # local — avoid cycle
+        try:
+            product = (await asyncio.to_thread(
+                _entitlements.fetch_products, [access_code_row["product_id"]]
+            )).get(str(access_code_row["product_id"]))
+            if product is None:
+                raise LookupError("code product missing")
+            already_has_course = await asyncio.to_thread(
+                _entitlements.has_course_entitlement, user_id, product["course_id"]
+            )
+        except Exception as e:
+            raise safe_error(e, status_code=503, error_code="activation_unavailable",
+                             message=unused_message, context="activation product pre-check",
+                             ref=request_id) from None
+        if already_has_course:
+            raise HTTPException(status_code=409, detail={
+                "error_code": "already_has_course",
+                "message": _ACTIVATE_ALREADY_HAS_COURSE_MESSAGE,
+                "ref": request_id,
+            })
+
+    # ── Step 1b (W-2): instructor-promote gate (Option B, email-bound) ───────
+    # Evaluate BEFORE activating/consuming so a mismatch fails CLOSED (HARD-403)
+    # WITHOUT marking the code used — the code stays valid for the intended GV.
+    # Email check applies ONLY to grants_role='instructor' codes; ordinary codes
+    # (grants_role NULL) are untouched (students activate normally). The email is
+    # the VERIFIED token email (auth_user), never request body.
+    promote_role: str | None = None
+    if (access_code_row.get("grants_role") or "").strip().lower() == "instructor":
+        intended = _norm_email(access_code_row.get("intended_email"))
+        if not intended or intended != _norm_email(email):
+            await asyncio.to_thread(lambda: _audit_promote_attempt(
+                user_id, access_code_row.get("id"),
+                ok=False, intended_email=access_code_row.get("intended_email"),
+                preview=preview,
+            ))
+            raise HTTPException(
+                status_code=403,
+                detail="Email không khớp với instructor-code này. Mã CHƯA được sử "
+                       "dụng — đăng nhập bằng đúng email được cấp, hoặc liên hệ admin.",
+            )
+        promote_role = "instructor"
+
+    # ── Step 1c (STUDENTARCHIVE-0029): archived roster profile ───────────────
+    # An archived learner must not re-activate through a new code. Refuse BEFORE
+    # Step 3 touches users.is_active and before the code is claimed, so the
+    # account state is unchanged and the code stays unused. The profile is the
+    # one Step 3b would fold into: the user's linked rows (archived only when
+    # every linked row is), else the unlinked/self-linked row of this code.
+    try:
+        linked_profiles = ((await asyncio.to_thread(lambda: supabase_admin.table("students").select("id, user_id, archived_at")
+                           .eq("user_id", user_id).limit(20).execute())).data or [])
+        code_profiles = ((await asyncio.to_thread(lambda: supabase_admin.table("students").select("id, user_id, archived_at")
+                         .eq("student_code", code).limit(1).execute())).data or [])
+    except Exception as e:
+        raise read_error(e, context="activation profile pre-check", ref=request_id) from None
+    if linked_profiles:
+        profile_archived = all(row.get("archived_at") for row in linked_profiles)
+    else:
+        code_owner = code_profiles[0].get("user_id") if code_profiles else None
+        profile_archived = bool(
+            code_profiles and code_profiles[0].get("archived_at")
+            and (not code_owner or str(code_owner) == str(user_id))
+        )
+    if profile_archived:
+        raise HTTPException(status_code=403, detail=_ARCHIVED_PROFILE_DETAIL)
+
+    # W1 / CLASSARCHIVE-0030: refuse before Step 2/3 write any account state.
+    # Select * so deploying before 337 (no archived_at column) stays usable.
+    code_cohort_id = access_code_row.get("cohort_id")
+    code_cohort = None
+    if code_cohort_id:
+        try:
+            cohorts = (await asyncio.to_thread(
+                lambda: supabase_admin.table("cohorts").select("*")
+                .eq("id", str(code_cohort_id)).limit(1).execute()
+            )).data or []
+            code_cohort = cohorts[0] if cohorts else None
+        except Exception as e:
+            raise read_error(e, status_code=503, message=unused_message,
+                                    context="activation class pre-check", ref=request_id) from None
+        if code_cohort and code_cohort.get("is_active") is False and code_cohort.get("archived_at"):
+            logger.info(
+                "[auth] activation rejected: cohort_archived%s request_id=%s user=%s cohort=%s",
+                " (preview)" if preview else "", request_id, user_id, code_cohort_id,
+            )
+            await asyncio.to_thread(
+                _audit_class_activation_rejected,
+                user_id, access_code_row.get("id"), code_cohort_id,
+                request_id=request_id, preview=preview,
+            )
+            raise _code_unusable_exc(preview=preview)
+
+    # ── Step 1d (ADMINAAL2-0032 FR-018): suspended staff account ─────────────
+    # A suspension is lifted only by an admin (PATCH /admin/users/{id}/active),
+    # never by a code. Refuse before Step 3 and before the code is claimed, so
+    # the code stays unused. Migration 332's trigger also refuses Step 3 if a
+    # suspension commits between this read and that write.
+    # select("*"), not the column: before migration 332 there is no marker and
+    # nothing can be suspended, so learner activation must not 500 on it.
+    try:
+        suspension = ((await asyncio.to_thread(lambda: supabase_admin.table("users").select("*")
+                      .eq("id", user_id).limit(1).execute())).data or [])
+    except Exception as e:
+        raise read_error(e, context="activation suspension pre-check", ref=request_id) from None
+    if suspension and suspension[0].get("suspended_at"):
+        raise staff_security.account_suspended_exception(403)
+
+    # Read-only enrollment/ownership checks before Step 3 (Codex r4424260839).
+    # Migration 359 repeats these decisions under its transaction locks.
+    #
+    # Owner = the CODE'S issuer IF that issuer is an instructor; admin/mass codes
+    # (or no issuer) → NULL (never stamp an admin → keeps roster/metrics clean).
+    # owner is read server-side from access_codes.issued_by, NEVER the request body.
+    issued_by = access_code_row.get("issued_by")
+    owner: str | None = None
+    if issued_by:
+        try:
+            ir = ((await asyncio.to_thread(lambda: supabase_admin.table("users").select("role")
+                  .eq("id", issued_by).limit(1).execute())).data or [None])[0]
+        except Exception as e:
+            raise read_error(e, message=unused_message, context="activation issuer lookup",
+                                    ref=request_id) from None
+        if ir and ir.get("role") == "instructor":
+            owner = str(issued_by)
+
+    try:
+        linked_rows = ((await asyncio.to_thread(lambda: supabase_admin.table("students")
+                       .select("id, user_id, instructor_id, cohort_id, archived_at")
+                       .eq("user_id", user_id).limit(20).execute())).data or [])
+        # Fold into an active profile only; an archived one stays archived.
+        by_user = [row for row in linked_rows if not row.get("archived_at")][:1]
+        by_code = ((await asyncio.to_thread(lambda: supabase_admin.table("students")
+                   .select("id, user_id, instructor_id, cohort_id, archived_at")
+                   .eq("student_code", code).limit(1).execute())).data or [])
+    except Exception as e:
+        raise read_error(e, message=unused_message, context="activation enrollment lookup",
+                         ref=request_id) from None
+
+    target = None
+    if by_user:
+        target = by_user[0]                              # this user already has a profile
+    elif by_code and not by_code[0].get("user_id"):
+        target = by_code[0]                              # admin-precreated unlinked bridge
+    elif by_code and str(by_code[0].get("user_id")) == str(user_id):
+        target = by_code[0]                              # already linked to me (idempotent)
+
+    # Archived between Step 1c and here (a concurrent fn_archive_student): every
+    # linked profile is now archived, or the code's own profile is. Refuse before
+    # any activation, enrollment or claim write.
+    if (linked_rows and not by_user) or (target and target.get("archived_at")):
+        raise HTTPException(status_code=403, detail=_ARCHIVED_PROFILE_DETAIL)
+
+    # 2nd-code cross-instructor block: an already-owned student can NOT be moved to
+    # a different instructor by another GV's enroll-code → REJECT 403, leave is_used
+    # FALSE (don't burn the code), audit. Same owner = idempotent; owner NULL on the
+    # new code (admin/mass) = no ownership change → proceed.
+    if target:
+        cur_owner = target.get("instructor_id")
+        if cur_owner and owner and str(cur_owner) != owner:
+            if not preview:
+                await asyncio.to_thread(lambda: _audit_enroll_reject(
+                    user_id, access_code_row.get("id"),
+                    current_owner=cur_owner, attempted_owner=owner,
+                ))
+            raise HTTPException(
+                status_code=403,
+                detail="Học viên này đã thuộc một giáo viên khác. Mã CHƯA được sử "
+                       "dụng — liên hệ admin để chuyển giáo viên/lớp.",
+            )
+
+    if not target and by_code:
+        logger.warning(
+            "[auth] student code of code_id=%s linked to user=%s; refusing relink to %s",
+            access_code_row.get("id"), by_code[0].get("user_id"), user_id,
+        )
+
+    return {
+        "code": code,
+        "access_code_row": access_code_row,
+        "code_cohort_id": code_cohort_id,
+        "promote_role": promote_role,
+        "unused_message": unused_message,
+    }
+
+
 @router.post("/activate", response_model=AuthActivateResponse)
 async def activate_account(
     payload: ActivateRequest,
@@ -1128,234 +1412,6 @@ async def update_profile(
         "timezone": user.get("timezone") or "Asia/Ho_Chi_Minh",
         "weekly_goal": user.get("weekly_goal") or 5,
         "notification_email": user.get("notification_email", True),
-    }
-
-
-async def _precheck_activation(
-    payload: ActivateRequest,
-    auth_user: dict,
-    *,
-    request_id: str,
-    preview: bool = False,
-) -> dict:
-    """Shared read-only pre-checks for POST /auth/activate and /auth/activate/preview.
-
-    Preserves the exact rejection order of ``activate_account`` and runs every DB
-    read off the event loop. Preview writes rejection audits only at the two
-    places ``activate_account`` already audits (instructor email mismatch and
-    archived cohort), tagged with ``preview: true``. Server logs never contain
-    the access code.
-    """
-    user_id = auth_user["id"]
-    email = auth_user.get("email")
-
-    code = normalize_access_code(payload.access_code)
-    candidates = access_code_candidates(payload.access_code)
-    unused_message = "Mã CHƯA được sử dụng — vui lòng thử lại"
-
-    if not candidates or not all(_CODE_RE.fullmatch(c) for c in candidates):
-        raise _code_unusable_exc(preview=preview)
-
-    # ── Step 1: look up the access code ──────────────────────────────────────
-    try:
-        code_result = (
-            await asyncio.to_thread(lambda: supabase_admin.table("access_codes")
-            .select("*")
-            .in_("code", candidates)
-            .limit(2)
-            .execute())
-        )
-    except Exception as e:
-        raise _activation_error(e, context="activation code lookup", ref=request_id) from None
-
-    matched_rows = [row for row in (code_result.data or []) if row.get("code") in candidates]
-    if not matched_rows:
-        raise _code_unusable_exc(preview=preview)
-
-    access_code_row = next(
-        (row for row in matched_rows if row.get("code") == code),
-        matched_rows[0],
-    )
-    # Rebind to the canonical stored code so Step 1c (students.student_code)
-    # matches hyphenated rows even when pasted without hyphens.
-    code = str(access_code_row["code"])
-
-    if access_code_row.get("is_used") and access_code_row.get("used_by") == user_id:
-        if preview:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "error_code": "already_used_by_you",
-                    "message": _ACTIVATE_ALREADY_USED_BY_YOU_MESSAGE,
-                },
-            )
-        raise HTTPException(status_code=400, detail=_ACTIVATE_ALREADY_USED_BY_YOU_MESSAGE)
-
-    if access_code_row.get("is_used"):
-        raise _code_unusable_exc(preview=preview)
-
-    if access_code_row.get("is_revoked"):
-        raise _code_unusable_exc(preview=preview)
-
-    from services.access_code_permissions import _is_expired  # local — avoid cycle
-    if _is_expired(access_code_row.get("expires_at"), datetime.now(timezone.utc)):
-        raise _code_unusable_exc(preview=preview)
-
-    # ── Step 1a (COURSEACCESS-0055 FR-009, G04-T06): product already held ────
-    if access_code_row.get("product_id"):
-        from services import entitlements as _entitlements  # local — avoid cycle
-        try:
-            product = (await asyncio.to_thread(
-                _entitlements.fetch_products, [access_code_row["product_id"]]
-            )).get(str(access_code_row["product_id"]))
-            if product is None:
-                raise LookupError("code product missing")
-            already_has_course = await asyncio.to_thread(
-                _entitlements.has_course_entitlement, user_id, product["course_id"]
-            )
-        except Exception as e:
-            raise safe_error(e, status_code=503, error_code="activation_unavailable",
-                             message=unused_message, context="activation product pre-check",
-                             ref=request_id) from None
-        if already_has_course:
-            raise HTTPException(status_code=409, detail={
-                "error_code": "already_has_course",
-                "message": _ACTIVATE_ALREADY_HAS_COURSE_MESSAGE,
-                "ref": request_id,
-            })
-
-    # ── Step 1b (W-2): instructor-promote gate (Option B, email-bound) ───────
-    promote_role: str | None = None
-    if (access_code_row.get("grants_role") or "").strip().lower() == "instructor":
-        intended = _norm_email(access_code_row.get("intended_email"))
-        if not intended or intended != _norm_email(email):
-            await asyncio.to_thread(lambda: _audit_promote_attempt(
-                user_id, access_code_row.get("id"),
-                ok=False, intended_email=access_code_row.get("intended_email"),
-                preview=preview,
-            ))
-            raise HTTPException(
-                status_code=403,
-                detail="Email không khớp với instructor-code này. Mã CHƯA được sử "
-                       "dụng — đăng nhập bằng đúng email được cấp, hoặc liên hệ admin.",
-            )
-        promote_role = "instructor"
-
-    # ── Step 1c (STUDENTARCHIVE-0029): archived roster profile ───────────────
-    try:
-        linked_profiles = ((await asyncio.to_thread(lambda: supabase_admin.table("students").select("id, user_id, archived_at")
-                           .eq("user_id", user_id).limit(20).execute())).data or [])
-        code_profiles = ((await asyncio.to_thread(lambda: supabase_admin.table("students").select("id, user_id, archived_at")
-                         .eq("student_code", code).limit(1).execute())).data or [])
-    except Exception as e:
-        raise _activation_error(e, context="activation profile pre-check", ref=request_id) from None
-    if linked_profiles:
-        profile_archived = all(row.get("archived_at") for row in linked_profiles)
-    else:
-        code_owner = code_profiles[0].get("user_id") if code_profiles else None
-        profile_archived = bool(
-            code_profiles and code_profiles[0].get("archived_at")
-            and (not code_owner or str(code_owner) == str(user_id))
-        )
-    if profile_archived:
-        raise HTTPException(status_code=403, detail=_ARCHIVED_PROFILE_DETAIL)
-
-    # W1 / CLASSARCHIVE-0030: archived cohort check.
-    code_cohort_id = access_code_row.get("cohort_id")
-    code_cohort = None
-    if code_cohort_id:
-        try:
-            cohorts = (await asyncio.to_thread(
-                lambda: supabase_admin.table("cohorts").select("*")
-                .eq("id", str(code_cohort_id)).limit(1).execute()
-            )).data or []
-            code_cohort = cohorts[0] if cohorts else None
-        except Exception as e:
-            raise _activation_error(e, status_code=503, message=unused_message,
-                                    context="activation class pre-check", ref=request_id) from None
-        if code_cohort and code_cohort.get("is_active") is False and code_cohort.get("archived_at"):
-            logger.info(
-                "[auth] activation rejected: cohort_archived%s request_id=%s user=%s cohort=%s",
-                " (preview)" if preview else "", request_id, user_id, code_cohort_id,
-            )
-            await asyncio.to_thread(
-                _audit_class_activation_rejected,
-                user_id, access_code_row.get("id"), code_cohort_id,
-                request_id=request_id, preview=preview,
-            )
-            raise _code_unusable_exc(preview=preview)
-
-    # ── Step 1d (ADMINAAL2-0032 FR-018): suspended staff account ─────────────
-    try:
-        suspension = ((await asyncio.to_thread(lambda: supabase_admin.table("users").select("*")
-                      .eq("id", user_id).limit(1).execute())).data or [])
-    except Exception as e:
-        raise _activation_error(e, context="activation suspension pre-check", ref=request_id) from None
-    if suspension and suspension[0].get("suspended_at"):
-        raise staff_security.account_suspended_exception(403)
-
-    # Read-only enrollment/ownership checks before Step 3 (Codex r4424260839).
-    issued_by = access_code_row.get("issued_by")
-    owner: str | None = None
-    if issued_by:
-        try:
-            ir = ((await asyncio.to_thread(lambda: supabase_admin.table("users").select("role")
-                  .eq("id", issued_by).limit(1).execute())).data or [None])[0]
-        except Exception as e:
-            raise _activation_error(e, message=unused_message, context="activation issuer lookup",
-                                    ref=request_id) from None
-        if ir and ir.get("role") == "instructor":
-            owner = str(issued_by)
-
-    try:
-        linked_rows = ((await asyncio.to_thread(lambda: supabase_admin.table("students")
-                       .select("id, user_id, instructor_id, cohort_id, archived_at")
-                       .eq("user_id", user_id).limit(20).execute())).data or [])
-        by_user = [row for row in linked_rows if not row.get("archived_at")][:1]
-        by_code = ((await asyncio.to_thread(lambda: supabase_admin.table("students")
-                   .select("id, user_id, instructor_id, cohort_id, archived_at")
-                   .eq("student_code", code).limit(1).execute())).data or [])
-    except Exception as e:
-        raise _activation_error(e, message=unused_message, context="activation enrollment lookup",
-                                ref=request_id) from None
-
-    target = None
-    if by_user:
-        target = by_user[0]
-    elif by_code and not by_code[0].get("user_id"):
-        target = by_code[0]
-    elif by_code and str(by_code[0].get("user_id")) == str(user_id):
-        target = by_code[0]
-
-    if (linked_rows and not by_user) or (target and target.get("archived_at")):
-        raise HTTPException(status_code=403, detail=_ARCHIVED_PROFILE_DETAIL)
-
-    if target:
-        cur_owner = target.get("instructor_id")
-        if cur_owner and owner and str(cur_owner) != owner:
-            if not preview:
-                await asyncio.to_thread(lambda: _audit_enroll_reject(
-                    user_id, access_code_row.get("id"),
-                    current_owner=cur_owner, attempted_owner=owner,
-                ))
-            raise HTTPException(
-                status_code=403,
-                detail="Học viên này đã thuộc một giáo viên khác. Mã CHƯA được sử "
-                       "dụng — liên hệ admin để chuyển giáo viên/lớp.",
-            )
-
-    if not target and by_code:
-        logger.warning(
-            "[auth] student code of code_id=%s linked to user=%s; refusing relink to %s",
-            access_code_row.get("id"), by_code[0].get("user_id"), user_id,
-        )
-
-    return {
-        "code": code,
-        "access_code_row": access_code_row,
-        "code_cohort_id": code_cohort_id,
-        "promote_role": promote_role,
-        "unused_message": unused_message,
     }
 
 

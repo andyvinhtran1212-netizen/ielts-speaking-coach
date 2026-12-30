@@ -297,7 +297,7 @@ def describe_code_grant(access_code_row: dict, user_id: UUID | str, *,
                days=days, ai_credits=access_code_row.get("grant_credits"),
                already_has_course=has_course_entitlement(user_id, product["course_id"]))
     if days is not None:
-        out["expires_on"] = (vn_today(now) + timedelta(days=int(days))).isoformat()
+        out["expires_on"] = (vn_today(now or datetime.now(timezone.utc)) + timedelta(days=int(days))).isoformat()
     return out
 
 

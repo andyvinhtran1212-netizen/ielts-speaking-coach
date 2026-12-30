@@ -464,3 +464,24 @@ def test_preview_and_activate_share_rate_limit_budget_and_fail_closed(
                         headers={"Authorization": "Bearer t"})
     assert r_err.status_code == 503
     assert r_err.json()["detail"]["error_code"] == "activation_unavailable"
+
+
+@pytest.mark.parametrize("table", [
+    "access_codes", "course_products", "entitlements", "students", "cohorts", "users",
+])
+def test_a_failed_read_says_unavailable_and_never_unusable(monkeypatch, table):
+    db = _base_db()
+    db.tables["access_codes"][0]["issued_by"] = "u-inst-1"
+    real = db._exec
+
+    def fail_reads(q):
+        if q._table == table and q._op == "select":
+            raise RuntimeError("PROD-0001")
+        return real(q)
+
+    monkeypatch.setattr(db, "_exec", fail_reads)
+    client = _make_client(monkeypatch, db, {"id": "u-me", "email": "me@example.com"})
+    r = client.post("/auth/activate/preview", json={"access_code": "PROD-0001"},
+                    headers={"Authorization": "Bearer t"})
+    assert (r.status_code, r.json()["detail"]["error_code"]) == (503, "activation_unavailable")
+    assert "PROD-0001" not in r.text
