@@ -178,14 +178,14 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(screen.getAllByText('Đã lưu lúc 10:42').length).toBeGreaterThan(0);
   });
 
-  it('shows "5 minutes left" in words and announces it once', () => {
+  it('shows "Under 5 minutes" in words and announces it once', () => {
     const { rerender } = render(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 301, onExpire: vi.fn() } })} />);
-    expect(screen.queryByText('5 minutes left')).toBeNull();
+    expect(screen.queryByText('Under 5 minutes')).toBeNull();
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 300, onExpire: vi.fn() } })} />);
     const live = document.querySelector('[aria-live="assertive"]');
-    expect((live)?.textContent).toContain('5 minutes left');
+    expect((live)?.textContent).toContain('Under 5 minutes');
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 299, onExpire: vi.fn() } })} />);
-    expect(screen.getAllByText('5 minutes left')).toHaveLength(2);
+    expect(screen.getAllByText('Under 5 minutes')).toHaveLength(2);
   });
 
   describe('time up and submitting are said by the live region', () => {
@@ -206,7 +206,7 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
       await show({ timer: timer(-1), submit: submit('submitting') });
       await show({ timer: timer(-2), submit: submit('submitting') });
       await show({ timer: timer(-2), submit: submit('confirmed') });
-      expect(said).toEqual(['5 minutes left', 'Time is up', 'Submitting your answers…', 'Your answers have been saved and submitted.']);
+      expect(said).toEqual(['Under 5 minutes', 'Time is up', 'Submitting your answers…', 'Your answers have been saved and submitted.']);
       expect(document.querySelector('span[aria-live="assertive"]')).toBe(live);
       watch.disconnect();
       // The box on screen says the same words, so it must not be a live region too.
@@ -291,6 +291,14 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(screen.getByText(savedLine)).toBeTruthy();
     expect(submit().disabled).toBe(false);
     expect(submit().getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('a failed save without onRetry: no button on the bar, and the submit reason does not name one', () => {
+    render(<ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1 } })} />);
+    expect(screen.getByText('Not saved.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByText('Answers not saved yet')).toBeTruthy();
+    expect(screen.queryByText(/Press Retry/)).toBeNull();
   });
 
   it('a failed save the room is still re-sending says so on both lines, then both point to Retry once it stops', () => {
@@ -394,6 +402,19 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     act(() => { window.dispatchEvent(new Event('online')); });
     expect(screen.getByText(/Connection lost/)).toBeTruthy();
     expect(track).toHaveBeenCalledWith('exam_room_offline', expect.objectContaining({ duration_s: expect.any(Number) }));
+    rerender(<ExamRoomShell {...props} saveStatus={{ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) }} />);
+    expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
+  });
+
+  it('a save still on its way when the network returns is not called saved until it has landed', async () => {
+    const props = base();
+    const { rerender } = render(<ExamRoomShell {...props} saveStatus={{ state: 'saving' }} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(screen.queryByText('Back online. Your work has been saved.')).toBeNull();
+    expect(screen.getByText(/Connection lost/)).toBeTruthy();
+    rerender(<ExamRoomShell {...props} saveStatus={{ state: 'failed', unsaved: 1 }} />);
+    expect(screen.queryByText('Back online. Your work has been saved.')).toBeNull();
     rerender(<ExamRoomShell {...props} saveStatus={{ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) }} />);
     expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
   });
@@ -962,7 +983,7 @@ describe('other tab (FR-017)', () => {
   it('one tab, a slow start: locked with no other-tab claim, says it is opening after three seconds, then opens (item 844)', async () => {
     vi.useFakeTimers();
     try {
-      const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => { cb({ name: 'x' }); return new Promise(() => {}); });
+      const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => { return Promise.resolve(cb({ name: 'x' })); });
       vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
       let loaded = () => {};
       const reloadFromServer = () => new Promise<void>((resolve) => { loaded = resolve; });
@@ -985,8 +1006,7 @@ describe('other tab (FR-017)', () => {
 
   it('writer when the lock is free', async () => {
     const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => {
-      cb({ name: 'x' });
-      return new Promise(() => {});
+      return Promise.resolve(cb({ name: 'x' }));
     });
     vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
     const onWriteRightChange = vi.fn();
@@ -997,8 +1017,7 @@ describe('other tab (FR-017)', () => {
   });
   it('the first grant after opening still reads the server: the page load is not proof the data is fresh (CR #2558)', async () => {
     const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => {
-      cb({ name: 'x' });
-      return new Promise(() => {});
+      return Promise.resolve(cb({ name: 'x' }));
     });
     vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
     const reloadFromServer = vi.fn(() => Promise.resolve());
@@ -1009,8 +1028,7 @@ describe('other tab (FR-017)', () => {
 
   it('tabGuard off then on again without a remount reads the server again on the new grant (CR #2518 P1)', async () => {
     const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => {
-      cb({ name: 'x' });
-      return new Promise(() => {});
+      return Promise.resolve(cb({ name: 'x' }));
     });
     vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
     const reloadFromServer = vi.fn(() => Promise.resolve());

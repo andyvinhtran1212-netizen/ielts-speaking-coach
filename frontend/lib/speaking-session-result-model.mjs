@@ -678,16 +678,29 @@ function inspectResponseContribution(response) {
   return { hasCrit, hasRowOverall, uncertain };
 }
 
+function isFollowupQuestion(question) {
+  return String(question?.question_type || '') === 'followup';
+}
+
 function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall, isContentPurged = false }) {
   if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
-  const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
+  const followupIds = new Set(
+    questions
+      .filter(isFollowupQuestion)
+      .map((question) => String(question?.id || ''))
+      .filter(Boolean),
+  );
+  const coreQuestions = questions.filter((question) => !isFollowupQuestion(question));
+  if (coreQuestions.length === 0) return null;
+  const coreResponses = responses.filter((response) => !followupIds.has(String(response?.question_id || '')));
+  const byQuestion = new Map(coreResponses.map((response) => [String(response?.question_id || ''), response]));
   const countedRows = [];
-  for (const question of questions) {
+  for (const question of coreQuestions) {
     const response = byQuestion.get(String(question?.id || '')) || null;
     if (isScoredGradedResponse(response, isContentPurged)) countedRows.push(response);
   }
   const graded = countedRows.length;
-  const total = questions.length;
+  const total = coreQuestions.length;
   if (graded <= 0 || graded >= total) return null;
 
   if (isContentPurged) {
@@ -698,7 +711,7 @@ function partialGradingSummary(questions, responses, { isSealed, isCompleted, ov
     };
   }
 
-  const inspected = responses.map((response) => ({
+  const inspected = coreResponses.map((response) => ({
     response,
     ...inspectResponseContribution(response),
   }));
@@ -831,8 +844,12 @@ export function buildPreviousSameTopicComparison(session, currentBands, currentO
 
 const FINISH_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-/** Every question has its answer on the server, only the session is still open: the completion may be on its way. */
-export function awaitsCompletion(session) {
+/**
+ * Every question has its answer on the server, only the session is still open: the completion may be on its way.
+ * Past `resume_expires_at` the server refuses to complete the session, so there is nothing left to wait for.
+ */
+export function awaitsCompletion(session, now = Date.now()) {
+  if (Date.parse(session?.resume_expires_at || '') <= now) return false;
   const questions = Array.isArray(session?.questions) ? session.questions : [];
   const answered = new Set((Array.isArray(session?.responses) ? session.responses : [])
     .map((response) => String(response?.question_id ?? '')));
@@ -844,7 +861,7 @@ export function awaitsCompletion(session) {
 export function finishSessionHref(session, now = Date.now()) {
   const started = Date.parse(session?.started_at || session?.created_at || '');
   const id = String(session?.id || session?.session_id || '');
-  if (!id || session?.mode !== 'test_part' || !awaitsCompletion(session)) return '';
+  if (!id || session?.mode !== 'test_part' || !awaitsCompletion(session, now)) return '';
   if (!(now - started < FINISH_WINDOW_MS)) return '';
   return `/practice/session?session_id=${encodeURIComponent(id)}`;
 }

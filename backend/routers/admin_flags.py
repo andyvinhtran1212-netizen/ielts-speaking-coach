@@ -44,13 +44,17 @@ class FlagUpdate(BaseModel):
 @router.get("/admin/runtime-flags")
 async def list_flags(authorization: str | None = Header(default=None)):
     await require_admin(authorization)
-    res = (
-        supabase_admin.table("runtime_flags")
-        .select("key, enabled, note, updated_at, updated_by")
-        .order("key")
-        .execute()
-    )
-    return {"flags": res.data or [], "cache_ttl_seconds": 15}
+
+    def _load():
+        res = (
+            supabase_admin.table("runtime_flags")
+            .select("key, enabled, note, updated_at, updated_by")
+            .order("key")
+            .execute()
+        )
+        return {"flags": res.data or [], "cache_ttl_seconds": 15}
+
+    return await asyncio.to_thread(_load)
 
 
 @router.patch("/admin/runtime-flags/{key}")
@@ -62,7 +66,8 @@ async def patch_flag(
     admin = await require_admin(authorization)
     if not _KEY_RE.match(key):
         raise HTTPException(422, "Flag key phải khớp ^[a-z0-9][a-z0-9_.-]{0,63}$")
-    stored = runtime_flags.set_flag(
+    stored = await asyncio.to_thread(
+        runtime_flags.set_flag,
         key, body.enabled, note=body.note, updated_by=admin.get("id"),
     )
     return {"flag": stored, "effective_within_seconds": 15}

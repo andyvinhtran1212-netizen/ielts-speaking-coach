@@ -194,6 +194,13 @@ async def admin_get_test_audit(
     if saved:
         saved = {**saved, "issues": listening_audit_svc.with_issue_sources(saved.get("issues"))}
     # Editor view — the fields the audit-detail page renders + edits inline.
+    def _divergent_why_correct(q: dict) -> str | None:
+        sol = q.get("solution")
+        why = sol.get("why_correct") if isinstance(sol, dict) else None
+        if isinstance(why, str) and why.strip() and why != (q.get("notes") or ""):
+            return why
+        return None
+
     editor_sections = [{
         "section_num": s["section_num"],
         "content_id":  s["content_id"],
@@ -212,6 +219,7 @@ async def admin_get_test_audit(
             "trap_mechanisms": q["trap_mechanisms"],
             "solution":      q["notes"],
             "audio_window":  q["audio_window"],
+            **({"why_correct": wc} if (wc := _divergent_why_correct(q)) is not None else {}),
         } for q in s["questions"]],
     } for s in h["sections"]]
     return {
@@ -536,8 +544,12 @@ async def admin_edit_exercise_question(
             questions[q_idx] = q_obj
         changed.append("options")
 
+    orig_answer = None
+    orig_alternatives = None
     if a_idx is not None:
         ans = dict(answers[a_idx])
+        orig_answer = ans.get("answer")
+        orig_alternatives = ans.get("alternatives")
         if body.answer is not None:
             ans["answer"] = body.answer; changed.append("answer")
         if body.alternatives is not None:
@@ -635,6 +647,22 @@ async def admin_edit_exercise_question(
                 f"Đáp án nằm ngoài lựa chọn cho câu {clip_user_value(bad_q_nums, 64)}: {clip_user_value(details, 200)}.",
             )
 
+    if payload.get("template_kind") == "mcq_multi" and a_idx is not None:
+        answer_changed = body.answer is not None and body.answer != orig_answer
+        alts_changed = (
+            body.alternatives is not None
+            and (body.alternatives or []) != (orig_alternatives or [])
+        )
+        edited_ans = answers[a_idx]
+        if edited_ans.get("scoring") != "self_check" and (answer_changed or alts_changed):
+            form_err = listening_fulltest_import.mcq_multi_answer_form_error(
+                edited_ans.get("answer"),
+                edited_ans.get("alternatives"),
+                len(answers),
+            )
+            if form_err:
+                raise HTTPException(422, form_err)
+
     payload["questions"] = questions
     payload["answers"] = answers
 
@@ -646,6 +674,14 @@ async def admin_edit_exercise_question(
             cur["answer"] = body.answer
         sols[str(q_num)] = cur
         payload["solutions"] = sols
+    elif body.answer is not None:
+        sols_raw = payload.get("solutions")
+        if isinstance(sols_raw, dict) and isinstance(sols_raw.get(str(q_num)), dict):
+            sols = dict(sols_raw)
+            cur = dict(sols[str(q_num)])
+            cur["answer"] = body.answer
+            sols[str(q_num)] = cur
+            payload["solutions"] = sols
 
     if "audio_window" in body.model_fields_set:
         wins = dict(payload.get("audio_windows") or {})
@@ -1387,32 +1423,14 @@ async def admin_delete_map_image(
     exercise_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Sprint 13.5.6 — remove the generated map image so the admin can
-    regenerate with a different model or a refined description. Both
-    the Storage object and the payload metadata are cleared.
+    """Mục 941 · D-1215 — unlink the map image metadata from the exercise payload
+    so the admin can upload a replacement. The Storage object is intentionally
+    kept because in-progress/historical attempt snapshots may still reference it.
     """
     await require_admin(authorization)
     exercise = await asyncio.to_thread(lambda: _fetch_exercise_or_404(exercise_id))
     payload = dict(exercise.get("payload") or {})
     storage_path = payload.get("map_image_storage_path")
-
-    if storage_path:
-        try:
-            await asyncio.to_thread(lambda: supabase_admin.storage.from_(
-                settings.LISTENING_IMAGES_BUCKET
-            ).remove([storage_path]))
-        except Exception as exc:                                              # pragma: no cover
-            logger.warning("[map_image] storage delete failed for %s: %s", storage_path, exc)
-        # The delete took a while: read the payload again so an edit or a newer
-        # image saved meanwhile is kept.
-        exercise = await asyncio.to_thread(lambda: _fetch_exercise_or_404(exercise_id))
-        payload = dict(exercise.get("payload") or {})
-        if payload.get("map_image_storage_path") != storage_path:
-            logger.info(
-                "[map_image] delete skipped stale path exercise=%s path=%s",
-                exercise_id, storage_path,
-            )
-            return {"deleted": False, "had_image": bool(storage_path)}
 
     cleared = False
     # Sprint 13.5.9.3 — clear the new manual-upload tags too so a
@@ -1434,12 +1452,14 @@ async def admin_delete_map_image(
             cleared = True
 
     if cleared:
-        (
+        res = (
             await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
             .update({"payload": payload})
             .eq("id", exercise_id)
             .execute())
         )
+        if not res.data:
+            raise HTTPException(404, "Exercise not found.")
 
     return {"deleted": True, "had_image": bool(storage_path)}
 

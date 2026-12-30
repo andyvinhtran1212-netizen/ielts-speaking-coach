@@ -9,7 +9,7 @@ import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { saveDraftRevision } from '@/lib/writing-draft-queue.mjs';
 import {
-  applyChoice, countWords, decideRecovery, verifyLocalCopy,
+  applyChoice, askAfterSubmit, countWords, decideRecovery, isUsableCopy, verifyLocalCopy,
   type RecoveryDecision,
 } from '@/lib/writing-draft-recovery.mjs';
 import {
@@ -19,12 +19,13 @@ import {
 import {
   clearLocalDraft, keepLocalDraft, readLocalDraft, settleSubmittedLocalDraft,
 } from '@/lib/writing-local-draft.mjs';
+import { getWithTimeout } from '@/lib/request-with-timeout.mjs';
 import { createOwnTextMemory } from '@/lib/writing-own-text-paste.mjs';
 import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
 import {
   dropRejectedReceipt, EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, refusedNotice, releaseRefusedReceipt,
-  sameEssayText,
+  sameEssayText, writtenAfterSubmit,
 } from '@/lib/writing-submit-conflict.mjs';
 
 import { submitCreditNotice, type NoticeLink } from './writing-submit-credit-notice';
@@ -36,6 +37,9 @@ const PASTE_LOG_THRESHOLD = 50;
 const COPY_COALESCE_MS = 1000;
 const AUTOSAVE_MS = 3000;
 const SYNC_MS = 30000;
+/** After a time question the network or the server failed: a laptop often wakes before its connection does. */
+const SYNC_RETRY_MS = 5000;
+const SYNC_DEADLINE_MS = 8000;
 const SUBMIT_RETRY_MS = 5000;
 const ARCHIVED_CLASS = 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.';
 
@@ -135,7 +139,8 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   let submitRetryTimer: ReturnType<typeof setTimeout> | null = null;
   let submitRetries = 0;
   let submitting = false;
-  let lastSync = 0;
+  let nextSync = 0;
+  let askServerTime: (() => void) | null = null;
   let baseSavedAt: string | null = null;
   // The server draft this text is written over: its `updated_at` exactly as sent, null when there is none.
   let draftRevision: string | null = null;
@@ -156,6 +161,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (!writeRight) throw Object.assign(new Error('read-only'), { status: 403 });
       const path = pathFor(assignmentId, '/draft');
       const turn = ++saves;
+      const sentAt = now();
       // Success is the 2xx, as in the legacy editor: `acknowledged` only settles the correlation id.
       const reply: Any | null = await saveDraftRevision({
         text: value, base: draftRevision,
@@ -166,6 +172,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       });
       if (turn === saves && typeof reply?.updated_at === 'string') draftRevision = reply.updated_at;
       baseSavedAt = clockLabel(now());
+      helper()?.draftSaved?.(host.accountId, assignmentId, value, sentAt);
     },
     onChange: (s) => {
       if (!live()) return;
@@ -279,22 +286,38 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     return { serverText: typeof draft.draft_text === 'string' ? draft.draft_text : '', serverSavedAt: draft.updated_at ?? null, timer };
   }
 
+  const pendingReceipt = () => (snap.readOnly ? null : helper()?.read(host.accountId, assignmentId));
+  /** With an unanswered submission the answer is its text ('receipt') or a question, never a silent pick. */
+  function decideOpen(serverText: string, serverSavedAt: string | null): RecoveryDecision {
+    const receipt = pendingReceipt();
+    // After a refused resubmission the learner's newer words are the draft, not the receipt.
+    const unanswered = Boolean(receipt) && !receipt.textReplaced;
+    const copy = snap.readOnly ? null : recoverableWritingCopy({
+      storage: host.storage(), tabStorage: host.tabStorage?.(), scope, serverText, serverUpdatedAt: serverSavedAt,
+      now: now(), peek: unanswered,
+    });
+    let found = decideRecovery({ readOnly: snap.readOnly, serverText, serverSavedAt, copy, scope: { ...scope, now: now() } });
+    // The server still has the draft of that submit: nothing was written elsewhere, whatever base the copy remembers.
+    if (unanswered && found.action === 'ask' && receipt.baseText === serverText) {
+      found = { action: 'use-local', text: found.local.text, upload: true, clearCopy: false, reason: 'server-unchanged' };
+    }
+    if (!unanswered || found.action === 'ask' || found.action === 'receipt') return found;
+    const copySavedAt = isUsableCopy(copy, { ...scope, now: now() }) ? copy.savedAt ?? null : null;
+    if (!writtenAfterSubmit({ receipt, found: found.text, copySavedAt, serverText })) return { action: 'receipt' };
+    return askAfterSubmit({
+      found: found.text, savedAt: found.action === 'use-local' ? copySavedAt : serverSavedAt,
+      submitted: receipt.essayText, submittedAt: receipt.createdAt,
+    });
+  }
+
   async function open() {
     const result = await host.preflight(assignmentId);
     if (!live()) return;
     if (result.kind === 'done') { finish(false); return; }
     const readOnly = result.kind === 'archived';
     const { serverText, serverSavedAt, timer } = applyAssignment(result.data, result.kind === 'ready' ? result.timer : null, readOnly);
-    const receipt = readOnly ? null : helper()?.read(host.accountId, assignmentId);
-    // After a refused resubmission the learner's newer words are the draft, not the receipt.
-    const wroteOn = Boolean(receipt?.textReplaced);
-    const decision = decideRecovery({
-      receipt: wroteOn ? null : receipt, readOnly, serverText, serverSavedAt,
-      copy: readOnly || (receipt && !wroteOn) ? null : recoverableWritingCopy({
-        storage: host.storage(), tabStorage: host.tabStorage?.(), scope, serverText, serverUpdatedAt: serverSavedAt, now: now(),
-      }),
-      scope: { ...scope, now: now() },
-    });
+    const receipt = pendingReceipt();
+    const decision = decideOpen(serverText, serverSavedAt);
     let start = serverText;
     let upload = false;
     let recovery: RoomSnapshot['recovery'] = null;
@@ -321,26 +344,35 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   function startTimerLoop(timer: Any) {
     if (!(timer.is_timed && timer.time_limit_minutes) || typeof timer.time_remaining_seconds !== 'number') return;
     let remaining = Math.max(0, timer.time_remaining_seconds);
-    lastSync = now();
+    nextSync = now() + SYNC_MS;
+    let asking = false;
+    askServerTime = () => {
+      if (asking || remaining <= 0 || !live() || expiring || snap.session === 'expired') return;
+      asking = true;
+      void syncTimer().then(({ seconds, retrySoon }) => {
+        asking = false;
+        nextSync = now() + (retrySoon ? SYNC_RETRY_MS : SYNC_MS);
+        if (seconds != null && Math.abs(seconds - remaining) > 10) { remaining = seconds; publish({ remainingSeconds: seconds }); }
+      });
+    };
     tickTimer = setInterval(() => {
       if (!live() || expiring) return;
       remaining = Math.max(0, remaining - 1);
       publish({ remainingSeconds: remaining });
-      if (remaining > 0 && now() - lastSync > SYNC_MS) {
-        lastSync = now();
-        void syncTimer().then((r) => { if (r != null && Math.abs(r - remaining) > 10) { remaining = r; publish({ remainingSeconds: r }); } });
-      }
+      if (now() >= nextSync) askServerTime?.();
     }, 1000);
   }
-  async function syncTimer(): Promise<number | null> {
+  /** One question with its own deadline; an answer after it is dropped, `is_expired` included: the next one says it again. */
+  async function syncTimer(): Promise<{ seconds: number | null; retrySoon: boolean }> {
     try {
-      const fresh: Any = await host.api.getWith(pathFor(assignmentId, '/timer'), undefined, NO_REDIRECT);
-      if (!live()) return null;
-      if (fresh?.is_expired) { void expire(); return 0; }
-      return typeof fresh?.time_remaining_seconds === 'number' ? fresh.time_remaining_seconds : null;
+      const fresh: Any = await getWithTimeout<Any>(host.api, pathFor(assignmentId, '/timer'), { timeoutMs: SYNC_DEADLINE_MS, requestOptions: NO_REDIRECT });
+      if (!live()) return { seconds: null, retrySoon: false };
+      if (fresh?.is_expired) { void expire(); return { seconds: 0, retrySoon: false }; }
+      return { seconds: typeof fresh?.time_remaining_seconds === 'number' ? fresh.time_remaining_seconds : null, retrySoon: false };
     } catch (err) {
-      if (errorStatus(err) === 401 && live()) markSessionExpired();
-      return null;
+      const status = errorStatus(err);
+      if (status === 401 && live()) markSessionExpired();
+      return { seconds: null, retrySoon: status === null || status >= 500 };
     }
   }
 
@@ -370,7 +402,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     const earlier = helper().read(host.accountId, assignmentId);
     // The tab copy must hold what is submitted, or an older version would be listed as not handed in.
     if (tabCopyKept || earlier) keepTabCopy();
-    const receipt = helper().begin(host.accountId, assignmentId, submitted);
+    const receipt = helper().begin(host.accountId, assignmentId, submitted, queue.state.ackedText ?? '');
     // The text changed after an unanswered submission: that one may still hold the last credit.
     const replacesEarlier = Boolean(earlier) && earlier.requestId !== receipt.requestId && !earlier.textReplaced;
     publish({ outcome: 'submitting', locked: true, notice: null });
@@ -501,6 +533,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
 
   const onOnline = () => {
     publish({ online: true });
+    askServerTime?.();
     if (awaitingOnline && live() && !submitting && snap.outcome !== 'confirmed') { awaitingOnline = false; void runSubmit(true); return; }
     if (snap.outcome !== 'confirmed' && queue.isDirty() && writeRight) queue.retryNow();
     if (submitRetries > 0 && snap.outcome !== 'confirmed' && !submitting && snap.locked && live()) {
@@ -563,6 +596,15 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
             text = server; queueBase(server);
             // A pending choice must offer the freshly read server text, not the one from the open.
             const pending = snap.recovery;
+            const receipt = pendingReceipt();
+            if (pending && receipt && !receipt.textReplaced) {
+              const decision = decideOpen(server, draftRevision);
+              if (decision.action === 'ask') { publish({ text, recovery: decision }); return; }
+              text = receipt.essayText;
+              publish({ text, recovery: null });
+              if (submitAfterChoice) { submitAfterChoice = false; void runSubmit(true); }
+              return;
+            }
             publish({ text, ...(pending ? { recovery: { ...pending, server: { text: server, wordCount: countWords(server), savedAt: data?.draft?.updated_at ?? pending.server.savedAt } } } : {}) });
           }
         } else if (server !== text && server !== queue.state.ackedText && !snap.readOnly && !snap.recovery) {
@@ -604,7 +646,14 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (!decision) return;
       const applied = applyChoice(decision, choice);
       text = applied.text;
-      if (applied.clearCopy) removeWritingCopy(host.storage(), scope);
+      if (decision.afterSubmit || pendingReceipt()?.textReplaced === false) {
+        // Either text may be on the server, on this device, or only in the receipt: keep the pick, then drop the rest.
+        applied.upload = queue.isDirty();
+        const kept = applied.upload && writeCopyNow();
+        if (!applied.upload) removeWritingCopy(host.storage(), scope);
+        if (choice === 'server' || kept || !applied.upload) clearLocalDraft(host.tabStorage?.(), host.accountId, assignmentId);
+        if (choice === 'local' || kept || !applied.upload) helper()?.remove(host.accountId, assignmentId);
+      } else if (applied.clearCopy) removeWritingCopy(host.storage(), scope);
       keepBesideEarlier();
       publish({ text, recovery: null });
       if (submitAfterChoice) { submitAfterChoice = false; void runSubmit(true); return; }

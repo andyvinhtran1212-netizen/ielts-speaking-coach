@@ -90,14 +90,20 @@ test('no lock within 5 s: stays read-only (stuck); a late release does not make 
   assert.equal(b.guard.state, 'writer', 'Reload starts over and takes the now free lock');
 });
 
-test('reload failure after taking the lock releases it and reports stuck', async () => {
+test('reload failure after taking the lock releases it and reports load-failed; Reload tries again', async () => {
   const browser = fakeBrowser();
   const timers = fakeTimers();
-  const a = tab(browser, timers, { reloadFromServer: async () => { throw new Error('network'); } });
+  let online = false;
+  const a = tab(browser, timers, { reloadFromServer: async () => { if (!online) throw new Error('network'); } });
   a.guard.start();
   await flushMicrotasks();
-  assert.equal(a.guard.state, 'stuck');
+  assert.equal(a.guard.state, 'load-failed');
+  assert.equal(a.guard.canWrite(), false);
   assert.equal(browser.locks.isHeld(lockName('reading', 'att-1')), false);
+  online = true;
+  a.guard.reload();
+  await flushMicrotasks();
+  assert.equal(a.guard.state, 'writer');
 });
 
 test('messages for another attempt are ignored', async () => {
@@ -297,11 +303,12 @@ test('a room that opens while the old one is still letting go of the lock ends w
   a.guard.stop();
   const b = tab(browser, timers);
   b.guard.start();
-  await flushMicrotasks();
   assert.equal(b.guard.state, 'pending');
   assert.equal(b.guard.canWrite(), false);
-  await timers.advance(50);
+  // Same page: it waits for its own lock, so it needs no second ask (item 1255).
+  await flushMicrotasks();
   assert.equal(b.guard.state, 'writer');
+  await timers.advance(300);
   assert.deepEqual(b.log, ['acquiring', 'writer']);
   assert.equal(b.calls.reload, 1);
 });
