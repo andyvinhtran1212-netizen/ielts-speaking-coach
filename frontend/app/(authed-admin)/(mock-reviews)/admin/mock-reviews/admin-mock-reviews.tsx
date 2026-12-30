@@ -35,6 +35,7 @@ import {
   retestSkillRefusal,
   retestSkillTickable,
   reviewBandSkills,
+  shouldConfirmBlankWritingSave,
   speakingMachineBandsText,
   speakingSavedMismatchText,
 } from '@/lib/admin-mock-reviews-model.mjs';
@@ -163,34 +164,35 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
   const [skillErrors, setSkillErrors] = useState<Record<string, string>>({});
   const overallCommentRef = useRef<HTMLTextAreaElement | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<{ kind: 'one'; id: string; name: string } | { kind: 'bulk'; ids: string[] } | null>(null);
-  const [releaseCheck, setReleaseCheck] = useState<{ loading: boolean; unknown: boolean; lines: string[]; remaining: number; writingUnknown: boolean; unreviewed: string[]; blankWithDraft: string[] }>({ loading: false, unknown: false, lines: [], remaining: 0, writingUnknown: false, unreviewed: [], blankWithDraft: [] });
+  const [releaseCheck, setReleaseCheck] = useState<{ loading: boolean; unknown: boolean; lines: string[]; remaining: number; writingUnknown: boolean; unreviewed: string[]; blankWithDraft: string[]; blankNoDraft: string[] }>({ loading: false, unknown: false, lines: [], remaining: 0, writingUnknown: false, unreviewed: [], blankWithDraft: [], blankNoDraft: [] });
+  const [blankWritingConfirm, setBlankWritingConfirm] = useState<{ versionOverride?: string | null } | null>(null);
   const releaseCheckSeqRef = useRef(0);
   const openReleaseDialog = (target: { kind: 'one'; id: string; name: string } | { kind: 'bulk'; ids: string[] }) => {
     const seq = ++releaseCheckSeqRef.current;
     setReleaseTarget(target);
-    setReleaseCheck({ loading: true, unknown: false, lines: [], remaining: 0, writingUnknown: false, unreviewed: [], blankWithDraft: [] });
+    setReleaseCheck({ loading: true, unknown: false, lines: [], remaining: 0, writingUnknown: false, unreviewed: [], blankWithDraft: [], blankNoDraft: [] });
     void loadRoster(true, true).then((canonical) => {
       if (releaseCheckSeqRef.current !== seq) return;
       if (!canonical) {
-        setReleaseCheck({ loading: false, unknown: true, lines: [], remaining: 0, writingUnknown: true, unreviewed: [], blankWithDraft: [] });
+        setReleaseCheck({ loading: false, unknown: true, lines: [], remaining: 0, writingUnknown: true, unreviewed: [], blankWithDraft: [], blankNoDraft: [] });
         return;
       }
       const targetRows = target.kind === 'bulk'
         ? canonical.filter((row) => target.ids.includes(row.sittingId))
         : canonical.filter((row) => row.reviewId === target.id);
       if (targetRows.length !== (target.kind === 'bulk' ? target.ids.length : 1)) {
-        setReleaseCheck({ loading: false, unknown: true, lines: [], remaining: 0, writingUnknown: true, unreviewed: [], blankWithDraft: [] });
+        setReleaseCheck({ loading: false, unknown: true, lines: [], remaining: 0, writingUnknown: true, unreviewed: [], blankWithDraft: [], blankNoDraft: [] });
         return;
       }
       const summary = releaseMismatchSummary(targetRows) as { unknown: boolean; lines: string[]; remaining: number };
-      const writingWarning = buildReleaseWritingWarning(canonical, targetRows.map((row) => row.sittingId)) as { unreviewed: string[]; blankWithDraft: string[]; unknown: boolean };
-      setReleaseCheck({ loading: false, ...summary, writingUnknown: writingWarning.unknown, unreviewed: writingWarning.unreviewed, blankWithDraft: writingWarning.blankWithDraft });
+      const writingWarning = buildReleaseWritingWarning(canonical, targetRows.map((row) => row.sittingId)) as { unreviewed: string[]; blankWithDraft: string[]; blankNoDraft: string[]; unknown: boolean };
+      setReleaseCheck({ loading: false, ...summary, writingUnknown: writingWarning.unknown, unreviewed: writingWarning.unreviewed, blankWithDraft: writingWarning.blankWithDraft, blankNoDraft: writingWarning.blankNoDraft });
     });
   };
   const closeReleaseDialog = () => {
     releaseCheckSeqRef.current += 1;
     setReleaseTarget(null);
-    setReleaseCheck({ loading: false, unknown: false, lines: [], remaining: 0, writingUnknown: false, unreviewed: [], blankWithDraft: [] });
+    setReleaseCheck({ loading: false, unknown: false, lines: [], remaining: 0, writingUnknown: false, unreviewed: [], blankWithDraft: [], blankNoDraft: [] });
   };
   useEffect(() => () => { releaseCheckSeqRef.current += 1; }, []);
   const [naTarget, setNaTarget] = useState<{ sittingId: string; name: string } | null>(null);
@@ -627,13 +629,17 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     void saveBands(nextVersion);
   };
 
-  const saveBands = async (versionOverride?: string | null) => {
+  const saveBands = async (versionOverride?: string | null, confirmedBlankWriting = false) => {
     if (!detail) return;
     const sentBands = { ...bandDraftRef.current };
     const sentFlags = { ...flagDraftRef.current };
     const sentComment = commentRef.current;
     const built = buildFinalBandsPayload(detail, sentBands, sentFlags, sentComment) as { ok: false; error: string } | { ok: true; value: { final_bands: Record<string, number>; examiner_comment_vi: string | null; retest_flags: Record<string, boolean> } };
     if (!built.ok) { setNotice({ kind: 'error', message: built.error }); return; }
+    if (!confirmedBlankWriting && shouldConfirmBlankWritingSave(detail, sentBands)) {
+      setBlankWritingConfirm({ versionOverride });
+      return;
+    }
     const activeVersion = versionOverride !== undefined ? versionOverride : decisionVersionRef.current;
     const payload = activeVersion != null ? { ...built.value, decision_version: activeVersion } : built.value;
     const expectedComment = (payload.examiner_comment_vi ?? '').trim();
@@ -707,7 +713,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     } finally { setBusy(''); }
   };
 
-  const closeDetail = () => { detailRequestRef.current += 1; setDetail(null); decisionVersionRef.current = null; setReviewConflict(null); baselineRef.current = null; setUnsavedAfterError(false); setReadbackFailed(false); setDetailError(''); setNotice(null); void loadRoster(); void loadSummary(); };
+  const closeDetail = () => { detailRequestRef.current += 1; setDetail(null); decisionVersionRef.current = null; setReviewConflict(null); setBlankWritingConfirm(null); baselineRef.current = null; setUnsavedAfterError(false); setReadbackFailed(false); setDetailError(''); setNotice(null); void loadRoster(); void loadSummary(); };
   const preview = overallPreview(detail, bandDraft) as number | null;
   const bandSkills = reviewBandSkills(detail) as string[];
   const hasUnsavedChanges = useMemo(() => {
@@ -754,7 +760,8 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
       <section className="mrr-band-card"><div><p className={adminV2Styles.eyebrow}>Quyết định của giám khảo</p><h3>Chốt band & trả kết quả</h3><p>Band gợi ý chỉ là bản nháp có căn cứ; Overall chính thức luôn do hệ thống tính lại.</p></div><div className="mrr-band-grid">{bandSkills.map((skill) => <label key={skill}><span>{LABEL[skill]}</span><input type="number" min="0" max="9" step="0.5" value={bandDraft[skill] || ''} disabled={detail.review.status === 'released'} onChange={(event) => setBandDraft({ ...bandDraft, [skill]: event.target.value })}/>{bandCaption(detail, skill) && <small>{bandCaption(detail, skill)}</small>}{bandMismatchFieldText(detail, skill) && <small>{bandMismatchFieldText(detail, skill)}</small>}<em><input type="checkbox" checked={flagDraft[skill] === true} disabled={detail.review.status === 'released'} onChange={(event) => setFlagDraft({ ...flagDraft, [skill]: event.target.checked })}/> Cần test lại</em></label>)}</div><p className="mrr-overall">Overall xem trước <strong>{preview == null ? '—' : preview.toFixed(1)}</strong></p><label className="mrr-comment"><span>Nhận xét tổng cho học viên</span><textarea ref={overallCommentRef} rows={4} value={comment} disabled={detail.review.status === 'released'} onChange={(event) => setComment(event.target.value)}/></label><CommentBank accountId={profile.id} scope="mock-overall" value={comment} disabled={detail.review.status === 'released' || Boolean(busy)} textareaRef={overallCommentRef} onInsert={setComment} />{detail.releaseIncomplete && <Notice kind="warning" live="status">{RELEASE_INCOMPLETE}</Notice>}<div className="mrr-publish-row"><Button variant="secondary" disabled={Boolean(busy) || detail.review.status === 'released'} onClick={() => void saveBands()}>{busy === 'save' ? 'Đang đối chiếu…' : 'Lưu & chốt band'}</Button><select aria-label="Kênh công bố" value={channel} disabled={Boolean(busy) || detail.review.status === 'released'} onChange={(event) => setChannel(event.target.value)}><option value="in_app">In-app</option><option value="email">Email</option><option value="manual">Thủ công</option></select><Button disabled={Boolean(busy) || (detail.review.status !== 'reviewed' && !detail.releaseIncomplete) || releaseBlockedByDraft} title={releaseBlockedByDraft ? 'Còn thay đổi chưa lưu' : undefined} onClick={() => openReleaseDialog({ kind: 'one', id: detail.review.id, name: detail.sitting.studentName })}>{detail.releaseIncomplete ? 'Công bố lại' : 'Trả kết quả'}</Button>{releaseBlockedByDraft && <span>Còn thay đổi chưa lưu</span>}{['reviewed', 'released'].includes(detail.review.status) && <Button variant="secondary" target="_blank" rel="noreferrer" href={`/admin/mock-reviews/report?review_id=${encodeURIComponent(detail.review.id)}&mock_exam_id=${encodeURIComponent(examId)}`}>Xem phiếu điểm ↗</Button>}</div><p className="mrr-caveat">Trả kết quả chỉ mở sau khi hồ sơ ở trạng thái “Đã duyệt”. Hệ thống tiếp tục kiểm tra Writing đã duyệt và quyền nhận trước khi mở khoá kết quả.</p></section>
     </section>}
     <AdminV2Dialog size="md" open={Boolean(naTarget)} title={`Chốt L/R cho ${naTarget?.name || 'học viên'}?`} busy={busy === 'writing-na'} onClose={() => { setNaTarget(null); setNaError(''); }} actions={<><Button variant="secondary" disabled={busy === 'writing-na'} onClick={() => { setNaTarget(null); setNaError(''); }}>Huỷ</Button><Button disabled={busy === 'writing-na' || !naReason.trim()} onClick={() => void confirmWritingNa()}>{busy === 'writing-na' ? 'Đang đối chiếu…' : 'Xác nhận chốt L/R'}</Button></>}><div className={styles.dialogBody}><p>Chỉ lượt thi này được coi là không có Writing. Hồ sơ duyệt sẽ được tạo cho Listening và Reading đã nộp; kết quả vẫn chỉ được trả khi bạn bấm Trả kết quả.</p><TextArea label="Lý do (bắt buộc)" rows={3} maxLength={500} value={naReason} disabled={busy === 'writing-na'} onChange={(value) => setNaReason(value)} />{naError && <Notice kind="error">{naError}</Notice>}</div></AdminV2Dialog>
-    <AdminV2Dialog size="md" open={Boolean(releaseTarget)} title={releaseTarget?.kind === 'bulk' ? `Công bố ${releaseTarget.ids.length} kết quả?` : `Công bố kết quả của ${releaseTarget?.name || 'học viên'}?`} busy={busy === 'release'} onClose={closeReleaseDialog} actions={<><Button variant="secondary" disabled={busy === 'release'} onClick={closeReleaseDialog}>Rà lại</Button><Button disabled={busy === 'release'} onClick={() => void confirmRelease()}>{busy === 'release' ? 'Đang đối chiếu…' : 'Xác nhận công bố'}</Button></>}><div className={styles.dialogBody}><p>Học viên sẽ thấy band và phần chữa bài ngay. {hideBulkRelease ? 'Sau khi công bố, muốn đổi band thì dùng nút “Sửa điểm sau khi trả…” ở thẻ Trả kết quả.' : 'Sau khi công bố, màn này không có chỗ sửa điểm.'} Hãy xem lại band trước khi bấm.</p>{releaseCheck.loading ? <p>Đang kiểm tra trạng thái Writing và band…</p> : <>{releaseCheck.unknown ? <Notice kind="warning">Chưa kiểm được band có khớp bài chấm hay không.</Notice> : releaseCheck.lines.length > 0 ? <div className="mrr-skips" role="alert"><strong>Band đã chốt khác bài chấm:</strong><ul className={styles.skipList}>{releaseCheck.lines.map((line) => <li key={line}>{line}</li>)}{releaseCheck.remaining > 0 && <li>và {releaseCheck.remaining} em nữa</li>}</ul></div> : null}{releaseCheck.writingUnknown && <Notice kind="warning" live="status">Chưa kiểm được Writing đã duyệt hết hay chưa.</Notice>}{releaseCheck.unreviewed.length > 0 && <Notice kind="warning" live="status"><strong>Writing chưa duyệt xong, trả bây giờ thì học viên chưa có phần chữa:</strong> {formatLimitedNames(releaseCheck.unreviewed)}</Notice>}{releaseCheck.blankWithDraft.length > 0 && <Notice kind="warning" live="status"><strong>Bài Writing đã có band gợi ý nhưng band cuối đang trống:</strong> {formatLimitedNames(releaseCheck.blankWithDraft)}</Notice>}</>}<p>Mỗi bài bị máy chủ từ chối sẽ được liệt kê theo lượt thi; màn hình chỉ báo thành công sau khi đọc lại trạng thái chuẩn.</p>{notice?.kind === 'error' && <Notice kind="error">{notice.message}</Notice>}</div></AdminV2Dialog>
+    <AdminV2Dialog size="md" open={Boolean(blankWritingConfirm)} title="Chốt khi ô band Viết đang trống?" busy={busy === 'save'} onClose={() => setBlankWritingConfirm(null)} actions={<><Button autoFocus disabled={busy === 'save'} onClick={() => setBlankWritingConfirm(null)}>Quay lại nhập band</Button><Button variant="secondary" disabled={busy === 'save'} onClick={() => { const pending = blankWritingConfirm; setBlankWritingConfirm(null); void saveBands(pending?.versionOverride, true); }}>Chốt không có band Viết</Button></>}><div className={styles.dialogBody}><p>Em này đã nộp bài Viết nhưng ô band Viết đang trống. Chốt như vậy thì phiếu không có band Viết và Overall.</p></div></AdminV2Dialog>
+    <AdminV2Dialog size="md" open={Boolean(releaseTarget)} title={releaseTarget?.kind === 'bulk' ? `Công bố ${releaseTarget.ids.length} kết quả?` : `Công bố kết quả của ${releaseTarget?.name || 'học viên'}?`} busy={busy === 'release'} onClose={closeReleaseDialog} actions={<><Button variant="secondary" disabled={busy === 'release'} onClick={closeReleaseDialog}>Rà lại</Button><Button disabled={busy === 'release'} onClick={() => void confirmRelease()}>{busy === 'release' ? 'Đang đối chiếu…' : 'Xác nhận công bố'}</Button></>}><div className={styles.dialogBody}><p>Học viên sẽ thấy band và phần chữa bài ngay. {hideBulkRelease ? 'Sau khi công bố, muốn đổi band thì dùng nút “Sửa điểm sau khi trả…” ở thẻ Trả kết quả.' : 'Sau khi công bố, màn này không có chỗ sửa điểm.'} Hãy xem lại band trước khi bấm.</p>{releaseCheck.loading ? <p>Đang kiểm tra trạng thái Writing và band…</p> : <>{releaseCheck.unknown ? <Notice kind="warning">Chưa kiểm được band có khớp bài chấm hay không.</Notice> : releaseCheck.lines.length > 0 ? <div className="mrr-skips" role="alert"><strong>Band đã chốt khác bài chấm:</strong><ul className={styles.skipList}>{releaseCheck.lines.map((line) => <li key={line}>{line}</li>)}{releaseCheck.remaining > 0 && <li>và {releaseCheck.remaining} em nữa</li>}</ul></div> : null}{releaseCheck.writingUnknown && <Notice kind="warning" live="status">Chưa kiểm được Writing đã duyệt hết hay chưa.</Notice>}{releaseCheck.unreviewed.length > 0 && <Notice kind="warning" live="status"><strong>Writing chưa duyệt xong, trả bây giờ thì học viên chưa có phần chữa:</strong> {formatLimitedNames(releaseCheck.unreviewed)}</Notice>}{releaseCheck.blankWithDraft.length > 0 && <Notice kind="warning" live="status"><strong>Bài Writing đã có band gợi ý nhưng band cuối đang trống:</strong> {formatLimitedNames(releaseCheck.blankWithDraft)}</Notice>}{releaseCheck.blankNoDraft.length > 0 && <Notice kind="warning" live="status"><strong>Đã nộp bài Viết nhưng chưa có band Viết:</strong> {formatLimitedNames(releaseCheck.blankNoDraft)}</Notice>}</>}<p>Mỗi bài bị máy chủ từ chối sẽ được liệt kê theo lượt thi; màn hình chỉ báo thành công sau khi đọc lại trạng thái chuẩn.</p>{notice?.kind === 'error' && <Notice kind="error">{notice.message}</Notice>}</div></AdminV2Dialog>
   </AdminV2Page>;
 }
 

@@ -627,6 +627,22 @@ export function formatRosterName(row, allRows) {
 }
 
 /**
+ * Shared "đã nộp bài Viết" predicate reused by both roster warnings and the
+ * single-student finalise confirmation dialog.
+ * @param {{ task1Wc?: number | null; task2Wc?: number | null; task1EssayId?: string | null; task2EssayId?: string | null } | null | undefined} writing
+ * @returns {boolean}
+ */
+export function hasSubmittedWriting(writing) {
+  if (!writing || typeof writing !== 'object') return false;
+  return (
+    (writing.task1Wc != null && writing.task1Wc > 0)
+    || (writing.task2Wc != null && writing.task2Wc > 0)
+    || Boolean(writing.task1EssayId)
+    || Boolean(writing.task2EssayId)
+  );
+}
+
+/**
  * @param {{ writingNotApplicable?: boolean; writing?: { task1Wc?: number | null; task2Wc?: number | null; task1EssayId?: string | null; task2EssayId?: string | null; band?: number | null; bandIsFinal?: boolean } }} row
  * @returns {boolean}
  */
@@ -634,19 +650,37 @@ export function hasSubmittedWritingWithBlankFinalBand(row) {
   if (!row || row.writingNotApplicable) return false;
   const w = row.writing;
   if (!w) return false;
-  const submitted = (
-    (w.task1Wc != null && w.task1Wc > 0)
-    || (w.task2Wc != null && w.task2Wc > 0)
-    || Boolean(w.task1EssayId)
-    || Boolean(w.task2EssayId)
-  );
-  return submitted && (!w.bandIsFinal || w.band == null);
+  return hasSubmittedWriting(w) && (!w.bandIsFinal || w.band == null);
 }
 
 /**
- * @param {readonly { sittingId: string; studentName?: string | null; writingNotApplicable?: boolean; writing?: { band?: number | null; bandIsFinal?: boolean }; writingPending?: string[] | null }[]} rows
+ * True when saving a single-student review with a blank Writing band requires
+ * an explicit confirmation before sending the request (1396 / D-1857).
+ * @param {{ review?: { status?: string; finalBands?: Record<string, number> }; sitting?: { writingSubmission?: Record<string, unknown>; essayTask1Id?: string | null; essayTask2Id?: string | null }; requiredSkills?: string[] } | null | undefined} detail
+ * @param {Record<string, string> | null | undefined} draft
+ * @returns {boolean}
+ */
+export function shouldConfirmBlankWritingSave(detail, draft) {
+  if (!detail || !reviewBandSkills(detail).includes('writing')) return false;
+  if (TEXT(draft?.writing) !== '') return false;
+  const ws = detail.sitting?.writingSubmission && typeof detail.sitting.writingSubmission === 'object' ? detail.sitting.writingSubmission : {};
+  const t1 = ws.task1 && typeof ws.task1 === 'object' ? /** @type {{ word_count?: number | null }} */ (ws.task1) : null;
+  const t2 = ws.task2 && typeof ws.task2 === 'object' ? /** @type {{ word_count?: number | null }} */ (ws.task2) : null;
+  const submitted = hasSubmittedWriting({
+    task1Wc: typeof t1?.word_count === 'number' ? t1.word_count : null,
+    task2Wc: typeof t2?.word_count === 'number' ? t2.word_count : null,
+    task1EssayId: detail.sitting?.essayTask1Id ?? null,
+    task2EssayId: detail.sitting?.essayTask2Id ?? null,
+  });
+  if (!submitted) return false;
+  if (detail.review?.status === 'reviewed' && detail.review?.finalBands?.writing == null) return false;
+  return true;
+}
+
+/**
+ * @param {readonly { sittingId: string; studentName?: string | null; writingNotApplicable?: boolean; writing?: { task1Wc?: number | null; task2Wc?: number | null; task1EssayId?: string | null; task2EssayId?: string | null; band?: number | null; bandIsFinal?: boolean }; writingPending?: string[] | null }[]} rows
  * @param {readonly string[]} targetIds
- * @returns {{ unreviewed: string[]; blankWithDraft: string[]; unknown: boolean }}
+ * @returns {{ unreviewed: string[]; blankWithDraft: string[]; blankNoDraft: string[]; unknown: boolean }}
  */
 export function buildReleaseWritingWarning(rows, targetIds) {
   const byId = new Map((Array.isArray(rows) ? rows : []).map((row) => [row.sittingId, row]));
@@ -654,6 +688,8 @@ export function buildReleaseWritingWarning(rows, targetIds) {
   const unreviewed = [];
   /** @type {string[]} */
   const blankWithDraft = [];
+  /** @type {string[]} */
+  const blankNoDraft = [];
   let unknown = false;
   for (const id of targetIds) {
     const row = byId.get(id);
@@ -669,9 +705,11 @@ export function buildReleaseWritingWarning(rows, targetIds) {
     }
     if (!row.writingNotApplicable && row.writing && row.writing.band != null && !row.writing.bandIsFinal) {
       blankWithDraft.push(label);
+    } else if (hasSubmittedWritingWithBlankFinalBand(row)) {
+      blankNoDraft.push(label);
     }
   }
-  return { unreviewed, blankWithDraft, unknown };
+  return { unreviewed, blankWithDraft, blankNoDraft, unknown };
 }
 
 export const MOCK_REVIEW_SKILLS = SKILLS;
