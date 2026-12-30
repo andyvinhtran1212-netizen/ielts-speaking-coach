@@ -6404,6 +6404,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/writing/my-essays/{essay_id}/rewrites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get My Essay Rewrites */
+        get: operations["get_my_essay_rewrites_api_writing_my_essays__essay_id__rewrites_get"];
+        put?: never;
+        /** Submit My Essay Rewrite */
+        post: operations["submit_my_essay_rewrite_api_writing_my_essays__essay_id__rewrites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/writing/my-essays/{essay_id}/export.docx": {
         parameters: {
             query?: never;
@@ -24928,6 +24946,11 @@ export interface components {
              * @default false
              */
             instructor_note_unavailable: boolean;
+            /**
+             * Rewrite Enabled
+             * @default false
+             */
+            rewrite_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -27142,6 +27165,119 @@ export interface components {
             confirm_code: string;
             /** Reason */
             reason: string;
+        };
+        /** RewriteFeedbackItemOut */
+        RewriteFeedbackItemOut: {
+            /** Id */
+            id: string;
+            /** Source */
+            source: string;
+            /** Category */
+            category: string;
+            /** Quote */
+            quote: string;
+            /** Text */
+            text: string;
+        };
+        /** RewriteParagraphViewOut */
+        RewriteParagraphViewOut: {
+            /** Paragraph Index */
+            paragraph_index: number;
+            /** Text */
+            text: string;
+            /** Feedback Items */
+            feedback_items: components["schemas"]["RewriteFeedbackItemOut"][];
+            /** Omitted Feedback */
+            omitted_feedback: components["schemas"]["RewriteFeedbackItemOut"][];
+            /** Source Too Long */
+            source_too_long: boolean;
+            /** Too Long Reason */
+            too_long_reason?: string | null;
+            /** Paragraph Limit */
+            paragraph_limit: number;
+            /** Paragraph Used */
+            paragraph_used: number;
+            /** Paragraph Remaining */
+            paragraph_remaining: number;
+            /** Paragraph Calls Limit */
+            paragraph_calls_limit: number;
+            /** Paragraph Calls Used */
+            paragraph_calls_used: number;
+            /** Paragraph Calls Remaining */
+            paragraph_calls_remaining: number;
+            /** Blocked Reasons */
+            blocked_reasons: string[];
+            /** In Flight */
+            in_flight: boolean;
+            /** History */
+            history: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** RewriteSubmitOut */
+        RewriteSubmitOut: {
+            /** Status */
+            status: string;
+            /**
+             * Disclaimer
+             * @default Đây không phải điểm
+             */
+            disclaimer: string;
+            /** Message */
+            message?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Idempotent */
+            idempotent?: boolean | null;
+            /** Rewrite */
+            rewrite?: {
+                [key: string]: unknown;
+            } | null;
+            /** Omitted Feedback */
+            omitted_feedback?: components["schemas"]["RewriteFeedbackItemOut"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** RewriteSubmitRequest */
+        RewriteSubmitRequest: {
+            /** Paragraph Index */
+            paragraph_index: number;
+            /** Rewrite Text */
+            rewrite_text: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+        };
+        /** RewriteViewOut */
+        RewriteViewOut: {
+            /** Essay Id */
+            essay_id: string;
+            /** Disclaimer */
+            disclaimer: string;
+            /** Quota Date */
+            quota_date: string;
+            /** Daily Limit */
+            daily_limit: number;
+            /** Daily Used */
+            daily_used: number;
+            /** Daily Remaining */
+            daily_remaining: number;
+            /** Daily Calls Limit */
+            daily_calls_limit: number;
+            /** Daily Calls Used */
+            daily_calls_used: number;
+            /** Daily Calls Remaining */
+            daily_calls_remaining: number;
+            /** Paragraphs */
+            paragraphs: components["schemas"]["RewriteParagraphViewOut"][];
+            /** General Feedback */
+            general_feedback: components["schemas"]["RewriteFeedbackItemOut"][];
+            /** Selection Cap Enabled */
+            selection_cap_enabled: boolean;
+            /** Ignore Source Overlap Enabled */
+            ignore_source_overlap_enabled: boolean;
         };
         /** RollbackRequest */
         RollbackRequest: {
@@ -42610,6 +42746,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyEssayDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_essay_rewrites_api_writing_my_essays__essay_id__rewrites_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                essay_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewriteViewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_my_essay_rewrite_api_writing_my_essays__essay_id__rewrites_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                essay_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RewriteSubmitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewriteSubmitOut"];
                 };
             };
             /** @description Validation Error */
