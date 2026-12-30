@@ -27489,6 +27489,17 @@ export interface components {
             /** Revoked */
             revoked: number;
         };
+        /** SessionClassExpiredWork */
+        SessionClassExpiredWork: {
+            /** Session Id */
+            session_id: string;
+            /** Started At */
+            started_at?: string | null;
+            /** Saved */
+            saved: number;
+            /** Reviewable */
+            reviewable: boolean;
+        };
         /** SessionClassTask */
         SessionClassTask: {
             /** Item Id */
@@ -27501,6 +27512,7 @@ export interface components {
             submitted_at: string | null;
             /** Accepting */
             accepting: boolean;
+            expired_work?: components["schemas"]["SessionClassExpiredWork"] | null;
         };
         /** SessionCreate */
         SessionCreate: {
