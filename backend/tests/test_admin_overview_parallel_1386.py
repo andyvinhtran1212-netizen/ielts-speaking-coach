@@ -156,6 +156,19 @@ def test_partial_failures_order_and_vocab_dedup_match_legacy(monkeypatch):
     ]
 
 
+def test_both_vocab_counts_failing_report_the_block_once(monkeypatch):
+    fake = _FakeSupabase()
+    fake.failing["user_vocabulary"] = RuntimeError("vocab down")
+    fake.failing["flashcard_reviews"] = RuntimeError("vocab mastered down")
+    monkeypatch.setattr(admin_overview, "supabase_admin", fake)
+    monkeypatch.setattr(admin_overview.blackeye, "hidden_test_ids", lambda _sb: [])
+    monkeypatch.setattr(admin_overview, "_has_committed_essay_cols_sync", lambda: True)
+
+    body = json.loads(admin_overview._build_admin_overview().body)
+    assert body["partial_failures"][:2] == ["vocab_total", "vocab_learning"]
+    assert body["partial_failures"].count("vocab_learning") == 1
+
+
 def test_over_1000_rows_parity_across_reading_and_access_codes(monkeypatch):
     fake = _FakeSupabase()
     fake.response_cap = 1000
@@ -196,20 +209,21 @@ def test_drains_all_submitted_futures_before_raising(monkeypatch):
     finished = threading.Event()
     orig_table = fake.table
 
-    def delayed_cohorts(name: str):
+    # access_codes is collected after memberships, so only the final wait drains it.
+    def delayed_access_codes(name: str):
         q = orig_table(name)
-        if name == "cohorts":
+        if name == "access_codes":
             orig_exec = q.execute
 
             def _exec():
-                time.sleep(0.08)
+                time.sleep(0.3)
                 finished.set()
                 return orig_exec()
 
             q.execute = _exec
         return q
 
-    fake.table = delayed_cohorts
+    fake.table = delayed_access_codes
     monkeypatch.setattr(admin_overview, "supabase_admin", fake)
     monkeypatch.setattr(admin_overview.blackeye, "hidden_test_ids", lambda _sb: [])
     monkeypatch.setattr(admin_overview, "_has_committed_essay_cols_sync", lambda: True)
@@ -222,5 +236,5 @@ def test_drains_all_submitted_futures_before_raising(monkeypatch):
     with pytest.raises(BaseException, match="forced fatal error"):
         admin_overview._build_admin_overview()
 
-    # The slow cohorts future must already be completely done when the exception exits.
+    # The slow access_codes future must already be completely done when the exception exits.
     assert finished.is_set()
