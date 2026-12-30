@@ -27592,6 +27592,8 @@ export interface components {
              * @default false
              */
             full_test_parts_lookup_failed: boolean;
+            /** Full Test P1 Id */
+            full_test_p1_id?: string | null;
             class_task?: components["schemas"]["SessionClassTask"] | null;
             previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
             /**

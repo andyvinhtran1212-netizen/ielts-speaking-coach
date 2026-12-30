@@ -12,8 +12,6 @@ const TOOLING = path.dirname(fileURLToPath(import.meta.url));
 // expected to run in CI unless it is listed here.
 export const NOT_IN_CI = {
   'verify-880-room-same-answers.mjs': 'wraps a Vitest suite that the Tests workflow already runs',
-  'verify-admin-frame-print-flow.mjs': 'needs a server started with ADMIN_FRAME_V2=1',
-  'verify-admin-reports-flow.mjs': 'needs a server started with ADMIN_FRAME_V2=1',
   'verify-assigned-grammar-flow.mjs': 'manual evidence for a released Grammar content version',
   'verify-combo-exam-admin-1259.mjs': 'manual screen sweep for mock exam combinations (item 1259)',
   'verify-combo-exam-k6-admin.mjs': 'manual journey for mock exam combinations (item 1259), not a CI step yet',

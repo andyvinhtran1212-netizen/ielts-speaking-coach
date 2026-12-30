@@ -13,8 +13,12 @@ why #2798 dropped that design after five review rounds.
 
 * Default OFF: a missing row is "not in maintenance". Turning it on is an
   operations decision (a ``runtime_flags`` row), never made by code.
-* ``on_error=False``: if the flag cannot be read the guard lets the request
-  through; the switch must never become its own outage.
+* ``on_error=False`` with ``last_known_for=600`` (FLAG-LAST-KNOWN-1, D-1728):
+  if the flag cannot be read, the guard holds the last-known value for up to
+  10 minutes (with a 5 s retry backoff) so an ongoing maintenance window does
+  not flip open during a brief outage. When expired or never read, it falls
+  back to ``on_error=False`` (let requests through); the switch must never
+  become its own outage.
 * The body carries BOTH ``error_code`` (so ``services/errors.safe_detail`` lets a
   5xx dict through) and ``code`` (what the frontend reads).
 """
@@ -30,6 +34,7 @@ from pydantic import BaseModel
 from services import runtime_flags
 
 MAINTENANCE_FLAG = "maintenance_mode"
+MAINTENANCE_LAST_KNOWN_SECONDS = 600.0
 
 MAINTENANCE_DETAIL = {
     "error_code": "maintenance",
@@ -58,7 +63,12 @@ MAINTENANCE_RESPONSES: dict = {
 
 
 def in_maintenance() -> bool:
-    return runtime_flags.is_enabled(MAINTENANCE_FLAG, default=False, on_error=False)
+    return runtime_flags.is_enabled(
+        MAINTENANCE_FLAG,
+        default=False,
+        on_error=False,
+        last_known_for=MAINTENANCE_LAST_KNOWN_SECONDS,
+    )
 
 
 def block_new_work() -> None:
