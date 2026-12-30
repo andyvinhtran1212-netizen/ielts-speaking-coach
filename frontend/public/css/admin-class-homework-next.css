@@ -110,6 +110,17 @@
 .ach-other-result { display: flex; align-items: center; justify-content: space-between; gap: var(--av-space-2); padding: var(--av-space-2) var(--av-space-3); border-radius: var(--av-radius-md); border: 1px solid var(--av-border-default); background: var(--av-surface-sunken); font-size: var(--av-fs-sm); color: var(--av-text-primary); }
 .ach-other-result.is-success { border-color: color-mix(in srgb, var(--av-success) 32%, transparent); color: var(--av-success); }
 .ach-other-result.is-error { border-color: color-mix(in srgb, var(--av-error) 32%, transparent); color: var(--av-error); }
+.ach-other-result.is-warning { border-color: color-mix(in srgb, var(--av-warning) 35%, transparent); color: var(--av-text-primary); }
+.ach-due-shift-days { max-width: 180px; }
+.ach-due-shift-list label.ach-due-shift-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--av-space-2); }
+.ach-due-shift-row.is-disabled { opacity: 0.72; cursor: not-allowed; }
+.ach-due-shift-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ach-due-shift-main strong { color: var(--av-text-primary); font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); overflow-wrap: anywhere; }
+.ach-due-shift-kind { color: var(--av-text-secondary); font-size: var(--av-fs-xs); }
+.ach-due-shift-reason { color: var(--av-warning); font-size: var(--av-fs-xs); }
+.ach-due-shift-dates { color: var(--av-text-secondary); font-size: var(--av-fs-xs); text-align: right; white-space: nowrap; padding-top: 2px; }
+.ach-due-shift-result { display: flex; flex-direction: column; gap: var(--av-space-3); }
+.ach-due-shift-summary { margin: 0; color: var(--av-text-primary); font-size: var(--av-fs-sm); }
 .ach-question-order { inline-size: 24px; block-size: 24px; border-radius: 50%; background: var(--av-primary); color: var(--av-text-inverse); font-size: var(--av-fs-xs); font-weight: var(--av-fw-bold); display: grid; place-items: center; }
 
 @media (max-width: 768px) {
@@ -146,6 +157,8 @@
   .ach-course-preview__head button { width: 100%; justify-content: center; }
   .ach-question-row { grid-template-columns: 1fr; }
   .ach-question-row > button { justify-self: end; }
+  .ach-due-shift-list label.ach-due-shift-row { grid-template-columns: auto minmax(0, 1fr); }
+  .ach-due-shift-dates { grid-column: 2; text-align: left; white-space: normal; padding-top: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -28,6 +28,7 @@ import {
   vietnamDateLabel,
 } from '@/lib/admin-class-homework-model.mjs';
 
+import { AdminClassDueShiftDialog } from './admin-class-due-shift-dialog';
 import type { Banner, Member } from './admin-class-detail-types';
 import type {
   ActionLogPayload,
@@ -166,7 +167,15 @@ function actionDetail(row: ActionLogPayload['actions'][number]) {
   const details = row.details || {};
   if (row.action === 'due_change') {
     const flips = details.flips && typeof details.flips === 'object' ? details.flips as Record<string, unknown> : {};
-    const bits = [`${formatDue(typeof details.previous_due_at === 'string' ? details.previous_due_at : null)} → ${formatDue(typeof details.due_at === 'string' ? details.due_at : null)}`];
+    const bits: string[] = [];
+    if (typeof details.previous_due_at === 'string' || typeof details.due_at === 'string') {
+      bits.push(`${formatDue(typeof details.previous_due_at === 'string' ? details.previous_due_at : null)} → ${formatDue(typeof details.due_at === 'string' ? details.due_at : null)}`);
+    } else if (details.kind === 'writing' && Number(details.shift_days || 0) > 0) {
+      bits.push(`Dời thêm ${Number(details.shift_days)} ngày`);
+    }
+    if (details.kind === 'writing' && Number(details.shifted_count || 0) > 0) {
+      bits.push(`${Number(details.shifted_count)}/${Number(details.student_count || details.shifted_count)} em`);
+    }
     if (Number(flips.to_ontime || 0)) bits.push(`${Number(flips.to_ontime)} lượt trễ thành đúng hạn`);
     if (Number(flips.to_late || 0)) bits.push(`${Number(flips.to_late)} lượt đúng hạn thành trễ`);
     if (Number(details.opened_unsubmitted || 0)) bits.push(`${Number(details.opened_unsubmitted)} em đã mở bài mà chưa nộp`);
@@ -229,6 +238,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const [canGiveNext, setCanGiveNext] = useState(false);
   const [canGiveOtherClass, setCanGiveOtherClass] = useState(false);
   const [otherClassModal, setOtherClassModal] = useState<OtherClassModalState | null>(null);
+  const [dueShiftOpen, setDueShiftOpen] = useState(false);
   const listSequence = useRef(0);
   const catalogSequence = useRef(0);
   const questionSequence = useRef(0);
@@ -886,7 +896,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
 
   return (
     <section id="acx-panel-homework" className="acd-workspace ach-workspace" role="tabpanel" aria-labelledby="acx-tab-homework">
-      <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({ view: 'so-giao', cohort: cohortId })}>Bài Writing đã giao: đổi hạn, xoá</a><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
+      <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions">{Boolean(assignments?.some((a) => a.status !== 'archived' && !isOverdueAssignment(a, renderNow))) && <button className="adm-btn-secondary" type="button" onClick={() => setDueShiftOpen(true)} disabled={busy}>Dời hạn nhiều bài</button>}<a className="adm-btn-secondary" href={assignmentHref({ view: 'so-giao', cohort: cohortId })}>Bài Writing đã giao: đổi hạn, xoá</a><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
       <StatusBanner banner={banner} action={(missingBackfill || (canGiveNext && lastEditor.current?.cohortId === cohortId))
         ? <div className="ach-banner-action">
           {missingBackfill && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment: missingBackfill, studentIds: [], error: '' })} disabled={busy}>Bù học viên vào bài đã giao</button>}
@@ -1105,6 +1115,17 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
       </Dialog>
 
       <Dialog open={Boolean(dueEditor)} title="Đổi hạn nộp" description={<>Hạn hiện tại: <strong>{formatDue(dueEditor?.assignment.due_at || null)}</strong>. Mọi giờ dưới đây là giờ Việt Nam.</>} busy={busy} onClose={() => setDueEditor(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setDueEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void saveDue()} disabled={busy}>{dueEditor?.confirmed ? 'Vẫn đổi hạn' : 'Đổi hạn'}</button></>}><div className="acd-form"><div className="acx-form-row"><Field label="Ngày hạn"><input type="date" value={dueEditor?.dueDate || ''} onChange={(event) => dueEditor && setDueEditor({ ...dueEditor, dueDate: event.target.value, confirmed: null, warning: '', error: '' })} /></Field><Field label="Giờ hạn"><input type="time" value={dueEditor?.dueTime || '19:00'} disabled={!dueEditor?.dueDate} onChange={(event) => dueEditor && setDueEditor({ ...dueEditor, dueTime: event.target.value, confirmed: null, warning: '', error: '' })} /></Field></div><p className="acd-muted">Để trống ngày để bỏ hạn và nhận bài không giới hạn thời gian.</p>{dueEditor?.warning && <div className="acd-warning" role="alert">{dueEditor.warning}</div>}{dueEditor?.error && <div className="acd-inline-error" role="alert">{dueEditor.error}</div>}</div></Dialog>
+
+      <AdminClassDueShiftDialog
+        open={dueShiftOpen}
+        cohortId={cohortId}
+        onClose={() => setDueShiftOpen(false)}
+        onApplied={() => {
+          void loadAssignments(true);
+          if (logOpen) void loadLog();
+          onMutation();
+        }}
+      />
 
       <Dialog open={Boolean(backfill)} title="Bù học viên vào bài đã giao" description={backfill?.assignment.recipient_scope === 'subset' ? 'Bài này giao theo nhóm. Chọn đích danh học viên cần thêm để không mở rộng phạm vi ngoài ý muốn.' : 'Thêm mọi học viên hiện có trong lớp nhưng chưa có mục bài giao. Lệnh chỉ thêm, không xóa người nhận cũ.'} busy={busy} onClose={() => setBackfill(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setBackfill(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void doBackfill()} disabled={busy || Boolean(backfill?.assignment.recipient_scope === 'subset' && !backfill.studentIds.length)}>{backfill?.assignment.recipient_scope === 'subset' ? `Thêm ${backfill?.studentIds.length || 0} học viên` : 'Bù học viên còn thiếu'}</button></>}>
         {backfill?.assignment.recipient_scope === 'subset' && <div className="ach-recipient-list">{members.map((member) => <label key={member.student_id}><input type="checkbox" checked={backfill.studentIds.includes(member.student_id)} onChange={() => setBackfill({ ...backfill, studentIds: backfill.studentIds.includes(member.student_id) ? backfill.studentIds.filter((id) => id !== member.student_id) : [...backfill.studentIds, member.student_id], error: '' })} /><span>{member.name}</span>{!member.user_id && <small>chưa kích hoạt</small>}</label>)}</div>}{backfill?.error && <div className="acd-inline-error" role="alert">{backfill.error}</div>}
