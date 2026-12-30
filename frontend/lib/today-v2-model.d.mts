@@ -32,7 +32,7 @@ export type TodayAccessBannerView = {
   body: string;
   renewHref: string | null;
 };
-export type TodayRepeatError = { label: string; count: number; of: number; totalErrors: number; reviewHref: string | null };
+export type TodayRepeatError = { label: string; count: number; of: number; totalErrors: number; reviewHref: string | null; practiceUnread: boolean };
 export type TodayReturningLast = {
   skill: 'speaking' | 'reading' | 'listening' | 'writing';
   title: string;
@@ -53,7 +53,13 @@ export type TodayNextLesson = {
 export type TodayCompletedCourse = {
   courseCode: string | null; courseName: string; lessonCount: number | null; href: string;
 };
-export type TodayMockExam = { title: string; href: string; state: string; closesAt: string | null };
+export type TodayMockExam = {
+  title: string;
+  href: string;
+  state: string;
+  closesAt: string | null;
+  hasSittingInProgress: boolean;
+};
 export type Today = {
   name: string;
   state: TodayState;

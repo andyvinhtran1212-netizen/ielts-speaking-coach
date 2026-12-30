@@ -53,10 +53,10 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/admin_ai.py", "patch_ai_model_override", "str(exc)"): (1, "OverrideValidationError names allowlisted values only (ai_model_overrides.validate)"),
     ("routers/admin_class_assignments.py", "_pick_chosen_questions", "body.part; want"): (1, TYPED_INT),
     ("routers/admin_class_assignments.py", "_resolve_course_bank", "str(exc)"): (1, APP_AUTHORED),
-    ("routers/admin_class_assignments.py", "backfill_assignment", "str(exc)"): (2, APP_AUTHORED),
-    ("routers/admin_class_assignments.py", "create_assignment", "str(exc)"): (4, APP_AUTHORED),
-    ("routers/admin_class_assignments.py", "return_student_work", "str(exc)"): (1, APP_AUTHORED),
-    ("routers/admin_class_assignments.py", "update_assignment_due", "str(exc)"): (1, "parse_due_time clips the refused value"),
+    ("routers/admin_class_assignments.py", "_backfill_assignment_sync", "str(exc)"): (2, APP_AUTHORED),
+    ("routers/admin_class_assignments.py", "_create_assignment_sync", "str(exc)"): (4, APP_AUTHORED),
+    ("routers/admin_class_assignments.py", "_return_student_work_sync", "str(exc)"): (1, APP_AUTHORED),
+    ("routers/admin_class_assignments.py", "_update_assignment_due_sync", "str(exc)"): (1, "parse_due_time clips the refused value"),
     ("routers/admin_exam_content.py", "list_exam_content", "str(e)"): (2, "UnknownKindError clips kind; other ValueErrors are constants"),
     ("routers/admin_exam_content.py", "list_exam_content_page", "str(e)"): (1, "UnknownKindError clips kind; other ValueErrors are constants"),
     ("routers/admin_exam_content.py", "set_cohorts", "str(e)"): (2, "UnknownKindError / LookupError clip kind and content_id"),
@@ -244,6 +244,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("services/topic_service.py", "create_topic", "skill_area"): (1, VALIDATED + " (in VALID_SKILL_AREAS; the refusing branch clips)"),
     ("services/topic_service.py", "delete_topic", "n_cards; n_banks"): (1, SERVER_NUMBER),
     ("services/writing_self_practice.py", "submit_session", "limit"): (1, SERVER_NUMBER),
+    ("services/writing_prompt_guard.py", "check_prompt_edit_in_use", "total"): (1, SERVER_NUMBER),
 }
 
 def _is_count(node: ast.AST) -> bool:

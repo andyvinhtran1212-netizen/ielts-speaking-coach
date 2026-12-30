@@ -16,11 +16,11 @@ vi.mock('next/font/google', () => ({
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), usePathname: () => window.location.pathname }));
 // Every lazy page shows its account; the waiting frame shows its title.
-vi.mock('next/dynamic', () => ({
-  default: () => function Lazy({ accountId, title }: { accountId?: string; title?: string }) {
-    return <p>{accountId ? `new page of ${accountId}` : title}</p>;
-  },
-}));
+const stand = vi.hoisted(() => () => function Lazy({ accountId, title }: { accountId?: string; title?: string }) {
+  return <p>{accountId ? `new page of ${accountId}` : title}</p>;
+});
+vi.mock('next/dynamic', () => ({ default: stand }));
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: stand }));
 
 import { AssignedTreeSwitch } from '@/app/(authed-my-class)/course/assigned/assigned-tree-switch';
 import { HomeTreeSwitch } from '@/app/(authed-home)/home/home-tree-switch';
