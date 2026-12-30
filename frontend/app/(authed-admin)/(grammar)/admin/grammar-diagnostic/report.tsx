@@ -37,6 +37,7 @@ const MODULE_LABELS: Record<Report['module'], string> = {
 
 const PRIORITY_STATE_LABELS: Record<string, string> = {
   CONFIRMED_REVIEW_NEED: 'Đã xác nhận',
+  PROVISIONAL_REVIEW_NEED: 'Có khả năng',
   UNSTABLE: 'Có khả năng',
 };
 
@@ -47,6 +48,7 @@ const STRENGTH_STATE_LABELS: Record<string, string> = {
 
 const EVIDENCE_STATE_LABELS: Record<string, string> = {
   CONFIRMED_REVIEW_NEED: 'Cần ôn (đã xác nhận)',
+  PROVISIONAL_REVIEW_NEED: 'Cần ôn (chưa đủ câu để xác nhận)',
   UNSTABLE: 'Chưa ổn định',
   CONFIRMED_STRENGTH: 'Điểm mạnh (đã xác nhận)',
   PROVISIONAL_STRENGTH: 'Điểm mạnh (tạm thời)',

@@ -15,6 +15,7 @@ const FRAME_V2_ROUTES = [
   '/admin/reports',
   '/admin/settings',
   '/admin/mock-tests/new',
+  '/admin/mock-tests/[examId]',
   '/admin/mock-tests/[examId]/setup',
   // Item 432 (G09-T38 lát 1): the Speaking queue is a page of the new frame.
   '/admin/speaking/grading',
@@ -22,12 +23,13 @@ const FRAME_V2_ROUTES = [
 const CONCRETE = {
   '/admin/learners/[ref]': '/admin/learners/s-1',
   '/admin/incidents/[source]/[fingerprint]': '/admin/incidents/error_logs/abc123',
+  '/admin/mock-tests/[examId]': '/admin/mock-tests/e1',
   '/admin/mock-tests/[examId]/setup': '/admin/mock-tests/e1/setup',
 };
 const concrete = (route) => CONCRETE[route] ?? route;
 
 describe('route registry frameV2 data', () => {
-  test('exactly the ten new-frame pages are marked frameV2', () => {
+  test('exactly the eleven new-frame pages are marked frameV2', () => {
     const marked = ROUTES.filter((e) => e.frameV2 === true).map((e) => e.route).sort();
     assert.deepEqual(marked, [...FRAME_V2_ROUTES].sort());
   });
