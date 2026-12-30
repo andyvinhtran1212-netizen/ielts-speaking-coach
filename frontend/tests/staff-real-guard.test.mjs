@@ -2,13 +2,14 @@
 // destructive command when the name or the server is not its own throwaway one.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
-const khung = path.join(path.dirname(fileURLToPath(import.meta.url)), 'staff-real', 'khung');
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), 'staff-real');
+const khung = path.join(root, 'khung');
 
 function run(command, args, { cluster = 'own', ...env } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'staff-real-'));
@@ -22,10 +23,20 @@ case "$*" in *"SHOW data_directory"*) echo "${cluster === 'own' ? own : other}";
 echo "\${PGHOSTADDR:-none} $*" >> "${log}"; exit 9
 `);
   chmodSync(psql, 0o755);
+  // Stand-ins so that seeding and the journeys can load without their real tools.
+  const put = (name, text) => {
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    writeFileSync(path.join(dir, name), text);
+  };
+  for (const name of ['cua', 'httpx', 'yaml']) put(`work/${name}.py`, '');
+  put('work/gieo.json', '{}');
+  put('repo/frontend/package.json', '{}');
+  put('repo/frontend/node_modules/playwright/index.js', 'module.exports = { chromium: {} };');
   const done = spawnSync(command, args(dir), {
     encoding: 'utf8',
     env: {
       PATH: `${dir}:${process.env.PATH}`, KHUNG_DIR: path.join(dir, 'work'), PG_DIR: path.join(dir, 'pg'),
+      CAY: path.join(dir, 'repo'),
       PGRST_BIN: '/bin/false', ...env,
     },
   });
@@ -54,6 +65,31 @@ test('template build stops on another server or name', () => {
   const build = (env, name) => run('python3', (dir) => [path.join(khung, 'khuon.py'), dir, name], env);
   assert.deepEqual(build({ cluster: 'other' }, 'tpl_3112'), { code: 2, calls: '' });
   assert.deepEqual(build({}, 'postgres'), { code: 2, calls: '' });
+});
+
+const common = `import(${JSON.stringify(pathToFileURL(path.join(root, 'chung.mjs')).href)})`;
+for (const [name, command, args] of [
+  ['rebuild and seed', 'bash', (dir) => [path.join(root, 'lam-moi.sh'), dir]],
+  ['seed on its own', 'python3', () => [path.join(root, 'gieo.py')]],
+  ['a journey', process.execPath, () => ['-e', `${common}.then((m) => m.sql('UPDATE x SET y = 1'))`]],
+]) {
+  test(`${name} writes only to the harness cluster`, () => {
+    for (const env of [{ cluster: 'other' }, { PG_DB: 'postgres' }, { PG_DIR: '/no/such/folder' }]) {
+      assert.deepEqual(run(command, args, { PGHOSTADDR: '203.0.113.9', ...env }), { code: 2, calls: '' });
+    }
+    assert.match(run(command, args, { PGHOSTADDR: '203.0.113.9' }).calls, /^none /);
+  });
+}
+
+test('seeding after a rebuild does not inherit another server address', () => {
+  // khoi.sh ends early here, so stand in for it and keep the real lam-moi.sh and gieo.py.
+  const { calls } = run('bash', (dir) => {
+    const copy = path.join(dir, 'copy');
+    cpSync(root, copy, { recursive: true });
+    writeFileSync(path.join(copy, 'khung', 'khoi.sh'), 'exit 0\n');
+    return [path.join(copy, 'lam-moi.sh'), dir];
+  }, { PGHOSTADDR: '203.0.113.9' });
+  assert.match(calls, /^none .*-d g1 /);
 });
 
 test('the network guard covers connect_ex as well as connect', () => {

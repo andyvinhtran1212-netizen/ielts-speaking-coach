@@ -11,4 +11,6 @@ if [ ! -d "$PG_DIR/d" ]; then
   su "$PG_USER" -s /bin/sh -c "$PG_BIN/initdb -D '$PG_DIR/d' -A trust -U '$PG_USER' -E UTF8 --locale=C.UTF-8 >/dev/null"
 fi
 su "$PG_USER" -s /bin/sh -c "$PG_BIN/pg_ctl -D '$PG_DIR/d' -s -w -l '$PG_DIR/log' -o '-p $PG_PORT -k $PG_DIR -c max_connections=200 -c fsync=off' start"
-"${PSQL_BIN:-$PG_BIN/psql}" -h 127.0.0.1 -p "$PG_PORT" -U "$PG_USER" -XqAt -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticator') THEN CREATE ROLE authenticator LOGIN NOINHERIT; END IF; END \$\$"
+PSQL_BIN="${PSQL_BIN:-$PG_BIN/psql}"
+source "$(dirname "$0")/chan.sh" '^$'   # tạo vai chỉ trên đúng cụm vừa mở
+"$PSQL_BIN" -h 127.0.0.1 -p "$PG_PORT" -U "$PG_USER" -XqAt -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticator') THEN CREATE ROLE authenticator LOGIN NOINHERIT; END IF; END \$\$"

@@ -1,10 +1,13 @@
 // Phần dùng chung của 1024: đăng nhập, đọc bảng, ghi từng dòng kết quả, và bắt mọi dấu hiệu hỏng.
-import { createRequire } from 'node:module'; import { execFileSync } from 'node:child_process'; import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module'; import { execFileSync, spawnSync } from 'node:child_process'; import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url';
 import { caiLoi } from './gieo-loi.mjs';
 export const CAY = process.env.CAY;
 if (!CAY) throw new Error('Cần đặt biến môi trường CAY trỏ tới cây mã');
 export const KHUNG_DIR = process.env.KHUNG_DIR;
 if (!KHUNG_DIR) throw new Error('Cần đặt biến môi trường KHUNG_DIR');
+// Mọi hành trình đọc và ghi kho qua `sql`: kiểm đúng cụm Postgres tạm trước, và không để psql đi sang máy khác.
+for (const bien of ['PGHOST', 'PGHOSTADDR', 'PGPORT', 'PGDATABASE', 'PGSERVICE', 'PGSERVICEFILE', 'PGOPTIONS']) delete process.env[bien];
+if (spawnSync('bash', [fileURLToPath(new URL('khung/chan.sh', import.meta.url)), '^g[0-9]+$', process.env.PG_DB || 'g1'], { stdio: 'inherit' }).status !== 0) process.exit(2);
 const { chromium } = createRequire(CAY + '/frontend/package.json')('playwright');
 const GATEWAY_PORT = process.env.GATEWAY_PORT || '3000';
 const API_PORT = process.env.API_PORT || '8100';

@@ -1,5 +1,10 @@
 """Gieo dữ liệu GIẢ cho khung chạy thật qua route quản trị thật. Ghi mã các bài vào $KHUNG_DIR/gieo.json."""
-import json, os, subprocess, sys
+import json, os, pathlib, subprocess, sys
+# Chạy thẳng tệp này cũng ghi dữ liệu: kiểm đúng cụm Postgres tạm trước, và không để psql đi sang máy khác.
+for _bien in ('PGHOST', 'PGHOSTADDR', 'PGPORT', 'PGDATABASE', 'PGSERVICE', 'PGSERVICEFILE', 'PGOPTIONS'):
+    os.environ.pop(_bien, None)
+if subprocess.run(['bash', str(pathlib.Path(__file__).resolve().parent / 'khung' / 'chan.sh'), '^g[0-9]+$', os.environ.get('PG_DB', 'g1')]).returncode:
+    sys.exit(2)
 KHUNG_DIR = os.environ['KHUNG_DIR']
 API_PORT = os.environ.get('API_PORT', '8100')
 PG_PORT = os.environ.get('PG_PORT', '5989')
