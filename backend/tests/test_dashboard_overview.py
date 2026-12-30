@@ -46,6 +46,7 @@ class _Chain:
     def gte(self, *a, **k): self.gte_args.append(a); return self
     def is_(self, *a, **k): return self   # attention counts filter delivered_at/dismissed_at IS NULL
     def in_(self, *a, **k): return self
+    def neq(self, *a, **k): return self
 
     def execute(self):
         if isinstance(self._result, Exception):

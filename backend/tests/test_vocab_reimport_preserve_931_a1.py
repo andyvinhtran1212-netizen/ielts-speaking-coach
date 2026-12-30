@@ -102,6 +102,7 @@ def _existing_card(vid: str = ""):
         "source": "L01 Group A",
         "audio_headword": "https://cdn.test/head.mp3",
         "audio_example": "https://cdn.test/ex.mp3",
+        "audio_status": "final",
     }
 
 
@@ -130,6 +131,7 @@ def test_reimport_omitted_fields_preserved_and_empty_fields_cleared():
         assert upd["synonyms"] == []
         assert upd["memory_hook"] == ""
         assert upd["audio_example"] is None
+        assert upd["audio_status"] == "pending"
         assert "audio_headword" not in upd
         assert "gloss_vi" not in upd
         assert "body_html" not in upd
@@ -183,6 +185,7 @@ def test_reimport_and_patch_reset_audio_only_when_text_changes():
             SimpleNamespace(), authorization="Bearer tok",
         ))
         assert "audio_example" not in db.updates[-1]
+        assert db.rows[0]["audio_status"] == "final"
 
         # Changed example + headword -> reset both
         asyncio.run(admin_vocab.update_vocab(
@@ -191,3 +194,25 @@ def test_reimport_and_patch_reset_audio_only_when_text_changes():
         ))
         assert db.updates[-1]["audio_example"] is None
         assert db.updates[-1]["audio_headword"] is None
+        assert db.rows[0]["audio_status"] == "pending"
+
+
+def test_reimport_same_text_keeps_finished_audio():
+    db = _FakeDB([_existing_card()])
+    md = "---\nheadword: Innovation\ncategory: technology\nexample: Old example sentence.\n---\n"
+    with patch.object(vocab_import, "supabase_admin", db):
+        vocab_import.import_vocab_file(md, dry_run=False)
+    row = db.rows[0]
+    assert (row["audio_status"], row["audio_example"], row["audio_headword"]) == (
+        "final", "https://cdn.test/ex.mp3", "https://cdn.test/head.mp3")
+
+
+@pytest.mark.parametrize("stored, cleared", [("L01 Group A", False), ("AWL sublist 1", True)])
+def test_preview_of_empty_source_matches_what_the_commit_writes(stored, cleared):
+    db = _FakeDB([{**_existing_card(), "source": stored}])
+    md = "---\nheadword: Innovation\ncategory: technology\nsource: \"\"\n---\n"
+    with patch.object(vocab_import, "supabase_admin", db):
+        preview = vocab_import.import_vocab_file(md, dry_run=True)
+        vocab_import.import_vocab_file(md, dry_run=False)
+    assert ("source" in preview["blocks"][0]["will_clear"]) is cleared
+    assert db.rows[0]["source"] == ("" if cleared else stored)
