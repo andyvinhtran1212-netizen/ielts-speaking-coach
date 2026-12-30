@@ -140,6 +140,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const [grantExtraOpen, setGrantExtraOpen] = useState(false);
   const [convertLegacyOpen, setConvertLegacyOpen] = useState(false);
   const [convertPreview, setConvertPreview] = useState<ConvertClassPreview | null>(null);
+  const [convertPreviewFailed, setConvertPreviewFailed] = useState(false);
   const [memberPicker, setMemberPicker] = useState(false);
   const [students, setStudents] = useState<StudentOption[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
@@ -262,14 +263,18 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
     const requestId = ++convertPreviewSequence.current;
     if (!isAdmin || !roster?.cohort.course_id || !roster?.cohort.is_active) {
       setConvertPreview(null);
+      setConvertPreviewFailed(false);
       return;
     }
     try {
       const data = await getConvertClassPreview(cohortId);
       if (requestId !== convertPreviewSequence.current) return;
       setConvertPreview(data);
+      setConvertPreviewFailed(false);
     } catch {
-      if (requestId === convertPreviewSequence.current) setConvertPreview(null);
+      if (requestId !== convertPreviewSequence.current) return;
+      setConvertPreview(null);
+      setConvertPreviewFailed(true);
     }
   }, [isAdmin, cohortId, roster?.cohort.course_id, roster?.cohort.is_active]);
 
@@ -281,7 +286,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   }, [loadConvertPreview]);
 
   useEffect(() => {
-    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setGrantExtraOpen(false); setConvertLegacyOpen(false); setConvertPreview(null); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
+    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setGrantExtraOpen(false); setConvertLegacyOpen(false); setConvertPreview(null); setConvertPreviewFailed(false); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
     setRosterError(null); setCoursesError(null); setLessonsError(null); setProgressError(null);
     setLastProgressFetchedAt(null);
     setLessonsLoading(false); setProgressLoading(false);
@@ -505,6 +510,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const refreshCurrent = async () => {
     if (busy) return;
     void loadRepeatErrors();
+    void loadConvertPreview();
     if (tab === 'lessons') await loadLessons();
     else if (tab === 'progress') await loadProgress();
     else if (tab === 'homework') setHomeworkRefreshKey((value) => value + 1);
@@ -613,6 +619,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
     setBusy(true); setStudentsError('');
     try {
       const result = await window.api.post(`/admin/cohorts/${encodeURIComponent(cohortId)}/students`, { student_id: selectedStudent });
+      void loadConvertPreview();
       const canonical = await loadOverview(true);
       studentSearchSequence.current += 1;
       if (studentSearchTimer.current) { clearTimeout(studentSearchTimer.current); studentSearchTimer.current = null; }
@@ -629,6 +636,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
     setConfirm(null); setBusy(true); setBanner(null);
     try {
       await window.api.delete(`/admin/cohorts/${encodeURIComponent(cohortId)}/students/${encodeURIComponent(member.student_id)}`);
+      void loadConvertPreview();
       const canonical = await loadOverview(true);
       invalidateProgress();
       setBanner(canonical
@@ -718,6 +726,13 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
       {staleRoster && <div className="acd-warning" role="alert">Không đọc được sổ mới nhất: {rosterError}. Số liệu đầu trang và sổ bên dưới có thể đã cũ.</div>}
       {rosterShapeWarning && <div className="acd-warning" role="alert">Sĩ số máy chủ báo {roster?.member_count.toLocaleString('vi-VN')} nhưng chỉ đọc được {roster?.members.length.toLocaleString('vi-VN')} hồ sơ hợp lệ. Bảng và KPI có thể thiếu học viên.</div>}
       {coursesError && <div className="acd-warning" role="alert">Không đọc được danh mục khoá: {coursesError}. Liên kết khoá hiện tại được giữ nguyên khi sửa.</div>}
+
+      {isAdmin && convertPreviewFailed && (
+        <div className="acv-banner" role="status">
+          <p>Chưa kiểm được lớp này còn học viên dùng mã cũ hay không.</p>
+          <button className="adm-btn-secondary" type="button" onClick={() => void loadConvertPreview()} disabled={busy}>Kiểm tra lại</button>
+        </div>
+      )}
 
       {isAdmin && convertPreview && Number(convertPreview.counts?.to_convert || 0) > 0 && (
         <div className="acv-banner" role="status">

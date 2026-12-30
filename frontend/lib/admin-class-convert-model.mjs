@@ -9,6 +9,10 @@ export const CONVERT_UNCERTAIN_RETRY_MESSAGE =
   'Chưa rõ đã cấp chưa, bấm Gửi lại (không cấp trùng)';
 export const CONVERT_EFFECT_NOTE =
   'Sau khi cấp, bài của các bạn này bắt đầu được tính lượt';
+export const CONVERT_ROSTER_CHANGED_MESSAGE =
+  'Danh sách học viên của lớp vừa đổi. Xem lại danh sách và số người sẽ cấp rồi bấm Tiếp tục. Chưa cấp lượt cho ai.';
+export const CONVERT_RECHECK_FAILED_MESSAGE =
+  'Chưa đọc lại được danh sách lớp nên chưa cấp lượt cho ai. Kiểm tra mạng rồi bấm Xác nhận cấp lượt lần nữa.';
 export const CONVERT_ALREADY_METERED_EMPTY = 'Lớp này đã đo lượt';
 
 export const CONVERT_STATE_LABELS = Object.freeze({
@@ -59,6 +63,23 @@ export function convertCountsLine(counts) {
 
 export function convertBannerLine(toConvertCount) {
   return `Lớp này còn ${Number(toConvertCount || 0).toLocaleString('vi-VN')} học viên dùng mã cũ, chưa tính lượt`;
+}
+
+function toConvertIds(preview) {
+  const members = Array.isArray(preview?.members) ? preview.members : [];
+  return members
+    .filter((member) => member?.state === 'to_convert')
+    .map((member) => String(member.user_id ?? '').trim().toLowerCase())
+    .sort();
+}
+
+/** True when both previews would convert exactly the same people. */
+export function sameConvertAudience(before, after) {
+  const a = toConvertIds(before);
+  const b = toConvertIds(after);
+  return Number(before?.counts?.to_convert || 0) === Number(after?.counts?.to_convert || 0)
+    && a.length === b.length
+    && a.every((id, index) => id === b[index]);
 }
 
 /**
@@ -174,33 +195,24 @@ export function convertErrorView(caught) {
 
 /**
  * Maps `fn_credit_convert_class` `{ status: 'converted' | 'replay', converted, skipped }`
- * to names taken from `preview.members`. Because the RPC emits `user_id: null`
- * for `no_account` skips, those rows are paired in order with `preview.members`
- * whose `state === 'no_account'`.
+ * to names taken from `preview.members`, matched by `user_id` only. The RPC emits
+ * `user_id: null` for `no_account` skips, so those rows carry no name: pairing
+ * them by position could name the wrong person when the class has changed.
  */
 export function buildConvertOutcome(reply, preview, creditsPerMember) {
   const members = Array.isArray(preview?.members) ? preview.members : [];
   const nameByUser = new Map();
-  const noAccountQueue = [];
   for (const member of members) {
     const uid = typeof member?.user_id === 'string' ? member.user_id.trim() : '';
     const displayName = typeof member?.display_name === 'string' && member.display_name.trim()
       ? member.display_name.trim()
       : null;
-    if (uid) {
-      nameByUser.set(uid.toLowerCase(), displayName || uid);
-    } else if (member?.state === 'no_account') {
-      noAccountQueue.push(displayName || 'Học viên chưa có tài khoản');
-    }
+    if (uid) nameByUser.set(uid.toLowerCase(), displayName || uid);
   }
-  let noAccountCursor = 0;
   const resolveName = (userId, reason) => {
     const uid = typeof userId === 'string' ? userId.trim() : '';
     if (uid) return nameByUser.get(uid.toLowerCase()) || uid;
-    if (reason === 'no_account' && noAccountCursor < noAccountQueue.length) {
-      return noAccountQueue[noAccountCursor++];
-    }
-    return reason === 'no_account' ? 'Học viên chưa có tài khoản' : 'Học viên không rõ tên';
+    return reason === 'no_account' ? 'Một học viên' : 'Học viên không rõ tên';
   };
 
   const converted = (Array.isArray(reply?.converted) ? reply.converted : []).map((row) => ({

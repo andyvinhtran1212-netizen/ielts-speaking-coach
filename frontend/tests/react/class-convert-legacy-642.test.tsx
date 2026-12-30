@@ -1,6 +1,6 @@
 // LEGACY-CLASS-CONVERT-1 (mục 642 · D-770, G09-T43):
 // Admin-only legacy-class credit conversion entry points and dialog.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 
@@ -286,6 +286,7 @@ describe('LEGACY-CLASS-CONVERT-1 (mục 642 · D-770)', () => {
     fireEvent.click(confirmBtn);
     fireEvent.click(confirmBtn);
 
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
     expect(api.post).toHaveBeenCalledTimes(1);
     resolvePost({
       status: 'converted',
@@ -492,12 +493,13 @@ describe('LEGACY-CLASS-CONVERT-1 (mục 642 · D-770)', () => {
     const skippedSection = within(resultDialog).getByRole('region', { name: 'Bỏ qua' });
     expect(within(skippedSection).getByText('Phạm Thảo Chi: Đã đo lượt')).toBeTruthy();
     expect(
-      within(skippedSection).getByText('Lê Hoàng Dũng: chưa có tài khoản — cấp sau khi bạn ấy kích hoạt'),
+      within(skippedSection).getByText('Một học viên: chưa có tài khoản — cấp sau khi bạn ấy kích hoạt'),
     ).toBeTruthy();
   });
 
   it('keeps outcome dialog and member names after admin-class-detail refetches preview, and skips unused /pending', async () => {
     convertApiMocks.getConvertClassPreview
+      .mockResolvedValueOnce(makePreview())
       .mockResolvedValueOnce(makePreview())
       .mockResolvedValueOnce(makePreview({ counts: { to_convert: 0, already_metered: 3, no_account: 1 } }));
     api.post.mockResolvedValueOnce({
@@ -520,17 +522,17 @@ describe('LEGACY-CLASS-CONVERT-1 (mục 642 · D-770)', () => {
 
     await screen.findByRole('dialog', { name: 'Kết quả cấp lượt cho lớp cũ' });
     await waitFor(() => {
-      expect(convertApiMocks.getConvertClassPreview).toHaveBeenCalledTimes(2);
+      expect(convertApiMocks.getConvertClassPreview).toHaveBeenCalledTimes(3);
       const membersCallsAfter = api.get.mock.calls.filter(([p]) => String(p).endsWith('/members')).length;
       expect(membersCallsAfter).toBe(membersCallsBefore + 1);
       expect(screen.queryByText(/dùng mã cũ, chưa tính lượt/)).toBeNull();
     });
     expect(convertApiMocks.getConvertClassPending).not.toHaveBeenCalled();
 
-    // After the second preview resolves, the outcome dialog MUST remain open with member names.
+    // After the preview is read again, the outcome dialog MUST remain open with member names.
     const resultDialog = screen.getByRole('dialog', { name: 'Kết quả cấp lượt cho lớp cũ' });
     expect(within(resultDialog).getByText(/Nguyễn Minh An/)).toBeTruthy();
-    expect(within(resultDialog).getByText(/Lê Hoàng Dũng/)).toBeTruthy();
+    expect(within(resultDialog).getByText(/^Một học viên: chưa có tài khoản/)).toBeTruthy();
     expect(within(resultDialog).queryByText('Lớp này đã đo lượt')).toBeNull();
   });
 
@@ -561,6 +563,7 @@ describe('LEGACY-CLASS-CONVERT-1 (mục 642 · D-770)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cấp lượt' }));
 
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
     // A late preview update arrives while the POST is still in flight.
     rerender(
       <ClassConvertLegacyDialog
@@ -637,5 +640,121 @@ describe('LEGACY-CLASS-CONVERT-1 (mục 642 · D-770)', () => {
     const linkBtn = within(resultDialog).getByRole('button', { name: 'Cấp lượt cho lớp cũ…' });
     fireEvent.click(linkBtn);
     expect(onOpenLegacyConvert).toHaveBeenCalledTimes(1);
+  });
+
+  const U4 = '10000000-0000-4000-8000-000000000004';
+  const withNewcomer = () => makePreview({
+    members: [
+      ...makePreview().members,
+      { user_id: U4, display_name: 'Học viên Mới', state: 'to_convert', expires_at: null },
+    ],
+    counts: { to_convert: 3, already_metered: 1, no_account: 1 },
+  });
+  const swapped = () => makePreview({
+    members: [
+      { user_id: U1, display_name: 'Nguyễn Minh An', state: 'to_convert', expires_at: null },
+      { user_id: U4, display_name: 'Học viên Mới', state: 'to_convert', expires_at: null },
+    ],
+  });
+  const openConfirm = () => {
+    render(
+      <ClassConvertLegacyDialog
+        open
+        cohortId={COHORT_ID}
+        cohortName="Lớp IELTS Cũ 6.5"
+        initialPreview={makePreview()}
+        onClose={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Cấp lượt cho lớp cũ' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
+    return dialog;
+  };
+
+  it.each([
+    ['someone joined', withNewcomer, 3],
+    ['one person was swapped for another', swapped, 2],
+  ])('sends nothing and shows the new list when %s after the page loaded', async (_label, latest, count) => {
+    convertApiMocks.getConvertClassPreview.mockResolvedValue(latest());
+    api.post.mockResolvedValueOnce({ status: 'converted', converted: [], skipped: [] });
+
+    const dialog = openConfirm();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cấp lượt' }));
+
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/vừa đổi.*Chưa cấp lượt cho ai/);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(within(dialog).getByText('Học viên Mới')).toBeTruthy();
+
+    // The admin reviews again: the confirm step names the new count, then sends once.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục' }));
+    expect(within(dialog).getByText(`${count} học viên`)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cấp lượt' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+  });
+
+  it('sends nothing when the list cannot be read again, and can be confirmed again', async () => {
+    convertApiMocks.getConvertClassPreview
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue(makePreview());
+    api.post.mockResolvedValueOnce({ status: 'converted', converted: [], skipped: [] });
+
+    const dialog = openConfirm();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cấp lượt' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/Chưa đọc lại được danh sách lớp/);
+    expect(api.post).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cấp lượt' }));
+    await screen.findByRole('dialog', { name: 'Kết quả cấp lượt cho lớp cũ' });
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up reading the list after 15 seconds instead of holding the dialog', async () => {
+    vi.useFakeTimers();
+    try {
+      convertApiMocks.getConvertClassPreview.mockImplementation((_id: string, signal?: AbortSignal) => (
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        })
+      ));
+      const dialog = openConfirm();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận cấp lượt' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_100); });
+      expect(within(dialog).getByRole('alert').textContent).toMatch(/Chưa đọc lại được danh sách lớp/);
+      expect((within(dialog).getByRole('button', { name: 'Xác nhận cấp lượt' }) as HTMLButtonElement).disabled).toBe(false);
+      expect(api.post).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says the check failed and lets the admin check again', async () => {
+    convertApiMocks.getConvertClassPreview
+      .mockRejectedValueOnce(makeHttpError(503, 'credits_unavailable', 'x'))
+      .mockResolvedValue(makePreview());
+    render(<AdminClassDetail cohortId={COHORT_ID} />);
+    await screen.findByText('Chưa kiểm được lớp này còn học viên dùng mã cũ hay không.');
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra lại' }));
+    await screen.findByText('Lớp này còn 2 học viên dùng mã cũ, chưa tính lượt');
+    expect(screen.queryByText('Chưa kiểm được lớp này còn học viên dùng mã cũ hay không.')).toBeNull();
+  });
+
+  it('reads the preview again on "Tải lại" and after a member is removed', async () => {
+    api.delete.mockResolvedValue({});
+    render(<AdminClassDetail cohortId={COHORT_ID} />);
+    await screen.findByText('Lớp này còn 2 học viên dùng mã cũ, chưa tính lượt');
+
+    convertApiMocks.getConvertClassPreview.mockResolvedValue(withNewcomer());
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }));
+    await screen.findByText('Lớp này còn 3 học viên dùng mã cũ, chưa tính lượt');
+
+    convertApiMocks.getConvertClassPreview.mockResolvedValue(
+      makePreview({ counts: { to_convert: 1, already_metered: 1, no_account: 1 } }),
+    );
+    await waitFor(() => expect((screen.getAllByRole('button', { name: /^Gỡ/ })[0] as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getAllByRole('button', { name: /^Gỡ/ })[0]);
+    const confirm = await screen.findByRole('dialog', { name: 'Gỡ học viên khỏi lớp?' });
+    fireEvent.click(within(confirm).getByRole('button', { name: /^Gỡ/ }));
+    await screen.findByText('Lớp này còn 1 học viên dùng mã cũ, chưa tính lượt');
+    expect(api.delete).toHaveBeenCalledTimes(1);
   });
 });

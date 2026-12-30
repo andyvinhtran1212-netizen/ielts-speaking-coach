@@ -53,11 +53,17 @@ export declare const CONVERT_CREDITS_MAX: number;
 export declare const CONVERT_NO_ACCOUNT_LABEL: string;
 export declare const CONVERT_UNCERTAIN_RETRY_MESSAGE: string;
 export declare const CONVERT_EFFECT_NOTE: string;
+export declare const CONVERT_ROSTER_CHANGED_MESSAGE: string;
+export declare const CONVERT_RECHECK_FAILED_MESSAGE: string;
 export declare const CONVERT_ALREADY_METERED_EMPTY: string;
 export declare function convertStateLabel(state: unknown): string;
 export declare function convertSkippedReasonLabel(reason: unknown): string;
 export declare function convertCountsLine(counts: Partial<Record<ConvertMemberState, number>> | null | undefined): string;
 export declare function convertBannerLine(toConvertCount: number): string;
+export declare function sameConvertAudience(
+  before: ConvertClassPreview | null | undefined,
+  after: ConvertClassPreview | null | undefined,
+): boolean;
 export declare function validateConvertDraft(
   draft: { credits: string; productId?: string },
   context: { preview: ConvertClassPreview | null; cohortId: string; requestKey: string },

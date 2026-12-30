@@ -6,7 +6,10 @@
 // - request_key UUID is minted ONCE per dialog open and reused across retries & MFA.
 // - Inputs (credits & product) lock permanently once the first send starts.
 // - status === 'replay' renders identically to 'converted'.
-// - Names in converted/skipped resolve from preview.members.
+// - The class list is read again right before the first send; when the people who
+//   would be converted differ from the ones shown, nothing is sent and the admin
+//   reviews the new list first.
+// - Names in converted/skipped resolve from preview.members by user_id.
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, Field } from '@/components/admin-directory-ui';
 import {
@@ -17,16 +20,21 @@ import {
 import {
   CONVERT_ALREADY_METERED_EMPTY,
   CONVERT_EFFECT_NOTE,
+  CONVERT_RECHECK_FAILED_MESSAGE,
+  CONVERT_ROSTER_CHANGED_MESSAGE,
   buildConvertOutcome,
   convertCountsLine,
   convertErrorView,
   convertStateLabel,
+  sameConvertAudience,
   validateConvertDraft,
   type ConvertClassBody,
   type ConvertClassOutcome,
   type ConvertClassPreview,
 } from '@/lib/admin-class-convert-model.mjs';
 import './class-convert-legacy-dialog.css';
+
+const RECHECK_TIMEOUT_MS = 15_000;
 
 type Props = {
   open: boolean;
@@ -59,6 +67,7 @@ export function ClassConvertLegacyDialog({
 
   const requestKeyRef = useRef('');
   const frozenBodyRef = useRef<ConvertClassBody | null>(null);
+  const recheckAbortRef = useRef<AbortController | null>(null);
   const openSessionRef = useRef(0);
   const mountedRef = useRef(true);
   const initialPreviewRef = useRef<ConvertClassPreview | null>(initialPreview);
@@ -73,6 +82,7 @@ export function ClassConvertLegacyDialog({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      recheckAbortRef.current?.abort();
     };
   }, []);
 
@@ -176,15 +186,56 @@ export function ClassConvertLegacyDialog({
     setStep('confirm');
   };
 
+  // Before the first send only: a resend must keep the same request untouched.
+  const recheckRoster = async (session: number): Promise<ConvertClassPreview | null> => {
+    const abort = new AbortController();
+    recheckAbortRef.current = abort;
+    const timer = setTimeout(() => abort.abort(), RECHECK_TIMEOUT_MS);
+    const isStale = () => !mountedRef.current || openSessionRef.current !== session;
+    try {
+      const latest = await getConvertClassPreview(cohortId, abort.signal);
+      if (isStale()) return null;
+      if (!Array.isArray(latest?.members) || !latest.counts) {
+        setError(CONVERT_RECHECK_FAILED_MESSAGE);
+        return null;
+      }
+      if (!sameConvertAudience(preview, latest)) {
+        setPreview(latest);
+        frozenBodyRef.current = null;
+        setStep('form');
+        setError(CONVERT_ROSTER_CHANGED_MESSAGE);
+        return null;
+      }
+      return latest;
+    } catch {
+      if (!isStale()) setError(CONVERT_RECHECK_FAILED_MESSAGE);
+      return null;
+    } finally {
+      clearTimeout(timer);
+      if (recheckAbortRef.current === abort) recheckAbortRef.current = null;
+    }
+  };
+
   const sendConvert = async () => {
     if (busy) return;
     const body = frozenBodyRef.current;
     if (!body) return;
     const session = openSessionRef.current;
-    setLocked(true);
     setBusy(true);
     setError(null);
     setCanRetry(false);
+    let roster = preview;
+    if (!locked) {
+      const latest = await recheckRoster(session);
+      if (!mountedRef.current || openSessionRef.current !== session) return;
+      if (!latest) {
+        setBusy(false);
+        return;
+      }
+      roster = latest;
+      setPreview(latest);
+      setLocked(true);
+    }
     try {
       const reply = await postConvertClass(body);
       if (!mountedRef.current || openSessionRef.current !== session) return;
@@ -194,7 +245,7 @@ export function ClassConvertLegacyDialog({
         setCanRetry(view.canRetry);
         return;
       }
-      const built = buildConvertOutcome(reply, preview, body.credits_per_member);
+      const built = buildConvertOutcome(reply, roster, body.credits_per_member);
       setOutcome(built);
       onConverted?.(built.summaryText);
     } catch (caught) {
@@ -300,7 +351,7 @@ export function ClassConvertLegacyDialog({
               disabled={busy || !frozenBodyRef.current}
               onClick={() => void sendConvert()}
             >
-              Xác nhận cấp lượt
+              {busy ? 'Đang kiểm tra danh sách…' : 'Xác nhận cấp lượt'}
             </button>
           ) : null}
           {locked && (busy || canRetry) ? (
