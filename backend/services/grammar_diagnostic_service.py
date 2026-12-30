@@ -668,6 +668,10 @@ def record_response(
     }
 
 
+# States that put a group on the review list, most certain first.
+REVIEW_STATE_RANK = {"CONFIRMED_REVIEW_NEED": 0, "PROVISIONAL_REVIEW_NEED": 1, "UNSTABLE": 2}
+
+
 def _classify(rows: list[dict[str, Any]]) -> dict[str, Any]:
     clean = [row for row in rows if not row.get("assistance_used")]
     wrong = [row for row in clean if not row.get("is_correct")]
@@ -681,6 +685,10 @@ def _classify(rows: list[dict[str, Any]]) -> dict[str, Any]:
         state = "CONFIRMED_STRENGTH"
     elif correct and not wrong:
         state = "PROVISIONAL_STRENGTH"
+    elif len(wrong) >= 2:
+        # Nothing right, but too few items or facets to confirm. Hiding this
+        # group told the weakest learners that nothing needed review.
+        state = "PROVISIONAL_REVIEW_NEED"
     else:
         state = "INSUFFICIENT_EVIDENCE"
     wrong_facets = Counter(str(row["process_facet"]) for row in wrong)
@@ -702,10 +710,10 @@ def _build_reports(session: dict[str, Any], responses: list[dict[str, Any]], con
     for row in responses:
         grouped[str(row["attribute_id"])].append(row)
     states = {attribute: _classify(grouped.get(attribute, [])) for attribute in ATTRIBUTES}
-    candidates = [attribute for attribute in ATTRIBUTES if states[attribute]["state"] in {"CONFIRMED_REVIEW_NEED", "UNSTABLE"}]
+    candidates = [attribute for attribute in ATTRIBUTES if states[attribute]["state"] in REVIEW_STATE_RANK]
     roots = [attribute for attribute in candidates if not (set(PREREQUISITES.get(attribute, [])) & set(candidates))]
     ranked = sorted(roots or candidates, key=lambda attr: (
-        0 if states[attr]["state"] == "CONFIRMED_REVIEW_NEED" else 1,
+        REVIEW_STATE_RANK[states[attr]["state"]],
         -states[attr]["incorrect"], -states[attr]["independent_items"], attr,
     ))
     priorities = []
@@ -731,7 +739,7 @@ def _build_reports(session: dict[str, Any], responses: list[dict[str, Any]], con
             "title": copy.get("learner_title_vi") or attribute,
             "state": data["state"],
             "confidence_label": "đã xác nhận" if data["state"] == "CONFIRMED_REVIEW_NEED" else "có khả năng",
-            "observed_pattern": f"Câu trả lời chưa ổn định khi {', '.join(dominant) or 'vận dụng quy tắc trong ngữ cảnh'}.",
+            "observed_pattern": f"Câu trả lời {'chưa đúng' if data['state'] == 'PROVISIONAL_REVIEW_NEED' else 'chưa ổn định'} khi {', '.join(dominant) or 'vận dụng quy tắc trong ngữ cảnh'}.",
             "risk": copy.get("ielts_facing_risk_vi") or "Lỗi lặp có thể làm giảm độ chính xác và rõ nghĩa.",
             "next_action": copy.get("next_action_vi") or "Ôn tuyến gợi ý và kiểm tra lại bằng mẫu chưa thấy.",
             "contrast_example": copy.get("contrast_example") or "",
@@ -755,6 +763,7 @@ def _build_reports(session: dict[str, Any], responses: list[dict[str, Any]], con
         "attribute_id": attribute,
         "title": content["learner_copy"].get(attribute, {}).get("learner_title_vi") or attribute,
     } for attribute in ATTRIBUTES if states[attribute]["state"] == "INSUFFICIENT_EVIDENCE"]
+    hidden_review_count = max(0, len(candidates) - len(priorities))
     learner = {
         "profile_kind": "Grammar Readiness Profile",
         "calibration": "structural_alpha",
@@ -762,6 +771,7 @@ def _build_reports(session: dict[str, Any], responses: list[dict[str, Any]], con
         "test_length": session["test_length"], "mode": session["mode"], "module": session["module"],
         "priorities": priorities, "strengths": strengths[:2],
         "insufficient_evidence": insufficient,
+        "hidden_review_count": hidden_review_count,
         "productive_note": "Bài tạo câu không nằm trong điểm chẩn đoán tự động. Chỉ bài do giáo viên giao và duyệt mới có nhận xét/điểm productive.",
     }
     educator = {

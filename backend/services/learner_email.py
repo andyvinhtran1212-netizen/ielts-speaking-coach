@@ -238,6 +238,15 @@ def _bank_lines() -> str:
     return "\n".join(lines)
 
 
+def _shortfall_transfer_block(code: str, missing: Optional[int]) -> str:
+    """ORDER-UNDERPAID-NO-ACCOUNT-1 (item 1041): where to send the missing part.
+    Same condition as ``orders.build_transfer``: no account number, no block
+    (``_bank_lines`` alone still names the bank)."""
+    if missing is None or not orders.enrollment_config().account_no:
+        return ""
+    return f"\n{_bank_lines()}\nSố tiền còn thiếu: {vnd(missing)}\nNội dung: {code}\n"
+
+
 def _needs_info_fields(payload: dict) -> dict:
     code = payload.get("order_code") or ""
     title = payload.get("product_title") or ""
@@ -274,16 +283,19 @@ def _needs_info_fields(payload: dict) -> dict:
         else:
             todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và bổ sung ở trang đơn bên dưới."
     lines = []
+    missing: Optional[int] = None
     if tuition is not None:
         lines.append(f"Đơn cần: {vnd(tuition)}")
     if received is not None:
         lines.append(f"Đã nhận: {vnd(received)}")
         if tuition is not None and int(tuition) > int(received):
-            lines.append(f"Còn thiếu: {vnd(int(tuition) - int(received))}")
+            missing = int(tuition) - int(received)
+            lines.append(f"Còn thiếu: {vnd(missing)}")
     message = (payload.get("admin_message") or "").strip()
     return {
         "info_sentence": info,
         "todo_sentence": todo,
+        "shortfall_transfer_block": _shortfall_transfer_block(code, missing) if kind == "underpaid" else "",
         "amount_lines": "\n".join(lines),
         "supplement_by": vn_time(payload.get("supplement_by")) or "",
         # Verbatim (FR-037): the admin's words, untouched.

@@ -499,3 +499,51 @@ def test_admin_flag_sql_keeps_a_concurrent_key_on_real_postgres():
             await engine.dispose()
 
     assert asyncio.run(_run()) == {"vocab_curated_enabled": True, "learner_v2": True}
+
+
+# ── FLAG-LAST-KNOWN-1 (1306 PR 2, D-1728) ────────────────────────────────────
+
+
+@pytest.mark.parametrize("mode", ("sync", "async"))
+@pytest.mark.parametrize("flag_key", ("learner_v2_all", "learner_v2"))
+def test_learner_v2_runtime_flags_hold_last_known_for_600s(monkeypatch, mode, flag_key):
+    t = [7000.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    all_on = flag_key == "learner_v2_all"
+    switch_on = flag_key == "learner_v2"
+    db = _db_for(monkeypatch, all_on, True, switch_on)
+
+    def _check():
+        if mode == "sync":
+            return feature_flags.is_learner_v2_enabled("u-1")
+        return asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run))
+
+    # Warm the runtime flag cache while DB is healthy.
+    assert _check() is True
+
+    # Outage within 600s keeps the last-known True value for the runtime flag.
+    db.fail.add("runtime_flags")
+    t[0] += 120.0
+    assert _check() is True
+
+    # Past 600s, runtime_flags falls back to False (deny).
+    t[0] += 500.0  # age = 620s > 600s
+    assert _check() is False
+
+
+def test_learner_v2_per_user_and_buyer_remain_fail_closed(monkeypatch):
+    t = [8000.0]
+    monkeypatch.setattr(runtime_flags.time, "monotonic", lambda: t[0])
+    db = _db_for(monkeypatch, False, True, True)
+    assert feature_flags.is_learner_v2_enabled("u-1") is True
+
+    # Even with runtime_flags warm and healthy, users.feature_flags error still denies.
+    db.fail.add("users")
+    assert feature_flags.is_learner_v2_enabled("u-1") is False
+
+    # Same for buyer entitlement read error (no last-known fallback).
+    db.fail.clear()
+    db.users["u-1"]["feature_flags"] = {"learner_v2": False}
+    db.owned["u-1"] = ["p-online"]
+    db.fail.add("entitlements")
+    assert feature_flags.is_learner_v2_enabled("u-1") is False

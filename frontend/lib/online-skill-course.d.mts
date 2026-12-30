@@ -1,4 +1,5 @@
 export type OnlineSkillCourse = {
+  slug: string | null;
   canRenew: boolean;
   renewOrderCode: string | null;
   renewCredits: number | null;

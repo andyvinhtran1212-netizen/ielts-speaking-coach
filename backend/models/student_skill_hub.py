@@ -25,6 +25,8 @@ class SkillHubResumeItem(BaseModel):
     state: Literal["in_progress", "draft"]
     href: str
     updated_at: Optional[str] = None
+    class_due_at: Optional[str] = None
+    class_closed: Optional[bool] = None
 
 
 class SkillHubStarterSession(BaseModel):

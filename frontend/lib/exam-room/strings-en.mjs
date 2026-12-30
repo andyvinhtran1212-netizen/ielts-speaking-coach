@@ -115,6 +115,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   otherTabOnceAudioWarning: 'Switching to this tab stops the recording in the other tab and resumes from the elapsed test time here. Any missed or remaining audio after the elapsed time cannot be replayed.',
   useThisTab: 'Use this tab',
   otherTabStuck: 'The other tab is not responding. Close it, then select Reload.',
+  tabLoadFailed: 'Could not load your saved answers. Check your connection, then select Reload.',
   reload: 'Reload',
 
   // Submission outcome (FR-034)

@@ -477,6 +477,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/questions/followup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Followup Question
+         * @description SPK-FOLLOWUP-1 (D-085 / D-475): generate one follow-up question after
+         *     the last graded Part 3 question of a self-selected practice session.
+         *
+         *     Flag ``SPEAKING_FOLLOWUP_ENABLED`` defaults to False (404 when off).
+         *     Idempotent: at most one ``question_type='followup'`` row per session.
+         */
+        post: operations["create_followup_question_sessions__session_id__questions_followup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/responses": {
         parameters: {
             query?: never;
@@ -3402,6 +3426,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/class/late-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Class Late Note
+         * @description Báo lượt làm bài lớp có nộp sau hạn mà chưa được ghi nhận vào sổ lớp hay không.
+         */
+        get: operations["get_class_late_note_api_class_late_note_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/advanced-vocab/hints/{code}": {
         parameters: {
             query?: never;
@@ -4382,6 +4426,23 @@ export interface paths {
          * @description Cross-module dashboard aggregator. Admin only. Cache-Control: 300s.
          */
         get: operations["get_admin_overview_admin_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/dashboard/exam-rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dashboard Exam Rooms */
+        get: operations["dashboard_exam_rooms_admin_dashboard_exam_rooms_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6137,6 +6198,10 @@ export interface paths {
         /**
          * List Instructor Metrics
          * @description Per-instructor oversight metrics. Admin-only (direct aggregate).
+         *
+         *     Mục 857 · D-1091: batched across all instructors with chunked IN filters
+         *     and full pagination (no N+1 per instructor, no 1,000-row truncation),
+         *     matching instructor_owned_essay_ids 2-branch derivation verbatim.
          */
         get: operations["list_instructor_metrics_admin_instructors_get"];
         put?: never;
@@ -9742,6 +9807,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listening/tests/dictation/session/{session_id}/practice-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Listening Dictation Practice Context
+         * @description What a reopened report needs to practise its wrong sentences again.
+         *
+         *     Only this report's own sentences are returned. The opening route
+         *     (``GET /tests/{id}/dictation``) sends every section's transcript, so the
+         *     page must not use it for a section the learner has not done.
+         */
+        get: operations["get_listening_dictation_practice_context_api_listening_tests_dictation_session__session_id__practice_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/listening/tests/dictation/flag": {
         parameters: {
             query?: never;
@@ -11034,9 +11123,9 @@ export interface paths {
         post?: never;
         /**
          * Admin Delete Map Image
-         * @description Sprint 13.5.6 — remove the generated map image so the admin can
-         *     regenerate with a different model or a refined description. Both
-         *     the Storage object and the payload metadata are cleared.
+         * @description Mục 941 · D-1215 — unlink the map image metadata from the exercise payload
+         *     so the admin can upload a replacement. The Storage object is intentionally
+         *     kept because in-progress/historical attempt snapshots may still reference it.
          */
         delete: operations["admin_delete_map_image_admin_listening_exercises__exercise_id__map_image_delete"];
         options?: never;
@@ -11129,9 +11218,8 @@ export interface paths {
         /**
          * Admin List Dictation Reports
          * @description Admin: list dictation sessions (newest first), filter theo external test
-         *     id và/hoặc học viên (user_query ilike email/tên). Mỗi item kèm danh tính
-         *     học viên (audit 2026-07-17: list từng trả user_id trần — admin không biết
-         *     "học viên nào"). Returns {items, total, limit, offset}.
+         *     id và/hoặc học viên (user_query accent-insensitive email/tên). Mỗi item kèm
+         *     danh tính học viên (audit 2026-07-17). Returns {items, total, limit, offset}.
          */
         get: operations["admin_list_dictation_reports_admin_listening_dictation_reports_get"];
         put?: never;
@@ -11606,12 +11694,12 @@ export interface paths {
         post?: never;
         /**
          * Admin Delete Diagram Image
-         * @description Sprint 20.14f-α — remove the diagram image so the admin can
-         *     re-upload (e.g. after a new render). Both the Storage object and
-         *     the `payload.template.image_*` metadata are cleared.
+         * @description Mục 941 · D-1215 — unlink the `payload.template.image_*` metadata so the
+         *     admin can re-upload. The Storage object is intentionally kept because
+         *     other questions and historical attempt snapshots may still reference it.
          *
          *     Status codes:
-         *       • 200 — deleted (or no-op if no image was present)
+         *       • 200 — unlinked (or no-op if no image was present)
          *       • 404 — question_id not found
          *       • 422 — wrong question_type
          */
@@ -12567,6 +12655,23 @@ export interface paths {
          * @description Xét đạt/chưa đạt bài tập buổi sau một lượt (10 chặng hoặc 1 kiểm tra lại).
          */
         post: operations["course_verdict_api_quiz_course_verdict_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quiz/sessions/{session_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Quiz Answer */
+        post: operations["check_quiz_answer_api_quiz_sessions__session_id__check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16986,6 +17091,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AdminRecordSpeakingBody */
+        AdminRecordSpeakingBody: {
+            /**
+             * Allow Partial
+             * @default false
+             */
+            allow_partial: boolean;
+        };
         /** AdminResponseRegradeResponse */
         AdminResponseRegradeResponse: {
             /**
@@ -17089,6 +17202,8 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Content Purged At */
+            content_purged_at?: string | null;
             /** Resume Expires At */
             resume_expires_at?: string | null;
             /** Resume Active */
@@ -17164,6 +17279,8 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Content Purged At */
+            content_purged_at?: string | null;
             /** Resume Expires At */
             resume_expires_at?: string | null;
             /** Resume Active */
@@ -17404,6 +17521,11 @@ export interface components {
             role?: ("user" | "student" | "instructor" | "admin") | null;
             /** Sessions Today */
             sessions_today?: number | null;
+            /**
+             * Sessions Today Lookup Failed
+             * @default false
+             */
+            sessions_today_lookup_failed: boolean;
             /** Cohort Name */
             cohort_name?: string | null;
             /** Cohort Names */
@@ -18023,8 +18145,10 @@ export interface components {
         };
         /**
          * AssignmentPatch
-         * @description Only `status` for now. Deadline/instruction edits would change what was
-         *     asked of students who have already answered, which needs its own thinking.
+         * @description Archive (close) or re-publish a give.
+         *
+         *     Mục 918 (D-1190): closing an active assignment that still accepts work
+         *     checks the shared opened-unsubmitted count from Mục 900 before archiving.
          */
         AssignmentPatch: {
             /**
@@ -18032,6 +18156,18 @@ export interface components {
              * @enum {string}
              */
             status: "published" | "archived";
+            /**
+             * Confirm Close
+             * @default false
+             */
+            confirm_close: boolean;
+            /** Confirmed Opened Unsubmitted */
+            confirmed_opened_unsubmitted?: number | null;
+            /**
+             * Confirmed Count Failed
+             * @default false
+             */
+            confirmed_count_failed: boolean;
         };
         /**
          * AssignmentUpdate
@@ -19158,6 +19294,13 @@ export interface components {
              */
             renderer_affinity: "legacy" | "next";
         };
+        /** ClassLateNoteResponse */
+        ClassLateNoteResponse: {
+            /** Late */
+            late: boolean;
+            /** Due At */
+            due_at?: string | null;
+        };
         /** ClassWeekOut */
         ClassWeekOut: {
             /** Cohort Id */
@@ -19267,6 +19410,11 @@ export interface components {
             window_days: number;
             /** Items */
             items: components["schemas"]["RepeatErrorItemOut"][];
+            /**
+             * Practice Events Unavailable
+             * @default false
+             */
+            practice_events_unavailable: boolean;
         };
         /** CohortScheduleSlotOut */
         CohortScheduleSlotOut: {
@@ -20337,6 +20485,39 @@ export interface components {
             /** Detail */
             detail: components["schemas"]["DictationPolicyDetail"] | components["schemas"]["DictationValidationIssue"][] | string;
         };
+        /** DictationPracticeAttempt */
+        DictationPracticeAttempt: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Test Id */
+            test_id: string;
+            /** Section Num */
+            section_num: number;
+            /** Units */
+            units: components["schemas"]["DictationUnit"][];
+            /**
+             * Grading Version
+             * @enum {string}
+             */
+            grading_version: "legacy-whitespace-v1" | "lexical-v2";
+            /** Reference Sha256 */
+            reference_sha256?: string | null;
+        };
+        /**
+         * DictationPracticeContextResponse
+         * @description What a reopened report needs to offer practice again; never a write.
+         */
+        DictationPracticeContextResponse: {
+            /** Session Id */
+            session_id: string;
+            attempt: components["schemas"]["DictationPracticeAttempt"] | null;
+            /** Audio Url */
+            audio_url: string | null;
+            /** Audio Duration Seconds */
+            audio_duration_seconds: number | null;
+            /** Section Count */
+            section_count: number | null;
+        };
         /** DictationPracticeRequest */
         DictationPracticeRequest: {
             /**
@@ -20756,6 +20937,8 @@ export interface components {
             confirmed_flips?: {
                 [key: string]: number;
             } | null;
+            /** Confirmed Opened Unsubmitted */
+            confirmed_opened_unsubmitted?: number | null;
         };
         /**
          * DuplicatesPreview
@@ -20864,6 +21047,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -21266,6 +21451,151 @@ export interface components {
             /** Href */
             href: string;
         };
+        /** ExamRoomBucketOut */
+        ExamRoomBucketOut: {
+            /** Started */
+            started: number;
+            /** Mature */
+            mature: number;
+            /** Submitted */
+            submitted: number;
+            /** Submitted Mature */
+            submitted_mature: number;
+            /** Unsubmitted After 24H */
+            unsubmitted_after_24h: number;
+            /** Open */
+            open: number;
+            /** Submit Rate */
+            submit_rate?: number | null;
+            /** Median Minutes */
+            median_minutes?: number | null;
+            /**
+             * Low Volume
+             * @default false
+             */
+            low_volume: boolean;
+            /** Restarted */
+            restarted?: number | null;
+            /** No Answer */
+            no_answer?: number | null;
+            /** Answered Incomplete */
+            answered_incomplete?: number | null;
+        };
+        /** ExamRoomDayOut */
+        ExamRoomDayOut: {
+            /** Started */
+            started: number;
+            /** Mature */
+            mature: number;
+            /** Submitted */
+            submitted: number;
+            /** Submitted Mature */
+            submitted_mature: number;
+            /** Unsubmitted After 24H */
+            unsubmitted_after_24h: number;
+            /** Open */
+            open: number;
+            /** Submit Rate */
+            submit_rate?: number | null;
+            /** Median Minutes */
+            median_minutes?: number | null;
+            /**
+             * Low Volume
+             * @default false
+             */
+            low_volume: boolean;
+            /** Restarted */
+            restarted?: number | null;
+            /** No Answer */
+            no_answer?: number | null;
+            /** Answered Incomplete */
+            answered_incomplete?: number | null;
+            /** Date */
+            date: string;
+        };
+        /** ExamRoomOut */
+        ExamRoomOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "listening" | "reading" | "speaking" | "writing" | "mock";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "unavailable" | "not_open";
+            /** Note */
+            note?: string | null;
+            /**
+             * Unsubmitted Label
+             * @default Chưa nộp sau 24 giờ
+             */
+            unsubmitted_label: string;
+            /**
+             * Median Includes Grading
+             * @default false
+             */
+            median_includes_grading: boolean;
+            /**
+             * Has Restarted
+             * @default false
+             */
+            has_restarted: boolean;
+            /**
+             * Has Speaking Split
+             * @default false
+             */
+            has_speaking_split: boolean;
+            last_7?: components["schemas"]["ExamRoomBucketOut"] | null;
+            prev_7?: components["schemas"]["ExamRoomBucketOut"] | null;
+            /** Days */
+            days?: components["schemas"]["ExamRoomDayOut"][];
+        };
+        /** ExamRoomsDailyOut */
+        ExamRoomsDailyOut: {
+            /** Days */
+            days: number;
+            /**
+             * Timezone
+             * @default Asia/Ho_Chi_Minh
+             */
+            timezone: string;
+            /** Generated At */
+            generated_at: string;
+            /** Window Start */
+            window_start: string;
+            /** Window End */
+            window_end: string;
+            /**
+             * Maturity Hours
+             * @default 24
+             */
+            maturity_hours: number;
+            /**
+             * Cache Ttl Seconds
+             * @default 300
+             */
+            cache_ttl_seconds: number;
+            /**
+             * Low Volume Threshold
+             * @default 20
+             */
+            low_volume_threshold: number;
+            /**
+             * Excluded Accounts Failed
+             * @default false
+             */
+            excluded_accounts_failed: boolean;
+            /** Disclaimer */
+            disclaimer: string;
+            /** Rooms */
+            rooms: components["schemas"]["ExamRoomOut"][];
+        };
         /** ExamScheduleResponse */
         ExamScheduleResponse: {
             /**
@@ -21470,6 +21800,51 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** FlashcardDueCountResponse */
+        FlashcardDueCountResponse: {
+            /** Count */
+            count: number;
+        };
+        /** FlashcardStackItem */
+        FlashcardStackItem: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Card Count */
+            card_count: number | null;
+            /**
+             * Count Failed
+             * @default false
+             */
+            count_failed: boolean;
+            /** Filter Config */
+            filter_config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Created At */
+            created_at?: string | null;
+        };
+        /** FlashcardStackListResponse */
+        FlashcardStackListResponse: {
+            /** Stacks */
+            stacks: components["schemas"]["FlashcardStackItem"][];
+        };
+        /** FlashcardStatsResponse */
+        FlashcardStatsResponse: {
+            /** Total Vocab */
+            total_vocab: number | null;
+            /** Total Reviewed */
+            total_reviewed: number | null;
+            /** Due Now */
+            due_now: number | null;
+            /** Manual Stacks */
+            manual_stacks: number | null;
+            /** Failures */
+            failures?: string[];
+        };
         /** FootTrafficDayRow */
         FootTrafficDayRow: {
             /** Date */
@@ -21575,6 +21950,11 @@ export interface components {
             grant_days?: number | null;
             /** Grant Credits */
             grant_credits?: number | null;
+            /**
+             * Client Request Id
+             * @description Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại
+             */
+            client_request_id?: string | null;
         };
         /**
          * GenerateAudioRequest
@@ -22399,6 +22779,8 @@ export interface components {
             conflicts: components["schemas"]["IncidentConflict"][];
             /** Dismiss Failed */
             dismiss_failed: string[];
+            /** Warnings */
+            warnings?: string[] | null;
         };
         /** IncidentConflict */
         IncidentConflict: {
@@ -22594,6 +22976,11 @@ export interface components {
             window_days: number;
             /** Items */
             items: components["schemas"]["RepeatErrorItemOut"][];
+            /**
+             * Practice Events Unavailable
+             * @default false
+             */
+            practice_events_unavailable: boolean;
             /** Cohort Name */
             cohort_name: string;
         };
@@ -23031,6 +23418,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -23072,6 +23461,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
         };
@@ -25689,6 +26080,8 @@ export interface components {
             tags?: string[] | null;
             /** Is Active */
             is_active?: boolean | null;
+            /** Confirm In Progress */
+            confirm_in_progress?: boolean | null;
             /** Prompt Image Url */
             prompt_image_url?: string | null;
             /** Prompt Image Public Id */
@@ -25698,6 +26091,11 @@ export interface components {
              * @description Dành riêng cho kỳ thi thử — ẩn khỏi ngân hàng đề của học viên (mig 170)
              */
             exam_only?: boolean | null;
+            /**
+             * Expected Prompt Text
+             * @description Mục 1260: bản prompt_text lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_prompt_text?: string | null;
         };
         /** PublicOverlapDecision */
         PublicOverlapDecision: {
@@ -25904,6 +26302,57 @@ export interface components {
             mastery?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * QuizCheckBody
+         * @description Single-question self-study server check request (SERVERCHECK-0108 FR-001).
+         */
+        QuizCheckBody: {
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Qid */
+            qid: string;
+            /** Answer Given */
+            answer_given: string;
+            /** Response Time Ms */
+            response_time_ms?: (number) | null;
+            /** Attempt No */
+            attempt_no?: (number) | null;
+            /**
+             * Review
+             * @default false
+             */
+            review: boolean;
+        };
+        /**
+         * QuizCheckResponse
+         * @description Single-question verdict and key returned only after persistence (or valid review read).
+         */
+        QuizCheckResponse: {
+            /** Client Id */
+            client_id: string;
+            /** Qid */
+            qid: string;
+            /** Is Correct */
+            is_correct: boolean;
+            /** Corrected */
+            corrected?: string | null;
+            /** Answer */
+            answer?: number | boolean | null;
+            /** Accept */
+            accept?: string[] | null;
+            /** Explain */
+            explain?: string | null;
+            /** Why Wrong */
+            why_wrong?: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
         };
         /** QuizSessionEndResponse */
         QuizSessionEndResponse: {
@@ -26411,6 +26860,11 @@ export interface components {
             to_user_id?: string | null;
             /** Reason */
             reason?: string | null;
+            /**
+             * Client Request Id
+             * @description Mã yêu cầu UUID chống cấp trùng khi mất mạng/gửi lại
+             */
+            client_request_id?: string | null;
         };
         /** RegradeAction */
         RegradeAction: {
@@ -27135,6 +27589,17 @@ export interface components {
             /** Revoked */
             revoked: number;
         };
+        /** SessionClassExpiredWork */
+        SessionClassExpiredWork: {
+            /** Session Id */
+            session_id: string;
+            /** Started At */
+            started_at?: string | null;
+            /** Saved */
+            saved: number;
+            /** Reviewable */
+            reviewable: boolean;
+        };
         /** SessionClassTask */
         SessionClassTask: {
             /** Item Id */
@@ -27147,6 +27612,7 @@ export interface components {
             submitted_at: string | null;
             /** Accepting */
             accepting: boolean;
+            expired_work?: components["schemas"]["SessionClassExpiredWork"] | null;
         };
         /** SessionCreate */
         SessionCreate: {
@@ -27238,8 +27704,15 @@ export interface components {
              * @default false
              */
             full_test_parts_lookup_failed: boolean;
+            /** Full Test P1 Id */
+            full_test_p1_id?: string | null;
             class_task?: components["schemas"]["SessionClassTask"] | null;
             previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
+            /**
+             * Followup Enabled
+             * @default false
+             */
+            followup_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -27829,6 +28302,10 @@ export interface components {
             href: string;
             /** Updated At */
             updated_at?: string | null;
+            /** Class Due At */
+            class_due_at?: string | null;
+            /** Class Closed */
+            class_closed?: boolean | null;
         };
         /** SkillHubStarter */
         SkillHubStarter: {
@@ -28760,6 +29237,11 @@ export interface components {
             self_practice_available: boolean;
             /** Lesson Id */
             lesson_id?: string | null;
+            /**
+             * Dictation Left
+             * @default false
+             */
+            dictation_left: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -28769,6 +29251,8 @@ export interface components {
             has_class: boolean;
             /** Items */
             items?: components["schemas"]["StudentAssignedItem"][];
+            /** Assigned Total Open */
+            assigned_total_open?: number | null;
             /** Repractice */
             repractice?: components["schemas"]["AssignedRepractice"][];
             /**
@@ -28868,6 +29352,18 @@ export interface components {
             why_wrong?: unknown;
             /** Hint */
             hint?: unknown;
+            /** Answer Word Count */
+            answer_word_count?: number | null;
+            /**
+             * Text Match Eligible
+             * @default false
+             */
+            text_match_eligible: boolean;
+            /**
+             * Accepts Vietnamese
+             * @default false
+             */
+            accepts_vietnamese: boolean;
         };
         /** StudentSkillHubResponse */
         StudentSkillHubResponse: {
@@ -28978,7 +29474,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /** Degraded */
-            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state" | "returning")[];
+            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state" | "returning" | "mock_exams")[];
         };
         /** StudentTodayResumeResponse */
         StudentTodayResumeResponse: {
@@ -29228,6 +29724,11 @@ export interface components {
             published?: boolean | null;
             /** Display Order */
             display_order?: number | null;
+            /**
+             * Expected Body Markdown
+             * @description Mục 1260: bản body_markdown lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_body_markdown?: string | null;
         };
         /** TodayCompletedCourse */
         TodayCompletedCourse: {
@@ -29314,6 +29815,11 @@ export interface components {
             review_href?: string | null;
             /** Total Errors */
             total_errors: number;
+            /**
+             * Practice Events Unavailable
+             * @default false
+             */
+            practice_events_unavailable: boolean;
         };
         /** TodayResumeItem */
         TodayResumeItem: {
@@ -29332,6 +29838,10 @@ export interface components {
             href: string;
             /** Expires At */
             expires_at?: string | null;
+            /** Class Due At */
+            class_due_at?: string | null;
+            /** Class Closed */
+            class_closed?: boolean | null;
         };
         /** TodayReturning */
         TodayReturning: {
@@ -31346,6 +31856,39 @@ export interface operations {
         };
     };
     list_questions_sessions__session_id__questions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_followup_question_sessions__session_id__questions_followup_post: {
         parameters: {
             query?: never;
             header?: {
@@ -36536,6 +37079,40 @@ export interface operations {
             };
         };
     };
+    get_class_late_note_api_class_late_note_get: {
+        parameters: {
+            query: {
+                kind: "reading" | "listening" | "speaking" | "writing";
+                attempt_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassLateNoteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     topic_hints_api_advanced_vocab_hints__code__get: {
         parameters: {
             query?: {
@@ -38493,6 +39070,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dashboard_exam_rooms_admin_dashboard_exam_rooms_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamRoomsDailyOut"];
                 };
             };
             /** @description Validation Error */
@@ -46728,7 +47338,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardStackListResponse"];
                 };
             };
             /** @description Validation Error */
@@ -46862,7 +47472,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardStackItem"];
                 };
             };
             /** @description Validation Error */
@@ -47059,7 +47669,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardDueCountResponse"];
                 };
             };
             /** @description Validation Error */
@@ -47127,7 +47737,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardStatsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -48009,6 +48619,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DictationStoredSessionResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+        };
+    };
+    get_listening_dictation_practice_context_api_listening_tests_dictation_session__session_id__practice_context_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPracticeContextResponse"];
                 };
             };
             /** @description Conflict */
@@ -50475,6 +51136,7 @@ export interface operations {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                audience?: ("exam_only" | "library") | null;
             };
             header?: {
                 authorization?: string | null;
@@ -50514,6 +51176,7 @@ export interface operations {
                 dry_run?: boolean;
                 published?: boolean;
                 mini?: boolean;
+                audience?: ("exam_only" | "library") | null;
             };
             header?: {
                 authorization?: string | null;
@@ -52452,6 +53115,7 @@ export interface operations {
         parameters: {
             query?: {
                 class_item?: string | null;
+                quiz_contract?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -52998,6 +53662,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_quiz_answer_api_quiz_sessions__session_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuizCheckBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizCheckResponse"];
                 };
             };
             /** @description Validation Error */
@@ -56845,7 +57546,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdminRecordSpeakingBody"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -65,7 +65,7 @@ class _Res:
 class _Q:
     def __init__(self, name, store):
         self.name, self.store = name, store
-        self.op, self.payload, self.filters, self.limit_n, self.order = "select", None, [], None, None
+        self.op, self.payload, self.filters, self.limit_n, self.order_by, self.window = "select", None, [], None, None, None
 
     def select(self, *a, **k): self.op = "select"; return self
     def insert(self, p): self.op = "insert"; self.payload = p; return self
@@ -75,7 +75,8 @@ class _Q:
     def in_(self, c, vals): self.filters.append(("in", c, [str(x) for x in vals])); return self
     def is_(self, c, v): self.filters.append(("is", c, v)); return self
     def limit(self, n, *a, **k): self.limit_n = n; return self
-    def order(self, c, desc=False, **k): self.order = (c, desc); return self
+    def order(self, c, desc=False, **k): self.order_by = (c, desc); return self
+    def range(self, start, end): self.window = (start, end); return self
 
     def _source(self):
         # The view = rows of writing_feedback whose version == essay.current_version.
@@ -103,11 +104,13 @@ class _Q:
         src = self._source()
         matched = [r for r in src if self._match(r)]
         if self.op == "select":
-            if self.order:
-                c, desc = self.order
+            if self.order_by:
+                c, desc = self.order_by
                 matched = sorted(matched, key=lambda r: r.get(c) or "", reverse=desc)
             if self.limit_n is not None:
                 matched = matched[:self.limit_n]
+            if self.window:
+                matched = matched[self.window[0]:self.window[1] + 1]
             return _Res([dict(r) for r in matched])
         if self.op == "update":
             for r in matched:        # matched are live refs into the base store
