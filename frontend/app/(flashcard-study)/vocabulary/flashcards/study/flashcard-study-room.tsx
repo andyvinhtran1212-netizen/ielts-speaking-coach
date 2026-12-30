@@ -346,11 +346,14 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   // A rating waiting for the server (sending, failed or behind an expired
   // session) is unsaved work: the bar says so and reload/leave are guarded.
   const unsaved = props.hasPending || props.busy ? 1 : 0;
-  // "Chưa lưu" without a second retry button: the card's own "Thử lưu lại" is it.
+  // Nothing is sent again by itself unless the session expired (it is sent on
+  // sign-in), so a failed save says "Chưa lưu được." No retry button on the bar:
+  // the card's own "Thử lưu lại" is the only one.
+  const failed = props.hasPending && failure !== null && props.session === 'active';
   const saveStatus: ExamRoomSaveStatus = props.busy
     ? { state: 'saving' }
-    // The bar's words are "đang thử lại": not for a rating the server turned down, which only the card's notice explains.
-    : unsaved > 0 && !canSkip ? { state: 'retrying', unsaved } : { state: 'idle' };
+    // Nor for a rating the server turned down: only the card's notice explains that one.
+    : unsaved > 0 && !canSkip ? { state: failed ? 'failed' : 'retrying', unsaved } : { state: 'idle' };
   return (
     <>
       <ExamRoomShell

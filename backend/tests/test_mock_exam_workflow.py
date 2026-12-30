@@ -121,18 +121,30 @@ class _Query:
         self.order_by = (field, desc)
         return self
 
+    @staticmethod
+    def _resolve_field(row, field):
+        if "->" not in field:
+            return row.get(field)
+        parts = field.replace("->>", "->").split("->")
+        cur = row.get(parts[0])
+        for key in parts[1:]:
+            if not isinstance(cur, dict):
+                return None
+            cur = cur.get(key)
+        return cur
+
     def _matches(self, row):
         for field, op, value, negate in self.filters:
+            left = self._resolve_field(row, field)
             if op == "is_":
-                is_null = row.get(field) is None
-                ok = is_null if value == "null" else (row.get(field) == value)
+                is_null = left is None
+                ok = is_null if value == "null" else (left == value)
             elif op == "gte":
-                left = row.get(field)
                 ok = left is not None and datetime.fromisoformat(
                     str(left).replace("Z", "+00:00"),
                 ) >= datetime.fromisoformat(str(value).replace("Z", "+00:00"))
             else:
-                ok = row.get(field) == value
+                ok = left == value
             if negate:
                 ok = not ok
             if not ok:
@@ -4664,7 +4676,7 @@ def test_admin_can_unstick_a_speaking_pending_sitting(fake_db, svc, wf):
                               "sitting_id": str(s["id"]), "status": "submitted"})
     fake_db.seed("responses", {"id": str(uuid4()), "session_id": sess})
 
-    out = svc.admin_record_speaking(s["id"], "admin-1")
+    out = svc.admin_record_speaking(s["id"], "admin-1", allow_partial=True)
 
     assert out["status"] == "all_submitted"
     assert svc.get_sitting(s["id"])["speaking_session_ids"] == [sess]
@@ -4706,7 +4718,7 @@ def test_admin_unstick_is_idempotent(fake_db, svc):
     fake_db.seed("sessions", {"id": sess, "user_id": str(u),
                               "sitting_id": str(s["id"]), "status": "submitted"})
     fake_db.seed("responses", {"id": str(uuid4()), "session_id": sess})
-    svc.admin_record_speaking(s["id"], "admin-1")
+    svc.admin_record_speaking(s["id"], "admin-1", allow_partial=True)
     svc.admin_record_speaking(s["id"], "admin-1")       # must not raise
     assert svc.get_sitting(s["id"])["speaking_session_ids"] == [sess]
 

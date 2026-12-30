@@ -204,7 +204,10 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
     abortRef.current = controller;
     const generation = ++generationRef.current;
     const body = { task1_text: textsRef.current.task1, task2_text: textsRef.current.task2 };
-    report({ state: 'saving', lastSavedAt: lastSavedAtRef.current });
+    // An automatic retry keeps "Not saved. Retrying…" on the bar instead of flashing "Saving…".
+    report(retryRef.current > 0
+      ? { state: 'retrying', lastSavedAt: lastSavedAtRef.current, unsaved: 1 }
+      : { state: 'saving', lastSavedAt: lastSavedAtRef.current });
     const request = saveWriting(body, { keepalive, signal: controller.signal }).then(() => {
       if (generation !== generationRef.current) return;
       ackedRef.current = { task1: body.task1_text, task2: body.task2_text };
@@ -225,7 +228,8 @@ export function MockWritingRoom(props: MockWritingRoomProps) {
         report({ state: 'retrying', lastSavedAt: lastSavedAtRef.current, unsaved: 1 });
         timerRef.current = window.setTimeout(() => { timerRef.current = null; void flush(); }, RETRY_MS);
       } else {
-        report({ state: 'failed', lastSavedAt: lastSavedAtRef.current, unsaved: 1, onRetry: () => { retryRef.current = 0; void flush(); } });
+        // The dirty text is still re-sent every SAVE_DELAY_MS (below), so the bar keeps "Retrying…" next to Retry.
+        report({ state: 'failed', stopped: false, lastSavedAt: lastSavedAtRef.current, unsaved: 1, onRetry: () => { retryRef.current = 0; void flush(); } });
       }
     }).finally(() => {
       if (generation === generationRef.current) {

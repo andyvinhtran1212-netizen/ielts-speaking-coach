@@ -29,6 +29,7 @@ import {
   normalizeDictationBundle,
   normalizeDictationAttempt,
   normalizeDictationGrade,
+  normalizeDictationPracticeContext,
   normalizeDictationReceipt,
   normalizeDictationReceiptReport,
   normalizeDictationStoredReport,
@@ -184,6 +185,10 @@ function replayDictationAudio(player: AudioPlayerElement | null, hasTiming: bool
   }
 }
 
+const dictationPracticeContextPath = (sessionId: string) => (
+  `/api/listening/tests/dictation/session/${encodeURIComponent(sessionId)}/practice-context`
+);
+
 /** One dictation session: loading, answers, saving, receipts and the retry run; shared by both trees. */
 export function useListeningDictationSession() {
   const searchParams = useSearchParams();
@@ -212,6 +217,9 @@ export function useListeningDictationSession() {
   const [flagged, setFlagged] = useState<Set<number>>(new Set());
   const [retryWrong, setRetryWrong] = useState<RetryWrongState | null>(null);
   const [retryAttemptsByIdx, setRetryAttemptsByIdx] = useState<Record<number, number>>({});
+  // Read again for a reopened report. Kept apart from `attempt`, so nothing that
+  // reacts to a live attempt (playback evidence, saving) wakes up for it.
+  const [reopened, setReopened] = useState<{ sessionId: string; accountId: string; attempt: any; audio: any; section_count: number | null } | null>(null);
   const [isMac, setIsMac] = useState(false);
   const retainedSessionRef = useRef<{ sessionId: string; accountId: string } | null>(null);
   const retryRunRef = useRef(0);
@@ -505,6 +513,18 @@ export function useListeningDictationSession() {
     }
   }, [classQuery, params?.testId, readReceipt, reconcile, user?.id]);
 
+  // The report is complete without this, so a refusal or a lost connection
+  // leaves it alone: no message, only the two extra actions stay away.
+  const loadPracticeContext = useCallback(async (stored: any, sequence: number, accountId: string) => {
+    try {
+      const context = normalizeDictationPracticeContext(
+        await window.api.get<components['schemas']['DictationPracticeContextResponse']>(dictationPracticeContextPath(stored.session_id)), stored,
+      );
+      if (bootSequenceRef.current !== sequence || accountRef.current !== accountId) return;
+      setReopened({ sessionId: stored.session_id, accountId, ...context });
+    } catch {}
+  }, []);
+
   const boot = useCallback(async (sequence: number, accountId: string, retainAttempt = false) => {
     if (!params) throw new Error('Đường dẫn bài hoặc báo cáo không hợp lệ: mã thiếu, sai hoặc bị lặp.');
     const ready = await whenGlobalReady(() => !!window.api?.get, 'window.api (Listening Dictation)');
@@ -530,6 +550,7 @@ export function useListeningDictationSession() {
           : { title: stored.section_title || `Section ${stored.section_num ?? '?'}`, section_num: stored.section_num, sentences: references }
       ));
       setResults(resultsFromReport(stored, length)); setSaveState('saved'); setPhase('complete');
+      if (!retainAttempt && stored.test_id && stored.section_num) void loadPracticeContext(stored, sequence, accountId);
       return;
     }
     const normalized = normalizeDictationBundle(await window.api.get(
@@ -546,7 +567,7 @@ export function useListeningDictationSession() {
       window.location.replace(url.toString());
     } else if (target) await selectSection(target);
     else setPhase('picker');
-  }, [params, selectSection]);
+  }, [loadPracticeContext, params, selectSection]);
 
   useEffect(() => {
     if (typeof navigator === 'undefined') return;
@@ -572,6 +593,7 @@ export function useListeningDictationSession() {
       setRetryAttemptsByIdx({});
     }
     setRetryWrong(null);
+    setReopened(null);
     setRetiredAttempt(false);
     retryRunRef.current += 1;
     retryGradeSeqRef.current += 1;
@@ -626,8 +648,15 @@ export function useListeningDictationSession() {
     ), [])
   ), [results]);
 
+  const practiceContext = reopened && user?.id && reopened.sessionId === params?.sessionId
+    && reopened.sessionId === report?.session_id && reopened.accountId === user.id ? reopened : null;
+  // The attempt whose sentences can be practised again: this visit's own, or
+  // the one read back for the reopened report.
+  const retryAttempt = practiceContext?.attempt || attempt;
+  const retryAudio = practiceContext?.audio || bundle;
+
   const startRetryWrong = useCallback((indices: number[]) => {
-    if (!attempt || !indices.length) return;
+    if (!retryAttempt || !indices.length) return;
     audioRef.current?.pause?.();
     retryRunRef.current += 1;
     retryGradeSeqRef.current += 1;
@@ -641,7 +670,7 @@ export function useListeningDictationSession() {
       grading: false,
       error: '',
     });
-  }, [attempt]);
+  }, [retryAttempt]);
 
   const exitRetryWrong = useCallback(() => {
     audioRef.current?.pause?.();
@@ -651,7 +680,7 @@ export function useListeningDictationSession() {
   }, []);
 
   const gradeRetryWrong = useCallback(async () => {
-    if (!section || !attempt || !retryWrong || retryWrong.stage !== 'active' || retryWrong.grading) return;
+    if (!section || !retryAttempt || !retryWrong || retryWrong.stage !== 'active' || retryWrong.grading) return;
     const idx = retryWrong.queue[retryWrong.cursor];
     const usedAttempts = retryAttemptsByIdx[idx] || 0;
     if (!retryWrong.editing || usedAttempts >= MAX_RETRY_WRONG_ATTEMPTS) return;
@@ -664,12 +693,12 @@ export function useListeningDictationSession() {
     const gradeSeq = ++retryGradeSeqRef.current;
     const accountId = user?.id;
     const submittedAnswer = retryWrong.answer;
-    const unit = attempt.units?.[idx];
+    const unit = retryAttempt.units?.[idx];
     const reference = typeof unit?.text === 'string' ? unit.text : section.sentences?.[idx];
     setRetryWrong((prev) => (prev ? { ...prev, grading: true, error: '' } : prev));
     try {
-      const path = `/api/listening/tests/dictation/attempts/${encodeURIComponent(attempt.attempt_id)}/sentences/${idx}/practice`;
-      const policy = dictationPolicyAcknowledgement(attempt);
+      const path = `/api/listening/tests/dictation/attempts/${encodeURIComponent(retryAttempt.attempt_id)}/sentences/${idx}/practice`;
+      const policy = dictationPolicyAcknowledgement(retryAttempt);
       const reply = await window.api.postWith(path, { user_transcript: submittedAnswer });
       const canonical = normalizeDictationGrade(reply, policy, {
         reference,
@@ -727,7 +756,7 @@ export function useListeningDictationSession() {
         };
       });
     }
-  }, [attempt, retryAttemptsByIdx, retryWrong, section, user?.id]);
+  }, [retryAttempt, retryAttemptsByIdx, retryWrong, section, user?.id]);
 
   const resetRetryWrongCurrent = useCallback(() => {
     setRetryWrong((prev) => {
@@ -927,18 +956,24 @@ export function useListeningDictationSession() {
   const opCounts = visibleReport?.error_trends?.op_counts || {};
   const canRestartSection = saveState === 'saved';
   const canRetryWrong = Boolean(
-    attempt
+    retryAttempt
     && saveState === 'saved'
     && (
-      !params?.sessionId
+      practiceContext?.attempt
+      || !params?.sessionId
       || (retainedSessionRef.current?.sessionId === params.sessionId
           && retainedSessionRef.current?.accountId === user?.id)
     )
     && wrongSentenceIndices.length > 0,
   );
+  // A report opened by link has no section list in memory: the page opens the
+  // list by its own address. Homework keeps its own "Xem các phần" link.
+  const otherSectionsHref = !classItem && report?.test_id && (practiceContext?.section_count ?? 0) > 1
+    ? `/listening/dictation/session?test_id=${encodeURIComponent(report.test_id)}` : null;
+  const retryAudioRefetchUrl = practiceContext?.attempt ? dictationPracticeContextPath(practiceContext.sessionId) : null;
   const policyVersion = report?.grading_version || attempt?.grading_version || pendingReceipt?.submission?.grading_version || LEGACY_DICTATION_POLICY;
   const retryActiveIdx = retryWrong?.stage === 'active' ? retryWrong.queue[retryWrong.cursor] : null;
-  const retryUnit = retryActiveIdx != null ? attempt?.units?.[retryActiveIdx] : null;
+  const retryUnit = retryActiveIdx != null ? retryAttempt?.units?.[retryActiveIdx] : null;
   const retryTiming = retryActiveIdx != null ? (retryUnit?.timing || section?.timings?.[retryActiveIdx] || null) : null;
   const retryHints = retryActiveIdx != null ? (retryUnit?.hints || section?.hints?.[retryActiveIdx] || []) : [];
   const retryResult = retryActiveIdx != null ? (retryWrong?.latestGrades[retryActiveIdx] || null) : null;
@@ -961,6 +996,7 @@ export function useListeningDictationSession() {
     gradeRetryWrong, resetRetryWrongCurrent, advanceRetryWrong, wrongSentenceIndices, report, visibleReport,
     opCounts, canRestartSection, canRetryWrong, policyVersion, retryActiveIdx, retryTiming, retryHints,
     retryResult, retryAttemptsExhausted, retryShowResult, retryPassedCount, retryStillWrong,
+    retryAudio, retryAudioRefetchUrl, otherSectionsHref,
   };
 }
 
@@ -975,6 +1011,7 @@ export function ListeningDictationSession() {
     gradeRetryWrong, resetRetryWrongCurrent, advanceRetryWrong, wrongSentenceIndices, report, visibleReport,
     opCounts, canRestartSection, canRetryWrong, policyVersion, retryActiveIdx, retryTiming, retryHints,
     retryResult, retryAttemptsExhausted, retryShowResult, retryPassedCount, retryStillWrong,
+    retryAudio, retryAudioRefetchUrl, otherSectionsHref,
   } = useListeningDictationSession();
   if (retiredAttempt) return <CorePlayerRetiredNotice backHref={classItem ? '/course/assigned' : '/listening'} className="dict-next-shell" />;
   if (phase === 'loading') return <main className="dict-next-shell"><p className="dict-next-state">Đang tải bài chép chính tả…</p></main>;
@@ -1028,7 +1065,7 @@ export function ListeningDictationSession() {
       </div>
       <div className="dict-next-progress"><div><strong>{section.title}</strong><span>Câu {retryActiveIdx + 1} / {section.sentences.length}</span></div><div className="dict-next-dots" role="list" aria-label="Tiến độ luyện lại">{retryWrong.queue.map((idx, pos) => { const itemResult = retryWrong.latestGrades[idx]; return <span role="listitem" aria-label={`Câu ${idx + 1}`} className={`${pos === retryWrong.cursor ? 'is-current' : ''} ${itemResult ? ((itemResult.score ?? -1) >= 1 ? 'is-perfect' : (itemResult.score ?? -1) >= .5 ? 'is-partial' : 'is-low') : ''}`} key={idx} />; })}</div></div>
       <div className="dict-next-stage is-listen"><div className="dict-next-stage-head"><b>1</b><div><h2>Nghe câu</h2><p>{dictationListenHint(Boolean(retryTiming), retryActiveIdx, section.cue_start)}</p></div></div>
-        <audio-player ref={attachAudio as any} src={bundle.audio_url} duration-hint={bundle.audio_duration_seconds} segment-start={retryTiming?.start} segment-end={retryTiming?.end} auto-loop={retryTiming ? 'true' : undefined} />
+        <audio-player ref={attachAudio as any} src={retryAudio.audio_url} refetch-url={retryAudioRefetchUrl ?? undefined} duration-hint={retryAudio.audio_duration_seconds} segment-start={retryTiming?.start} segment-end={retryTiming?.end} auto-loop={retryTiming ? 'true' : undefined} />
         {!retryTiming ? <PreviousSentence index={retryActiveIdx} sentences={section.sentences} /> : null}
         {retryHints.length ? <div className="dict-next-hints"><span>Tên riêng</span>{retryHints.map((hint: string) => <b key={hint}>{hint}</b>)}</div> : null}
       </div>
@@ -1080,7 +1117,7 @@ export function ListeningDictationSession() {
         <a href="/course/assigned">Về lớp của tôi</a>
         <a href={assignedDictationPath}>Xem các phần chép chính tả</a>
       </div> : null}
-      {!classItem ? <div className="dict-next-actions"><button type="button" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại section</button>{bundle.sections.length > 1 ? <button type="button" onClick={openPicker}>Chọn section khác</button> : null}<a href="/listening">Về Listening</a></div> : null}
+      {!classItem ? <div className="dict-next-actions"><button type="button" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại section</button>{bundle.sections.length > 1 ? <button type="button" onClick={openPicker}>Chọn section khác</button> : otherSectionsHref ? <a href={otherSectionsHref}>Chọn section khác</a> : null}<a href="/listening">Về Listening</a></div> : null}
     </section> : null}
 
     {flagIndex != null ? <div className="dict-next-modal" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setFlagIndex(null); }}><section role="dialog" aria-modal="true" aria-labelledby="flag-title"><h2 id="flag-title">Báo lỗi — câu {flagIndex + 1}</h2><p>Chọn loại lỗi hoặc mô tả cụ thể để đội nội dung kiểm tra.</p><p className="dict-next-reference"><span>Transcript đã lưu</span>{flagContext(flagIndex)?.reference}</p><div className="dict-next-flag-options">{[['audio_unclear', 'Audio khó nghe'], ['transcript_wrong', 'Transcript sai'], ['timing_wrong', 'Cắt đoạn sai']].map(([value, label]) => <button className={flagCategory === value ? 'is-selected' : ''} type="button" onClick={() => setFlagCategory(value)} key={value}>{label}</button>)}</div><textarea autoFocus aria-label="Mô tả lỗi" value={flagNote} onChange={(event) => setFlagNote(event.target.value)} placeholder="Mô tả thêm…" />{flagError ? <p role="alert" className="dict-next-inline-error">{flagError}</p> : null}<div className="dict-next-actions"><button type="button" onClick={() => setFlagIndex(null)}>Hủy</button><button className="is-primary" type="button" disabled={flagging} onClick={() => void submitFlag()}>{flagging ? 'Đang gửi…' : 'Gửi báo lỗi'}</button></div></section></div> : null}
