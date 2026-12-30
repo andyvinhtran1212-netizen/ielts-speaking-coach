@@ -217,8 +217,7 @@ describe('back to back (FR-014, Scenario 5)', () => {
 
   it('the Reading "Submit section" box lists the blank questions the page reported', async () => {
     const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => {
-      cb({ name: 'exam-room:mock:sit-1' });
-      return new Promise(() => {});
+      return Promise.resolve(cb({ name: 'exam-room:mock:sit-1' }));
     });
     vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
     const s = state({ readingSubmittedAt: null }, {
@@ -249,8 +248,7 @@ describe('back to back (FR-014, Scenario 5)', () => {
   it('"Submit section" goes through the frame box to the runner submit', async () => {
     // This tab holds the write lock (the frame's guard, FR-013).
     const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => {
-      cb({ name: 'exam-room:mock:sit-1' });
-      return new Promise(() => {});
+      return Promise.resolve(cb({ name: 'exam-room:mock:sit-1' }));
     });
     vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
     const onSubmitSection = vi.fn(() => Promise.resolve());
