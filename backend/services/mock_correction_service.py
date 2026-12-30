@@ -224,14 +224,18 @@ def content_version_unavailable_message(message: str) -> str:
     return "Không tìm thấy một content version hiện hành duy nhất cho đề."
 
 
-def scored_paper_blockers(skill: str, test_id: str, *, db=None) -> list[str]:
-    """Return item ids that must not enter an auto-scored delivery."""
+def scored_paper_blockers(skill: str, test_id: str, *, db=None, expected: int = 40) -> list[str]:
+    """Return item ids that must not enter an auto-scored delivery.
+
+    ``expected`` is the paper's own number of questions (a short exam paper has
+    fewer than 40); one reviewed row per question is required either way.
+    """
     rows = _current_explanation_rows(
         skill, test_id, db=db, tolerate_unavailable=False
     )
     if not rows:  # non-Cambridge/legacy content keeps the existing contract
         return []
-    if len(rows) != 40:
+    if len(rows) != expected:
         return ["paper_missing_web_objects"]
     return [
         str(row.get("object_id")) for row in rows
@@ -432,17 +436,20 @@ def _effective_policy(skill: str, attempt: dict) -> dict:
             "capture_required": bool(class_policy.get("post_test_capture_required", True)),
             "result_released": True,
         }
-    test = _one(
-        _test_table(skill), attempt.get("test_id"),
+    test_cols = (
         "id,public_practice_enabled,web_explanation_mode,"
-        "web_explanations_released_at,web_explanation_content_version",
-    ) or {}
+        "web_explanations_released_at,web_explanation_content_version"
+    )
+    if skill == "listening":
+        test_cols += ",test_type"
+    test = _one(_test_table(skill), attempt.get("test_id"), test_cols) or {}
+    capture_required = not (skill == "listening" and test.get("test_type") == "practice")
     return {
         "scope": "public_practice",
         "mode": test.get("web_explanation_mode") or "disabled",
         "released_at": test.get("web_explanations_released_at"),
         "content_version": test.get("web_explanation_content_version"),
-        "capture_required": True,
+        "capture_required": capture_required,
         "result_released": bool(test.get("public_practice_enabled")),
     }
 

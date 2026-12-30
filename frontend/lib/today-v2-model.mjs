@@ -51,6 +51,8 @@ function normalizeResume(value) {
   return {
     kind: row.kind, title, href,
     progress: done !== null && total ? { done, total } : null,
+    classDueAt: textOf(row.class_due_at) || null,
+    classClosed: typeof row.class_closed === 'boolean' ? row.class_closed : null,
   };
 }
 
@@ -179,7 +181,10 @@ function normalizeRepeatError(value) {
   const of = countOf(row?.of);
   const total = countOf(row?.total_errors);
   if (!row || !label || !count || !of || total === null) return null;
-  return { label, count, of, totalErrors: total, reviewHref: safePath(row.review_href) };
+  return {
+    label, count, of, totalErrors: total, reviewHref: safePath(row.review_href),
+    practiceUnread: row.practice_events_unavailable === true,
+  };
 }
 
 function normalizeNextLesson(value) {
@@ -217,7 +222,13 @@ function normalizeMockExam(value) {
   const href = safePath(row?.href);
   const title = textOf(row?.title);
   if (!row || !href || !title) return null;
-  return { title, href, state: textOf(row.state), closesAt: textOf(row.closes_at) || null };
+  return {
+    title,
+    href,
+    state: textOf(row.state),
+    closesAt: textOf(row.closes_at) || null,
+    hasSittingInProgress: row.has_sitting_in_progress === true,
+  };
 }
 
 /**
@@ -233,6 +244,7 @@ export function normalizeToday(value) {
   const cursor = objectOf(row.new_results_cursor);
   const nextLesson = normalizeNextLesson(row.next_lesson);
   const newResults = listOf(row.new_results).map(normalizeResult).filter(Boolean);
+  const seenKeys = new Set(listOf(row.new_results).filter((item) => objectOf(item)?.seen === true).map((item) => item.key));
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
@@ -251,8 +263,9 @@ export function normalizeToday(value) {
     orders: listOf(row.orders_open).map(normalizeOrder).filter(Boolean),
     goal: normalizeGoal(row.goal),
     newResults,
-    // The rows not scrolled to yet; `newResults` may also hold seen ones (`mergeToday`).
-    unseenKeys: newResults.map((result) => result.key),
+    // The rows not scrolled to yet. The server also sends the latest seen ones
+    // (item 749); a backend that does not say `seen` yet only sends unseen rows.
+    unseenKeys: newResults.map((result) => result.key).filter((key) => !seenKeys.has(key)),
     seenCursor: textOf(cursor?.seen_until) && textOf(cursor?.seen_key)
       ? { seen_until: textOf(cursor.seen_until), seen_key: textOf(cursor.seen_key) } : null,
     repeatError: normalizeRepeatError(row.repeat_error),
@@ -278,11 +291,17 @@ const TODAY_PARTS = {
 const STATE_PARTS = ['access', 'assigned', 'course_state'];
 const STATE_FIELDS = ['state', 'banner', 'hasClass', 'trialTodayLeft'];
 
+/** True when a part behind `state` was not read, so "no_course" may be wrong. */
+export function stateUnread(today) {
+  return STATE_PARTS.some((part) => today.degraded.has(part));
+}
+
 /**
  * Item 615: a quiet re-read laid over the page on screen, part by part. A part
  * that failed this time keeps what is shown; every other part is the new one.
- * Results already shown stay below the new ones, although the server stops
- * sending them once they are marked seen.
+ * The results are the server's list as it is: it keeps the latest seen ones
+ * itself (item 749), at most two unseen and two seen (spec 0063 FR-025), so rows
+ * held over here would pile up past that and outlive their three days.
  */
 export function mergeToday(shown, fresh) {
   const merged = { ...fresh, degraded: new Set(fresh.degraded) };
@@ -298,7 +317,6 @@ export function mergeToday(shown, fresh) {
     const had = new Set(shown.newResults.map((result) => result.key));
     // An answer that left before "seen" was saved still sends the seen rows.
     merged.unseenKeys = fresh.unseenKeys.filter((key) => !had.has(key) || shown.unseenKeys.includes(key));
-    merged.newResults = [...fresh.newResults.filter((result) => !had.has(result.key)), ...shown.newResults];
   }
   return merged;
 }
@@ -566,6 +584,7 @@ export function hasAssignedWork(today) {
     || (today.dueLater || 0) > 0
     || (today.overdueOld || 0) > 0
     || listOf(today.mockExams).length > 0
+    || isDegraded(today.degraded, 'mock_exams')
   );
 }
 
@@ -582,6 +601,7 @@ export function emptyDay(today) {
     && !today.completedCourse
     && !hasAssignedWork(today)
     && !today.degraded?.has('assigned')
+    && !today.degraded?.has('mock_exams')
     // A failed lesson/progress read is not "no lesson" (D-337 HOLD).
     && !today.degraded?.has('course_state')
   );

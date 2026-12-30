@@ -227,6 +227,97 @@ describe('flag on: the practice room', () => {
   });
 });
 
+// D-1593 / QUIZ-FINISH-STATUS-STUCK-1
+describe('flag on: the bar when the last save of the run fails', () => {
+  const bar = () => document.querySelector('[data-tone]')!.textContent;
+  const down = async () => { throw Object.assign(new Error('unavailable'), { status: 503 }); };
+  const retryButtons = () => screen.queryAllByRole('button', { name: 'Thử lưu lại' });
+  const result = () => screen.findByRole('heading', { name: 'Xong phiên' });
+  async function answerAll() {
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(await screen.findByRole('button', { name: 'first' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Câu tiếp theo' }));
+    }
+  }
+
+  it('a save past its deadline: "Chưa lưu được.", "Đang lưu…" while trying again, then saved', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      progress.mockImplementation(() => new Promise(() => {}));
+      render(<QuizPlayer />);
+      await answerAll();
+      await waitFor(() => expect(bar()).toBe('Đang lưu…'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      await result();
+      expect(bar()).toBe('Chưa lưu được.');
+      expect(retryButtons()).toHaveLength(1);
+
+      fireEvent.click(retryButtons()[0]);
+      expect(bar()).toBe('Đang lưu…');
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(bar()).toBe('Chưa lưu được.');
+      expect(retryButtons()).toHaveLength(1);
+
+      progress.mockImplementation(async () => ({ ok: true }));
+      fireEvent.click(retryButtons()[0]);
+      await waitFor(() => expect(bar()).toMatch(/^Đã lưu lúc/));
+      expect(retryButtons()).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a save that failed during the run and again at the end: "Chưa lưu được.", not "đang thử lại"', async () => {
+    progress.mockImplementation(down);
+    // Long enough for a save during the run, which marks the run unconfirmed.
+    const payload = bankPayload();
+    payload.questions = ['alpha', 'beta', 'gamma', 'delta'].flatMap((key) => ['meaning', 'form'].map((skill) => (
+      { ...payload.questions[0], qid: `${key}-${skill}`, item_key: key, skill, prompt: `Meaning of ${key} (${skill})?` })));
+    bankRead.mockImplementation(async () => payload);
+    render(<QuizPlayer />);
+    let warned = false;
+    for (let i = 0; i < 8; i += 1) {
+      fireEvent.click(await screen.findByRole('button', { name: 'first' }));
+      const next = await screen.findByRole('button', { name: 'Câu tiếp theo' });
+      await act(async () => {});
+      warned = warned || bar() === 'Chưa lưu được, đang thử lại';
+      fireEvent.click(next);
+    }
+    await result();
+    expect(warned).toBe(true);
+    expect(bar()).toBe('Chưa lưu được.');
+  });
+
+  it('the network back on the result page: sent by itself, and the bar says saved though the run is still to be closed', async () => {
+    progress.mockImplementation(down);
+    render(<QuizPlayer />);
+    await answerAll();
+    await result();
+    expect(bar()).toBe('Chưa lưu được.');
+    progress.mockImplementation(async () => ({ ok: true }));
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(bar()).toMatch(/^Đã lưu lúc/));
+    expect(retryButtons()).toHaveLength(1);
+  });
+
+  it('every answer saved and only the closing step fails: the bar keeps "Đã lưu lúc"', async () => {
+    (window as any).api.patchWith.mockImplementation(down);
+    render(<QuizPlayer />);
+    await answerAll();
+    await result();
+    expect(retryButtons()).toHaveLength(1);
+    expect(bar()).toMatch(/^Đã lưu lúc/);
+  });
+
+  it('Thoát while it is still not saved asks first', async () => {
+    progress.mockImplementation(down);
+    render(<QuizPlayer />);
+    await answerAll();
+    await result();
+    fireEvent.click(screen.getByRole('button', { name: /Thoát/ }));
+    expect(await screen.findByText(/Còn 4 câu chưa lưu/)).toBeTruthy();
+    expect(location.assign).not.toHaveBeenCalled();
+  });
+});
+
 describe('flag off: the page as today', () => {
   it('renders the old player, no room', async () => {
     setFlag(false);

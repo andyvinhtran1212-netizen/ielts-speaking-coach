@@ -29,6 +29,7 @@ type D1Row = {
   lastUsedAt: string;
   createdAt: string;
   headword: string;
+  headwordLookupFailed: boolean;
 };
 type Filters = { source: string; active: string; userId: string };
 type EditDraft = { contextSentence: string; targetAnswer: string; hint: string };
@@ -179,16 +180,28 @@ export function AdminVocabD1Curation() {
 
   const saveEdit = async (row: D1Row) => {
     if (!editDraft) return;
-    const body = {
+    const next = {
       context_sentence: editDraft.contextSentence.trim(),
       target_answer: editDraft.targetAnswer.trim(),
       hint: editDraft.hint.trim(),
     };
-    if (!body.context_sentence || !body.target_answer) {
+    if (!next.context_sentence || !next.target_answer) {
       setNotice({ kind: 'error', message: 'Context sentence và target answer không được trống.' });
       return;
     }
-    await patchRow(row, body, ['context_sentence', 'target_answer', 'hint'], 'Đã lưu và tải lại danh sách D1 chuẩn từ backend.');
+    const before = {
+      context_sentence: (row.contextSentence || '').trim(),
+      target_answer: (row.targetAnswer || '').trim(),
+      hint: (row.hint || '').trim(),
+    };
+    // Backend ignores null; clearing hint sends "".
+    const body: Record<string, string> = {};
+    for (const [key, val] of Object.entries(next)) {
+      if (val !== (before as Record<string, string>)[key]) body[key] = val;
+    }
+    const fields = Object.keys(body);
+    if (!fields.length) { setEditingId(null); setEditDraft(null); return; }
+    await patchRow(row, body, fields, 'Đã lưu và tải lại danh sách D1 chuẩn từ backend.');
   };
 
   const archive = async () => {
@@ -239,7 +252,7 @@ export function AdminVocabD1Curation() {
               const editing = editingId === row.id && editDraft;
               return <Fragment key={row.id}>
                 <tr>
-                  <td data-label="Từ / ngữ cảnh"><strong>{row.headword || '—'}</strong><p className="avv-mono-copy">{row.contextSentence}</p><small>Học viên {row.userId}</small></td>
+                  <td data-label="Từ / ngữ cảnh"><strong>{row.headword || (row.headwordLookupFailed ? 'Chưa đọc được tên từ' : '—')}</strong><p className="avv-mono-copy">{row.contextSentence}</p><small>Học viên {row.userId}</small></td>
                   <td data-label="Đáp án"><strong className="avv-target">{row.targetAnswer}</strong>{row.hint ? <small>Gợi ý: {row.hint}</small> : null}</td>
                   <td data-label="Nguồn"><span className={`avv-chip is-${row.generatedBy === 'fallback_evidence' ? 'warning' : 'teal'}`}>{row.generatedBy === 'fallback_evidence' ? 'dự phòng' : row.generatedBy}</span></td>
                   <td data-label="Số lượt làm">{row.attemptCount}</td>

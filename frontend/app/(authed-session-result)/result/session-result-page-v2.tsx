@@ -6,6 +6,7 @@
 import { Fragment } from 'react';
 
 import { LearnerPage, PageBlock, RetryNotice } from '@/components/learner/learner-page';
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import page from '@/components/learner/learner-page.module.css';
 import sheet from '@/components/learner/learner-result.module.css';
 import { compareSentence } from '@/components/ui/band-score';
@@ -31,6 +32,9 @@ import {
   useResultContent,
   useSessionResult,
   useWeakKps,
+  FINISH_SESSION_LABEL,
+  NOT_COMPLETED_COPY,
+  SETTLING_COPY,
   type TopFix,
 } from './session-result-behavior';
 import styles from './session-result-v2.module.css';
@@ -55,7 +59,13 @@ function Score({ view }: { view: any }) {
     <div className={sheet.top}>
       {view.isMockSitting ? null : <ResultGradingSource bandSource="ai" />}
       {view.isCompleted ? null : (
-        <Notice kind="warning" live="none">Phiên này chưa hoàn tất trên máy chủ. Điểm tổng hợp chỉ hiện khi phiên đã hoàn tất.</Notice>
+        <Notice
+          kind={view.settling ? 'info' : 'warning'}
+          live={view.settling ? 'status' : 'none'}
+          action={!view.settling && view.finishHref ? <a href={view.finishHref}>{FINISH_SESSION_LABEL}</a> : undefined}
+        >
+          {view.settling ? SETTLING_COPY : NOT_COMPLETED_COPY}
+        </Notice>
       )}
       <div className={sheet.score}>
         <p className={sheet.scoreLabel}>Band ước lượng</p>
@@ -271,6 +281,7 @@ function Ready({ view, sessionId, requestKey, vocabBankEnabled, learnerV2Enabled
   }
   return (
     <>
+      <ClassLateNote kind="speaking" attemptId={sessionId} classWork={view.isClassTask} />
       <Score view={view} />
       {view.isPractice ? null : <Criteria bands={view.bands} />}
       <TopFixes items={view.topFixes} />

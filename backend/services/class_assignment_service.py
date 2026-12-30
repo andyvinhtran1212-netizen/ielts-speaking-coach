@@ -780,6 +780,42 @@ def _flips(submitted: List[str], old_due, new_due) -> Dict[str, int]:
     return {"to_ontime": to_ontime, "to_late": to_late}
 
 
+def _filter_left_opened_unsubmitted(
+    db,
+    cohort_id: str,
+    opened_unsubmitted_sids: List[Optional[str]],
+) -> int:
+    """Count opened-but-unsubmitted items excluding learners who left the cohort.
+
+    If reading left memberships fails, keeps the raw count (D-1172 / Mục 900 & 918).
+    """
+    if not opened_unsubmitted_sids:
+        return 0
+    from services.class_membership_service import left_memberships_for_cohort
+    sids = {sid for sid in opened_unsubmitted_sids if sid}
+    left_map: Dict[str, str] = {}
+    if sids:
+        try:
+            left_map = left_memberships_for_cohort(db, cohort_id, sids)
+        except Exception as exc:
+            logger.warning("[class] left membership lookup failed cohort=%s: %s", cohort_id, exc)
+            left_map = {}
+    return sum(1 for sid in opened_unsubmitted_sids if not sid or sid not in left_map)
+
+
+def count_opened_unsubmitted(db, cohort_id: str, assignment_id: str) -> int:
+    """Shared opened-unsubmitted counter used by due-earlier (900) and close (918)."""
+    opened_sids: List[Optional[str]] = []
+    for row in _paged(
+        db, "class_assignment_items", "id, student_id, submitted_at, opened_at",
+        lambda q: q.eq("assignment_id", assignment_id),
+    ):
+        if row.get("opened_at") and not row.get("submitted_at"):
+            sid = row.get("student_id")
+            opened_sids.append(str(sid) if sid else None)
+    return _filter_left_opened_unsubmitted(db, cohort_id, opened_sids)
+
+
 def change_assignment_due_at(
     db,
     *,
@@ -789,6 +825,8 @@ def change_assignment_due_at(
     expected_due_at: Optional[str],
     confirm_rewrites: bool = False,
     confirmed_flips: Optional[Dict[str, Any]] = None,
+    confirmed_opened_unsubmitted: Optional[int] = None,
+    now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Đổi hạn nộp của một bài giao. Ném `DueChangeRefused`.
 
@@ -815,7 +853,7 @@ def change_assignment_due_at(
       với lần đổi hạn không lọt qua khe giữa hai request.
     """
     rows = (db.table("class_assignments")
-            .select("id, cohort_id, due_at, status, title, skill, content_config")
+            .select("id, cohort_id, due_at, status, title, skill, recipient_scope, content_config")
             .eq("id", assignment_id).limit(1).execute().data) or []
     if not rows or rows[0].get("cohort_id") != cohort_id:
         raise DueChangeRefused("Không tìm thấy bài giao của lớp này.")
@@ -836,12 +874,16 @@ def change_assignment_due_at(
 
     submitted: List[str] = []
     opened_count = 0
-    for chunk in _paged(db, "class_assignment_items", "id, submitted_at, opened_at",
+    opened_unsubmitted_sids: List[Optional[str]] = []
+    for chunk in _paged(db, "class_assignment_items", "id, student_id, submitted_at, opened_at",
                         lambda q: q.eq("assignment_id", assignment_id)):
         if chunk.get("submitted_at"):
             submitted.append(chunk["submitted_at"])
         if chunk.get("opened_at"):
             opened_count += 1
+            if not chunk.get("submitted_at"):
+                sid = chunk.get("student_id")
+                opened_unsubmitted_sids.append(str(sid) if sid else None)
 
     cfg = asg.get("content_config") or {}
     timed_course = bool(
@@ -858,29 +900,67 @@ def change_assignment_due_at(
         )
 
     flips = _flips(submitted, old_due, new_due)
-    if flips["to_ontime"] or flips["to_late"]:
+    now_dt = now or datetime.now(timezone.utc)
+    old_still_active = old_due is None or old_due > now_dt
+    moved_earlier = new_due is not None and (old_due is None or new_due < old_due)
+    opened_unsubmitted = 0
+    if moved_earlier and old_still_active and opened_unsubmitted_sids:
+        opened_unsubmitted = _filter_left_opened_unsubmitted(db, cohort_id, opened_unsubmitted_sids)
+
+    need_flips = bool(flips["to_ontime"] or flips["to_late"])
+    need_opened = opened_unsubmitted > 0
+    if need_flips or need_opened:
         # XÁC NHẬN LÀ XÁC NHẬN CHO MỘT CON SỐ CỤ THỂ, không phải một cái cờ.
         #
-        # Giữa lần bị từ chối và lần bấm lại, danh sách lượt nộp có thể đã khác:
-        # một em nộp xen vào đúng lúc giáo viên đang dời hạn về trước. Khi ấy
-        # `flips` tính lại ra con số KHÁC, mà chốt so-sánh-rồi-đổi ở trên chỉ
-        # canh `class_assignments.due_at` nên nó không thấy gì — giáo viên xác
-        # nhận hai hồ sơ và hệ thống viết lại ba (codex #1005).
-        #
-        # Nên đòi người gọi nêu lại CHÍNH con số họ vừa nhìn thấy. Lệch, hoặc
-        # không nêu, thì đó không phải một lời xác nhận: từ chối lần nữa, kèm
-        # con số MỚI, để họ đọc lại rồi quyết lại.
-        if not confirm_rewrites or confirmed_flips is None:
+        # Giữa lần bị từ chối và lần bấm lại, danh sách lượt nộp/mở có thể đã
+        # khác. `flips` đổi theo bất kỳ chiều nào đều hỏi lại (codex #1005);
+        # riêng `opened_unsubmitted` chỉ hỏi lại khi số TĂNG (số giảm do có em
+        # nộp hoặc rời lớp thì cho qua — D-1172).
+        flips_missing = need_flips and (not confirm_rewrites or confirmed_flips is None)
+        opened_missing = need_opened and (not confirm_rewrites or confirmed_opened_unsubmitted is None)
+        if flips_missing or opened_missing:
+            if need_flips and need_opened:
+                msg = (
+                    "Đổi hạn này viết lại hồ sơ đúng-hạn của những em đã nộp và "
+                    f"ảnh hưởng tới {opened_unsubmitted} em đã mở bài mà chưa nộp."
+                )
+            elif need_flips:
+                msg = "Đổi hạn này viết lại hồ sơ đúng-hạn của những em đã nộp."
+            else:
+                msg = f"{opened_unsubmitted} em đã mở bài mà chưa nộp. Bài nộp sau hạn mới sẽ không được tính."
             raise DueChangeRefused(
-                "Đổi hạn này viết lại hồ sơ đúng-hạn của những em đã nộp.",
-                {"needs_confirm": True, "flips": flips, "current_due_at": old_raw})
-        seen = {k: int(confirmed_flips.get(k) or 0) for k in ("to_ontime", "to_late")}
-        if seen != flips:
+                msg,
+                {
+                    "needs_confirm": True,
+                    "flips": flips,
+                    "opened_unsubmitted": opened_unsubmitted,
+                    "current_due_at": old_raw,
+                },
+            )
+        seen = (
+            {k: int(confirmed_flips.get(k) or 0) for k in ("to_ontime", "to_late")}
+            if confirmed_flips is not None
+            else {"to_ontime": 0, "to_late": 0}
+        )
+        seen_opened = int(confirmed_opened_unsubmitted or 0)
+        flips_stale = need_flips and seen != flips
+        opened_stale = need_opened and opened_unsubmitted > seen_opened
+        if flips_stale or opened_stale:
+            payload: Dict[str, Any] = {
+                "needs_confirm": True,
+                "flips": flips,
+                "opened_unsubmitted": opened_unsubmitted,
+                "confirmed_flips": seen,
+                "stale_confirmation": True,
+                "current_due_at": old_raw,
+            }
+            if confirmed_opened_unsubmitted is not None:
+                payload["confirmed_opened_unsubmitted"] = seen_opened
             raise DueChangeRefused(
-                "Số lượt bị ảnh hưởng vừa đổi (có em nộp xen vào). Đọc lại con "
+                "Số lượt bị ảnh hưởng vừa đổi (có em nộp hoặc mở xen vào). Đọc lại con "
                 "số mới rồi quyết lại.",
-                {"needs_confirm": True, "flips": flips, "confirmed_flips": seen,
-                 "stale_confirmation": True, "current_due_at": old_raw})
+                payload,
+            )
 
     changed_at = datetime.now(timezone.utc).isoformat()
     patch = {"due_at": new_due_at, "updated_at": changed_at}
@@ -907,16 +987,74 @@ def change_assignment_due_at(
             "Hạn vừa đổi ở nơi khác. Tải lại bảng rồi thử lại.",
             {"conflict": True})
 
-    logger.info("[class] đổi hạn bài giao=%s lớp=%s %s → %s (lật %s)",
-                assignment_id, cohort_id, old_raw, new_due_at, flips)
+    logger.info("[class] đổi hạn bài giao=%s lớp=%s %s → %s (lật %s, mở chưa nộp %d)",
+                assignment_id, cohort_id, old_raw, new_due_at, flips, opened_unsubmitted)
     return {"assignment_id": assignment_id, "due_at": new_due_at,
             "previous_due_at": old_raw, "flips": flips,
+            "opened_unsubmitted": opened_unsubmitted,
             # Tên đọc sẵn ở đầu hàm — trả kèm để nơi gọi chép vào nhật ký mà
             # không phải đọc lại bảng lần nữa.
             "assignment_title": asg.get("title"),
+            "status": asg.get("status"),
+            "recipient_scope": asg.get("recipient_scope"),
             # Mốc lượt ghi THẬT — nhật ký dùng nó thay cho giờ chèn dòng.
             "changed_at": changed_at,
             "submitted_count": len(submitted)}
+
+
+def count_missing_assignment_students(
+    db,
+    *,
+    assignment_id: str,
+    cohort_id: str,
+    status: Optional[str],
+    recipient_scope: Optional[str],
+    due_at: Optional[str],
+    now: Optional[datetime] = None,
+) -> int:
+    """Count learners active in the cohort (the roster ``fn_backfill_assignment_items``
+    adds from, unactivated accounts included) who still lack a
+    ``class_assignment_items`` row.
+
+    Returns 0 whenever the assignment cannot be backfilled for the whole class
+    after the change: non-published, subset scope, archived cohort, or due_at
+    already past. Pages all reads so cohorts >1,000 rows remain exact.
+    """
+    if (status or "") != "published":
+        return 0
+    if (recipient_scope or "class") != "class":
+        return 0
+    now_dt = now or datetime.now(timezone.utc)
+    if due_at is not None and str(due_at).strip() != "":
+        due_dt = _at(due_at)
+        if due_dt is None or due_dt <= now_dt:
+            return 0
+
+    from services.class_archive_service import is_cohort_archived
+    cohort_rows = (
+        db.table("cohorts")
+        .select("id, is_active, archived_at")
+        .eq("id", cohort_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not cohort_rows or is_cohort_archived(cohort_rows[0]):
+        return 0
+
+    # Same roster as fn_backfill_assignment_items (mig 227): active memberships.
+    # students.cohort_id misses a learner whose first class is another one.
+    from services.class_membership_service import active_student_ids_for_cohort
+    cohort_student_ids = set(active_student_ids_for_cohort(db, cohort_id))
+    if not cohort_student_ids:
+        return 0
+
+    item_rows = _paged(
+        db, "class_assignment_items", "id, student_id",
+        lambda q: q.eq("assignment_id", assignment_id),
+    )
+    existing_student_ids = {str(r["student_id"]) for r in item_rows if r.get("student_id")}
+    return len(cohort_student_ids - existing_student_ids)
 
 
 class ReturnNotPossible(Exception):
@@ -945,25 +1083,52 @@ class ReturnNotPossible(Exception):
 _RETURNABLE_KINDS = {"course_writing"}
 
 
-def _seed_draft_from_submission(db, *, item_id: str, submission_id: str) -> int:
-    """Chép bài trong lượt nộp trở lại bản nháp của mục. Trả về số câu đã chép.
+def _seed_draft_from_submission(
+    db,
+    *,
+    item_id: str,
+    submission_id: Optional[str],
+    attempt_no: int,
+    next_attempt_no: int,
+) -> int:
+    """Chép bài trong lượt nộp N trở lại bản nháp của lượt N+1. Trả về số câu đã chép.
 
-    Bản chụp trong `course_writing_submissions.items` là bài THẬT em ấy bấm nộp;
-    bản nháp trên máy chủ chỉ là lượt lưu tự động có độ trễ, và có thể cũ hơn
-    hoặc chưa từng tới nơi. Ghi đè là ĐÚNG chiều: sau khi nộp, học viên không
-    còn đường nào ghi nháp nữa (`save_course_writing_draft` từ chối), nên không
-    có bản nào mới hơn để mà giẫm lên.
+    Lấy dòng tự luận gắn với mục có ``attempt_no`` lớn nhất không quá N và đã
+    chấm đủ; không có mới lùi về ``submission_id`` (``artifact_id``), vì đường
+    vá sổ có thể đã trỏ ``artifact_id`` vào bài lượt 1 trong khi lượt đạt sau
+    không ghi đè (Mục 1226 · D-1595).
 
     Không có gì để chép (lượt nộp rỗng) thì KHÔNG ghi một dòng rỗng: một bản
     nháp trống và không có bản nháp nào dẫn tới cùng một màn hình, mà dòng rỗng
     thì còn giẫm lên bản nháp cũ — thứ duy nhất còn sót lại của em ấy.
     """
-    rows = (db.table("course_writing_submissions")
-            .select("id, user_id, bank_id, items")
-            .eq("id", submission_id).limit(1).execute().data) or []
-    if not rows:
+    from services.quiz_service._common import _writing_row_is_broken
+
+    candidates = (db.table("course_writing_submissions")
+                  .select("id, user_id, bank_id, items, attempt_no")
+                  .eq("class_assignment_item_id", item_id)
+                  .execute().data) or []
+    eligible = []
+    for row in candidates:
+        try:
+            row_no = int(row.get("attempt_no") or 1)
+        except (TypeError, ValueError):
+            row_no = 1
+        if row_no <= attempt_no and not _writing_row_is_broken(row):
+            eligible.append((row_no, row))
+
+    sub: Optional[Dict[str, Any]] = None
+    if eligible:
+        eligible.sort(key=lambda pair: (pair[0], str(pair[1].get("id") or "")))
+        sub = eligible[-1][1]
+    elif submission_id:
+        rows = (db.table("course_writing_submissions")
+                .select("id, user_id, bank_id, items, attempt_no")
+                .eq("id", submission_id).limit(1).execute().data) or []
+        sub = rows[0] if rows else None
+
+    if not sub:
         raise ReturnNotPossible("Không đọc được bài đã nộp — chưa trả bài.")
-    sub = rows[0]
 
     answers = {}
     for it in (sub.get("items") or []):
@@ -980,11 +1145,12 @@ def _seed_draft_from_submission(db, *, item_id: str, submission_id: str) -> int:
 
     db.table("course_writing_drafts").upsert({
         "class_assignment_item_id": item_id,
+        "attempt_no": next_attempt_no,
         "user_id": sub["user_id"],
         "bank_id": sub["bank_id"],
         "answers": answers,
         "updated_at": datetime.now(timezone.utc).isoformat(),
-    }, on_conflict="class_assignment_item_id").execute()
+    }, on_conflict="class_assignment_item_id,attempt_no").execute()
     return len(answers)
 
 
@@ -993,67 +1159,100 @@ def return_item_to_student(
     *,
     item_id: str,
     clear_score: bool,
+    expected_artifact_kind: Optional[str] = None,
+    expected_artifact_id: Optional[str] = None,
+    expected_submitted_at: Optional[str] = None,
+    assignment: Optional[Dict[str, Any]] = None,
     now: Optional[datetime] = None,
 ) -> dict:
-    """Trả một mục bài giao về cho học viên làm tiếp. Ném `ReturnNotPossible`.
+    """Trả một mục bài giao tự luận về cho học viên làm tiếp ở lượt N+1.
 
-    Đây là đường ngược của `mark_item_submitted`, và nó phải gỡ ĐÚNG những gì
-    lượt nộp đã đặt vào — không hơn:
+    Dùng cơ chế lượt toàn bài đang có (`active_section_attempt_no`,
+    `section_attempt_pending`, `section_attempt_started_at`) và ghi thêm
+    `returned_attempt_no` = N. Không sửa, không xoá dòng nào trong
+    `mastery.attempts` và không gỡ bài cũ khỏi mục (Mục 1226 · D-1595).
 
-      · `submitted_at`, `state`, `artifact_kind`, `artifact_id` → về trạng thái
-        chưa nộp;
-      · `score` chỉ xoá khi CHÍNH lượt nộp ấy ghi nó (`clear_score`, tính bằng
-        `course_hand_in_score` ở nơi gọi). Bộ đề có trắc nghiệm thì điểm của mục
-        là kết quả trắc nghiệm do `course_verdict` ghi — xoá nó ở đây là xoá
-        đúng thứ em ấy đã làm được;
-      · `mastery` KHÔNG đụng: sổ các lượt làm là lịch sử, không phải một lượt
-        nộp.
-
-    Và nó phải TRẢ LẠI CẢ BÀI, không chỉ mở lại ô trống — xem
-    `_seed_draft_from_submission`.
-
-    THỨ TỰ CÓ CHỦ Ý: rót nháp TRƯỚC (vô hình khi mục còn mang lượt nộp, nên hỏng
-    thì dừng khi chưa đụng gì), rồi dọn sổ, rồi gỡ bằng chứng SAU CÙNG. Gỡ trước mà dọn sổ hỏng
-    thì còn lại một mục vẫn mang dấu đã-nộp trỏ vào hư không. Làm ngược lại,
-    lượt vá sổ kế tiếp đóng dấu lại bằng CHÍNH `graded_at` cũ — trạng thái quay
-    về đúng như trước khi bấm, và giáo viên bấm lại được.
+    THỨ TỰ CÓ CHỦ Ý: kiểm phạm vi (chỉ bài tự luận, không giới hạn giờ, chưa
+    có lượt mới đang mở) → rót nháp lượt N+1 (`on_conflict=
+    "class_assignment_item_id,attempt_no"`) → một lệnh cập nhật mục so khớp
+    cả `submitted_at` lẫn `updated_at` vừa đọc. Hỏng ở bước rót nháp hay bước
+    cập nhật thì mục vẫn "đã nộp", giáo viên bấm lại được.
     """
+    from services.quiz_service._common import (
+        course_required_sections,
+        course_section_attempt_no,
+    )
+
     rows = (db.table("class_assignment_items")
-            .select("id, state, submitted_at, artifact_kind, artifact_id, opened_at")
+            .select("id, state, submitted_at, artifact_kind, artifact_id, "
+                    "opened_at, mastery, updated_at, timed_limit_minutes, "
+                    "timed_expires_at")
             .eq("id", item_id).limit(1).execute().data) or []
     if not rows:
         raise ReturnNotPossible("Không tìm thấy mục bài giao này.")
     item = rows[0]
 
     # Chép ra biến TRƯỚC lượt ghi. Lượt ghi bên dưới xoá chính ba ô này khỏi
-    # dòng, và đọc lại chúng từ `item` sau đó là đọc một dòng đã bị dọn — dựa
-    # vào việc client trả về một bản sao là dựa vào chi tiết cài đặt của thư viện.
+    # dòng, và đọc lại chúng từ `item` sau đó là đọc một dòng đã bị dọn.
     was_submitted_at = item.get("submitted_at")
+    was_updated_at = item.get("updated_at")
     kind = item.get("artifact_kind")
     artifact_id = item.get("artifact_id")
+    mastery = dict(item.get("mastery") or {})
 
     if not was_submitted_at:
         raise ReturnNotPossible("Em này chưa nộp — không có gì để trả.")
+    if (
+        (expected_artifact_kind is not None and kind != expected_artifact_kind)
+        or (expected_artifact_id is not None and str(artifact_id or "") != str(expected_artifact_id))
+        or (expected_submitted_at is not None and str(was_submitted_at) != str(expected_submitted_at))
+    ):
+        raise ReturnNotPossible(
+            "Bài nộp của học viên vừa thay đổi. Tải lại bảng rồi trả bài.")
     if kind not in _RETURNABLE_KINDS:
         raise ReturnNotPossible(
             f"Chưa trả được bài dạng “{kind or 'không rõ'}”. Sổ lớp tự dựng lại "
             "lượt nộp ấy từ chính phiên làm bài, nên trả xong nó sẽ tự đóng lại.")
 
-    # ── RÓT BÀI ĐÃ NỘP TRỞ LẠI NHÁP, TRƯỚC MỌI LƯỢT GHI KHÁC ────────────────
-    #
-    # Trả bài mà em ấy mở ra thấy trang trắng thì đây không phải một món quà,
-    # mà là án gõ lại mười câu. Bản nháp trên máy chủ KHÔNG đủ để tin: trang xoá
-    # nháp trong máy ngay khi nộp xong, còn bản trên máy chủ là lượt lưu tự động
-    # có độ trễ — những phím cuối trước lúc bấm Nộp hoàn toàn có thể chưa kịp
-    # bay lên (codex #1000, P2). Bản chụp trong lượt nộp mới là bài THẬT.
-    #
-    # Ghi TRƯỚC khi dọn sổ, vì trong lúc mục còn mang lượt nộp thì nháp không ai
-    # đọc (`course_writing_state` chỉ rót nháp khi mục chưa có lượt nộp) — nên
-    # ghi sớm là vô hình, còn hỏng thì dừng lại khi chưa đụng vào gì cả.
+    if assignment is not None:
+        try:
+            required = course_required_sections(
+                assignment, assignment.get("content_id"))
+        except Exception:  # noqa: BLE001
+            required = []
+        if required != ["writing"]:
+            raise ReturnNotPossible(
+                "Bài này còn phần khác ngoài tự luận nên chưa trả riêng phần "
+                "tự luận được.")
+        if assignment_timer_state(item, assignment, now=now).get("is_timed"):
+            raise ReturnNotPossible(
+                "Bài có giới hạn thời gian nên chưa trả lại được. Bạn giao lại "
+                "bài này cho học viên.")
+
+    if mastery.get("section_attempt_pending") is True:
+        raise ReturnNotPossible(
+            "Em này đang làm lượt mới rồi, không cần trả bài.")
+
+    current_no = course_section_attempt_no(item)
+    next_no = current_no + 1
+
+    # ── BƯỚC 2: RÓT BÀI CỦA LƯỢT N VÀO NHÁP LƯỢT N+1 ───────────────────────
     restored = _seed_draft_from_submission(
-        db, item_id=item_id, submission_id=artifact_id)
+        db,
+        item_id=item_id,
+        submission_id=artifact_id,
+        attempt_no=current_no,
+        next_attempt_no=next_no,
+    )
 
     changed_at = (now or datetime.now(timezone.utc)).isoformat()
+    next_mastery = {
+        **mastery,
+        "active_section_attempt_no": next_no,
+        "section_attempt_pending": True,
+        "section_attempt_started_at": changed_at,
+        "returned_attempt_no": current_no,
+    }
     patch: Dict[str, Any] = {
         # 'opened' chứ không 'assigned': em ấy ĐÃ mở bài. Và ràng buộc
         # `class_assignment_items_submitted_at_required` cấm giữ 'graded' khi
@@ -1062,41 +1261,36 @@ def return_item_to_student(
         "submitted_at": None,
         "artifact_kind": None,
         "artifact_id": None,
+        "passed_at": None,
+        "mastery": next_mastery,
         "updated_at": changed_at,
     }
-    if clear_score:
+    if clear_score or assignment is not None:
         patch["score"] = None
 
-    # SO SÁNH RỒI ĐỔI trên chính dấu nộp vừa đọc: giữa lúc đọc và lúc ghi, một
-    # lượt vá sổ (hay một giáo viên khác) có thể đã đổi dòng này. 0 dòng nghĩa là
-    # tiền đề sai, và đúng lúc ấy phải dừng chứ không ghi tiếp.
-    res = (db.table("class_assignment_items").update(patch)
-           .eq("id", item_id).eq("submitted_at", was_submitted_at)
-           .execute())
+    # ── BƯỚC 3: SO SÁNH RỒI ĐỔI CẢ `submitted_at`, `updated_at` VÀ `artifact` ─
+    q = (db.table("class_assignment_items").update(patch)
+         .eq("id", item_id).eq("submitted_at", was_submitted_at))
+    q = (q.is_("updated_at", "null") if was_updated_at is None
+         else q.eq("updated_at", was_updated_at))
+    if expected_artifact_kind is not None:
+        q = q.eq("artifact_kind", expected_artifact_kind)
+    if expected_artifact_id is not None:
+        q = q.eq("artifact_id", expected_artifact_id)
+    res = q.execute()
     if not (res.data or []):
         raise ReturnNotPossible(
             "Mục này vừa đổi ở nơi khác. Tải lại bảng rồi thử lại.")
 
-    # GỠ bằng chứng khỏi mục — KHÔNG xoá dòng. Bài em ấy viết và bản chấm còn
-    # nguyên để tra lại; ràng buộc "một lượt mỗi mục" chỉ tính dòng CÓ mục nên
-    # lượt nộp mới không va vào nó.
-    detached = (db.table("course_writing_submissions")
-                .update({"class_assignment_item_id": None})
-                .eq("id", artifact_id)
-                .eq("class_assignment_item_id", item_id)
-                .execute())
-    if not (detached.data or []):
-        # Sổ đã dọn nhưng bằng chứng còn gắn: lượt vá sổ kế tiếp sẽ đóng dấu lại
-        # bằng `graded_at` cũ, tức là quay về đúng trạng thái trước khi bấm. Nói
-        # thẳng là chưa trả được, đừng báo xong.
-        raise ReturnNotPossible(
-            "Không gỡ được bài đã nộp khỏi mục — chưa trả bài. Tải lại bảng "
-            "rồi thử lại.")
-
-    logger.info("[class] trả bài item=%s kind=%s artifact=%s clear_score=%s "
-                "nháp=%s câu", item_id, kind, artifact_id, clear_score, restored)
+    logger.info("[class] trả bài item=%s kind=%s artifact=%s attempt=%s->%s "
+                "clear_score=%s nháp=%s câu", item_id, kind, artifact_id,
+                current_no, next_no, bool(clear_score or assignment is not None),
+                restored)
     return {"item_id": item_id, "artifact_kind": kind,
-            "artifact_id": artifact_id, "score_cleared": clear_score,
+            "artifact_id": artifact_id,
+            "score_cleared": bool(clear_score or assignment is not None),
+            "attempt_no": next_no,
+            "returned_attempt_no": current_no,
             "changed_at": changed_at,
             # Số câu đã rót lại vào nháp — giáo viên cần biết em ấy mở ra sẽ
             # thấy bài cũ hay một trang trắng.
@@ -1300,7 +1494,7 @@ def validate_class_item_for_session(
 
 def validate_class_item_for_test(db, user_id: str, item_id: str,
                                  *, skill: str, test_id: str,
-                                 past_due_ok: bool = False) -> dict:
+                                 resuming: bool = False) -> dict:
     """Check the caller may hand this paper in as that homework. Raises.
 
     Runs BEFORE the attempt row is written, because the link it authorises is
@@ -1313,6 +1507,11 @@ def validate_class_item_for_test(db, user_id: str, item_id: str,
     one marked complete — proving the ASSIGNED work was done is the ledger's
     whole value. Same rule as validate_class_item_for_session, which checks
     mode/part/topic for Speaking.
+
+    When ``resuming=True`` (caller already proved an active in_progress attempt
+    owned by this user for this item that has not expired), skips the open,
+    deadline, and cohort-membership checks while still requiring ownership, an
+    unarchived cohort (spec 0030 FR-004), matching skill, and matching paper.
     """
     student = (
         db.table("students").select("id, cohort_id").eq("user_id", user_id)
@@ -1337,16 +1536,16 @@ def validate_class_item_for_test(db, user_id: str, item_id: str,
         raise ItemNotFoundError("Không tìm thấy bài giao")
     assignment = a_rows[0]
 
-    if not is_assignment_open(assignment):
+    if not resuming and not is_assignment_open(assignment):
         raise TaskMismatchError("Bài tập chưa mở hoặc đã đóng")
 
     # Hạn nộp là TUYỆT ĐỐI. Checked here, before the work starts, and again when
     # the hand-in is recorded — because how long an answer takes is not knowable
     # in advance, and a gate only at the start cannot keep the summary final.
-    if not past_due_ok and not is_accepting_submissions(assignment):
+    if not resuming and not is_accepting_submissions(assignment):
         raise DeadlinePassedError("Đã quá hạn nộp — bài tập này không còn nhận bài.")
 
-    if not student_is_active_in_cohort(
+    if not resuming and not student_is_active_in_cohort(
         db, student[0]["id"], str(assignment.get("cohort_id") or ""),
         student[0].get("cohort_id"),
     ):

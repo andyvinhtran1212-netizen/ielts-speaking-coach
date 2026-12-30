@@ -270,7 +270,7 @@ def describe_code_grant(access_code_row: dict, user_id: UUID | str) -> dict:
     code_expires = parse_ts(access_code_row.get("expires_at"))
     out = {"kind": None, "course_label": None, "cohort_label": None, "days": None,
            "expires_on": None, "ai_credits": None,
-           "code_expires_on": code_expires.date().isoformat() if code_expires else None,
+           "code_expires_on": code_expires.astimezone(VN_TZ).date().isoformat() if code_expires else None,
            "already_has_course": False}
     product_id = access_code_row.get("product_id")
     if not product_id:
@@ -288,7 +288,7 @@ def describe_code_grant(access_code_row: dict, user_id: UUID | str) -> dict:
                days=days, ai_credits=access_code_row.get("grant_credits"),
                already_has_course=has_course_entitlement(user_id, product["course_id"]))
     if days is not None:
-        out["expires_on"] = (datetime.now(timezone.utc) + timedelta(days=int(days))).date().isoformat()
+        out["expires_on"] = (datetime.now(VN_TZ) + timedelta(days=int(days))).date().isoformat()
     cohort_id = access_code_row.get("cohort_id")
     if cohort_id:
         cohort = (supabase_admin.table("cohorts").select("name").eq("id", str(cohort_id))
@@ -418,6 +418,23 @@ def days_left(expires_at: Optional[datetime], now: datetime) -> Optional[int]:
     # Vietnam time itself would overflow and fail the whole list.
     day = timedelta(days=1)
     return max(1, (expires_at - _VN_MIDNIGHT) // day - (now - _VN_MIDNIGHT) // day)
+
+
+def has_later_entitlement(items: Iterable[AccessItem], target: AccessItem) -> bool:
+    """True when the same course already has another unrevoked entitlement
+    with no expiry or ending strictly later than ``target``."""
+    if not target.course_id or target.status == "revoked" or target.expires_at is None:
+        return False
+    for other in items:
+        if not other.is_entitlement or other.status == "revoked":
+            continue
+        if other.entitlement_id == target.entitlement_id:
+            continue
+        if other.course_id != target.course_id:
+            continue
+        if other.expires_at is None or other.expires_at > target.expires_at:
+            return True
+    return False
 
 
 def can_renew(*, product: Optional[dict], state: str, expires_at: Optional[datetime], has_open_order: bool,

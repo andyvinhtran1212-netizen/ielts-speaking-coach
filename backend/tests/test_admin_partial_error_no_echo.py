@@ -103,7 +103,7 @@ def test_regrade_session_failure_has_ref_not_exception_text(monkeypatch, caplog,
     db.table.side_effect = table
     monkeypatch.setattr(admin, "supabase_admin", db)
     monkeypatch.setattr(admin, "_run_regrade_response", AsyncMock(side_effect=Exception(_DB_ERROR)))
-    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", MagicMock(return_value=[]))
+    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", MagicMock(return_value=[_RESP_ID]))
     monkeypatch.setattr(admin, "_regrade_compute_session_bands", MagicMock(return_value={
         "overall_band": None, "band_fc": None, "band_lr": None, "band_gra": None, "band_p": None,
     }))

@@ -356,6 +356,15 @@ afterEach(() => {
   delete (window as unknown as { __AVER_RUNTIME_CONFIG__?: unknown }).__AVER_RUNTIME_CONFIG__;
 });
 
+/**
+ * The first card waits for a lazy import, slow on a busy machine. The player
+ * starts listening for keys in an effect that runs after the card is on the page.
+ */
+const cardReady = async (progress: RegExp) => {
+  await screen.findByText(progress, undefined, { timeout: 4000 });
+  await act(async () => {});
+};
+
 describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room components)', () => {
   it('comparator catches missing word_stats, wrong write_paths, missing hint, bad audio_url & boolean invert', () => {
     const base = {
@@ -522,7 +531,7 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
       const server = new RoomFakeServer({ fail503Times: 1 });
       installFlashcardRuntime(server, 'auto:due');
       const { unmount } = render(<FlashcardStudyPlayer />);
-      await screen.findByText(/1 \/ 2|Thẻ 1 trên 2/);
+      await cardReady(/1 \/ 2|Thẻ 1 trên 2/);
 
       fireEvent.keyDown(document.body, { key: ' ' });
       const goodBtn = screen.getByRole('button', { name: /^(Tốt|Nhớ)/ });
@@ -533,7 +542,7 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
       const firstId = server.reviewRequests[0].body.client_review_id;
 
       fireEvent.click(retryBtn);
-      await screen.findByText(/2 \/ 2|Thẻ 2 trên 2/);
+      await cardReady(/2 \/ 2|Thẻ 2 trên 2/);
       expect(server.reviewRequests).toHaveLength(2);
       expect(server.reviewRequests[1].body.client_review_id).toBe(firstId);
       expect(server.reviewRequests[1].requestId).toBe(firstId);
@@ -580,7 +589,7 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
       const { unmount } = render(<FlashcardStudyPlayer />);
       const backs: string[][] = [];
       for (let i = 1; i <= cards.length; i += 1) {
-        await screen.findByText(new RegExp(`${i} / 2|Thẻ ${i} trên 2`));
+        await cardReady(new RegExp(`${i} / 2|Thẻ ${i} trên 2`));
         fireEvent.keyDown(document.body, { key: ' ' });
         const shown = document.body.textContent || '';
         backs.push(studyTexts(cards[i - 1]).filter((text) => shown.includes(text)));
@@ -612,10 +621,10 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
       const server = new RoomFakeServer();
       installFlashcardRuntime(server, 'wiki:sample-880');
       const { unmount } = render(<FlashcardStudyPlayer />);
-      await screen.findByText(/1 \/ 2|Thẻ 1 trên 2/);
+      await cardReady(/1 \/ 2|Thẻ 1 trên 2/);
       fireEvent.keyDown(document.body, { key: ' ' });
       mark('1');
-      await screen.findByText(/2 \/ 2|Thẻ 2 trên 2/);
+      await cardReady(/2 \/ 2|Thẻ 2 trên 2/);
       fireEvent.keyDown(document.body, { key: ' ' });
       mark('2');
       await screen.findByText(/Đã hoàn thành 2 thẻ|Xong bộ thẻ: 2 thẻ/);
@@ -637,7 +646,7 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
     const server = new RoomFakeServer();
     installFlashcardRuntime(server, 'auto:due');
     render(<FlashcardStudyPlayer />);
-    await screen.findByText(/Thẻ 1 trên 2/);
+    await cardReady(/Thẻ 1 trên 2/);
     fireEvent.keyDown(document.body, { key: '3' });
     await act(async () => {});
     expect(server.reviewRequests).toHaveLength(0);

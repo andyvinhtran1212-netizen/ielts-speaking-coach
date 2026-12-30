@@ -11,6 +11,7 @@ module (see __init__.py).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -138,10 +139,14 @@ _STUDENT_QUESTION_COLUMNS = (
     "grammar_article_slug, answer, accept, explain, why_wrong, hint"
 )
 _STUDENT_BANK_FIELDS = frozenset(c.strip() for c in _STUDENT_BANK_COLUMNS.split(","))
-# Derived on the server: `article_url` from `grammar_article_slug`, and
-# `option_order` for Course choice questions.
+# Derived on the server: `article_url` from `grammar_article_slug`,
+# `option_order` for Course choice questions, and `answer_word_count` /
+# `text_match_eligible` for self-study text questions (SERVERCHECK-0108 T001).
 _STUDENT_QUESTION_FIELDS = frozenset(
-    c.strip() for c in _STUDENT_QUESTION_COLUMNS.split(",")) | {"article_url", "option_order"}
+    c.strip() for c in _STUDENT_QUESTION_COLUMNS.split(",")) | {
+        "article_url", "option_order", "answer_word_count", "text_match_eligible",
+        "accepts_vietnamese",
+    }
 # A Course bank is graded on the server for every completion mode, so none of
 # these leave it: keys, explanations, per-option traps, hints and the
 # key-bearing parts of match/missing-letter/syllable rows.
@@ -264,8 +269,17 @@ def course_question_as_shown(row: dict) -> dict:
 
 
 def _student_question(row: dict, *, course: bool) -> dict:
+    from services.quiz_answer_grader import (
+        quiz_accepts_vietnamese, quiz_answer_word_count, quiz_text_match_eligible,
+    )
+
     out = {k: v for k, v in row.items() if k in _STUDENT_QUESTION_FIELDS}
+    out["answer_word_count"] = quiz_answer_word_count(row)
+    out["text_match_eligible"] = quiz_text_match_eligible(row)
+    out["accepts_vietnamese"] = quiz_accepts_vietnamese(row)
     if course:
+        # Graded banks show no word-count prompt, so its length is not for the browser.
+        out["answer_word_count"] = None
         for field in _COURSE_WITHHELD_FIELDS:
             out.pop(field, None)
         out["option_order"] = course_option_order(row)
@@ -716,6 +730,28 @@ def _course_rows_for_attempt(rows: list[dict], attempt_no: int) -> list[dict]:
             if int(row.get("attempt_no") or 1) == int(attempt_no)]
 
 
+def course_returned_attempt_no(item: dict | None) -> int:
+    """Lượt lớn nhất đã được giáo viên trả lại (0 = chưa từng trả)."""
+    mastery = (item or {}).get("mastery") or {}
+    try:
+        returned = int(mastery.get("returned_attempt_no") or 0)
+    except (TypeError, ValueError):
+        returned = 0
+    return max(0, returned)
+
+
+def course_writing_row_after_return(row: dict, item: dict | None) -> bool:
+    """True nếu dòng tự luận còn hiệu lực sau mốc ``returned_attempt_no``."""
+    returned_no = course_returned_attempt_no(item)
+    if returned_no <= 0:
+        return True
+    try:
+        attempt_no = int(row.get("attempt_no") or 1)
+    except (TypeError, ValueError):
+        attempt_no = 1
+    return attempt_no > returned_no
+
+
 def _ensure_timed_course_session(
     item: dict | None, *, user_id: str, bank_id: str, code: str | None,
     kind: str = "run", create_if_missing: bool = False,
@@ -880,6 +916,59 @@ def course_hand_in_score(*, has_mcq: bool, clean, total) -> float | None:
     if not total:
         return None
     return round(int(clean or 0) / int(total) * 100, 1)
+
+
+def prefetch_banks_have_writing(
+    bank_ids: Iterable[str | None],
+    memo: dict[str, bool | None],
+    *,
+    db=None,
+    chunk_size: int = 100,
+    page_size: int = 1000,
+) -> None:
+    """Batch-populate ``memo[bank_id]`` for whether each bank has a ``type='writing'`` question.
+
+    Paginates so >1000 matching rows never truncate a bank near the end.
+    On ANY error, fills NOTHING into ``memo`` so ``bank_has_writing`` falls back
+    to per-bank reads (preserving ``None`` -> ``homework_stale``).
+    NEVER cached across requests (see ``bank_has_writing`` docstring).
+    """
+    missing = sorted({str(bid) for bid in bank_ids if bid and str(bid) not in memo})
+    if not missing:
+        return
+    client = db or supabase_admin
+    found: set[str] = set()
+    try:
+        for i in range(0, len(missing), chunk_size):
+            chunk = missing[i:i + chunk_size]
+            start = 0
+            while True:
+                q = (
+                    client.table("quiz_questions")
+                    .select("bank_id")
+                    .in_("bank_id", chunk)
+                    .eq("type", "writing")
+                    .order("id")  # stable pages: an unordered range can skip a bank
+                )
+                if hasattr(q, "range"):
+                    rows = list(q.range(start, start + page_size - 1).execute().data or [])
+                else:
+                    rows = list(q.execute().data or [])
+                for row in rows:
+                    bid = row.get("bank_id")
+                    if bid:
+                        found.add(str(bid))
+                if not hasattr(q, "range") or len(rows) < page_size:
+                    break
+                start += page_size
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "[quiz] prefetch bank_has_writing failed (%d banks): %s — falling back to per-bank reads",
+            len(missing), exc,
+        )
+        return
+    for bid in missing:
+        memo[bid] = bid in found
 
 
 def bank_has_writing(bank_id: str | None, *, memo: dict | None = None) -> bool | None:

@@ -153,10 +153,23 @@ describe('/account', () => {
     if (shown === null) {
       expect(block).toBeNull();
       expect(document.body.textContent).not.toMatch(/\b0 lượt/);
+      // Item 1196: nothing else on the page promises the number either.
+      expect(document.body.textContent).not.toMatch(/lượt chấm AI còn lại/i);
     } else {
       expect(block?.textContent).toContain(`còn lại${shown}`);
     }
     expect(screen.getByRole('region', { name: 'Lịch sử lượt' })).toBeTruthy();
+  });
+
+  it('item 1196: the opening sentence reads the same while loading and once loaded', async () => {
+    const lead = 'Khoá bạn đang có và lịch sử dùng lượt chấm.';
+    state.courses = coursesPayload({ items: [membership], credits: zero });
+    state.credits = [{ balance: 0, items: [], next_cursor: null }];
+    render(<AccountPage />);
+    expect(screen.getByText('Đang tải tài khoản…')).toBeTruthy();
+    expect(screen.getByText(lead)).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Lịch sử lượt' })).toBeTruthy();
+    expect(screen.getByText(lead)).toBeTruthy();
   });
 
   it('a class course says "Mã do admin cấp" and never offers "Đăng ký lại", even with can_renew', async () => {
@@ -322,6 +335,34 @@ describe('/account', () => {
       expect(within(row('Khoá gia hạn được')).queryByText('Đơn gia hạn của bạn đang được xử lý.')).toBeNull();
       expect(within(row('Khoá đã đóng')).getByText('Khoá này hiện chưa mở đăng ký lại.')).toBeTruthy();
       expect(within(row('Khoá đã đóng')).queryByRole('link')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('when two terms of one online course are both expired, shows one row with "Đăng ký lại" and no closed copy (611)', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    try {
+      for (const slugs of [['writing-65', 'writing-65'], ['writing-v1', 'writing-v2']]) {
+        state.courses = coursesPayload({ items: [
+          course({
+            course_code: 'W65', product_slug: slugs[0], title: 'Writing 6.5 kỳ 1',
+            state: 'expired', days_left: 0, expires_at: '2026-09-14T00:00:00Z', can_renew: false,
+          }),
+          course({
+            course_code: 'W65', product_slug: slugs[1], title: 'Writing 6.5 kỳ 2',
+            state: 'expired', days_left: 0, expires_at: '2026-12-18T00:00:00Z', can_renew: true,
+          }),
+        ] });
+        state.credits = [{ balance: 0, items: [], next_cursor: null }];
+        await mount();
+        const online = screen.getByRole('region', { name: 'Khoá online' });
+        expect(within(online).getAllByRole('listitem')).toHaveLength(1);
+        expect(within(online).getByText('Writing 6.5 kỳ 2')).toBeTruthy();
+        expect(within(online).getByRole('link', { name: 'Đăng ký lại' })).toBeTruthy();
+        expect(within(online).queryByText('Khoá này hiện chưa mở đăng ký lại.')).toBeNull();
+        cleanup();
+      }
     } finally {
       vi.unstubAllEnvs();
     }

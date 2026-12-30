@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
+import { BlockError, BlockRetry } from '@/components/learner/block-retry';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -24,10 +25,13 @@ import { replaceAcrossTrees } from '@/lib/tree-replace';
 import {
   assignedCardLabel,
   classMeta,
+  isFutureOnlineRow,
   lessonsFailure,
+  mergeCourse,
   normalizeCourse,
   normalizeLessons,
   onlineMeta,
+  onlineNextTermLine,
   selectedCourse,
   COURSES_TAB_HREF,
   shouldRedirectToAssigned,
@@ -99,14 +103,6 @@ function showLessons(title: HTMLElement) {
   if (underBar || top > window.innerHeight / 2) title.scrollIntoView?.({ block: 'start', behavior: 'instant' });
 }
 
-function BlockError({ title }: { title: string }) {
-  return (
-    <Notice kind="warning" title={title} live="none">
-      Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.
-    </Notice>
-  );
-}
-
 function Group({ title, note, collapsed, onToggle, children }: {
   title: string; note: string; collapsed: boolean | null; onToggle: () => void; children: React.ReactNode;
 }) {
@@ -160,7 +156,9 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
     body = (
       <ul className={styles.list}>
         {course.online.map((row) => {
-          const renew = courseRenewAction(row, (href) => liveHref({ href, today: null }), () => {
+          const isFuture = isFutureOnlineRow(row);
+          const nextTerm = onlineNextTermLine(row);
+          const renew = isFuture ? null : courseRenewAction(row, (href) => liveHref({ href, today: null }), () => {
             if (!catalog) return null;
             const enrollTarget = row.slug ? courseEnrollHref(row.slug) : null;
             return (enrollTarget ? liveHref({ href: enrollTarget, today: null }) : null) ?? catalog;
@@ -168,13 +166,14 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
           // COURSE-RENEW-PENDING-ORDER-1: an open order is said first, active
           // or expired; a renew button only for an expired course without one.
           let note: string | null = null;
-          if (row.renewOrderCode) note = COURSE_RENEW_COPY.orderNote;
+          if (row.renewOrderCode && !isFuture) note = COURSE_RENEW_COPY.orderNote;
           else if (row.expired) note = row.canRenew ? 'Đăng ký lại để học tiếp từ bài đang dở.' : COURSE_RENEW_COPY.closedNote;
           return (
-          <li key={row.code} className={styles.row} aria-current={row.code === current ? 'true' : undefined}>
+          <li key={row.code} className={styles.row} aria-current={!isFuture && row.code === current ? 'true' : undefined}>
             <div className={styles.rowText}>
               <span className={styles.itemTitle}>{row.title}</span>
               <span className={styles.meta}>{onlineMeta(row)}</span>
+              {nextTerm ? <span className={styles.meta}>{nextTerm}</span> : null}
               {note ? <span className={styles.meta}>{note}</span> : null}
               {!row.renewOrderCode && row.expired && !row.canRenew && HELP_HREF ? (
                 <a className={styles.meta} href={HELP_HREF}>Trợ giúp</a>
@@ -188,7 +187,7 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
                 {COURSE_ACCESS_ACTIONS.renew}
               </Button>
             ) : null}
-            {!row.expired && (row.code === current ? (
+            {!row.expired && !isFuture && (row.code === current ? (
               <span className={styles.meta}>Đang xem</span>
             ) : (
               <Button variant="secondary" aria-label={`Xem bài học: ${row.title}`}
@@ -385,37 +384,48 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   const lessonsRef = useRef<AbortController | null>(null);
   useEffect(() => () => { loadRef.current?.abort(); lessonsRef.current?.abort(); }, []);
 
-  const load = useCallback(async () => {
+  // What is on screen, for the merge below.
+  const shownRef = useRef<Course | null>(null);
+
+  // `quiet` ("Thử lại" in a failed block, item 696): the page stays as it is
+  // until an answer comes, and stays when the read fails. Resolves to false
+  // when this read never reached the screen.
+  const load = useCallback(async (quiet = false): Promise<boolean> => {
     loadRef.current?.abort();
     const controller = new AbortController();
     loadRef.current = controller;
     const owner = accountId;
     const stale = () => controller.signal.aborted || accountRef.current !== owner;
-    setPhase({ kind: 'loading' });
+    const fail = () => { if (!quiet) setPhase({ kind: 'error' }); return true; };
+    if (!quiet) setPhase({ kind: 'loading' });
     const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (course)');
-    if (stale()) return;
-    if (!ok) { setPhase({ kind: 'error' }); return; }
+    if (stale()) return false;
+    if (!ok) return fail();
     try {
       const raw: unknown = await withDeadline(getBrowserJson('/api/student/course', undefined, controller.signal));
-      if (stale()) return;
-      const course = normalizeCourse(raw);
-      if (!course) { setPhase({ kind: 'error' }); return; }
+      if (stale()) return false;
+      const fresh = normalizeCourse(raw);
+      if (!fresh) return fail();
+      const course = quiet && shownRef.current ? mergeCourse(shownRef.current, fresh) : fresh;
       if (shouldRedirectToAssigned(course, requestedRef.current, viewRef.current)) {
         // FR-035: replace, before any group is drawn. `/course/assigned` is in the
         // legacy tree (v1), so this is a full document replacement (FR-015).
         replaceAcrossTrees(router, ASSIGNED_HREF);
-        return;
+        return false;
       }
       setPhase({ kind: 'ready', course, owner });
+      return true;
     } catch {
-      if (stale()) return;
-      setPhase({ kind: 'error' });
+      if (stale()) return false;
+      return fail();
     }
   }, [accountId, router]);
 
   useEffect(() => { void load(); }, [load]);
+  const retryBlocks = useCallback(() => load(true), [load]);
 
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase.course : null;
+  shownRef.current = owned;
   const current = owned ? selectedCourse(owned, requested, requestedProduct) : null;
 
   const loadLessons = useCallback(async (code: string) => {
@@ -439,18 +449,22 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
     }
   }, [accountId]);
 
-  // An expired online grant does not close a course that is also granted another way.
-  const expiredSelected = (owned?.online.find((row) => row.code === current)?.expired ?? false)
-    && !owned?.granted.some((row) => row.code === current);
+  const selectedOnline = owned?.online.find((row) => row.code === current) ?? null;
+  // An expired or not yet started online grant does not close a course that is also granted another way.
+  const grantedAnotherWay = owned?.granted.some((row) => row.code === current) ?? false;
+  const expiredSelected = (selectedOnline?.expired ?? false) && !grantedAnotherWay;
+  const futureSelected = selectedOnline ? isFutureOnlineRow(selectedOnline) && !grantedAnotherWay : false;
   useEffect(() => {
     // A new selection drops any lessons request of the previous one, so a late
-    // answer cannot overwrite the empty or expired state (FR-037).
+    // answer cannot overwrite the empty, expired, or unopened state (FR-037).
     lessonsRef.current?.abort();
     if (!current) { setLessons({ kind: 'idle' }); return; }
     // FR-037: the lesson list of an expired course is not shown.
     if (expiredSelected) { setLessons({ kind: 'expired', code: current }); return; }
+    // A future-only term is not open yet; skip fetching lessons to avoid a 403 error state.
+    if (futureSelected) { setLessons({ kind: 'idle' }); return; }
     void loadLessons(current);
-  }, [current, expiredSelected, loadLessons]);
+  }, [current, expiredSelected, futureSelected, loadLessons]);
 
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   // The course the learner just pressed. A course that changes for any other reason never takes focus.
@@ -467,7 +481,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
 
   // A link that ends in #bai-hoc asks for the lessons themselves, once: the hash is dropped so a reload stays put.
   const loaded = owned !== null;
-  const lessonsSettled = !current || (lessons.kind !== 'idle' && lessons.kind !== 'loading' && lessons.code === current);
+  const lessonsSettled = !current || futureSelected || (lessons.kind !== 'idle' && lessons.kind !== 'loading' && lessons.code === current);
   useEffect(() => {
     if (!loaded || !lessonsSettled || window.location.hash !== LESSONS_HASH) return;
     // `null`, not history.state: with Next's own state its router ignores the change and later brings the hash back.
@@ -545,7 +559,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
             : 'Khoá online bạn đã đăng ký và khoá của lớp do giáo viên hoặc quản trị viên mở cho bạn, xếp thành hai nhóm. Bài giáo viên giao cho lớp nằm ở thẻ bên cạnh.'}
         </p>
       </header>
-      {body}
+      <BlockRetry key={accountId} read={retryBlocks}>{body}</BlockRetry>
     </div>
   );
 }

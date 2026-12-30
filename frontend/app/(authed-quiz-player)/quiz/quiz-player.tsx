@@ -43,7 +43,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { createEngine } from '../../../public/js/quiz-engine.js';
 import { buildReviewList } from '../../../public/js/quiz-review.js';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
-import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
 import { acceptsVietnameseAnswer, EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT, VIETNAMESE_ANSWER_INPUT_PROPS } from '@/lib/exam-text-input';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
@@ -139,9 +139,8 @@ export function QuizPlayer() {
   // as the same account resumes it, another account starts over (answers dropped).
   const heldKeyRef = useRef<string | null>(null);
   const requestKey = status === 'signed-in' && user?.id ? `${user.id}:${querySource}` : status === 'signed-out' ? heldKeyRef.current : null;
-  // Read once on the client: the room flag never changes during a page load.
-  const [drill, setDrill] = useState<boolean | null>(null);
-  useEffect(() => { setDrill(examRoomEnabled('drill')); }, []);
+  // null until the runtime config has loaded; never changes after that.
+  const drill = useExamRoomFlag('drill');
   const [session, setSession] = useState<'active' | 'expired'>('active');
   const sessionStateRef = useRef(session);
   sessionStateRef.current = session;
@@ -698,10 +697,15 @@ export function QuizPlayer() {
   if (drill) {
     // Answers waiting in the outbox (below the batch size or in flight) are not
     // saved yet: the bar says "saving", never "saved" (Codex P2 on #2597).
-    const saveStatus: ExamRoomSaveStatus = unsaved > 0 && (saveUnconfirmed || session === 'expired')
-      ? { state: 'retrying', unsaved, lastSavedAt }
-      : unsaved > 0 ? { state: 'saving', lastSavedAt }
-        : lastSavedAt ? { state: 'saved', lastSavedAt } : { state: 'idle' };
+    // Once the last save of the run has failed nothing goes again by itself: the bar says so,
+    // without a button, because the result has its own "Thử lưu lại".
+    let saveStatus: ExamRoomSaveStatus;
+    if (unsaved <= 0) saveStatus = lastSavedAt ? { state: 'saved', lastSavedAt } : { state: 'idle' };
+    else if (session === 'expired') saveStatus = { state: 'retrying', unsaved, lastSavedAt };
+    else if (retryingEnd) saveStatus = { state: 'saving', lastSavedAt };
+    else if (canRetryEnd) saveStatus = { state: 'failed', stopped: true, unsaved, lastSavedAt };
+    else if (saveUnconfirmed) saveStatus = { state: 'retrying', unsaved, lastSavedAt };
+    else saveStatus = { state: 'saving', lastSavedAt };
     return (
       <Suspense fallback={<QuizPlayerLoading />}>
       <QuizRoom

@@ -5,7 +5,8 @@ export type AdminUser = {
   created_at: string | null;
   is_active: boolean;
   role: 'admin' | 'instructor' | 'student';
-  sessions_today: number;
+  sessions_today: number | null;
+  sessions_today_lookup_failed?: boolean;
   cohort_name: string | null;
   cohort_names: string[];
   cohort_lookup_failed: boolean;
@@ -15,13 +16,14 @@ export type AdminUser = {
     code_type: string | null;
     permissions: string[];
     has_active_code: boolean;
+    lookup_failed: boolean;
   };
 };
 
 export type AdminCohort = { id: string; name: string };
 
 export type AccessCodeQuota = {
-  used: number;
+  used: number | null;
   limit: number | null;
   remaining: number | null;
   limit_type: string;
@@ -51,6 +53,7 @@ export type AccessCode = {
   code_type: 'mass' | 'direct' | 'staff';
   cohort_id: string | null;
   cohort_name: string | null;
+  cohort_lookup_failed: boolean;
   notes: string | null;
   assigned_user_count: number;
   assigned_users: AccessCodeUser[];
