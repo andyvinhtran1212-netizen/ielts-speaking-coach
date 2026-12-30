@@ -22592,6 +22592,16 @@ export interface components {
              * @default false
              */
             is_at_least: boolean;
+            /**
+             * Is At Least 7D
+             * @default false
+             */
+            is_at_least_7d: boolean;
+            /**
+             * Is At Least Total
+             * @default false
+             */
+            is_at_least_total: boolean;
             /** On Current Release */
             on_current_release?: number | null;
             /** First At */
@@ -22676,6 +22686,16 @@ export interface components {
              * @default false
              */
             is_at_least: boolean;
+            /**
+             * Is At Least 7D
+             * @default false
+             */
+            is_at_least_7d: boolean;
+            /**
+             * Is At Least Total
+             * @default false
+             */
+            is_at_least_total: boolean;
             /** On Current Release */
             on_current_release?: number | null;
             /** First At */

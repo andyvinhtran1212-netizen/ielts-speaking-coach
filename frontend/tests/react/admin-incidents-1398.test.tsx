@@ -163,3 +163,26 @@ it('sends total expected_count=90 (not window_count=12) for resolve, undo, and b
   expect(postIncidentBulkMock.mock.calls[2][0]).toBe('ignore');
   expect(postIncidentBulkMock.mock.calls[2][1].map((r: { expected_count: number }) => r.expected_count)).toEqual([90, 50]);
 });
+
+it.each([
+  ['', '7 ngày qua: ít nhất 12'],
+  ['window=24h', 'tổng ít nhất 90'],
+])('says "ít nhất" on the small line when that range was cut (%s)', async (query, line) => {
+  searchValue = query;
+  fetchIncidentGroupsMock.mockResolvedValue({
+    items: [{ ...GROUP_A, is_at_least_7d: true, is_at_least_total: true }],
+    total: 1,
+    page: 1,
+    page_size: 25,
+    counts: { errors: 1, grading: 0, feedback: 0 },
+    review_items_open: 0,
+    sources_failed: [],
+    truncated: true,
+    sources_truncated: ['errors'],
+    window: query ? '24h' : 'all',
+    at_least_sources: [],
+    generated_at: '2026-12-30T12:00:00Z',
+  });
+  render(<AdminIncidents webRelease={WEB_SHA} />);
+  expect(await screen.findByText(line)).toBeTruthy();
+});

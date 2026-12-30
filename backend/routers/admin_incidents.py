@@ -118,6 +118,8 @@ def _item(
         "count_7d": count_7d, "learners_7d": learners_7d,
         "window_count": window_count, "window_learners": window_learners,
         "is_at_least": _source_is_at_least(group.source, snap, window_cutoff),
+        "is_at_least_7d": _source_is_at_least(group.source, snap, now - timedelta(days=7)),
+        "is_at_least_total": _source_is_at_least(group.source, snap, None),
         "on_current_release": inbox.on_current_release(
             group, backend_sha=inbox.backend_release(), web_sha=web_sha,
         ),

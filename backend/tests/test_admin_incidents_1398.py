@@ -149,6 +149,25 @@ def test_truncated_at_least_uses_first_read_oldest_only(monkeypatch):
     assert by_src_24h["grading"]["is_at_least"] is True
 
 
+@pytest.mark.parametrize(("days_read", "seven_day_at_least"), [(3, True), (10, False)])
+def test_seven_day_and_total_lines_say_at_least_on_their_own_range(monkeypatch, days_read, seven_day_at_least):
+    group = grouping.Group(source="errors", fingerprint="9" * 40, title="E", area="Lỗi máy chủ", technical={"origin": "backend"})
+    group.add("e1", _iso(hours_ago=1), U1, True)
+    snap = inbox.Snapshot(
+        groups={("errors", group.fingerprint): group}, truncated=["errors"],
+        errors_oldest_first_read=datetime.now(timezone.utc) - timedelta(days=days_read),
+    )
+    _install_common(monkeypatch, snap)
+    for window in ("all", "24h"):
+        item = asyncio.run(router.list_groups(authorization="Bearer ok", window=window, page=1))["items"][0]
+        assert item["is_at_least_7d"] is seven_day_at_least
+        assert item["is_at_least_total"] is True
+
+    snap.truncated = []
+    item = asyncio.run(router.list_groups(authorization="Bearer ok", window="all", page=1))["items"][0]
+    assert (item["is_at_least_7d"], item["is_at_least_total"]) == (False, False)
+
+
 def test_read_errors_selects_release_projection_and_uses_first_read_oldest(monkeypatch):
     selects = []
     recent_ts = _iso(days_ago=2)

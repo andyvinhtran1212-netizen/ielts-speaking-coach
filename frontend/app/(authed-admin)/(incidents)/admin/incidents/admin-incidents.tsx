@@ -271,8 +271,8 @@ export function AdminIncidents({ webRelease = null }: { webRelease?: string | nu
                     <div>{formatMaybeAtLeast(shownCount, atLeast)}</div>
                     <div className="inc-sub">
                       {filtered
-                        ? `tổng ${formatCount(g.count)}`
-                        : `7 ngày qua: ${formatCount(g.count_7d ?? 0)}`}
+                        ? `tổng ${formatMaybeAtLeast(g.count, Boolean(g.is_at_least_total))}`
+                        : `7 ngày qua: ${formatMaybeAtLeast(g.count_7d ?? 0, Boolean(g.is_at_least_7d))}`}
                     </div>
                   </td>
                   <td>{formatWhen(g.last_at)}</td>

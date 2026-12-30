@@ -27,6 +27,8 @@ class IncidentGroupItem(BaseModel):
     window_count: int = 0
     window_learners: int = 0
     is_at_least: bool = False
+    is_at_least_7d: bool = False
+    is_at_least_total: bool = False
     on_current_release: Optional[int] = None
     first_at: Optional[str]
     last_at: Optional[str]
