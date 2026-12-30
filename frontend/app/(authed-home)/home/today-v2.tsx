@@ -28,6 +28,7 @@ import { useRouter } from 'next/navigation';
 
 import { BlockError, BlockRetry } from '@/components/learner/block-retry';
 import { LearnerFrame } from '@/components/learner/learner-frame';
+import { resumeClassNote } from '@/components/learner/resume-class-due';
 import { usePhone } from '@/components/learner/practice-list/use-phone';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -250,6 +251,7 @@ function Resume({ today }: { today: Today }) {
                 {resumeKindCopy(item.kind)}
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
+              {resumeClassNote(item) ? <span className={styles.meta}>{resumeClassNote(item)}</span> : null}
             </div>
             <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>

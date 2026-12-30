@@ -51,6 +51,8 @@ function normalizeResume(value) {
   return {
     kind: row.kind, title, href,
     progress: done !== null && total ? { done, total } : null,
+    classDueAt: textOf(row.class_due_at) || null,
+    classClosed: typeof row.class_closed === 'boolean' ? row.class_closed : null,
   };
 }
 
