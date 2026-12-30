@@ -141,6 +141,19 @@ In `506eacdd6`, `frontend/tests/login-signout-touch-target.test.mjs` was deleted
 |---|---|---|
 | `frontend/tests/writing-assignment-affinity.test.mjs` | Retired line 69 source regex `assert.match(ROUTER, /"p_student_id": student\["id"\]/)` (`TESTPOLICY-0057`). | `backend/tests/test_writing_room_offloop_709.py::test_claim_affinity_passes_authenticated_student_id_to_rpc` (calls route with spoofed `student_id` in body and verifies RPC receives `p_student_id == STUDENT["id"]`). |
 
+## Mục 670 (D-799) — test retirements — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-usage-next-behavior.test.mjs` | Retired legacy `admin-usage-next.css` layout-link source regex after v2 CSS-module migration (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-route-group-flow.mjs` (`/admin/usage` `sheets: []`) and `admin-usage.module.css` (`--av2-*` only, `hex=0`, `legacy_av=0`). |
+| `frontend/tests/admin-reading-attempts-next-behavior.test.mjs` | Retired legacy `admin-reading-attempts-next.css` layout-link source regex after v2 CSS-module migration (`TESTPOLICY-0057`). | `frontend/tooling/verify-admin-route-group-flow.mjs` (`/admin/dashboard/reading-attempts` `sheets: []`) and `admin-reading-attempts.module.css` (`--av2-*` only, `hex=0`, `legacy_av=0`). |
+
+## Mục 655 — Admin overview partial_failures contract — 2026-12-23
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-overview-next-behavior.test.mjs` | Retired regex scraper `backendBlocks()` reading `backend/routers/admin_overview.py` in `maps every block the backend can report` per `TESTPOLICY-0057` (missed `reading_recent` and `access_codes` after pagination refactor). | `backend/tests/test_admin_overview.py::TestPartialFailuresContract655` (fails each of the 14 DB reads and verifies the exact 22 `partial_failures` blocks emitted) + `frontend/tests/admin-overview-next-behavior.test.mjs` (`maps every known block to Vietnamese labels without raw fallbacks`). |
+
 ## Review notes logging behavioral replacement — 2026-12-23 (Chuyến K / PR #3590)
 
 Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/test_review_notes.py` no longer inspects source text of `routers.review_notes` or `services.review_notes`. It was replaced by behavioral logging tests that run the real routes and service against a fake DB and assert via `caplog` and `capsys` that note bodies and exception messages never leak:
@@ -1897,6 +1910,15 @@ The admin Reading preview reads its rows off the event loop (items 819 and 820),
 | Retired source check | Replacement |
 |---|---|
 | `frontend/tests/admin-mock-reviews-next-behavior.test.mjs`: the component text contains `row.writingNotApplicable ? 'Không áp dụng' : writingText(row.writing)` | `frontend/tests/react/admin-mock-reviews-short-exam-1241.test.tsx`: renders the roster with `writing_not_applicable: true` and checks that "Không áp dụng" shows and the word counts do not |
+
+## Admin reports v2 hidden table & mobile label checks — 2026-12-23 (Mục 670 / D-799)
+
+Both screens now apply CSS-module visually-hidden rules (`.srTable` and `.mobileLabel`) instead of relying on retired legacy stylesheets. Per `TESTPOLICY-0057`, the two stale source regexes were retired and replaced by executed geometry checks in the Playwright verify scripts:
+
+| Retired source check | Replacement (executed browser check) |
+|---|---|
+| `frontend/tests/admin-reading-attempts-next-behavior.test.mjs` `/className="ara-sr-table"/` | `frontend/tooling/verify-admin-reading-attempts-flow.mjs` asserts `.ara-sr-table` width `<= 1px` at `390px` and `1280px` |
+| `frontend/tests/admin-usage-next-behavior.test.mjs` `/className="aus-mobile-label">Phiên nói \(xong \/ mở\)/` | `frontend/tooling/verify-admin-usage-flow.mjs` asserts all row mobile-label spans (`.aus-table tbody td > span:first-child`) width `<= 1px` at `390px` and `1280px` |
 
 ## Class assignment due-extend and reopen missing-student notice — 2026-12-25 (CLASS-DUE-EXTEND-BACKFILL-1 / D-1183)
 

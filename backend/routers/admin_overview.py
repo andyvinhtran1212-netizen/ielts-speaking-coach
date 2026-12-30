@@ -42,7 +42,7 @@ activity (PC-J155: a 42703 on `sessions.created_at` blanked Speaking from
 from __future__ import annotations
 
 from services import listening_blackeye as blackeye
-from services import supabase_paging
+from services import study_day, supabase_paging
 
 import logging
 from collections import Counter
@@ -129,6 +129,12 @@ def _apply_hidden_tests(query, hidden_ids: list[str], *, key: str = "test_id"):
     return query
 
 
+# Tables the overview already reads in full for its own tiles.
+_WINDOWED_ACTIVITY_TABLES = frozenset({
+    "sessions", "reading_test_attempts", "listening_test_attempts", "dictation_sessions",
+})
+
+
 def _safe_time_window(
     build_query,
     time_col: str,
@@ -136,8 +142,13 @@ def _safe_time_window(
     snapshot_to: str,
     block: str,
     failures: list[str],
+    *,
+    key_col: str = "id",
+    optional: bool = False,
 ) -> list[dict]:
-    """Read a complete frozen time window with a stable ``(time_col, id)`` keyset.
+    """Read a complete frozen time window with a stable ``(time_col, key_col)`` keyset.
+
+    ``optional`` sources whose table is not migrated yet read as empty, not as a failure.
 
     A bare PostgREST select is capped at roughly 1,000 rows. Offset paging is
     not safe on hot tables because concurrent inserts can shift later pages,
@@ -158,11 +169,11 @@ def _safe_time_window(
             if cursor_time is not None and cursor_id is not None:
                 query = query.or_(
                     f"{time_col}.gt.{cursor_time},"
-                    f"and({time_col}.eq.{cursor_time},id.gt.{cursor_id})"
+                    f"and({time_col}.eq.{cursor_time},{key_col}.gt.{cursor_id})"
                 )
             batch = (
                 query.order(time_col)
-                .order("id")
+                .order(key_col)
                 .limit(_READING_ATTEMPT_PAGE)
                 .execute()
                 .data
@@ -174,7 +185,7 @@ def _safe_time_window(
             if len(batch) < _READING_ATTEMPT_PAGE:
                 return rows
             next_time = batch[-1].get(time_col)
-            next_id = batch[-1].get("id")
+            next_id = batch[-1].get(key_col)
             if not next_time or not next_id or (
                 next_time == cursor_time and str(next_id) == cursor_id
             ):
@@ -182,6 +193,8 @@ def _safe_time_window(
             cursor_time = next_time
             cursor_id = str(next_id)
     except Exception as exc:
+        if optional and study_day.is_missing_relation_error(exc):
+            return []
         _record_partial(failures, block, exc)
         return []
 
@@ -428,9 +441,12 @@ def _build_admin_overview() -> JSONResponse:
     # thật sự ghi (audit 2026-07-17; listening_attempts cũ đã chết từ 05/2026).
     # Identity lookup failures must omit Listening data, never read unfiltered rows.
     # Read the hidden test IDs ONCE and reuse across all pages and listening_total.
+    hidden_listening_exc: Exception | None = None
     try:
         hidden_listening_ids = blackeye.hidden_test_ids(supabase_admin)
     except Exception as exc:
+        hidden_listening_exc = exc
+        hidden_listening_ids = None
         _record_partial(partial_failures, "listening_recent", exc)
         _record_partial(partial_failures, "listening_total", exc)
         listening_recent = []
@@ -603,6 +619,41 @@ def _build_admin_overview() -> JSONResponse:
         uid = student_user_by_id.get(e.get("student_id"))
         if uid:
             active_30d.add(uid)
+
+    # Everything else that counts as study elsewhere (streaks): course exercises,
+    # quizzes, pronunciation, lessons, flashcards. study_day owns the list.
+    student_sources = [(t, ts, "student_id") for t, ts in study_day.STUDENT_STUDY_SOURCES]
+    user_sources = [(t, ts, "user_id") for t, ts in study_day.STUDY_USER_SOURCES
+                    if t not in _WINDOWED_ACTIVITY_TABLES]
+    optional_tables = {t for t, _ in study_day.OPTIONAL_STUDY_USER_SOURCES}
+    for table, ts_col, owner_col in user_sources + student_sources:
+        if table == "class_assignment_items" and hidden_listening_ids is None:
+            _record_partial(partial_failures, "study_sources", hidden_listening_exc or RuntimeError("hidden_test_ids unavailable"))
+            continue
+        key_col = study_day.table_key_column(table)
+
+        def _build_study_query(t=table, k=key_col, o=owner_col, ts=ts_col):
+            q = supabase_admin.table(t).select(f"{k}, {o}, {ts}")
+            if t == "class_assignment_items":
+                q = blackeye.exclude_assignments(
+                    supabase_admin, q, key="assignment_id", hidden_ids=hidden_listening_ids,
+                )
+            return q
+
+        rows = _safe_time_window(
+            _build_study_query,
+            ts_col, iso_30d, snapshot_to, "study_sources", partial_failures,
+            key_col=key_col, optional=table in optional_tables,
+        )
+        for row in rows:
+            uid = row.get(owner_col)
+            if owner_col == "student_id":
+                uid = student_user_by_id.get(uid)
+            if not uid:
+                continue
+            active_30d.add(uid)
+            if (row.get(ts_col) or "") >= iso_7d:
+                active_7d.add(uid)
 
     # Speaking avg band — only sessions with overall_band populated +
     # status=completed (defensive — pending sessions can carry NULL).
