@@ -585,6 +585,7 @@ def test_preview_and_commit_return_identical_warnings_on_both_routes(monkeypatch
             dry_run=True,
             published=False,
             mini=True,
+            audience="exam_only",
             authorization="Bearer t",
         )
     )
@@ -595,6 +596,7 @@ def test_preview_and_commit_return_identical_warnings_on_both_routes(monkeypatch
             dry_run=False,
             published=False,
             mini=True,
+            audience="exam_only",
             authorization="Bearer t",
         )
     )
@@ -616,6 +618,7 @@ def test_preview_and_commit_return_identical_warnings_on_both_routes(monkeypatch
         admin_reading.import_reading_content(
             file=_upload("y.md", yaml_md),
             dry_run=True,
+            audience="exam_only",
             authorization="Bearer t",
         )
     )
@@ -623,6 +626,7 @@ def test_preview_and_commit_return_identical_warnings_on_both_routes(monkeypatch
         admin_reading.import_reading_content(
             file=_upload("y.md", yaml_md),
             dry_run=False,
+            audience="exam_only",
             authorization="Bearer t",
         )
     )
