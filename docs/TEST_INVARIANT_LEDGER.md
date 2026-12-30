@@ -1639,6 +1639,14 @@ When the invigilator collects Writing, the page submits the text in the boxes in
 | `mock-exam-next-behavior.test.mjs`, "serializes Writing autosave…": `pendingCollectionSection === 'writing'` … `await bridge.flush()` … `acknowledgeCollectionFlush` | "submits every word in the boxes once, sends no draft, then acknowledges", "a failed submit is retried each second and nothing is acknowledged before it succeeds" (old page and exam room) |
 | `mock-exam-room.test.tsx`, "the runner marks Writing secured after the POST, never before doSubmit" | the four cases of "exam room: "submitted" only when the server holds this text" |
 
+## Exports of the Sentry browser module — 2026-12-29 (item 706 / D-830)
+
+The SDK chunk may only expose the functions the app calls. Per `TESTPOLICY-0057`, the regex on the module's source was replaced by a check of the module itself:
+
+| Retired source check | Replacement |
+|---|---|
+| `frontend/tests/sentry-client.test.mjs` `assert.match(sdk, /^export \{ browserTracingIntegration, captureException, init \} …/)` | Same test imports `frontend/lib/sentry-sdk.mjs` and compares its real export names with the written list |
+
 ## Hidden scores on the Writing result — 2026-12-22 (WR-RESULT-HIDE-TRAJECTORY-1 / D-610)
 
 When the teacher hides the scores, the band history now goes with the four criteria. Per `TESTPOLICY-0057`, the source regex that pinned the old condition was retired and replaced by an executed check:

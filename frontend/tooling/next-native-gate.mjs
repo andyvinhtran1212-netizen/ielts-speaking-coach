@@ -14,6 +14,7 @@ export const NOT_IN_CI = {
   'verify-880-room-same-answers.mjs': 'wraps a Vitest suite that the Tests workflow already runs',
   'verify-admin-frame-print-flow.mjs': 'needs a server started with ADMIN_FRAME_V2=1',
   'verify-admin-reports-flow.mjs': 'needs a server started with ADMIN_FRAME_V2=1',
+  'verify-admin-writing-grade-v2-flow.mjs': 'passed by hand; its CI step waits for approval to edit the workflow',
   'verify-assigned-grammar-flow.mjs': 'manual evidence for a released Grammar content version',
   'verify-combo-exam-admin-1259.mjs': 'manual sweep of every short-exam shape with screenshots; the k6 journey runs in CI',
   'verify-combo-exam-screens-1259.mjs': 'manual sweep of every short-exam shape with screenshots; the k8 journey runs in CI',

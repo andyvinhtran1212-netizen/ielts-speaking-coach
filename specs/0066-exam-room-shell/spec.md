@@ -215,10 +215,18 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
     FR-035), chuyển chỉ-đọc, rồi mới nhả khoá. Tab mới chỉ ghi sau khi đã giữ khoá và đọc
     lại trạng thái lượt từ máy chủ.
   - Không giữ được khoá trong 5 giây (tab cũ treo, hoặc đang flush): tab mới **vẫn
-    chỉ-đọc**, huỷ yêu cầu khoá, và báo "The other tab is not responding. Close it, then
-    select Reload."/"Tab kia không phản hồi. Bạn đóng tab đó rồi bấm Tải lại." với nút
+    chỉ-đọc**, huỷ yêu cầu khoá, và báo "The other tab is not responding. Check that tab
+    first. If it is frozen, close it, then select Reload."/"Tab kia không phản hồi. Bạn xem
+    lại tab đó trước. Nếu tab bị treo thì đóng lại rồi bấm Tải lại." với nút
     "Reload"/"Tải lại" (thử lấy khoá lại từ đầu). Tab cũ phản hồi muộn sau đó không làm
     tab mới tự ghi.
+  - Tab cũ không giữ được câu cuối (chưa lên máy chủ, chưa vào bản sao) thì từ chối nhường
+    và ghi tiếp. Tab mới chỉ-đọc và báo "The other tab still has answers that are not saved.
+    Go back to that tab and keep working there. Do not close it."/"Tab kia còn câu chưa lưu.
+    Bạn quay lại tab đó làm tiếp và đừng đóng tab đó." với cùng nút "Reload"/"Tải lại".
+    Lời từ chối tới sau 5 giây vẫn đổi câu báo, không đổi quyền ghi. Tab chưa bấm "Use this
+    tab" kể từ lần Reload gần nhất thì không đổi câu. Phòng Speaking giữ câu riêng về bản
+    ghi chưa gửi (Amendment 6).
   - Trình duyệt không có Web Locks: dùng BroadcastChannel cùng mã ghi
     `exam-room:writer:{surface}:{attemptKey}` trong `localStorage`, và tab kiểm mã đó
     trước mỗi lần lưu, thấy không phải của mình thì ngừng ghi. Cách này chỉ là cảnh báo,
@@ -438,7 +446,9 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
   "Use this tab" ở B **Then** A lưu nốt hàng đợi rồi mới chuyển chỉ-đọc và nhả khoá, B chỉ ghi sau
   khi giữ khoá. **Given** A treo **When** bấm "Use this tab" ở B **Then** sau 5 giây B vẫn
   chỉ-đọc với "The other tab is not responding…"; A phản hồi muộn thì B vẫn không tự ghi;
-  đóng A rồi bấm "Reload" ở B thì B giữ khoá và ghi.
+  đóng A rồi bấm "Reload" ở B thì B giữ khoá và ghi. **Given** A còn câu chưa lưu được
+  **When** bấm "Use this tab" ở B **Then** A ghi tiếp, B chỉ-đọc với "The other tab still has
+  answers that are not saved…" và không bảo đóng A, kể cả khi A trả lời sau 5 giây.
 
 ### Scenario 5: mất mạng lúc nộp
 

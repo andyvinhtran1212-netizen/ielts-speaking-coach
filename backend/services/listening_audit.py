@@ -27,7 +27,11 @@ import unicodedata
 from typing import Any
 
 from . import listening_convert as lc
-from .listening_fulltest_import import answer_outside_options, option_letters_for_question
+from .listening_fulltest_import import (
+    answer_outside_options,
+    mcq_multi_key_issue,
+    option_letters_for_question,
+)
 
 DIMENSIONS = ("structure", "question", "script", "solution", "timeline", "audio")
 
@@ -148,6 +152,8 @@ def hydrate_test(test: dict, contents: list[dict], exercises: list[dict]) -> dic
                     "map_image":     p.get("map_image_storage_path"),
                     "audio_duration": audio_dur,
                 }
+                if ans.get("scoring") is not None:
+                    entry["scoring"] = ans.get("scoring")
                 q_rows.append(entry)
                 all_questions.append(entry)
         sections.append({
@@ -319,6 +325,20 @@ def structural_checks(h: dict) -> list[dict]:
         elif win.get("start") is None or win.get("end") is None or win["end"] <= win["start"]:
             issues.append(_issue("timeline", "error", "bad_window",
                                  f"audio_window không hợp lệ: {win.get('start')}–{win.get('end')}.", q_num=n))
+
+    # mcq_multi groups: attach multi_key_unreadable to every question in the group
+    # so single-question edits report whether the group key is still broken.
+    multi_groups: dict[Any, list[dict]] = {}
+    for q in qs:
+        if q.get("template_kind") == "mcq_multi":
+            multi_groups.setdefault(q.get("exercise_id"), []).append(q)
+    for block_qs in multi_groups.values():
+        multi_err = mcq_multi_key_issue(block_qs)
+        if not multi_err:
+            continue
+        for bq in block_qs:
+            if bq.get("q_num") is not None:
+                issues.append(_issue("question", "error", "multi_key_unreadable", multi_err, q_num=bq["q_num"]))
 
     # plan_label maps must not print the locations the learner has to letter.
     seen_ex: set = set()
