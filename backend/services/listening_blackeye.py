@@ -696,9 +696,9 @@ def guard_generic_target(db, *, test_id=None, content_id=None, exercise_id=None,
         unavailable()
 
 
-def hidden_assignment_ids(db, *, cohort_id=None):
+def hidden_assignment_ids(db, *, cohort_id=None, hidden_ids=None):
     ids, offset = [], 0
-    hidden = set(hidden_test_ids(db))
+    hidden = set(hidden_test_ids(db) if hidden_ids is None else hidden_ids)
     try:
         while True:
             query = db.table("class_assignments").select("id,skill,content_id,content_config").eq(
@@ -716,8 +716,8 @@ def hidden_assignment_ids(db, *, cohort_id=None):
         unavailable()
 
 
-def exclude_assignments(db, query, *, key="id", cohort_id=None):
-    ids = hidden_assignment_ids(db, cohort_id=cohort_id)
+def exclude_assignments(db, query, *, key="id", cohort_id=None, hidden_ids=None):
+    ids = hidden_assignment_ids(db, cohort_id=cohort_id, hidden_ids=hidden_ids)
     for offset in range(0, len(ids), 100):
         query = query.or_(f"{key}.is.null,{key}.not.in.({','.join(ids[offset:offset + 100])})")
     return query

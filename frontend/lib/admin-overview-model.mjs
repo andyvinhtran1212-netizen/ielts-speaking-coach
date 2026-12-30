@@ -132,6 +132,7 @@ export const PARTIAL_FAILURE_STAT_LABELS = Object.freeze({
 // carry a label so the banner never drops a failure.
 const PARTIAL_FAILURE_BLOCKS = Object.freeze({
   students: { stats: ['students.total', 'students.active_7d', 'students.active_30d', 'activity'] },
+  study_sources: { stats: ['students.active_7d', 'students.active_30d'] },
   cohorts: { stats: [], labels: ['Phân bố theo lớp'] },
   sessions_recent: { stats: ['speaking.sessions_7d', 'speaking.avg_band_7d', 'students.active_7d', 'students.active_30d', 'activity'] },
   sessions_total: { stats: ['speaking.sessions_total'] },

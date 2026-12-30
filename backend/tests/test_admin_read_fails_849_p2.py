@@ -52,6 +52,14 @@ class _FakeQuery:
         self._filters.append(("gte", col, val))
         return self
 
+    def lte(self, col, val):
+        self._filters.append(("lte", col, val))
+        return self
+
+    def gt(self, col, val):
+        self._filters.append(("gt", col, val))
+        return self
+
     def in_(self, col, vals):
         self._filters.append(("in_", col, set(vals)))
         return self
@@ -214,7 +222,7 @@ def test_vocab_headword_lookup_failure_flags_top_words_and_d1(monkeypatch):
     )
     monkeypatch.setattr(admin_vocab, "supabase_admin", db_fail)
 
-    eng = admin_vocab._fc_compute_engagement_stats("2026-12-01T00:00:00+00:00")
+    eng = admin_vocab._fc_compute_all("2026-12-01T00:00:00+00:00", 30)["stats"]["engagement"]
     assert eng["headword_lookup_failed"] is True
     assert eng["top_reviewed_words"][0]["headword"] is None
     assert eng["top_reviewed_words"][0]["headword_lookup_failed"] is True
@@ -242,7 +250,7 @@ def test_vocab_headword_lookup_failure_flags_top_words_and_d1(monkeypatch):
     )
     monkeypatch.setattr(admin_vocab, "supabase_admin", db_ok)
 
-    eng_ok = admin_vocab._fc_compute_engagement_stats("2026-12-01T00:00:00+00:00")
+    eng_ok = admin_vocab._fc_compute_all("2026-12-01T00:00:00+00:00", 30)["stats"]["engagement"]
     assert eng_ok["headword_lookup_failed"] is False
     assert eng_ok["top_reviewed_words"][0]["headword"] == "abandon"
     assert eng_ok["top_reviewed_words"][0]["headword_lookup_failed"] is False

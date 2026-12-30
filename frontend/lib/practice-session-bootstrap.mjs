@@ -75,20 +75,12 @@ const CLOSED_STATUSES = new Set(['completed', 'submitted', 'analysis_failed']);
 const OPEN_FAILED = 'Không mở được bài nói này. Hãy tải lại trang.';
 
 /** Where the answers of a closed session are shown. */
-async function closedSessionDestination(read, session, sessionId) {
+function closedSessionDestination(session, sessionId) {
   if (session.sitting_id) return '/mock-exam?sitting=' + encodeURIComponent(session.sitting_id);
-  const single = '/result?id=' + encodeURIComponent(sessionId);
-  if (session.mode !== 'test_full') return single;
-  try {
-    // Only the history list names Part 1, and only once the server holds all three Parts.
-    const rows = await read('/sessions?part=' + encodeURIComponent(session.part) + '&limit=50');
-    const row = Array.isArray(rows) ? rows.find((item) => item?.id === sessionId) : null;
-    return row?.full_test_p1_id
-      ? '/speaking/full-test/result?p1=' + encodeURIComponent(row.full_test_p1_id)
-      : single;
-  } catch {
-    return single;
-  }
+  // The server names Part 1 only when it holds all three Parts.
+  return session.full_test_p1_id
+    ? '/speaking/full-test/result?p1=' + encodeURIComponent(session.full_test_p1_id)
+    : '/result?id=' + encodeURIComponent(sessionId);
 }
 
 /**
@@ -96,10 +88,11 @@ async function closedSessionDestination(read, session, sessionId) {
  * nothing about a finished one. Read the session once to tell the two apart.
  */
 async function unclaimableSession(api, sessionId, claimError) {
-  const read = (path) => withDeadline(api.getWith(path, undefined, { noRedirect: true }));
   let session;
   try {
-    session = await read('/sessions/' + encodeURIComponent(sessionId));
+    session = await withDeadline(api.getWith(
+      '/sessions/' + encodeURIComponent(sessionId), undefined, { noRedirect: true },
+    ));
   } catch (error) {
     if (error?.status === 401) return apiFailure('auth_required', error, '');
     return error?.status === 404
@@ -110,7 +103,7 @@ async function unclaimableSession(api, sessionId, claimError) {
     return new PracticeBootstrapError('session_open_failed', OPEN_FAILED, { status: 404, cause: claimError });
   }
   return new PracticeBootstrapError('session_closed', '', {
-    destination: await closedSessionDestination(read, session, sessionId),
+    destination: closedSessionDestination(session, sessionId),
   });
 }
 

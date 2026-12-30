@@ -7,10 +7,17 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 
 import asyncio
 import threading
+import time
+import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from starlette.concurrency import run_in_threadpool
 from database import supabase_admin
+from services.access_code_gen import (
+    UNCERTAIN_RETRY_WINDOW_SECONDS,
+    is_uncertain_write_error,
+    is_unique_violation,
+)
 from services.errors import clip_user_value, clip_user_values, new_ref, safe_error
 from services import speaking_question_audio as speaking_audio
 from services.ai_budget import AIBudgetRefused
@@ -392,13 +399,14 @@ async def create_topic_question(
     if not question_text:
         raise HTTPException(400, "Câu hỏi không được để trống")
 
-    def _create_q():
+    # Mục 1219 (D-1585): compute order_num and id ONCE before any write so a
+    # lost-reply retry keeps both identical (never recounts, never duplicates).
+    def _create_question_sync() -> dict:
         # Per-topic in-process lock (single-worker only, same invariant as 827)
         # so two rapid creates don't read the same count and collide on order_num.
         lock = _acquire_topic_rotate_lock(topic_id)
         try:
             with lock:
-                # Auto order_num if not provided
                 order = body.order_num
                 if order == 0:
                     try:
@@ -421,7 +429,9 @@ async def create_topic_question(
                     cue_card_bullets = None
                     cue_card_reflection = None
 
+                row_id = str(uuid.uuid4())
                 row = {
+                    "id":                  row_id,
                     "topic_id":            topic_id,
                     "part":                body.part,
                     "order_num":           order,
@@ -430,17 +440,66 @@ async def create_topic_question(
                     "cue_card_bullets":    cue_card_bullets,
                     "cue_card_reflection": cue_card_reflection,
                 }
-                try:
-                    res = supabase_admin.table("topic_questions").insert(row).execute()
-                except Exception as exc:
-                    logger.error("[admin] create topic question failed: %s", exc, exc_info=True)
-                    raise HTTPException(500, "Lỗi khi tạo question. Vui lòng thử lại.") from None
+
+                def _read_back_by_id() -> dict | None:
+                    found = (
+                        supabase_admin.table("topic_questions")
+                        .select("*")
+                        .eq("id", row_id)
+                        .limit(1)
+                        .execute()
+                        .data
+                        or []
+                    )
+                    return found[0] if found else None
+
+                started_at = time.monotonic()
+                resent = False
+                created: dict | None = None
+                while created is None:
+                    try:
+                        res = supabase_admin.table("topic_questions").insert(row).execute()
+                        created = res.data[0]
+                    except Exception as exc:
+                        if is_unique_violation(exc):
+                            found = _read_back_by_id()
+                            if found is not None:
+                                created = found
+                                break
+                            logger.error("[admin] create topic question failed: %s", exc, exc_info=True)
+                            raise HTTPException(500, "Lỗi khi tạo question. Vui lòng thử lại.") from None
+
+                        if not is_uncertain_write_error(exc):
+                            logger.error("[admin] create topic question failed: %s", exc, exc_info=True)
+                            raise HTTPException(500, "Lỗi khi tạo question. Vui lòng thử lại.") from None
+
+                        can_resend = (
+                            not resent
+                            and (time.monotonic() - started_at) <= UNCERTAIN_RETRY_WINDOW_SECONDS
+                        )
+                        try:
+                            found = _read_back_by_id()
+                        except Exception as read_exc:
+                            if not can_resend:
+                                logger.error("[admin] create topic question read-back failed: %s", read_exc, exc_info=True)
+                                raise HTTPException(500, "Lỗi khi tạo question. Vui lòng thử lại.") from None
+                            resent = True
+                            continue
+
+                        if found is not None:
+                            created = found
+                            break
+                        if not can_resend:
+                            logger.error("[admin] create topic question uncertain outcome: %s", exc, exc_info=True)
+                            raise HTTPException(500, "Lỗi khi tạo question. Vui lòng thử lại.") from None
+                        resent = True
+
                 _touch_topic(topic_id)
-                return res.data[0]
+                return created
         finally:
             _release_topic_rotate_lock(topic_id)
 
-    return await asyncio.to_thread(_create_q)
+    return await asyncio.to_thread(_create_question_sync)
 
 
 # ── PATCH /admin/topics/{topic_id}/questions/{question_id} ────────────────────

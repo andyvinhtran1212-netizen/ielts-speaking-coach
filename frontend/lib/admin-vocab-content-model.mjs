@@ -5,6 +5,19 @@ const isCount = (value) => Number.isInteger(value) && value >= 0;
 
 export const AUDIO_ENGINES = ['openai', 'elevenlabs'];
 export const AUDIO_SCOPES = ['headword', 'example', 'both'];
+export const DEFAULT_RELOAD_FAILED_WARNING =
+  'Đã lưu thay đổi nhưng trang chưa nạp lại từ mới. Hệ thống đang giữ bản hiện tại tới lần nạp lại tiếp theo.';
+
+export function extractReloadWarning(value) {
+  if (!isObject(value) || value.reload_failed !== true) return '';
+  return isString(value.reload_warning) && value.reload_warning.trim()
+    ? value.reload_warning.trim()
+    : DEFAULT_RELOAD_FAILED_WARNING;
+}
+
+export function appendReloadWarning(message, warning) {
+  return warning ? `${message} ${warning}` : message;
+}
 
 export function isUuid(value) {
   return typeof value === 'string'
