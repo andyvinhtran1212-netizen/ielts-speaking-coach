@@ -1,6 +1,6 @@
 'use client';
 
-import { Dialog } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, Button } from '@/components/admin/v2';
 
 export type IncompleteSpeakingInfo = {
   missingParts: number[];
@@ -37,45 +37,45 @@ export function RecordSpeakingDialog({
     const description = `${lead}${absent} Vẫn ghi nhận?`;
 
     return (
-      <Dialog
+      <AdminV2Dialog
         open
+        size="md"
         title={hasInProgress ? `Học viên ${studentName} đang thi Speaking` : `Bài Speaking của ${studentName} chưa đủ Part`}
-        description={description}
         busy={busy}
         onClose={onCancel}
-        panelClassName="mlv-void-dialog"
+        className="mlv-void-dialog"
         actions={<>
-          <button type="button" className="adm-btn-secondary" onClick={onCancel} disabled={busy}>
+          <Button variant="secondary" onClick={onCancel} disabled={busy}>
             Để học viên làm tiếp
-          </button>
-          <button type="button" className="adm-btn-danger" onClick={() => void onConfirm(true)} disabled={busy}>
+          </Button>
+          <Button variant="danger" onClick={() => void onConfirm(true)} disabled={busy}>
             {busy ? 'Đang đối chiếu…' : 'Vẫn ghi nhận'}
-          </button>
+          </Button>
         </>}
       >
-        <></>
-      </Dialog>
+        <p>{description}</p>
+      </AdminV2Dialog>
     );
   }
 
   return (
-    <Dialog
+    <AdminV2Dialog
       open
+      size="md"
       title={`Ghi nhận bài Speaking của ${studentName}?`}
-      description="Chỉ dùng khi học viên đã nói xong mà bài chưa về. Sau đó học viên không làm tiếp phần Speaking của lượt này được."
       busy={busy}
       onClose={onCancel}
-      panelClassName="mlv-void-dialog"
+      className="mlv-void-dialog"
       actions={<>
-        <button type="button" className="adm-btn-secondary" onClick={onCancel} disabled={busy}>
+        <Button variant="secondary" onClick={onCancel} disabled={busy}>
           Hủy
-        </button>
-        <button type="button" className="adm-btn-primary" onClick={() => void onConfirm(false)} disabled={busy}>
+        </Button>
+        <Button variant="primary" onClick={() => void onConfirm(false)} disabled={busy}>
           {busy ? 'Đang đối chiếu…' : 'Ghi nhận bài Speaking'}
-        </button>
+        </Button>
       </>}
     >
-      <></>
-    </Dialog>
+      <p>Chỉ dùng khi học viên đã nói xong mà bài chưa về. Sau đó học viên không làm tiếp phần Speaking của lượt này được.</p>
+    </AdminV2Dialog>
   );
 }

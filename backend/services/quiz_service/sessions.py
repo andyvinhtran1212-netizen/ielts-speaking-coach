@@ -2643,3 +2643,371 @@ def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
             "max_revision_items": sentence_lab_grader.MAX_REVISION_ITEMS,
         },
     }
+
+
+# ── Single-question self-study server check (SERVERCHECK-0108 T003) ──────────
+
+_CHECK_QUESTION_COLUMNS = (
+    "qid, item_key, skill, type, subtype, input, options, answer, accept, "
+    "explain, why_wrong"
+)
+
+
+def _check_response_payload(
+    *,
+    client_id: str,
+    question: dict,
+    answer_given: str,
+    is_correct: bool,
+    corrected: str | None,
+    replayed: bool,
+) -> dict:
+    raw_answer = question.get("answer")
+    answer_out = raw_answer if isinstance(raw_answer, (int, bool)) else None
+    raw_accept = question.get("accept")
+    accept_out = [str(a) for a in raw_accept] if isinstance(raw_accept, list) else None
+    raw_explain = question.get("explain")
+    explain_out = str(raw_explain) if raw_explain is not None else None
+    trap_out = None
+    if not is_correct and question.get("input") in ("choice", "syllable"):
+        traps = question.get("why_wrong")
+        if isinstance(traps, dict):
+            try:
+                picked = str(int(str(answer_given).strip()))
+            except (TypeError, ValueError):
+                picked = None
+            if picked is not None and traps.get(picked):
+                trap_out = str(traps[picked])
+    return {
+        "client_id": str(client_id),
+        "qid": str(question["qid"]),
+        "is_correct": bool(is_correct),
+        "corrected": corrected,
+        "answer": answer_out,
+        "accept": accept_out,
+        "explain": explain_out,
+        "why_wrong": trap_out,
+        "replayed": bool(replayed),
+    }
+
+
+def _check_owned_session_404(session_id: str, user_id: str) -> dict:
+    """FR-003: both missing and foreign sessions return 404 with no key."""
+    try:
+        rows = (
+            supabase_admin.table("quiz_sessions").select("*")
+            .eq("id", session_id).limit(1).execute()
+        ).data
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[quiz] check session lookup failed session=%s: %s", session_id, exc, exc_info=True)
+        raise HTTPException(500, "Lỗi truy vấn phiên làm bài. Vui lòng thử lại.") from None
+    if not rows or str(rows[0].get("user_id")) != str(user_id):
+        raise HTTPException(404, "Không tìm thấy session")
+    return rows[0]
+
+
+def _check_load_question(bank_id: str, qid: str) -> dict:
+    try:
+        rows = (
+            supabase_admin.table("quiz_questions").select(_CHECK_QUESTION_COLUMNS)
+            .eq("bank_id", bank_id).eq("qid", qid).limit(1).execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[quiz] check question lookup failed bank=%s qid=%s: %s", bank_id, qid, exc, exc_info=True)
+        raise HTTPException(500, "Lỗi truy vấn câu hỏi. Vui lòng thử lại.") from None
+    if not rows:
+        raise HTTPException(
+            422, {"code": "unknown_qid", "message": "Câu hỏi không thuộc bộ đề của phiên này."},
+        )
+    return rows[0]
+
+
+def _check_text_match_mode(bank: dict, qid: str) -> str | None:
+    meta = bank.get("meta")
+    if not isinstance(meta, dict):
+        return None
+    policy = meta.get("text_match_by_qid")
+    if not isinstance(policy, dict):
+        return None
+    mode = policy.get(qid)
+    return mode if mode in ("exact", "typo_tolerant") else None
+
+
+def _check_refuse(session_id: str, status_code: int, code: str, message: str) -> HTTPException:
+    if status_code not in (404, 422):
+        logger.warning("[quiz] check failed session=%s code=%s", session_id, code)
+    return HTTPException(status_code, {"code": code, "message": message})
+
+
+def _log_check_http_exc(session_id: str, exc: HTTPException) -> None:
+    if exc.status_code in (404, 422):
+        return
+    detail = exc.detail
+    if isinstance(detail, dict):
+        code = str(detail.get("error_code") or detail.get("code") or f"http_{exc.status_code}")
+    else:
+        code = f"http_{exc.status_code}"
+    logger.warning("[quiz] check failed session=%s code=%s", session_id, code)
+
+
+def _check_stored_reply(client_id: str, bank: dict, row: dict) -> dict:
+    """FR-004: replay the verdict of the STORED row, even if the key changed since."""
+    from services.quiz_answer_grader import grade_quiz_answer
+
+    qid = str(row["qid"])
+    question = _check_load_question(str(bank["id"]), qid)
+    answer = "" if row.get("answer_given") is None else str(row["answer_given"])
+    graded = grade_quiz_answer(question, answer, _check_text_match_mode(bank, qid))
+    is_correct = bool(row.get("is_correct"))
+    return _check_response_payload(
+        client_id=client_id,
+        question=question,
+        answer_given=answer,
+        is_correct=is_correct,
+        corrected=graded["corrected"] if is_correct else None,
+        replayed=True,
+    )
+
+
+def check_answer(
+    *,
+    user_id: str,
+    session_id: str,
+    client_id: str,
+    qid: str,
+    answer_given: str,
+    response_time_ms: int | float | None = None,
+    attempt_no: int | float | None = None,
+    review: bool = False,
+) -> dict:
+    """Grade and store one self-study quiz answer, then reveal that question's verdict and key.
+
+    Mandatory order (SERVERCHECK-0108 FR-001..FR-004, FR-016):
+      1. Ownership (404 for both missing and foreign sessions)
+      2. Scope refusal (Course / Advanced Vocabulary -> 409, before ANY attempt read-back)
+      3. Replay read-back by client_id (eligible self-study only, before ended check)
+      4. Ended-session refusal (409)
+      5. Question lookup in session's bank (422)
+      6. Review mode (409 review_needs_attempt if unanswered; else respond without writing)
+      7. Persist single attempt through legacy upsert or managed Grammar RPC
+    """
+    from services.quiz_answer_grader import grade_quiz_answer
+
+    # 1. Ownership (404)
+    session = _check_owned_session_404(session_id, user_id)
+    bank_id = str(session["bank_id"])
+
+    # 2. Scope refusal (FR-002 — before any quiz_attempts read-back)
+    try:
+        bank_rows = (
+            supabase_admin.table("quiz_banks").select("*")
+            .eq("id", bank_id).limit(1).execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[quiz] check bank lookup failed bank=%s: %s", bank_id, exc, exc_info=True)
+        raise HTTPException(500, "Lỗi truy vấn bộ câu hỏi. Vui lòng thử lại.") from None
+    if not bank_rows:
+        raise HTTPException(404, "Không tìm thấy bank")
+    bank = bank_rows[0]
+
+    if bank.get("skill_area") == COURSE_AREA:
+        raise _check_refuse(
+            session_id,
+            409,
+            "check_not_for_course",
+            "Câu hỏi bài giáo trình không chấm qua endpoint này.",
+        )
+    item_id = session.get("class_assignment_item_id")
+    if item_id:
+        try:
+            items = (
+                supabase_admin.table("class_assignment_items")
+                .select("assignment_id").eq("id", item_id).limit(1).execute()
+            ).data or []
+            # Same answers as `_assert_quiz_progress_writable`: an unprovable scope
+            # must not fall through to a reply that carries the key.
+            if not items:
+                raise HTTPException(404, "Không tìm thấy mục bài giao")
+            assignments = (
+                supabase_admin.table("class_assignments")
+                .select("skill").eq("id", items[0]["assignment_id"]).limit(1).execute()
+            ).data or []
+            if not assignments:
+                raise HTTPException(404, "Không tìm thấy bài giao")
+            if assignments[0].get("skill") == COURSE_AREA:
+                raise _check_refuse(
+                    session_id,
+                    409,
+                    "check_not_for_course",
+                    "Câu hỏi bài giáo trình không chấm qua endpoint này.",
+                )
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[quiz] check assignment lookup failed item=%s: %s", item_id, exc, exc_info=True)
+            raise HTTPException(500, "Lỗi kiểm tra phạm vi phiên làm bài. Vui lòng thử lại.") from None
+    if (((bank.get("meta") or {}).get("runtime") or {}).get("kind") == "advanced_vocab"):
+        logger.warning("[quiz] check failed session=%s code=%s", session_id, "advanced_vocab")
+        raise HTTPException(409, "Bài này cần mở bằng trình học Advanced Vocabulary")
+
+    is_managed = grammar_quiz_session.is_managed(bank)
+    is_review = bool(review) or (is_managed and session.get("grammar_admission_kind") == "review")
+
+    # 3. Replay read-back by client_id (FR-004 — runs before ended-session check)
+    cid = str(client_id)
+    if not is_review:
+        try:
+            existing_rows = (
+                supabase_admin.table("quiz_attempts")
+                .select("client_id, user_id, session_id, qid, answer_given, is_correct")
+                .eq("client_id", cid).limit(1).execute()
+            ).data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[quiz] check replay lookup failed cid=%s: %s", cid, exc, exc_info=True)
+            raise HTTPException(500, "Lỗi kiểm tra lượt trả lời đã lưu. Vui lòng thử lại.") from None
+        if existing_rows:
+            existing = existing_rows[0]
+            if (str(existing.get("user_id")) != str(user_id)
+                    or str(existing.get("session_id")) != str(session_id)):
+                raise _check_refuse(
+                    session_id,
+                    409,
+                    "client_id_conflict",
+                    "client_id đã được dùng cho phiên làm bài khác.",
+                )
+            return _check_stored_reply(cid, bank, existing)
+
+    # 4. Ended/reset refusal (FR-003; review mode does not hit the RPC so refuse
+    # managed reset/ended rows here before qid lookup; non-review managed reset
+    # rows still delegate precedence to the RPC).
+    ended = bool(session.get("ended_at") or session.get("ended_by"))
+    managed_reset = is_managed and session.get("grammar_reset_at") is not None
+    if is_review and (ended or managed_reset):
+        if managed_reset:
+            raise _check_refuse(
+                session_id,
+                409,
+                "grammar_reset_stale",
+                "Tiến độ của lượt này đã được làm lại. Hãy mở lại bài trước khi tiếp tục.",
+            )
+        raise _check_refuse(
+            session_id,
+            409,
+            "session_ended",
+            "Phiên này đã kết thúc — không thể ghi thêm đáp án.",
+        )
+    if ended and not managed_reset:
+        raise _check_refuse(
+            session_id,
+            409,
+            "session_ended",
+            "Phiên này đã kết thúc — không thể ghi thêm đáp án.",
+        )
+
+    # 5. Question lookup in the session's own bank (422 if foreign/missing)
+    question = _check_load_question(bank_id, qid)
+    mode = _check_text_match_mode(bank, qid)
+    graded = grade_quiz_answer(question, answer_given, mode)
+
+    # 6. Review mode (FR-016): reveal only if learner already answered this qid in this bank
+    if is_review:
+        try:
+            prior = (
+                supabase_admin.table("quiz_attempts").select("qid")
+                .eq("user_id", user_id).eq("bank_id", bank_id).eq("qid", qid)
+                .limit(1).execute()
+            ).data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[quiz] check review prior read failed bank=%s qid=%s: %s", bank_id, qid, exc, exc_info=True)
+            raise HTTPException(500, "Lỗi kiểm tra lịch sử câu hỏi. Vui lòng thử lại.") from None
+        if not prior:
+            raise _check_refuse(
+                session_id,
+                409,
+                "review_needs_attempt",
+                "Câu này chưa có lượt làm chính nên chưa chấm trong ôn tập.",
+            )
+        return _check_response_payload(
+            client_id=cid,
+            question=question,
+            answer_given=answer_given,
+            is_correct=graded["is_correct"],
+            corrected=graded["corrected"],
+            replayed=False,
+        )
+
+    # 7. Persist single attempt row (metadata strictly from question row)
+    clean_attempt = {
+        "client_id": cid,
+        "item_key": question.get("item_key"),
+        "qid": str(question["qid"]),
+        "skill": question.get("skill"),
+        "type": question.get("type"),
+        "subtype": question.get("subtype"),
+        "is_correct": graded["is_correct"],
+        "answer_given": answer_given,
+        "response_time_ms": _coerce_int(response_time_ms),
+        "attempt_no": _coerce_int(attempt_no),
+    }
+
+    inserted_rows: list[dict]
+    if is_managed:
+        try:
+            _, inserted_rows = grammar_quiz_session.progress(
+                supabase_admin,
+                user_id=user_id,
+                session=session,
+                bank=bank,
+                attempts=[clean_attempt],
+                stats=[],
+            )
+        except HTTPException as exc:
+            _log_check_http_exc(session_id, exc)
+            raise
+    else:
+        db_row = {**clean_attempt, "user_id": user_id, "session_id": session_id, "bank_id": bank_id}
+        try:
+            resp = supabase_admin.table("quiz_attempts").upsert(
+                [db_row], on_conflict="client_id", ignore_duplicates=True,
+            ).execute()
+        except Exception as exc:  # noqa: BLE001
+            _log_backend_error(
+                message=f"quiz check: attempt upsert failed: {exc}",
+                user_id=user_id,
+                url=f"/api/quiz/sessions/{session_id}/check",
+                extra={"qid": qid},
+            )
+            logger.error("[quiz] check attempt write failed session=%s: %s", session_id, exc, exc_info=True)
+            raise HTTPException(500, "Không ghi được câu trả lời. Vui lòng thử lại.") from None
+        inserted_rows = getattr(resp, "data", None) or []
+
+    if inserted_rows:
+        _record_quiz_kp_evidence(user_id, bank_id, inserted_rows)
+        return _check_response_payload(
+            client_id=cid,
+            question=question,
+            answer_given=answer_given,
+            is_correct=graded["is_correct"],
+            corrected=graded["corrected"],
+            replayed=False,
+        )
+
+    # Concurrent duplicate client_id race: read back under THIS user+session only.
+    try:
+        reread = (
+            supabase_admin.table("quiz_attempts")
+            .select("client_id, user_id, session_id, qid, answer_given, is_correct")
+            .eq("client_id", cid).eq("user_id", user_id).eq("session_id", session_id)
+            .limit(1).execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[quiz] check concurrent replay lookup failed cid=%s: %s", cid, exc, exc_info=True)
+        raise HTTPException(500, "Lỗi kiểm tra lượt trả lời đã lưu. Vui lòng thử lại.") from None
+    if not reread:
+        raise _check_refuse(
+            session_id,
+            409,
+            "client_id_conflict",
+            "client_id đã được dùng cho phiên làm bài khác.",
+        )
+    return _check_stored_reply(cid, bank, reread[0])

@@ -51,6 +51,8 @@ function normalizeResume(value) {
   return {
     kind: row.kind, title, href,
     progress: done !== null && total ? { done, total } : null,
+    classDueAt: textOf(row.class_due_at) || null,
+    classClosed: typeof row.class_closed === 'boolean' ? row.class_closed : null,
   };
 }
 
@@ -179,7 +181,10 @@ function normalizeRepeatError(value) {
   const of = countOf(row?.of);
   const total = countOf(row?.total_errors);
   if (!row || !label || !count || !of || total === null) return null;
-  return { label, count, of, totalErrors: total, reviewHref: safePath(row.review_href) };
+  return {
+    label, count, of, totalErrors: total, reviewHref: safePath(row.review_href),
+    practiceUnread: row.practice_events_unavailable === true,
+  };
 }
 
 function normalizeNextLesson(value) {

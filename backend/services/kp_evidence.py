@@ -282,6 +282,10 @@ def record_microcheck(user_id: str, *, kp_type: str, ref_slug: str, anchor: str 
 
 # ── mastery read (canonical, backend-owned) ──────────────────────────────────
 
+class KPEvidenceReadError(RuntimeError):
+    """Raised when reading KP mastery or grammar practice events fails."""
+
+
 _EVIDENCE_IN_CHUNK_SIZE = 100
 _MIN_UTC = datetime.min.replace(tzinfo=timezone.utc)
 
@@ -444,7 +448,7 @@ def get_user_mastery(user_id: str, *, status: Optional[str] = None,
             offset += step
     except Exception as e:  # noqa: BLE001
         logger.warning("[kp] get_user_mastery failed user=%s: %s", user_id, e)
-        return []
+        raise KPEvidenceReadError("Chưa đọc được dữ liệu nắm vững lúc này.") from e
 
     _clear_grammar_anchor_weaknesses(user_id, out, read_now, page_size=step)
     if status:
@@ -514,7 +518,7 @@ def get_recent_grammar_practice_events_for_users(
     db=None,
 ) -> dict[str, list[dict]]:
     """Batched read of direct grammar practice `kp_evidence` rows across many
-    learners since `since_iso`. Best-effort: returns {} on any DB/schema error."""
+    learners since `since_iso`. Raises KPEvidenceReadError on any DB/schema error."""
     ids = list(dict.fromkeys(str(uid) for uid in user_ids if uid))
     if not ids:
         return {}
@@ -553,5 +557,5 @@ def get_recent_grammar_practice_events_for_users(
                 offset += page_size
     except Exception as e:  # noqa: BLE001
         logger.warning("[kp] get_recent_grammar_practice_events_for_users failed: %s", e)
-        return {}
+        raise KPEvidenceReadError("Chưa đọc được lịch sử luyện ngữ pháp lúc này.") from e
     return events_by_user

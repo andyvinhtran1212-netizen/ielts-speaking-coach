@@ -3,6 +3,7 @@ export type TodayBanner = 'expiring' | 'expired' | 'out_of_credits' | 'credits_u
 export type TodayResume = {
   kind: 'speaking' | 'reading' | 'listening' | 'dictation' | 'writing';
   title: string; href: string; progress: { done: number; total: number } | null;
+  classDueAt: string | null; classClosed: boolean | null;
 };
 export type TodayResult = { kind: 'writing' | 'speaking'; title: string; href: string; key: string; returnedAt: string };
 export type TodayGoal = { targetBand: number; weeksLeft: number | null };
@@ -32,7 +33,7 @@ export type TodayAccessBannerView = {
   body: string;
   renewHref: string | null;
 };
-export type TodayRepeatError = { label: string; count: number; of: number; totalErrors: number; reviewHref: string | null };
+export type TodayRepeatError = { label: string; count: number; of: number; totalErrors: number; reviewHref: string | null; practiceUnread: boolean };
 export type TodayReturningLast = {
   skill: 'speaking' | 'reading' | 'listening' | 'writing';
   title: string;

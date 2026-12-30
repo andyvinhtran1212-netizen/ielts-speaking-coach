@@ -35,7 +35,8 @@ from starlette.concurrency import run_in_threadpool
 
 from database import supabase_admin
 from services import class_archive_service, speaking_flags
-from services.errors import clip_user_value
+from services.errors import clip_user_value, safe_error
+from services.writing_assignment_delete_guard import _is_foreign_key_violation
 from services import speaking_question_audio as sqa
 from routers.admin import require_admin
 from services.course_pronunciation_manifest import pronunciation_content_hash
@@ -83,6 +84,7 @@ from services.class_assignment_service import (
     reconcile_test_attempts,
 )
 from services.class_membership_service import (
+    active_memberships_for_student,
     left_before_due,
     left_memberships_for_cohort,
     student_is_active_in_cohort,
@@ -2261,7 +2263,7 @@ def _return_student_work_sync(
     student_id: str,
     actor: dict[str, Any],
 ) -> dict[str, Any]:
-    _require_cohort(cohort_id)
+    cohort = _require_cohort(cohort_id)
 
     rows = (supabase_admin.table("class_assignments")
             .select("id, cohort_id, title, skill, content_id, content_config, "
@@ -2273,10 +2275,52 @@ def _return_student_work_sync(
         raise HTTPException(404, "Không tìm thấy bài giao của lớp này")
     asg = rows[0]
 
+    # Bước 4: lớp đã lưu trữ → 409 cohort_archived (không đọc thêm lần nào).
+    # Lớp tắt kiểu cũ (archived_at IS NULL) vẫn trả bài được như hôm nay.
+    _require_active_cohort(cohort)
+
     if not is_accepting_submissions(asg):
         raise HTTPException(
             409, "Bài giao đã quá hạn nhận bài. Dời hạn nộp trước, rồi mới trả "
                  "bài được — trả bây giờ thì em ấy viết xong vẫn không nộp được.")
+
+    # Bước 6 (Mục 1285 · D-1685): không mở lại bài cho học viên đã rời lớp.
+    # Dùng active_memberships_for_student (không dùng student_is_active_in_cohort
+    # vì hàm đó nuốt lỗi đọc thành "đã rời lớp"). Lỗi đọc trả 500, không ghi gì.
+    try:
+        memberships = active_memberships_for_student(supabase_admin, student_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[class] return membership read failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Không kiểm tra được thành viên lớp. Vui lòng thử lại.") from None
+    active_ids = {
+        str(m["cohort_id"])
+        for m in memberships
+        if isinstance(m, dict) and m.get("cohort_id")
+    }
+    if str(cohort_id) in active_ids:
+        still_member = True
+    elif not active_ids:
+        try:
+            st_rows = (
+                supabase_admin.table("students").select("cohort_id")
+                .eq("id", student_id).limit(1).execute().data
+            ) or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[class] return student cohort read failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không kiểm tra được thành viên lớp. Vui lòng thử lại.") from None
+        legacy_cid = (
+            st_rows[0].get("cohort_id")
+            if st_rows and isinstance(st_rows[0], dict)
+            else None
+        )
+        still_member = bool(legacy_cid and str(legacy_cid) == str(cohort_id))
+    else:
+        still_member = False
+    if not still_member:
+        raise HTTPException(
+            409,
+            "Học viên đã rời lớp này nên không mở lại bài được. Thêm em vào lại lớp rồi trả bài.",
+        )
 
     items = (supabase_admin.table("class_assignment_items")
              .select("id, artifact_kind, artifact_id, submitted_at")
@@ -3670,6 +3714,89 @@ async def update_assignment_due(
     )
 
 
+_STARTED_DELETE_CONFLICT_MESSAGE = (
+    "Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài."
+)
+_DELETE_CHECK_UNAVAILABLE_MESSAGE = (
+    "Chưa kiểm được có ai đang làm bài này không. Vui lòng thử lại."
+)
+_DELETE_CHECK_PAGE = 100
+
+
+def _has_mid_attempt_work_sync(cohort_id: str, assignment_id: str) -> bool:
+    """Return True when any item in (cohort_id, assignment_id) has active or
+    unabandoned learner work that the legacy delete RPC does not inspect.
+
+    Runs off the event loop and reads ``class_assignment_items`` in pages of
+    ``<= 100`` ids ordered by primary key. Missing / cross-cohort assignments
+    return False without inspecting items so the RPC returns the existing 404.
+    """
+    asg_rows = (
+        supabase_admin.table("class_assignments")
+        .select("id")
+        .eq("id", assignment_id)
+        .eq("cohort_id", cohort_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not asg_rows:
+        return False
+
+    start = 0
+    seen_item_ids: set[str] = set()
+    while True:
+        item_rows = (
+            supabase_admin.table("class_assignment_items")
+            .select("id")
+            .eq("assignment_id", assignment_id)
+            .order("id")
+            .range(start, start + _DELETE_CHECK_PAGE - 1)
+            .execute()
+        ).data or []
+        if not item_rows:
+            return False
+
+        batch_ids: list[str] = []
+        for row in item_rows:
+            raw_id = row.get("id") if isinstance(row, dict) else None
+            if raw_id is None:
+                continue
+            item_id = str(raw_id)
+            if item_id in seen_item_ids:
+                continue
+            seen_item_ids.add(item_id)
+            batch_ids.append(item_id)
+
+        if batch_ids:
+            # Expired-lease Reading/Listening in_progress rows still hold learner
+            # answers, so filter strictly on status (not lease expiry).
+            for table_name in ("reading_test_attempts", "listening_test_attempts"):
+                rows = (
+                    supabase_admin.table(table_name)
+                    .select("id")
+                    .in_("class_assignment_item_id", batch_ids)
+                    .eq("status", "in_progress")
+                    .limit(1)
+                    .execute()
+                ).data or []
+                if rows:
+                    return True
+            speaking_rows = (
+                supabase_admin.table("sessions")
+                .select("id")
+                .in_("class_assignment_item_id", batch_ids)
+                .neq("status", "abandoned")
+                .limit(1)
+                .execute()
+            ).data or []
+            if speaking_rows:
+                return True
+
+        if len(item_rows) < _DELETE_CHECK_PAGE:
+            return False
+        start += _DELETE_CHECK_PAGE
+
+
 def _delete_assignment_sync(cohort_id: str, assignment_id: str) -> None:
     # Check-then-delete happens inside one locking transaction (mig 179). As two
     # PostgREST calls, a student completing their session in between was recorded
@@ -3682,14 +3809,14 @@ def _delete_assignment_sync(cohort_id: str, assignment_id: str) -> None:
         ).execute().data
     except Exception as exc:
         # Migration 263 protects partial Advanced Vocabulary evidence with a
-        # BEFORE DELETE trigger.  The legacy RPC cannot represent that newer
-        # state as its boolean result, so preserve the public 409 contract
-        # instead of leaking a database-shaped 500 to the admin UI.
-        if "cannot delete assignment item with advanced vocabulary evidence" in str(exc):
-            raise HTTPException(
-                409,
-                "Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài.",
-            ) from exc
+        # BEFORE DELETE trigger, and migration 380 protects dictation/drill
+        # playback rows via NO ACTION foreign keys (SQLSTATE 23503). Preserve
+        # the public 409 contract instead of leaking a database-shaped 500.
+        if (
+            "cannot delete assignment item with advanced vocabulary evidence" in str(exc)
+            or _is_foreign_key_violation(exc)
+        ):
+            raise HTTPException(409, _STARTED_DELETE_CONFLICT_MESSAGE) from exc
         logger.error("[class] delete assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi xoá bài giao. Vui lòng thử lại.") from None
 
@@ -3714,6 +3841,20 @@ async def delete_assignment(
     that now belongs to another class.
     """
     await require_admin(authorization)
+    try:
+        has_started = await asyncio.to_thread(
+            _has_mid_attempt_work_sync, cohort_id, assignment_id
+        )
+    except Exception as exc:
+        raise safe_error(
+            exc,
+            status_code=503,
+            error_code="delete_check_unavailable",
+            message=_DELETE_CHECK_UNAVAILABLE_MESSAGE,
+            context="[class] delete assignment pre-check failed",
+        ) from None
+    if has_started:
+        raise HTTPException(409, _STARTED_DELETE_CONFLICT_MESSAGE)
     await asyncio.to_thread(_delete_assignment_sync, cohort_id, assignment_id)
 
 

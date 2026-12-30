@@ -76,7 +76,7 @@ function safeLocalStorage(): Storage | null {
 
 export function ExamRoomShell(props: ExamRoomShellProps) {
   const {
-    mode, surface, embedded = false, embeddedNavigator = false, connectionShownInFrame = false, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
+    mode, surface, embedded = false, embeddedNavigator = false, connectionShownInFrame = false, connectionCopy, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
     sections = [], questions = [], currentQ, onJump, onToggleFlag, flagsReady, layout, submit, exit,
     onSessionExpired, onSessionConflict, timeUpChoice, session = 'active', tabGuard, viewportWidth, ownerKey,
   } = props;
@@ -99,6 +99,8 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const unsaved = unsavedCount(saveStatus, questions);
   const unsavedRef = useRef(unsaved);
   unsavedRef.current = unsaved;
+  const savingRef = useRef(false);
+  savingRef.current = saveStatus.state === 'saving';
   const savedUpTo = clockTime(saveStatus.lastSavedAt);
 
   // ---- connection (FR-014) -------------------------------------------
@@ -114,7 +116,8 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   }, []);
   useEffect(() => {
     const off = () => dispatch({ type: 'offline', at: Date.now() });
-    const on = () => dispatch({ type: 'online', at: Date.now(), unsaved: unsavedRef.current });
+    // A save still on its way is not saved yet: the strip waits for its answer.
+    const on = () => dispatch({ type: 'online', at: Date.now(), unsaved: Math.max(unsavedRef.current, savingRef.current ? 1 : 0) });
     window.addEventListener('offline', off);
     window.addEventListener('online', on);
     return () => { window.removeEventListener('offline', off); window.removeEventListener('online', on); };
@@ -459,7 +462,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     />
   ) : null;
 
-  const connectionStrip = connection.status === 'online' || connectionShownInFrame ? null : <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} keepOpen={embedded || surface === 'mock'} />;
+  const connectionStrip = connection.status === 'online' || connectionShownInFrame ? null : <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} keepOpen={embedded || surface === 'mock'} copy={connectionCopy} />;
   const head = (
     <>
       <div className={styles.banners}>
