@@ -211,3 +211,36 @@ def test_uploaded_wav_is_still_converted_before_azure(monkeypatch):
     ))
     assert result == {"pronunciation_score": 88}
     assert sent == [("audio/wav", b"16k-mono:44k-stereo")]
+
+
+def test_cancelled_caller_keeps_its_cpu_slot_until_the_thread_ends():
+    gate = threading.Event()
+    lock = threading.Lock()
+    running = {"now": 0, "peak": 0, "done": 0}
+
+    def work():
+        with lock:
+            running["now"] += 1
+            running["peak"] = max(running["peak"], running["now"])
+        gate.wait(5)
+        with lock:
+            running["now"] -= 1
+            running["done"] += 1
+
+    async def scenario():
+        limit = io_threads.cpu_heavy_concurrency_limit()
+        first = [asyncio.create_task(io_threads.run_cpu_heavy(work)) for _ in range(limit)]
+        while running["now"] < limit:
+            await asyncio.sleep(0.01)
+        for task in first:
+            task.cancel()
+        await asyncio.gather(*first, return_exceptions=True)
+        second = [asyncio.create_task(io_threads.run_cpu_heavy(work)) for _ in range(limit)]
+        await asyncio.sleep(0.2)
+        assert running["peak"] == limit
+        gate.set()
+        await asyncio.wait_for(asyncio.gather(*second), 5)
+        assert running["peak"] == limit
+        assert running["done"] == 2 * limit
+
+    asyncio.run(scenario())
