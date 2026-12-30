@@ -117,6 +117,7 @@
 .ach-due-shift-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ach-due-shift-main strong { color: var(--av-text-primary); font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); overflow-wrap: anywhere; }
 .ach-due-shift-kind { color: var(--av-text-secondary); font-size: var(--av-fs-xs); }
+.ach-due-shift-outside { color: var(--av-text-secondary); font-size: var(--av-fs-xs); }
 .ach-due-shift-reason { color: var(--av-warning); font-size: var(--av-fs-xs); }
 .ach-due-shift-dates { color: var(--av-text-secondary); font-size: var(--av-fs-xs); text-align: right; white-space: nowrap; padding-top: 2px; }
 .ach-due-shift-result { display: flex; flex-direction: column; gap: var(--av-space-3); }

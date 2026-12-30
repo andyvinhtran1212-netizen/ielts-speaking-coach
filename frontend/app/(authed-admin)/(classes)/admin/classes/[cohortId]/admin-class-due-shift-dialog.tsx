@@ -21,6 +21,7 @@ export type DueShiftPreviewItem = {
   max_previous_due_at: string;
   mixed_deadlines: boolean;
   student_count: number | null;
+  outside_window_count?: number;
   can_shift: boolean;
   reason: string | null;
   rows: DueShiftRowPayload[] | null;
@@ -144,6 +145,18 @@ function kindLabel(item: DueShiftPreviewItem): string {
     return `Writing · ${item.student_count ?? 0} em`;
   }
   return SKILL_LABELS[item.skill] || item.skill || 'Bài lớp';
+}
+
+function formatApplySummary(res: DueShiftApplyResponse): string {
+  const partial = res.results.filter((row) => row.status === 'partial').length;
+  const unshifted = res.results.filter((row) => row.status !== 'shifted' && row.status !== 'partial').length;
+  const head = partial > 0
+    ? `Đã dời ${res.shifted_count} bài, ${partial} bài dời một phần`
+    : `Đã dời ${res.shifted_count} bài`;
+  if (unshifted > 0) {
+    return `${head}. ${unshifted} bài chưa dời:`;
+  }
+  return `${head}.`;
 }
 
 function shiftSummary(item: DueShiftPreviewItem, shiftDays: number): string {
@@ -389,9 +402,7 @@ export function AdminClassDueShiftDialog({
       {result ? (
         <div className="ach-due-shift-result" role="status">
           <p className="ach-due-shift-summary">
-            <strong>
-              {`Đã dời ${result.shifted_count} bài.${remainingResults.length > 0 ? ` ${remainingResults.length} bài chưa dời:` : ''}`}
-            </strong>
+            <strong>{formatApplySummary(result)}</strong>
           </p>
           {result.audit_failed_count > 0 && (
             <div className="acd-warning" role="alert">
@@ -475,6 +486,11 @@ export function AdminClassDueShiftDialog({
                       <span className="ach-due-shift-main">
                         <strong>{item.title}</strong>
                         <small className="ach-due-shift-kind">{kindLabel(item)}</small>
+                        {item.kind === 'writing' && (item.outside_window_count ?? 0) > 0 && (
+                          <small className="ach-due-shift-outside">
+                            {`${item.outside_window_count} em có hạn ngoài khoảng này, giữ nguyên hạn`}
+                          </small>
+                        )}
                         {!item.can_shift && item.reason && (
                           <small className="ach-due-shift-reason">{item.reason}</small>
                         )}

@@ -794,3 +794,62 @@ def test_two_connections_shift_each_deadline_once_pg(monkeypatch, other_days):
         assert _pg(pg_url, (f"SELECT count(*) FROM {schema}.class_action_log",))[0][0] >= 2
     finally:
         _pg(pg_url, (f"DROP SCHEMA {schema} CASCADE",))
+
+
+def test_preview_counts_outside_window_active_writing_students_only(monkeypatch):
+    group_id = "wg-13-14"
+    rows = [
+        {
+            "id": f"w-{i}",
+            "cohort_id": COHORT_A,
+            "assignment_group_id": group_id,
+            "name": "Writing Tuần 1",
+            "status": "pending",
+            "deadline": _vn_iso(2027, 2, 3, 23, 59),
+            "writing_prompts": {"title": "Task 1"},
+        }
+        for i in range(1, 14)
+    ] + [
+        # 14th student: active, has deadline outside window -> counted (1)
+        {
+            "id": "w-14",
+            "cohort_id": COHORT_A,
+            "assignment_group_id": group_id,
+            "name": "Writing Tuần 1",
+            "status": "in_progress",
+            "deadline": _vn_iso(2027, 2, 15, 23, 59),
+            "writing_prompts": {"title": "Task 1"},
+        },
+        # Submitted outside window -> ignored
+        {
+            "id": "w-submitted",
+            "cohort_id": COHORT_A,
+            "assignment_group_id": group_id,
+            "name": "Writing Tuần 1",
+            "status": "submitted",
+            "deadline": _vn_iso(2027, 2, 15, 23, 59),
+            "writing_prompts": {"title": "Task 1"},
+        },
+        # No deadline -> ignored
+        {
+            "id": "w-nodeadline",
+            "cohort_id": COHORT_A,
+            "assignment_group_id": group_id,
+            "name": "Writing Tuần 1",
+            "status": "pending",
+            "deadline": None,
+            "writing_prompts": {"title": "Task 1"},
+        },
+    ]
+    db = _FakeDB()
+    db.tables["writing_assignments"] = rows
+    _install_db(monkeypatch, db)
+    out = route._preview_due_shift_sync(
+        COHORT_A,
+        route.DueShiftPreviewRequest(shift_days=7, from_date="2027-01-25", to_date="2027-02-08"),
+        now=NOW,
+    )
+    assert len(out["items"]) == 1
+    item = out["items"][0]
+    assert item["student_count"] == 13
+    assert item["outside_window_count"] == 1

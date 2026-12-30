@@ -206,6 +206,7 @@ def _preview_due_shift_sync(
             "max_previous_due_at": str(row["due_at"]),
             "mixed_deadlines": False,
             "student_count": None,
+            "outside_window_count": 0,
             "can_shift": not locked,
             "reason": _TIMED_LOCKED_REASON if locked else None,
             "rows": None,
@@ -234,6 +235,33 @@ def _preview_due_shift_sync(
         gid = row.get("assignment_group_id")
         key = f"g:{gid}" if gid else f"r:{row['id']}"
         grouped_writing[key].append((row, dt))
+
+    outside_counts: dict[str, int] = defaultdict(int)
+    writing_group_ids = [
+        key[2:] for key in grouped_writing if key.startswith("g:")
+    ]
+    for i in range(0, len(writing_group_ids), _ID_CHUNK):
+        chunk = writing_group_ids[i : i + _ID_CHUNK]
+        all_group_rows = _paged(
+            supabase_admin,
+            "writing_assignments",
+            "id, cohort_id, assignment_group_id, status, deadline",
+            lambda q, gids=chunk: (
+                q.eq("cohort_id", cohort_id)
+                .in_("assignment_group_id", gids)
+                .in_("status", list(_WRITING_ACTIVE_STATUSES))
+                .not_.is_("deadline", "null")
+            ),
+        )
+        for row in all_group_rows:
+            dt = _at(row.get("deadline"))
+            if dt is None:
+                continue
+            vn_date = dt.astimezone(CLASS_TZ).date()
+            if vn_date < start_d or vn_date > end_d:
+                gid = row.get("assignment_group_id")
+                if gid:
+                    outside_counts[str(gid)] += 1
 
     for key, entries in grouped_writing.items():
         first_row = entries[0][0]
@@ -265,6 +293,7 @@ def _preview_due_shift_sync(
             "max_previous_due_at": max_dt.astimezone(CLASS_TZ).isoformat(),
             "mixed_deadlines": mixed,
             "student_count": len(entries),
+            "outside_window_count": outside_counts.get(item_id, 0) if is_group else 0,
             "can_shift": True,
             "reason": None,
             "rows": row_payloads,
