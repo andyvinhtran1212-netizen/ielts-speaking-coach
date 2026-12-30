@@ -477,6 +477,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/questions/followup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Followup Question
+         * @description SPK-FOLLOWUP-1 (D-085 / D-475): generate one follow-up question after
+         *     the last graded Part 3 question of a self-selected practice session.
+         *
+         *     Flag ``SPEAKING_FOLLOWUP_ENABLED`` defaults to False (404 when off).
+         *     Idempotent: at most one ``question_type='followup'`` row per session.
+         */
+        post: operations["create_followup_question_sessions__session_id__questions_followup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/responses": {
         parameters: {
             query?: never;
@@ -3394,6 +3418,26 @@ export interface paths {
          *     which is the part the student actually needs.
          */
         get: operations["my_class_api_class_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/class/late-note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Class Late Note
+         * @description Báo lượt làm bài lớp có nộp sau hạn mà chưa được ghi nhận vào sổ lớp hay không.
+         */
+        get: operations["get_class_late_note_api_class_late_note_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -16910,6 +16954,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AdminRecordSpeakingBody */
+        AdminRecordSpeakingBody: {
+            /**
+             * Allow Partial
+             * @default false
+             */
+            allow_partial: boolean;
+        };
         /** AdminResponseRegradeResponse */
         AdminResponseRegradeResponse: {
             /**
@@ -17013,6 +17065,8 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Content Purged At */
+            content_purged_at?: string | null;
             /** Resume Expires At */
             resume_expires_at?: string | null;
             /** Resume Active */
@@ -17088,6 +17142,8 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /** Content Purged At */
+            content_purged_at?: string | null;
             /** Resume Expires At */
             resume_expires_at?: string | null;
             /** Resume Active */
@@ -17328,6 +17384,11 @@ export interface components {
             role?: ("user" | "student" | "instructor" | "admin") | null;
             /** Sessions Today */
             sessions_today?: number | null;
+            /**
+             * Sessions Today Lookup Failed
+             * @default false
+             */
+            sessions_today_lookup_failed: boolean;
             /** Cohort Name */
             cohort_name?: string | null;
             /** Cohort Names */
@@ -17947,8 +18008,10 @@ export interface components {
         };
         /**
          * AssignmentPatch
-         * @description Only `status` for now. Deadline/instruction edits would change what was
-         *     asked of students who have already answered, which needs its own thinking.
+         * @description Archive (close) or re-publish a give.
+         *
+         *     Mục 918 (D-1190): closing an active assignment that still accepts work
+         *     checks the shared opened-unsubmitted count from Mục 900 before archiving.
          */
         AssignmentPatch: {
             /**
@@ -17956,6 +18019,18 @@ export interface components {
              * @enum {string}
              */
             status: "published" | "archived";
+            /**
+             * Confirm Close
+             * @default false
+             */
+            confirm_close: boolean;
+            /** Confirmed Opened Unsubmitted */
+            confirmed_opened_unsubmitted?: number | null;
+            /**
+             * Confirmed Count Failed
+             * @default false
+             */
+            confirmed_count_failed: boolean;
         };
         /**
          * AssignmentUpdate
@@ -19082,6 +19157,13 @@ export interface components {
              */
             renderer_affinity: "legacy" | "next";
         };
+        /** ClassLateNoteResponse */
+        ClassLateNoteResponse: {
+            /** Late */
+            late: boolean;
+            /** Due At */
+            due_at?: string | null;
+        };
         /** ClassWeekOut */
         ClassWeekOut: {
             /** Cohort Id */
@@ -19191,6 +19273,11 @@ export interface components {
             window_days: number;
             /** Items */
             items: components["schemas"]["RepeatErrorItemOut"][];
+            /**
+             * Practice Events Unavailable
+             * @default false
+             */
+            practice_events_unavailable: boolean;
         };
         /** CohortScheduleSlotOut */
         CohortScheduleSlotOut: {
@@ -21429,6 +21516,51 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** FlashcardDueCountResponse */
+        FlashcardDueCountResponse: {
+            /** Count */
+            count: number;
+        };
+        /** FlashcardStackItem */
+        FlashcardStackItem: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Card Count */
+            card_count: number | null;
+            /**
+             * Count Failed
+             * @default false
+             */
+            count_failed: boolean;
+            /** Filter Config */
+            filter_config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Created At */
+            created_at?: string | null;
+        };
+        /** FlashcardStackListResponse */
+        FlashcardStackListResponse: {
+            /** Stacks */
+            stacks: components["schemas"]["FlashcardStackItem"][];
+        };
+        /** FlashcardStatsResponse */
+        FlashcardStatsResponse: {
+            /** Total Vocab */
+            total_vocab: number | null;
+            /** Total Reviewed */
+            total_reviewed: number | null;
+            /** Due Now */
+            due_now: number | null;
+            /** Manual Stacks */
+            manual_stacks: number | null;
+            /** Failures */
+            failures?: string[];
+        };
         /** FootTrafficDayRow */
         FootTrafficDayRow: {
             /** Date */
@@ -22558,6 +22690,11 @@ export interface components {
             window_days: number;
             /** Items */
             items: components["schemas"]["RepeatErrorItemOut"][];
+            /**
+             * Practice Events Unavailable
+             * @default false
+             */
+            practice_events_unavailable: boolean;
             /** Cohort Name */
             cohort_name: string;
         };
@@ -27211,6 +27348,11 @@ export interface components {
             full_test_parts_lookup_failed: boolean;
             class_task?: components["schemas"]["SessionClassTask"] | null;
             previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
+            /**
+             * Followup Enabled
+             * @default false
+             */
+            followup_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -27800,6 +27942,10 @@ export interface components {
             href: string;
             /** Updated At */
             updated_at?: string | null;
+            /** Class Due At */
+            class_due_at?: string | null;
+            /** Class Closed */
+            class_closed?: boolean | null;
         };
         /** SkillHubStarter */
         SkillHubStarter: {
@@ -28949,7 +29095,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /** Degraded */
-            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state" | "returning")[];
+            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state" | "returning" | "mock_exams")[];
         };
         /** StudentTodayResumeResponse */
         StudentTodayResumeResponse: {
@@ -29285,6 +29431,11 @@ export interface components {
             review_href?: string | null;
             /** Total Errors */
             total_errors: number;
+            /**
+             * Practice Events Unavailable
+             * @default false
+             */
+            practice_events_unavailable: boolean;
         };
         /** TodayResumeItem */
         TodayResumeItem: {
@@ -29303,6 +29454,10 @@ export interface components {
             href: string;
             /** Expires At */
             expires_at?: string | null;
+            /** Class Due At */
+            class_due_at?: string | null;
+            /** Class Closed */
+            class_closed?: boolean | null;
         };
         /** TodayReturning */
         TodayReturning: {
@@ -31317,6 +31472,39 @@ export interface operations {
         };
     };
     list_questions_sessions__session_id__questions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_followup_question_sessions__session_id__questions_followup_post: {
         parameters: {
             query?: never;
             header?: {
@@ -36494,6 +36682,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_class_late_note_api_class_late_note_get: {
+        parameters: {
+            query: {
+                kind: "reading" | "listening" | "speaking" | "writing";
+                attempt_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassLateNoteResponse"];
                 };
             };
             /** @description Validation Error */
@@ -46699,7 +46921,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardStackListResponse"];
                 };
             };
             /** @description Validation Error */
@@ -46833,7 +47055,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardStackItem"];
                 };
             };
             /** @description Validation Error */
@@ -47030,7 +47252,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardDueCountResponse"];
                 };
             };
             /** @description Validation Error */
@@ -47098,7 +47320,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FlashcardStatsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -56867,7 +57089,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AdminRecordSpeakingBody"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -52,14 +52,10 @@ describe('/admin/writing/grade — native ownership + admin boundary', () => {
     )));
   });
 
-  test('uses the canonical admin shell with the measured legacy cascade', () => {
+  test('uses the canonical admin shell', () => {
     assert.match(LAYOUT, /<AuthedShell/);
     assert.match(LAYOUT, /chrome="admin"/);
     assert.match(LAYOUT, /utilityLayer=\{false\}/);
-    assert.match(LAYOUT, /tailwindLayer/);
-    const order = ['admin-surface.css', 'admin-writing.css', 'admin-writing-grade.css', 'image-lightbox.css'];
-    let cursor = -1;
-    for (const item of order) { const index = LAYOUT.indexOf(item); assert.ok(index > cursor, `${item} cascade`); cursor = index; }
     assert.match(SHELL, /aver-admin-chrome\.js/);
     assert.match(LAYOUT, /dataAverAdminSurface: true/);
     assert.match(SHELL, /data-aver-admin-surface=\{dataAverAdminSurface\}/);

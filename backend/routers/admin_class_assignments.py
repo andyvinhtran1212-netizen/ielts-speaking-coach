@@ -35,7 +35,8 @@ from starlette.concurrency import run_in_threadpool
 
 from database import supabase_admin
 from services import class_archive_service, speaking_flags
-from services.errors import clip_user_value
+from services.errors import clip_user_value, safe_error
+from services.writing_assignment_delete_guard import _is_foreign_key_violation
 from services import speaking_question_audio as sqa
 from routers.admin import require_admin
 from services.course_pronunciation_manifest import pronunciation_content_hash
@@ -67,6 +68,7 @@ from services.class_assignment_service import (
     change_assignment_due_at,
     compose_due_at,
     count_missing_assignment_students,
+    count_opened_unsubmitted,
     log_class_action,
     read_class_actions,
     create_class_assignment,
@@ -3334,9 +3336,15 @@ async def backfill_assignment(
 
 
 class AssignmentPatch(BaseModel):
-    """Only `status` for now. Deadline/instruction edits would change what was
-    asked of students who have already answered, which needs its own thinking."""
+    """Archive (close) or re-publish a give.
+
+    Mục 918 (D-1190): closing an active assignment that still accepts work
+    checks the shared opened-unsubmitted count from Mục 900 before archiving.
+    """
     status: Literal["published", "archived"]
+    confirm_close: bool = False
+    confirmed_opened_unsubmitted: Optional[int] = None
+    confirmed_count_failed: bool = False
 
 
 def _missing_students_after_write(
@@ -3371,7 +3379,79 @@ def _missing_students_after_write(
         return {"missing_students": None, "missing_students_error": True}
 
 
-def _update_assignment_sync(cohort_id: str, assignment_id: str, body: AssignmentPatch) -> dict[str, Any]:
+def _close_warning_message(skill: str | None, opened_unsubmitted: Optional[int]) -> str:
+    keeps_submit = (skill or "").lower() in ("speaking", "reading", "listening")
+    if opened_unsubmitted is None:
+        if keeps_submit:
+            return "Không đếm được số em đang làm dở. Đóng bài thì bài không còn trong Lớp của tôi. Em đang làm vẫn nộp được."
+        return "Không đếm được số em đang làm dở. Đóng bài thì các em không nộp được nữa."
+    if keeps_submit:
+        return f"{opened_unsubmitted} em đã mở bài mà chưa nộp. Đóng bài thì bài không còn trong Lớp của tôi. Em đang làm vẫn nộp được."
+    return f"{opened_unsubmitted} em đã mở bài mà chưa nộp. Đóng bài thì các em không nộp được nữa."
+
+
+def _update_assignment_sync(
+    cohort_id: str,
+    assignment_id: str,
+    body: AssignmentPatch,
+) -> dict[str, Any]:
+    try:
+        cur_rows = (
+            supabase_admin.table("class_assignments")
+            .select("id, cohort_id, status, skill, due_at")
+            .eq("id", assignment_id).eq("cohort_id", cohort_id)
+            .limit(1).execute().data
+        ) or []
+    except Exception as exc:
+        logger.error("[class] read assignment before update failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi khi cập nhật bài giao. Vui lòng thử lại.") from None
+
+    if not cur_rows:
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    current = cur_rows[0]
+
+    # Condition 4: only warn when transitioning published -> archived and still accepting.
+    due_at = _at(current.get("due_at"))
+    still_accepting = due_at is None or due_at > datetime.now(timezone.utc)
+    if current.get("status") != "archived" and body.status == "archived" and still_accepting:
+        try:
+            opened_unsubmitted: Optional[int] = count_opened_unsubmitted(
+                supabase_admin, cohort_id, assignment_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[class] close opened_unsubmitted count failed asg=%s: %s", assignment_id, exc)
+            opened_unsubmitted = None
+
+        skill = current.get("skill")
+        if opened_unsubmitted is None:
+            if not (body.confirm_close and body.confirmed_count_failed):
+                raise HTTPException(409, {
+                    "needs_confirm": True,
+                    "opened_unsubmitted": None,
+                    "count_failed": True,
+                    "message": _close_warning_message(skill, None),
+                })
+        elif opened_unsubmitted > 0:
+            missing_confirm = (
+                not body.confirm_close
+                or body.confirmed_opened_unsubmitted is None
+            )
+            grew = (
+                body.confirmed_opened_unsubmitted is not None
+                and opened_unsubmitted > body.confirmed_opened_unsubmitted
+            )
+            if missing_confirm or grew:
+                stale = bool(
+                    body.confirm_close
+                    and (body.confirmed_opened_unsubmitted is not None or body.confirmed_count_failed)
+                )
+                raise HTTPException(409, {
+                    "needs_confirm": True,
+                    "opened_unsubmitted": opened_unsubmitted,
+                    "stale_confirmation": stale,
+                    "message": _close_warning_message(skill, opened_unsubmitted),
+                })
+
     try:
         r = (
             supabase_admin.table("class_assignments")
@@ -3591,6 +3671,89 @@ async def update_assignment_due(
     )
 
 
+_STARTED_DELETE_CONFLICT_MESSAGE = (
+    "Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài."
+)
+_DELETE_CHECK_UNAVAILABLE_MESSAGE = (
+    "Chưa kiểm được có ai đang làm bài này không. Vui lòng thử lại."
+)
+_DELETE_CHECK_PAGE = 100
+
+
+def _has_mid_attempt_work_sync(cohort_id: str, assignment_id: str) -> bool:
+    """Return True when any item in (cohort_id, assignment_id) has active or
+    unabandoned learner work that the legacy delete RPC does not inspect.
+
+    Runs off the event loop and reads ``class_assignment_items`` in pages of
+    ``<= 100`` ids ordered by primary key. Missing / cross-cohort assignments
+    return False without inspecting items so the RPC returns the existing 404.
+    """
+    asg_rows = (
+        supabase_admin.table("class_assignments")
+        .select("id")
+        .eq("id", assignment_id)
+        .eq("cohort_id", cohort_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not asg_rows:
+        return False
+
+    start = 0
+    seen_item_ids: set[str] = set()
+    while True:
+        item_rows = (
+            supabase_admin.table("class_assignment_items")
+            .select("id")
+            .eq("assignment_id", assignment_id)
+            .order("id")
+            .range(start, start + _DELETE_CHECK_PAGE - 1)
+            .execute()
+        ).data or []
+        if not item_rows:
+            return False
+
+        batch_ids: list[str] = []
+        for row in item_rows:
+            raw_id = row.get("id") if isinstance(row, dict) else None
+            if raw_id is None:
+                continue
+            item_id = str(raw_id)
+            if item_id in seen_item_ids:
+                continue
+            seen_item_ids.add(item_id)
+            batch_ids.append(item_id)
+
+        if batch_ids:
+            # Expired-lease Reading/Listening in_progress rows still hold learner
+            # answers, so filter strictly on status (not lease expiry).
+            for table_name in ("reading_test_attempts", "listening_test_attempts"):
+                rows = (
+                    supabase_admin.table(table_name)
+                    .select("id")
+                    .in_("class_assignment_item_id", batch_ids)
+                    .eq("status", "in_progress")
+                    .limit(1)
+                    .execute()
+                ).data or []
+                if rows:
+                    return True
+            speaking_rows = (
+                supabase_admin.table("sessions")
+                .select("id")
+                .in_("class_assignment_item_id", batch_ids)
+                .neq("status", "abandoned")
+                .limit(1)
+                .execute()
+            ).data or []
+            if speaking_rows:
+                return True
+
+        if len(item_rows) < _DELETE_CHECK_PAGE:
+            return False
+        start += _DELETE_CHECK_PAGE
+
+
 def _delete_assignment_sync(cohort_id: str, assignment_id: str) -> None:
     # Check-then-delete happens inside one locking transaction (mig 179). As two
     # PostgREST calls, a student completing their session in between was recorded
@@ -3603,14 +3766,14 @@ def _delete_assignment_sync(cohort_id: str, assignment_id: str) -> None:
         ).execute().data
     except Exception as exc:
         # Migration 263 protects partial Advanced Vocabulary evidence with a
-        # BEFORE DELETE trigger.  The legacy RPC cannot represent that newer
-        # state as its boolean result, so preserve the public 409 contract
-        # instead of leaking a database-shaped 500 to the admin UI.
-        if "cannot delete assignment item with advanced vocabulary evidence" in str(exc):
-            raise HTTPException(
-                409,
-                "Đã có học viên bắt đầu bài này — không xoá được. Hãy lưu trữ bài giao thay vì xoá.",
-            ) from exc
+        # BEFORE DELETE trigger, and migration 380 protects dictation/drill
+        # playback rows via NO ACTION foreign keys (SQLSTATE 23503). Preserve
+        # the public 409 contract instead of leaking a database-shaped 500.
+        if (
+            "cannot delete assignment item with advanced vocabulary evidence" in str(exc)
+            or _is_foreign_key_violation(exc)
+        ):
+            raise HTTPException(409, _STARTED_DELETE_CONFLICT_MESSAGE) from exc
         logger.error("[class] delete assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi xoá bài giao. Vui lòng thử lại.") from None
 
@@ -3619,7 +3782,7 @@ def _delete_assignment_sync(cohort_id: str, assignment_id: str) -> None:
     if deleted is False:
         raise HTTPException(
             409,
-            "Đã có học viên nộp bài này — không xoá được. Hãy lưu trữ bài giao thay vì xoá.",
+            "Đã có học viên mở hoặc nộp bài này, không xoá được. Bạn có thể đóng bài.",
         )
 
 
@@ -3635,6 +3798,20 @@ async def delete_assignment(
     that now belongs to another class.
     """
     await require_admin(authorization)
+    try:
+        has_started = await asyncio.to_thread(
+            _has_mid_attempt_work_sync, cohort_id, assignment_id
+        )
+    except Exception as exc:
+        raise safe_error(
+            exc,
+            status_code=503,
+            error_code="delete_check_unavailable",
+            message=_DELETE_CHECK_UNAVAILABLE_MESSAGE,
+            context="[class] delete assignment pre-check failed",
+        ) from None
+    if has_started:
+        raise HTTPException(409, _STARTED_DELETE_CONFLICT_MESSAGE)
     await asyncio.to_thread(_delete_assignment_sync, cohort_id, assignment_id)
 
 
