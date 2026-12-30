@@ -28954,6 +28954,11 @@ export interface components {
             self_practice_available: boolean;
             /** Lesson Id */
             lesson_id?: string | null;
+            /**
+             * Dictation Left
+             * @default false
+             */
+            dictation_left: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -28963,6 +28968,8 @@ export interface components {
             has_class: boolean;
             /** Items */
             items?: components["schemas"]["StudentAssignedItem"][];
+            /** Assigned Total Open */
+            assigned_total_open?: number | null;
             /** Repractice */
             repractice?: components["schemas"]["AssignedRepractice"][];
             /**
