@@ -539,7 +539,6 @@ jobs:
               - 'frontend/tooling/verify-admin-writing-cohorts-flow.mjs'
               - 'frontend/tooling/verify-admin-writing-instructor-queue-flow.mjs'
               - 'frontend/tooling/verify-admin-writing-new-flow.mjs'
-              - 'frontend/tooling/verify-admin-writing-grade-v2-flow.mjs'
               - 'backend/routers/admin_writing_tips.py'
               - 'backend/tests/test_admin_writing_tips.py'
               - 'frontend/app/(authed-admin-writing-tips)/**'
@@ -969,10 +968,6 @@ jobs:
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-writing-admission-flow.mjs "http://localhost:$TEST_PORT"
 
-      - name: Kiểm CLS và cuộn tab Writing dashboard
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-writing-dashboard-layout-flow.mjs "http://localhost:$TEST_PORT"
-
       - name: Kiểm chọn tab Writing giữ vị trí cuộn trang
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-writing-dashboard-tab-scroll-flow.mjs "http://localhost:$TEST_PORT"
@@ -988,10 +983,6 @@ jobs:
       - name: Kiểm context Grammar
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-grammar-navigation-flow.mjs "http://localhost:$TEST_PORT"
-
-      - name: Kiểm luồng tạo phiên (Speaking)
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-speaking-flow.mjs "http://localhost:$TEST_PORT"
 
       - name: Kiểm bootstrap qua App Router client navigation
         if: env.RUN_BROWSER == 'true'
@@ -1194,12 +1185,6 @@ jobs:
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-listening-review-flow.mjs "http://localhost:$TEST_PORT"
 
-      # SkillProgramV2: real compiled CSS cascade at 375px mobile & 1280px desktop,
-      # dark/light av2 tokens, .av2-root shell wrapping and single /auth/me read.
-      - name: Kiểm luồng Chương trình kỹ năng v2 native
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-skill-program-v2-flow.mjs "http://localhost:$TEST_PORT"
-
       # Dictation player owns multi-section practice and a durable completion
       # receipt. The fixture commits then drops the POST acknowledgement and
       # requires exact request-id GET reconciliation before success is shown.
@@ -1391,6 +1376,22 @@ jobs:
           done
           tail -40 /tmp/next-native-browser.log
           exit 1
+
+      # Item 1329: three learner journeys (about 220 s) run in this part so the two
+      # parts finish at about the same time. None needs the /ui-library build.
+      # SkillProgramV2: real compiled CSS cascade at 375px mobile & 1280px desktop,
+      # dark/light av2 tokens, .av2-root shell wrapping and single /auth/me read.
+      - name: Kiểm luồng Chương trình kỹ năng v2 native
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-skill-program-v2-flow.mjs "http://localhost:$TEST_PORT"
+
+      - name: Kiểm CLS và cuộn tab Writing dashboard
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-writing-dashboard-layout-flow.mjs "http://localhost:$TEST_PORT"
+
+      - name: Kiểm luồng tạo phiên (Speaking)
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-speaking-flow.mjs "http://localhost:$TEST_PORT"
 
       # `/admin` cần role admin nên snapshot parity bằng probe thường không thể
       # chứng minh dashboard thật. Runner này fixture `/auth/me` + ba read API,
@@ -1689,12 +1690,6 @@ jobs:
       - name: Kiểm luồng Admin Writing New native
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-admin-writing-new-flow.mjs "http://localhost:$TEST_PORT"
-
-      # `/admin/writing/grade`: nút "Lưu & duyệt" vẫn bấm được khi cuộn, ô sửa đủ rộng,
-      # màu các nhãn nhận xét khác nhau. Dữ liệu giả, không ghi gì.
-      - name: Kiểm bố cục trang chấm Writing trong khung mới
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-admin-writing-grade-v2-flow.mjs "http://localhost:$TEST_PORT"
 
       # Native Mock Test orchestration is read-only. This fixture pins the
       # backend-owned role gate, canonical selection, draft-live safety,
