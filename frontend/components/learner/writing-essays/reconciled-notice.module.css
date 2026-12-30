@@ -1,0 +1,10 @@
+/* Doubled to beat `.av2-root a` and the old page's link rules. */
+.link.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  color: var(--av2-link);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

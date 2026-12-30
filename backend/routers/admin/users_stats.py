@@ -335,7 +335,8 @@ def _list_users_sync(admin: dict) -> list[dict]:
     from services.study_day import vn_day_start_utc
 
     today_start = vn_day_start_utc().isoformat()
-    today_counts: dict[str, int] | None = {}
+    sessions_today_lookup_failed = False
+    today_counts: dict[str, int] = {}
     try:
         session_rows = fetch_keyset_all(
             lambda: supabase_admin.table("sessions")
@@ -347,11 +348,12 @@ def _list_users_sync(admin: dict) -> list[dict]:
             uid = s["user_id"]
             today_counts[uid] = today_counts.get(uid, 0) + 1
     except Exception as exc:
+        sessions_today_lookup_failed = True
         logger.warning("list_users: sessions_today lookup failed: %s", exc)
-        today_counts = None
 
     for u in users:
-        u["sessions_today"] = None if today_counts is None else today_counts.get(u["id"], 0)
+        u["sessions_today"] = None if sessions_today_lookup_failed else today_counts.get(u["id"], 0)
+        u["sessions_today_lookup_failed"] = sessions_today_lookup_failed
 
     # Class labels per user from the canonical active membership roster. Keep
     # cohort_name as the compatibility primary label; cohort_names is complete.
@@ -428,7 +430,6 @@ def _list_users_sync(admin: dict) -> list[dict]:
             {"codes": [], "code_count": 0, "code_type": None,
              "permissions": [], "has_active_code": False, "lookup_failed": False},
         )
-
     return users
 
 
@@ -444,12 +445,17 @@ async def get_test_data_visibility(authorization: str | None = Header(default=No
     """TASK B2 — lets the admin UI show its "show test data" toggle only where
     staging hiding is active, and report what this request saw."""
     admin = await require_admin(authorization)
-    enabled = test_data_visibility.hiding_enabled()
-    return {
-        "hiding_enabled": enabled,
-        "showing_test_data": enabled and not test_data_visibility.hide_for(
-            email=admin.get("email"), is_admin=True),
-    }
+    admin_email = admin.get("email")
+
+    def _load():
+        enabled = test_data_visibility.hiding_enabled()
+        return {
+            "hiding_enabled": enabled,
+            "showing_test_data": enabled and not test_data_visibility.hide_for(
+                email=admin_email, is_admin=True),
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 # ── GET /admin/stats ───────────────────────────────────────────────────────────
@@ -459,71 +465,74 @@ async def get_stats(authorization: str | None = Header(default=None)):
     """Return aggregated platform usage statistics."""
     await require_admin(authorization)
 
-    now   = datetime.now(timezone.utc)
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    week  = today - timedelta(days=today.weekday())   # Monday of current week
-    month = today.replace(day=1)
+    def _load():
+        now   = datetime.now(timezone.utc)
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        week  = today - timedelta(days=today.weekday())   # Monday of current week
+        month = today.replace(day=1)
 
-    try:
-        all_sessions = (
-            supabase_admin.table("sessions")
-            .select("started_at, tokens_used, status")
-            .execute()
-        ).data or []
-    except Exception as exc:
-        logger.error("[admin] load stats failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải stats. Vui lòng thử lại.") from None
+        try:
+            all_sessions = (
+                supabase_admin.table("sessions")
+                .select("started_at, tokens_used, status")
+                .execute()
+            ).data or []
+        except Exception as exc:
+            logger.error("[admin] load stats failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải stats. Vui lòng thử lại.") from None
 
-    today_iso = today.isoformat()
-    week_iso  = week.isoformat()
-    month_iso = month.isoformat()
+        today_iso = today.isoformat()
+        week_iso  = week.isoformat()
+        month_iso = month.isoformat()
 
-    def _started_after(s: dict, cutoff: str) -> bool:
-        return bool(s.get("started_at") and s["started_at"] >= cutoff)
+        def _started_after(s: dict, cutoff: str) -> bool:
+            return bool(s.get("started_at") and s["started_at"] >= cutoff)
 
-    sessions_today  = sum(1 for s in all_sessions if _started_after(s, today_iso))
-    sessions_week   = sum(1 for s in all_sessions if _started_after(s, week_iso))
-    sessions_month  = sum(1 for s in all_sessions if _started_after(s, month_iso))
-    sessions_total  = len(all_sessions)
-    sessions_done   = sum(1 for s in all_sessions if s.get("status") == "completed")
+        sessions_today  = sum(1 for s in all_sessions if _started_after(s, today_iso))
+        sessions_week   = sum(1 for s in all_sessions if _started_after(s, week_iso))
+        sessions_month  = sum(1 for s in all_sessions if _started_after(s, month_iso))
+        sessions_total  = len(all_sessions)
+        sessions_done   = sum(1 for s in all_sessions if s.get("status") == "completed")
 
-    tokens_total = sum(
-        int(s["tokens_used"])
-        for s in all_sessions
-        if s.get("tokens_used") is not None
-    )
-
-    # Cost estimate: blended ~$8 / 1 M tokens (Claude Sonnet)
-    cost_usd = round(tokens_total / 1_000_000 * 8, 4)
-
-    try:
-        users_res  = supabase_admin.table("users").select("id").execute()
-        total_users = len(users_res.data or [])
-    except Exception:
-        total_users = 0
-
-    try:
-        active_users_res = (
-            supabase_admin.table("users")
-            .select("id")
-            .eq("is_active", True)
-            .execute()
+        tokens_total = sum(
+            int(s["tokens_used"])
+            for s in all_sessions
+            if s.get("tokens_used") is not None
         )
-        active_users = len(active_users_res.data or [])
-    except Exception:
-        active_users = 0
 
-    return {
-        "sessions_today":     sessions_today,
-        "sessions_week":      sessions_week,
-        "sessions_month":     sessions_month,
-        "sessions_total":     sessions_total,
-        "sessions_completed": sessions_done,
-        "tokens_total":       tokens_total,
-        "cost_usd_estimate":  cost_usd,
-        "total_users":        total_users,
-        "active_users":       active_users,
-    }
+        # Cost estimate: blended ~$8 / 1 M tokens (Claude Sonnet)
+        cost_usd = round(tokens_total / 1_000_000 * 8, 4)
+
+        try:
+            users_res  = supabase_admin.table("users").select("id").execute()
+            total_users = len(users_res.data or [])
+        except Exception:
+            total_users = 0
+
+        try:
+            active_users_res = (
+                supabase_admin.table("users")
+                .select("id")
+                .eq("is_active", True)
+                .execute()
+            )
+            active_users = len(active_users_res.data or [])
+        except Exception:
+            active_users = 0
+
+        return {
+            "sessions_today":     sessions_today,
+            "sessions_week":      sessions_week,
+            "sessions_month":     sessions_month,
+            "sessions_total":     sessions_total,
+            "sessions_completed": sessions_done,
+            "tokens_total":       tokens_total,
+            "cost_usd_estimate":  cost_usd,
+            "total_users":        total_users,
+            "active_users":       active_users,
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 async def _refuse_archived_cohort(cohort_id: str | None, *, context: str) -> None:
