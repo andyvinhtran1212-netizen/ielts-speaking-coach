@@ -24,10 +24,13 @@ export function fetchIncidentGroups(query: URLSearchParams): Promise<IncidentGro
   return getBrowserJson('/admin/incidents/groups', query);
 }
 
-export function fetchIncidentGroup(source: string, fingerprint: string): Promise<IncidentGroupDetail> {
+export function fetchIncidentGroup(source: string, fingerprint: string, webRelease?: string | null): Promise<IncidentGroupDetail> {
+  const q = webRelease && /^[0-9a-f]{7,64}$/i.test(webRelease.trim())
+    ? `?web_release=${encodeURIComponent(webRelease.trim().toLowerCase())}`
+    : '';
   return getBrowserJsonAt(
     '/admin/incidents/groups/{source}/{fingerprint}',
-    `/admin/incidents/groups/${encodeURIComponent(source)}/${encodeURIComponent(fingerprint)}`,
+    `/admin/incidents/groups/${encodeURIComponent(source)}/${encodeURIComponent(fingerprint)}${q}`,
   );
 }
 

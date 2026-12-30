@@ -22557,6 +22557,43 @@ export interface components {
             count: number;
             /** Learners */
             learners: number;
+            /**
+             * Count 24H
+             * @default 0
+             */
+            count_24h: number;
+            /**
+             * Learners 24H
+             * @default 0
+             */
+            learners_24h: number;
+            /**
+             * Count 7D
+             * @default 0
+             */
+            count_7d: number;
+            /**
+             * Learners 7D
+             * @default 0
+             */
+            learners_7d: number;
+            /**
+             * Window Count
+             * @default 0
+             */
+            window_count: number;
+            /**
+             * Window Learners
+             * @default 0
+             */
+            window_learners: number;
+            /**
+             * Is At Least
+             * @default false
+             */
+            is_at_least: boolean;
+            /** On Current Release */
+            on_current_release?: number | null;
             /** First At */
             first_at: string | null;
             /** Last At */
@@ -22604,6 +22641,43 @@ export interface components {
             count: number;
             /** Learners */
             learners: number;
+            /**
+             * Count 24H
+             * @default 0
+             */
+            count_24h: number;
+            /**
+             * Learners 24H
+             * @default 0
+             */
+            learners_24h: number;
+            /**
+             * Count 7D
+             * @default 0
+             */
+            count_7d: number;
+            /**
+             * Learners 7D
+             * @default 0
+             */
+            learners_7d: number;
+            /**
+             * Window Count
+             * @default 0
+             */
+            window_count: number;
+            /**
+             * Window Learners
+             * @default 0
+             */
+            window_learners: number;
+            /**
+             * Is At Least
+             * @default false
+             */
+            is_at_least: boolean;
+            /** On Current Release */
+            on_current_release?: number | null;
             /** First At */
             first_at: string | null;
             /** Last At */
@@ -22651,6 +22725,14 @@ export interface components {
             truncated: boolean;
             /** Sources Truncated */
             sources_truncated: ("errors" | "grading" | "feedback")[];
+            /**
+             * Window
+             * @default all
+             * @enum {string}
+             */
+            window: "24h" | "7d" | "14d" | "all";
+            /** At Least Sources */
+            at_least_sources?: ("errors" | "grading" | "feedback")[];
             /** Generated At */
             generated_at: string;
         };
@@ -38229,6 +38311,8 @@ export interface operations {
                 level?: ("error" | "warning" | "info") | null;
                 status?: "open" | "new" | "in_review" | "resolved" | "ignored" | "all";
                 sort?: "learners" | "last" | "count";
+                window?: "24h" | "7d" | "14d" | "all";
+                web_release?: string | null;
                 page?: number;
             };
             header?: {
@@ -38261,7 +38345,9 @@ export interface operations {
     };
     group_detail_admin_incidents_groups__source___fingerprint__get: {
         parameters: {
-            query?: never;
+            query?: {
+                web_release?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
