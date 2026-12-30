@@ -292,29 +292,31 @@ def test_topic_invalid_skill_area_and_duplicate_slug_are_clipped():
 
 
 def test_mock_review_band_and_channel_are_clipped():
-    # Folds the two admin-only reprs left by #2011/#2073.
+    # 1395 (D-1856): _coerce_band and release_results now return fixed Vietnamese
+    # messages without echoing the raw value or channel at all.
     from services import mock_review_workflow as wf
     with pytest.raises(wf.ValidationError) as band:
         wf._coerce_band(LONG)
-    _clipped(str(band.value))
+    assert str(band.value) == "Band phải là một số từ 0 đến 9. Nhập lại rồi lưu."
+    assert LONG[:20] not in str(band.value)
     with pytest.raises(wf.ValidationError) as channel:
         wf.release_results(uuid.uuid4(), uuid.uuid4(), channel=LONG)
-    _clipped(str(channel.value))
-    # Controls: short values read as before; a real band still coerces.
+    assert str(channel.value) == "Kênh công bố không hợp lệ. Chọn lại kênh rồi thử lại."
+    assert LONG[:20] not in str(channel.value)
     with pytest.raises(wf.ValidationError) as short:
         wf._coerce_band("abc")
-    assert str(short.value) == "band 'abc' is not a number"
+    assert str(short.value) == "Band phải là một số từ 0 đến 9. Nhập lại rồi lưu."
     with pytest.raises(wf.ValidationError) as none:
         wf._coerce_band(None)
-    assert str(none.value) == "band None is not a number"   # repr kept for non-str
+    assert str(none.value) == "Band phải là một số từ 0 đến 9. Nhập lại rồi lưu."
     with pytest.raises(wf.ValidationError) as short_channel:
         wf.release_results(uuid.uuid4(), uuid.uuid4(), channel="sms")
-    assert str(short_channel.value) == "unknown release channel 'sms'"
+    assert str(short_channel.value) == "Kênh công bố không hợp lệ. Chọn lại kênh rồi thử lại."
     assert wf._coerce_band("6.5") == 6.5
 
 
 def test_admin_mock_review_release_channel_is_clipped_status_unchanged():
-    # _raise_for maps wf.ValidationError to 400 (unchanged by this patch).
+    # _raise_for maps wf.ValidationError to 400 (unchanged by 1395).
     from routers import admin_mock_reviews
     admin = AsyncMock(return_value={"id": str(uuid.uuid4())})
     with patch.object(admin_mock_reviews, "require_admin", new=admin):
@@ -323,9 +325,10 @@ def test_admin_mock_review_release_channel_is_clipped_status_unchanged():
         short = _client().post(f"/admin/mock-reviews/{uuid.uuid4()}/release", headers=AUTH,
                                json={"channel": "sms"})
     assert r.status_code == 400
-    _clipped(r.json()["detail"])
+    assert r.json()["detail"] == "Kênh công bố không hợp lệ. Chọn lại kênh rồi thử lại."
+    assert LONG[:20] not in r.json()["detail"]
     assert short.status_code == 400
-    assert short.json()["detail"] == "unknown release channel 'sms'"
+    assert short.json()["detail"] == "Kênh công bố không hợp lệ. Chọn lại kênh rồi thử lại."
 
 
 # ── F4: deadline 422 msg ─────────────────────────────────────────────────────

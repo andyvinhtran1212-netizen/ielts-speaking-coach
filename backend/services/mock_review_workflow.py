@@ -35,12 +35,28 @@ from uuid import UUID
 
 from database import supabase_admin
 from services.band_rounding import ielts_round, overall_from_criteria
-from services.errors import clip_user_value
 from services.speaking_band_math import compute_speaking_machine_bands
 
 logger = logging.getLogger(__name__)
 
 _SKILLS = ("listening", "reading", "writing", "speaking")
+_SKILL_NAMES_VI = {
+    "listening": "Nghe",
+    "reading": "Đọc",
+    "writing": "Viết",
+    "speaking": "Nói",
+}
+
+
+def _skills_vi(skills: Iterable[str]) -> str:
+    return ", ".join(_SKILL_NAMES_VI.get(s, str(s)) for s in skills)
+
+
+_MSG_REVIEW_NOT_FOUND = "Không tìm thấy hồ sơ duyệt. Tải lại bảng rồi thử lại."
+_MSG_OTHER_ADMIN = "Hồ sơ này do admin khác nhận."
+_MSG_NOT_CLAIMED_BY_SELF = "Bạn chưa nhận hồ sơ này. Bấm Nhận bài để chấm rồi lưu lại."
+_MSG_SITTING_VOID = "Lượt thi đã bị huỷ."
+_MSG_BULK_UNKNOWN_ERROR = "Chưa xử lý được bài này. Tải lại bảng rồi thử lại."
 
 # A promoted Writing essay may only be published (released) once it has been
 # graded AND admin-approved — release delivers ONLY a 'reviewed' essay, so
@@ -239,9 +255,11 @@ def _coerce_band(value) -> float:
     try:
         b = float(value)
     except (TypeError, ValueError):
-        raise ValidationError(f"band {clip_user_value(repr(value))} is not a number")
+        logger.info("[mock-review] invalid non-numeric band value rejected")
+        raise ValidationError("Band phải là một số từ 0 đến 9. Nhập lại rồi lưu.")
     if not (0.0 <= b <= 9.0):
-        raise ValidationError(f"band {b} out of range [0, 9]")
+        logger.info("[mock-review] out-of-range band value=%s rejected", b)
+        raise ValidationError("Band phải nằm trong khoảng từ 0 đến 9. Nhập lại rồi lưu.")
     return b
 
 
@@ -253,7 +271,7 @@ def compute_overall(final_bands: dict, skills: tuple = _SKILLS) -> float:
     invent a Speaking band. For 4 skills this is exactly overall_from_criteria."""
     missing = [s for s in skills if final_bands.get(s) is None]
     if missing:
-        raise ValidationError(f"final_bands missing skill(s): {', '.join(missing)}")
+        raise ValidationError(f"Còn thiếu band {_skills_vi(missing)}. Nhập band rồi lưu lại.")
     vals = [_coerce_band(final_bands[s]) for s in skills]
     if len(vals) == 4:
         return overall_from_criteria(*vals)
@@ -640,6 +658,26 @@ def create_review(sitting_id: UUID, ai_draft: Optional[dict] = None) -> dict:
     return inserted.data[0]
 
 
+def _claim_refusal_message(cur: dict, admin_id: UUID | str) -> str:
+    st = cur.get("status")
+    holder = cur.get("claimed_by")
+    if st == "claimed":
+        if holder is not None and str(holder) == str(admin_id):
+            return "Bạn đã nhận hồ sơ này rồi. Tải lại bảng để chấm tiếp."
+        return _MSG_OTHER_ADMIN
+    return "Hồ sơ này không còn chờ nhận. Tải lại bảng để xem."
+
+
+def _ownership_refusal_message(cur: dict, admin_id: UUID | str) -> str:
+    st = cur.get("status")
+    holder = cur.get("claimed_by")
+    if st == "queued" or holder is None:
+        return _MSG_NOT_CLAIMED_BY_SELF
+    if str(holder) != str(admin_id):
+        return _MSG_OTHER_ADMIN
+    return _MSG_NOT_CLAIMED_BY_SELF
+
+
 def claim(review_id: UUID, admin_id: UUID) -> dict:
     """Atomically lock a queued review for `admin_id`.
 
@@ -658,11 +696,14 @@ def claim(review_id: UUID, admin_id: UUID) -> dict:
             "id, status, claimed_by",
         ).eq("id", str(review_id)).limit(1).execute()
         if not existing.data:
-            raise NotFoundError(f"Review {review_id} not found")
-        raise ConflictError(
-            f"Review {review_id} is in status={existing.data[0]['status']!r}, "
-            f"cannot claim. Another admin may have claimed it first."
+            logger.info("[mock-review] claim refused: review=%s not found (admin=%s)", review_id, admin_id)
+            raise NotFoundError(_MSG_REVIEW_NOT_FOUND)
+        cur = existing.data[0]
+        logger.info(
+            "[mock-review] claim refused: review=%s status=%s holder=%s admin=%s",
+            review_id, cur.get("status"), cur.get("claimed_by"), admin_id,
         )
+        raise ConflictError(_claim_refusal_message(cur, admin_id))
     # Mirror the claim onto the sitting so the student-facing status reflects
     # "under review" (the sitting status machine, mig 146).
     review = response.data[0]
@@ -685,11 +726,21 @@ def release(review_id: UUID, admin_id: UUID) -> dict:
             "id, status, claimed_by",
         ).eq("id", str(review_id)).limit(1).execute()
         if not existing.data:
-            raise NotFoundError(f"Review {review_id} not found")
-        raise PermissionError(
-            f"Review {review_id} is not claimed by admin {admin_id} "
-            f"(current claimed_by={existing.data[0].get('claimed_by')!r})"
+            logger.info("[mock-review] release-claim refused: review=%s not found (admin=%s)", review_id, admin_id)
+            raise NotFoundError(_MSG_REVIEW_NOT_FOUND)
+        cur = existing.data[0]
+        logger.info(
+            "[mock-review] release-claim refused: review=%s status=%s holder=%s admin=%s",
+            review_id, cur.get("status"), cur.get("claimed_by"), admin_id,
         )
+        st = cur.get("status")
+        if st == "released":
+            raise PermissionError("Kết quả đã công bố nên không đổi được nữa.")
+        if st == "queued":
+            raise PermissionError("Hồ sơ đang ở hàng chờ, chưa cần bỏ nhận. Tải lại bảng để xem.")
+        if cur.get("claimed_by") is not None and str(cur.get("claimed_by")) != str(admin_id):
+            raise PermissionError(_MSG_OTHER_ADMIN)
+        raise PermissionError("Hồ sơ không còn ở trạng thái đang nhận. Tải lại bảng để xem.")
     supabase_admin.table("mock_exam_sittings").update({
         "status": "all_submitted",
     }).eq("id", str(response.data[0]["sitting_id"])).eq(
@@ -733,7 +784,7 @@ def save_speaking_assessment(review_id: UUID, admin_id: UUID, payload: dict) -> 
         build_update=_build,
         forbid_released=True,
         released_error="Đã công bố — không sửa bài chấm Speaking nữa.",
-        not_found_error=f"Review {review_id} not found",
+        not_found_error=_MSG_REVIEW_NOT_FOUND,
         exhausted_error="Hồ sơ vừa thay đổi liên tục khi đang lưu. Tải lại hồ sơ rồi thử lại.",
     )
     overall = computed["overall"]
@@ -756,22 +807,24 @@ def _save_final_bands_once(
     Returns the updated (or idempotently matched) review row, or None on 0-row CAS miss."""
     if decision_version is not None:
         if review.get("claimed_by") != str(admin_id):
-            raise PermissionError(
-                f"Review {review_id} is not claimed by admin {admin_id}; "
-                f"cannot save final bands."
+            logger.info(
+                "[mock-review] save_final_bands refused ownership review=%s status=%s holder=%s admin=%s",
+                review_id, review.get("status"), review.get("claimed_by"), admin_id,
             )
+            raise PermissionError(_ownership_refusal_message(review, admin_id))
     if review["status"] == "released":
         # Results are already published — a stale admin tab must not silently
         # rewrite the released bands (which would change what the student sees
         # with no new release audit).
+        logger.info("[mock-review] save_final_bands refused released review=%s admin=%s", review_id, admin_id)
         raise ConflictError(
-            f"Review {review_id} đã công bố — không thể sửa band. "
+            "Đã công bố — không thể sửa band. "
             "Kết quả đã công bố nên không đổi được nữa."
         )
     if decision_version is not None and review.get("status") not in ("claimed", "reviewed"):
+        logger.info("[mock-review] save_final_bands refused status review=%s status=%s admin=%s", review_id, review.get("status"), admin_id)
         raise ConflictError(
-            f"Review {review_id} is in status={review['status']!r}; "
-            f"must be 'claimed' or 'reviewed' before saving final bands."
+            "Hồ sơ không ở trạng thái cho phép lưu band. Tải lại bảng rồi thử lại."
         )
     skills = _required_skills(review["sitting_id"])
     # A skill whose raw score falls below the published Cambridge table has NO
@@ -784,7 +837,7 @@ def _save_final_bands_once(
     missing = [s for s in skills if final_bands.get(s) is None]
     forgotten = [s for s in missing if s not in blankable]
     if forgotten:
-        raise ValidationError(f"final_bands missing skill(s): {', '.join(forgotten)}")
+        raise ValidationError(f"Còn thiếu band {_skills_vi(forgotten)}. Nhập band rồi lưu lại.")
 
     # Speaking assessed LIVE with a teacher is a real band even when the exam
     # has no speaking_topic_set (C2-FINAL-20260726: 13/14 sat a live speaking
@@ -802,12 +855,11 @@ def _save_final_bands_once(
              and final_bands.get(s) is not None]
     if bogus:
         raise ValidationError(
-            "band cho kỹ năng không thuộc bài thi này: " + ", ".join(bogus))
+            f"Kỹ năng {_skills_vi(bogus)} không thuộc lượt thi này. Tải lại hồ sơ rồi lưu lại.")
     forgotten_live = [s for s in live_extras if final_bands.get(s) is None]
     if forgotten_live:
         raise ValidationError(
-            "final_bands missing skill(s): " + ", ".join(forgotten_live)
-            + " (có bài chấm trực tiếp — không được bỏ trống)")
+            f"Còn thiếu band {_skills_vi(forgotten_live)}. Bài này đã chấm trực tiếp nên cần nhập band rồi lưu lại.")
     banded = tuple(skills) + live_extras
     stored = {
         s: _coerce_band(final_bands[s]) for s in banded if final_bands.get(s) is not None
@@ -908,7 +960,8 @@ def save_final_bands(
     for attempt in range(max_attempts):
         review = get_review(review_id)
         if not review:
-            raise NotFoundError(f"Review {review_id} not found")
+            logger.info("[mock-review] save_final_bands refused: review=%s not found (admin=%s)", review_id, admin_id)
+            raise NotFoundError(_MSG_REVIEW_NOT_FOUND)
         saved = _save_final_bands_once(
             review, review_id, admin_id, final_bands,
             examiner_comment_vi, per_skill_notes, retest_flags, decision_version,
@@ -920,16 +973,23 @@ def save_final_bands(
                 "id, status, claimed_by",
             ).eq("id", str(review_id)).limit(1).execute()
             if not existing.data:
-                raise NotFoundError(f"Review {review_id} not found")
+                logger.info("[mock-review] save_final_bands post-check: review=%s not found (admin=%s)", review_id, admin_id)
+                raise NotFoundError(_MSG_REVIEW_NOT_FOUND)
             cur = existing.data[0]
             if cur.get("claimed_by") != str(admin_id):
-                raise PermissionError(
-                    f"Review {review_id} is not claimed by admin {admin_id}; "
-                    f"cannot save final bands."
+                logger.info(
+                    "[mock-review] save_final_bands post-check ownership review=%s status=%s holder=%s admin=%s",
+                    review_id, cur.get("status"), cur.get("claimed_by"), admin_id,
                 )
+                raise PermissionError(_ownership_refusal_message(cur, admin_id))
+            logger.info(
+                "[mock-review] save_final_bands post-check status review=%s status=%s admin=%s",
+                review_id, cur.get("status"), admin_id,
+            )
+            if cur.get("status") == "released":
+                raise ConflictError("Đã công bố — không thể sửa band. Kết quả đã công bố nên không đổi được nữa.")
             raise ConflictError(
-                f"Review {review_id} is in status={cur['status']!r}; "
-                f"must be 'claimed' or 'reviewed' before saving final bands."
+                "Hồ sơ không ở trạng thái cho phép lưu band. Tải lại bảng rồi thử lại."
             )
         logger.info(
             "[mock-review] save_final_bands CAS retry %d/%d review=%s",
@@ -1012,9 +1072,9 @@ def bulk_claim_sittings(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             skipped.append({"sitting_id": sid, "reason": str(e)})
         except NotFoundError as e:
             skipped.append({"sitting_id": sid, "reason": str(e)})
-        except Exception as e:  # noqa: BLE001 — one bad sitting must not sink the batch
+        except Exception:  # noqa: BLE001 — one bad sitting must not sink the batch
             logger.exception("[mock-review] bulk claim failed sitting=%s", sid)
-            skipped.append({"sitting_id": sid, "reason": f"Lỗi: {e}"})
+            skipped.append({"sitting_id": sid, "reason": _MSG_BULK_UNKNOWN_ERROR})
     logger.info(
         "[mock-review] bulk claim by=%s claimed=%d skipped=%d",
         admin_id, len(claimed), len(skipped),
@@ -1107,9 +1167,9 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             })
         except (ValidationError, ConflictError, NotFoundError) as e:
             skipped.append({"sitting_id": sid, "reason": str(e)})
-        except Exception as e:  # noqa: BLE001 — one bad sitting must not sink the batch
+        except Exception:  # noqa: BLE001 — one bad sitting must not sink the batch
             logger.exception("[mock-review] bulk save bands failed sitting=%s", sid)
-            skipped.append({"sitting_id": sid, "reason": f"Lỗi: {e}"})
+            skipped.append({"sitting_id": sid, "reason": _MSG_BULK_UNKNOWN_ERROR})
     logger.info(
         "[mock-review] bulk save bands by=%s saved=%d skipped=%d",
         admin_id, len(saved), len(skipped),
@@ -1165,9 +1225,9 @@ def bulk_release_sittings(
             })
         except NotFoundError as e:
             skipped.append({"sitting_id": sid, "reason": str(e)})
-        except Exception as e:  # noqa: BLE001 — one bad sitting must not sink the batch
+        except Exception:  # noqa: BLE001 — one bad sitting must not sink the batch
             logger.exception("[mock-review] bulk release failed sitting=%s", sid)
-            skipped.append({"sitting_id": sid, "reason": f"Lỗi: {e}"})
+            skipped.append({"sitting_id": sid, "reason": _MSG_BULK_UNKNOWN_ERROR})
     logger.info(
         "[mock-review] bulk release by=%s released=%d skipped=%d",
         admin_id, len(released), len(skipped),
@@ -1196,10 +1256,12 @@ def set_retest_flags_for_sitting(
     """
     review = get_review_for_sitting(sitting_id)
     if not review:
-        raise NotFoundError(f"Review for sitting {sitting_id} not found")
+        logger.info("[mock-review] set_retest_flags refused: sitting=%s not found (admin=%s)", sitting_id, admin_id)
+        raise NotFoundError(_MSG_REVIEW_NOT_FOUND)
     if review.get("status") == "released":
+        logger.info("[mock-review] set_retest_flags refused released sitting=%s admin=%s", sitting_id, admin_id)
         raise ConflictError(
-            f"Sitting {sitting_id} đã công bố — không thể đổi quyết định test lại. "
+            "Đã công bố — không thể đổi quyết định test lại. "
             "Kết quả đã công bố nên không đổi được nữa."
         )
     # A teacher-assessed Speaking component may live outside the exam's
@@ -1224,9 +1286,11 @@ def set_retest_flags_for_sitting(
             "id, status",
         ).eq("id", str(review["id"])).limit(1).execute()
         if not existing.data:
-            raise NotFoundError(f"Review {review['id']} not found")
+            logger.info("[mock-review] set_retest_flags post-check: review=%s sitting=%s not found", review["id"], sitting_id)
+            raise NotFoundError(_MSG_REVIEW_NOT_FOUND)
+        logger.info("[mock-review] set_retest_flags post-check released sitting=%s admin=%s", sitting_id, admin_id)
         raise ConflictError(
-            f"Sitting {sitting_id} đã công bố — không thể đổi quyết định test lại. "
+            "Đã công bố — không thể đổi quyết định test lại. "
             "Kết quả đã công bố nên không đổi được nữa."
         )
     logger.info(
@@ -1378,13 +1442,20 @@ def _writing_unfinished_tasks(
     return {"unreviewed": unreviewed, "unpromoted": unpromoted}
 
 
+def _release_status_refusal_message(status: Optional[str]) -> str:
+    if status == "released":
+        return "Hồ sơ này đã được công bố trước đó. Tải lại bảng để xem."
+    return "Chưa chốt band nên chưa công bố được. Bấm Lưu & chốt band trước."
+
+
 def _resume_released_review(cur: dict, review_id: UUID, admin_id: UUID) -> Optional[dict]:
     """874 Nhánh 2: resume half-finished release without overwriting original
     released_at / released_by / release_channel / delivered_at."""
     from services import mock_exam_service as _mes
     _sit = _mes.get_sitting(cur["sitting_id"]) or {}
     if _sit.get("status") == "void":
-        raise ConflictError("Lượt thi đã bị huỷ — không thể công bố kết quả.")
+        logger.info("[mock-review] release-resume refused void sitting=%s review=%s", cur["sitting_id"], review_id)
+        raise ConflictError(_MSG_SITTING_VOID)
     has_writing_band = (cur.get("final_bands") or {}).get("writing") is not None
     pending = _writing_pending_tasks(cur["sitting_id"]) if has_writing_band else []
     if pending:
@@ -1415,7 +1486,7 @@ def _resume_released_review(cur: dict, review_id: UUID, admin_id: UUID) -> Optio
                         "[mock-review] release-resume: review void-back failed review=%s sitting=%s",
                         review_id, cur["sitting_id"],
                     )
-                raise ConflictError("Lượt thi đã bị huỷ — không thể công bố kết quả.")
+                raise ConflictError(_MSG_SITTING_VOID)
         _deliver_writing_for_sitting(cur["sitting_id"])
         logger.info(
             "[mock-review] RELEASE-RESUMED review=%s sitting=%s by admin=%s (needs_unseal=%s needs_deliver=%s)",
@@ -1447,7 +1518,8 @@ def release_results(
     incomplete sitting (874) bypasses the hash check so resume still works.
     """
     if channel not in ("in_app", "email", "manual"):
-        raise ValidationError(f"unknown release channel {clip_user_value(channel)!r}")
+        logger.info("[mock-review] release refused invalid channel (review=%s admin=%s)", review_id, admin_id)
+        raise ValidationError("Kênh công bố không hợp lệ. Chọn lại kênh rồi thử lại.")
 
     from services import mock_exam_service as _mes
 
@@ -1457,30 +1529,28 @@ def release_results(
         review = get_review(review_id)
         if decision_version is not None:
             if not review:
-                raise NotFoundError(f"Review {review_id} not found")
+                logger.info("[mock-review] release refused: review=%s not found (admin=%s)", review_id, admin_id)
+                raise NotFoundError(_MSG_REVIEW_NOT_FOUND)
             if review.get("claimed_by") != str(admin_id):
-                raise PermissionError(
-                    f"Review {review_id} not claimed by admin {admin_id}; cannot release."
+                logger.info(
+                    "[mock-review] release refused ownership review=%s status=%s holder=%s admin=%s",
+                    review_id, review.get("status"), review.get("claimed_by"), admin_id,
                 )
+                raise PermissionError(_ownership_refusal_message(review, admin_id))
             if review.get("status") == "released":
                 resumed = _resume_released_review(review, review_id, admin_id)
                 if resumed is not None:
                     return resumed
-                raise ConflictError(
-                    f"Review {review_id} is in status={review['status']!r}; must be 'reviewed' "
-                    f"(final bands entered) before release."
-                )
+                logger.info("[mock-review] release refused already released review=%s admin=%s", review_id, admin_id)
+                raise ConflictError(_release_status_refusal_message(review.get("status")))
             if review.get("status") != "reviewed":
-                raise ConflictError(
-                    f"Review {review_id} is in status={review['status']!r}; must be 'reviewed' "
-                    f"(final bands entered) before release."
-                )
+                logger.info("[mock-review] release refused status review=%s status=%s admin=%s", review_id, review.get("status"), admin_id)
+                raise ConflictError(_release_status_refusal_message(review.get("status")))
         if review:
             _sitting = _mes.get_sitting(review["sitting_id"]) or {}
             if _sitting.get("status") == "void":
-                raise ConflictError(
-                    "Lượt thi đã bị huỷ — không thể công bố kết quả."
-                )
+                logger.info("[mock-review] release refused void sitting=%s review=%s", review["sitting_id"], review_id)
+                raise ConflictError(_MSG_SITTING_VOID)
             has_writing_band = (review.get("final_bands") or {}).get("writing") is not None
             pending = _writing_pending_tasks(review["sitting_id"]) if has_writing_band else []
             if pending:
@@ -1512,20 +1582,21 @@ def release_results(
                 "id, status, claimed_by, sitting_id, final_bands, released_at, released_by, release_channel, delivered_at",
             ).eq("id", str(review_id)).limit(1).execute()
             if not existing.data:
-                raise NotFoundError(f"Review {review_id} not found")
+                logger.info("[mock-review] release post-check: review=%s not found (admin=%s)", review_id, admin_id)
+                raise NotFoundError(_MSG_REVIEW_NOT_FOUND)
             cur = existing.data[0]
             if cur.get("claimed_by") != str(admin_id):
-                raise PermissionError(
-                    f"Review {review_id} not claimed by admin {admin_id}; cannot release."
+                logger.info(
+                    "[mock-review] release post-check ownership review=%s status=%s holder=%s admin=%s",
+                    review_id, cur.get("status"), cur.get("claimed_by"), admin_id,
                 )
+                raise PermissionError(_ownership_refusal_message(cur, admin_id))
             if cur.get("status") == "released":
                 resumed = _resume_released_review(cur, review_id, admin_id)
                 if resumed is not None:
                     return resumed
-            raise ConflictError(
-                f"Review {review_id} is in status={cur['status']!r}; must be 'reviewed' "
-                f"(final bands entered) before release."
-            )
+            logger.info("[mock-review] release post-check status review=%s status=%s admin=%s", review_id, cur.get("status"), admin_id)
+            raise ConflictError(_release_status_refusal_message(cur.get("status")))
         logger.info(
             "[mock-review] release_results CAS retry %d/%d review=%s",
             attempt + 1, max_attempts, review_id,
@@ -1564,7 +1635,7 @@ def release_results(
             "[mock-review] release refused: sitting=%s voided during release review=%s",
             review["sitting_id"], review_id,
         )
-        raise ConflictError("Lượt thi đã bị huỷ — không thể công bố kết quả.")
+        raise ConflictError(_MSG_SITTING_VOID)
 
     # Deliver the Writing feedback in the same action — CÔNG BỐ is the one
     # moment everything unlocks for the student (2026-07-12). Only a 'reviewed'
