@@ -181,6 +181,7 @@ class DictationStoredSessionResponse(BaseModel):
     attempt_id: str | None = None
     client_request_id: str | None = None
     test_id_external: str | None = None
+    test_title: str | None = None
     section_num: int | None = None
     section_title: str | None = None
     total_sentences: int | None = Field(default=None, ge=0)
@@ -193,6 +194,24 @@ class DictationStoredSessionResponse(BaseModel):
     error_trends: DictationErrorTrends | None = None
     grading_version: PolicyVersion
     reference_sha256: Sha256 | None
+
+
+class DictationPracticeAttempt(BaseModel):
+    attempt_id: str
+    test_id: str
+    section_num: int
+    units: list[DictationUnit]
+    grading_version: PolicyVersion
+    reference_sha256: Sha256 | None = None
+
+
+class DictationPracticeContextResponse(BaseModel):
+    """What a reopened report needs to offer practice again; never a write."""
+    session_id: str
+    attempt: DictationPracticeAttempt | None
+    audio_url: str | None
+    audio_duration_seconds: int | None
+    section_count: int | None
 
 
 class DictationPolicyDetail(BaseModel):

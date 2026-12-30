@@ -5,6 +5,8 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 (see __init__.py).
 """
 
+import asyncio
+
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from starlette.concurrency import run_in_threadpool
 from database import supabase_admin
@@ -41,19 +43,22 @@ from ._common import (  # noqa: E402
 async def list_topics(authorization: str | None = Header(default=None)):
     await require_admin(authorization)
 
-    try:
-        res = (
-            supabase_admin.table("topics")
-            .select("*")
-            .order("part")
-            .order("title")
-            .execute()
-        )
-    except Exception as exc:
-        logger.error("[admin] list topics failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải topics. Vui lòng thử lại.") from None
+    def _load():
+        try:
+            res = (
+                supabase_admin.table("topics")
+                .select("*")
+                .order("part")
+                .order("title")
+                .execute()
+            )
+        except Exception as exc:
+            logger.error("[admin] list topics failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải topics. Vui lòng thử lại.") from None
 
-    return _serialize_topics_with_metadata(res.data or [])
+        return _serialize_topics_with_metadata(res.data or [])
+
+    return await asyncio.to_thread(_load)
 
 
 # ── POST /admin/topics ─────────────────────────────────────────────────────────
@@ -236,6 +241,20 @@ async def bulk_delete_topics(
 
 # ── POST /admin/topics/bulk ────────────────────────────────────────────────────
 
+def _check_existing_active_topics(part: int, titles: list[str]) -> list[int]:
+    """Return 1-based non-empty line indices that clash with active topics in ``part``."""
+    from services.content_duplicate_check import fetch_all_rows, normalize_text
+
+    existing = fetch_all_rows(
+        supabase_admin,
+        "topics",
+        "id, title",
+        apply_filters=lambda q: q.eq("part", part).eq("is_active", True),
+    )
+    active_norms = {normalize_text(r.get("title")) for r in existing if r.get("title")}
+    return [i for i, t in enumerate(titles, start=1) if normalize_text(t) in active_norms]
+
+
 @router.post("/topics/bulk", status_code=201)
 async def bulk_add_topics(
     body: BulkAddTopicsRequest,
@@ -245,11 +264,38 @@ async def bulk_add_topics(
     Thêm hàng loạt topics cho một Part.
     Body: { part: 1|2|3, lines: "Topic A\\nTopic B\\nTopic C" }
     """
+    import asyncio
+    from services.content_duplicate_check import normalize_text
+
     await require_admin(authorization)
 
     titles = [l.strip() for l in body.lines.splitlines() if l.strip()]
     if not titles:
         raise HTTPException(400, "Không có dòng nào hợp lệ")
+
+    seen_norms: dict[str, int] = {}
+    for idx, title in enumerate(titles, start=1):
+        norm = normalize_text(title)
+        if not norm:
+            continue
+        if norm in seen_norms:
+            raise HTTPException(
+                409,
+                f"Chủ đề bị trùng trong danh sách (dòng có chữ thứ {seen_norms[norm]} và dòng có chữ thứ {idx}).",
+            )
+        seen_norms[norm] = idx
+
+    try:
+        dup_lines = await asyncio.to_thread(_check_existing_active_topics, body.part, titles)
+    except Exception as exc:
+        logger.error("[admin] bulk add topics dup check failed: %s", type(exc).__name__)
+        raise HTTPException(500, "Không kiểm được chủ đề trùng. Vui lòng thử lại.") from None
+    if dup_lines:
+        lines_str = ", ".join(str(n) for n in dup_lines[:5])
+        raise HTTPException(
+            409,
+            f"Chủ đề ở dòng có chữ thứ {lines_str} đã tồn tại và đang bật ở Part này.",
+        )
 
     rows = [{"title": t, "category": "", "part": body.part, "is_active": True} for t in titles]
     try:
@@ -275,33 +321,37 @@ async def list_topic_questions(
     authorization: str | None = Header(default=None),
 ):
     await require_admin(authorization)
-    try:
-        res = (
-            supabase_admin.table("topic_questions")
-            .select("*")
-            .eq("topic_id", topic_id)
-            .eq("is_active", True)
-            .order("part")
-            .order("order_num")
-            .execute()
-        )
-        rows = res.data or []
-        if not rows:
-            return rows
-        topic = (supabase_admin.table("topics")
-                 .select("title").eq("id", topic_id).limit(1).execute()).data or []
-        if not topic:
-            raise HTTPException(404, "Topic không tồn tại")
-        title = topic[0]["title"]
-        return [{**row, "audio_ready": (
-            speaking_audio.audio_matches_question(row, title)
-            if row.get("part") in speaking_audio.AUDIO_PARTS else False)}
-                for row in rows]
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error("[admin] list topic questions failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải questions. Vui lòng thử lại.") from None
+
+    def _load():
+        try:
+            res = (
+                supabase_admin.table("topic_questions")
+                .select("*")
+                .eq("topic_id", topic_id)
+                .eq("is_active", True)
+                .order("part")
+                .order("order_num")
+                .execute()
+            )
+            rows = res.data or []
+            if not rows:
+                return rows
+            topic = (supabase_admin.table("topics")
+                     .select("title").eq("id", topic_id).limit(1).execute()).data or []
+            if not topic:
+                raise HTTPException(404, "Topic không tồn tại")
+            title = topic[0]["title"]
+            return [{**row, "audio_ready": (
+                speaking_audio.audio_matches_question(row, title)
+                if row.get("part") in speaking_audio.AUDIO_PARTS else False)}
+                    for row in rows]
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error("[admin] list topic questions failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải questions. Vui lòng thử lại.") from None
+
+    return await asyncio.to_thread(_load)
 
 
 # ── POST /admin/topics/{topic_id}/questions ────────────────────────────────────

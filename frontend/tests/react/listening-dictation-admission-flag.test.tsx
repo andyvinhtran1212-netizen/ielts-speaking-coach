@@ -124,7 +124,9 @@ async function openHistory(value = history()) {
   route.params = new URLSearchParams(`session_id=${sessionId}&test_id=conflicting-url-test&section=1`);
   const view = render(<ListeningDictationSession />);
   await screen.findByText('✓ Đã lưu & xác nhận');
-  expect(calls).toEqual([{ method: 'GET', path: `/api/listening/tests/dictation/session/${sessionId}` }]);
+  // A report still tied to a test also reads what it may offer again.
+  expect(calls).toEqual(['', ...(value.test_id && value.section_num ? ['/practice-context'] : [])]
+    .map((suffix) => ({ method: 'GET', path: `/api/listening/tests/dictation/session/${sessionId}${suffix}` })));
   return view;
 }
 
@@ -258,4 +260,18 @@ it.each(['legacy-whitespace-v1', 'lexical-v2'])('fresh %s completion enters owne
   } }]);
   expect(calls.slice(beforeOwnedBoot)).toHaveLength(2);
   expect(localStorage.getItem('av:dictation:v1:00000000-0000-0000-0000-000000000456:test-1:1')).toBeNull();
+});
+
+it('reopened history shows test_title and falls back to Bài đã lưu instead of test_id_external', async () => {
+  const withTitle = history();
+  await openHistory(withTitle);
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Frozen owned report');
+  expect(document.body.textContent).not.toContain('display-code-is-not-a-canonical-FK');
+  cleanup();
+
+  calls.length = 0;
+  const withoutTitle = { ...history(), test_title: null };
+  await openHistory(withoutTitle);
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Bài đã lưu');
+  expect(document.body.textContent).not.toContain('display-code-is-not-a-canonical-FK');
 });

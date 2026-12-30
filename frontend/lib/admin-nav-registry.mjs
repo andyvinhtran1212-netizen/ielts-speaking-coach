@@ -93,7 +93,7 @@ const r = (pattern, kind, group, itemId, redirectTo) => (
 export const ADMIN_ROUTES = Object.freeze([
   r('/admin', 'nav', 'overview', 'todo'),
   r('/admin/dashboard/reading-attempts', 'context', 'reports', 'activity'),
-  r('/admin/users', 'redirect', 'learners', 'learners', '/admin/learners'),
+  r('/admin/users', 'context', 'learners', 'learners'),
   r('/admin/students', 'redirect', 'learners', 'learners', '/admin/learners'),
   r('/admin/classes', 'nav', 'learners', 'classes'),
   r('/admin/classes/[cohortId]', 'context', 'learners', 'classes'),

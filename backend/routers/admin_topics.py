@@ -18,6 +18,7 @@ that prefix would shadow these routes. Keep both surfaces reachable.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from uuid import UUID
 
@@ -57,7 +58,7 @@ async def list_topics(
     authorization: str | None = Header(None),
 ):
     await require_admin(authorization)
-    return topic_service.list_topics(skill_area=skill_area)
+    return await asyncio.to_thread(topic_service.list_topics, skill_area=skill_area)
 
 
 @router.post("", status_code=201)
@@ -77,7 +78,7 @@ async def create_topic(body: TopicCreate, authorization: str | None = Header(Non
 @router.get("/{topic_id}")
 async def get_topic(topic_id: UUID, authorization: str | None = Header(None)):
     await require_admin(authorization)
-    return topic_service.get_topic(str(topic_id))
+    return await asyncio.to_thread(topic_service.get_topic, str(topic_id))
 
 
 @router.patch("/{topic_id}")
@@ -99,4 +100,4 @@ async def delete_topic(topic_id: UUID, authorization: str | None = Header(None))
 @router.get("/{topic_id}/bundle")
 async def get_topic_bundle(topic_id: UUID, authorization: str | None = Header(None)):
     await require_admin(authorization)
-    return topic_service.get_topic_bundle(str(topic_id))
+    return await asyncio.to_thread(topic_service.get_topic_bundle, str(topic_id))

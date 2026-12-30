@@ -35,11 +35,11 @@ const PAGE_SPEC = {
   '/admin/activation-codes/c1': { active: 'access-codes', sheets: ['/css/admin-users-next.css'] },
   '/admin/students': { active: 'classes', sheets: ['/css/admin-classes-next.css', '/css/admin-students-next.css'] },
   '/admin/classes': { active: 'classes', sheets: ['/css/admin-classes-next.css', '/css/admin-class-detail-next.css', '/css/admin-class-homework-next.css', '/css/admin-class-submissions-next.css', '/css/admin-class-student-work-next.css'] },
-  '/admin/instructors': { active: 'instructors', sheets: ['/css/admin-instructors-next.css'] },
-  '/admin/grammar': { active: 'grammar', sheets: ['/css/admin-grammar-hub-next.css'] },
-  '/admin/grammar/analytics': { active: 'grammar', sheets: ['/css/admin-grammar-analytics-next.css'] },
-  '/admin/grammar/articles': { active: 'grammar', sheets: ['/css/admin-grammar-articles-next.css'] },
-  '/admin/grammar/recommend-test': { active: 'grammar', sheets: ['/css/admin-grammar-recommend-next.css'] },
+  '/admin/instructors': { active: 'instructors', sheets: [] },
+  '/admin/grammar': { active: 'grammar', sheets: [] },
+  '/admin/grammar/analytics': { active: 'grammar', sheets: [] },
+  '/admin/grammar/articles': { active: 'grammar', sheets: [] },
+  '/admin/grammar/recommend-test': { active: 'grammar', sheets: [] },
   '/admin/vocab': { active: 'vocab', sheets: ['/css/admin-vocab-next.css', '/css/vocabulary-workspace.css'] },
   '/admin/speaking': { active: 'speaking', sheets: ['/css/admin-speaking-hub-next.css'] },
   '/admin/speaking/sessions': { active: 'speaking', sheets: ['/css/admin-speaking-sessions-next.css'] },
@@ -48,10 +48,10 @@ const PAGE_SPEC = {
   '/admin/dashboard/reading-attempts': { active: 'overview', sheets: ['/css/admin-reading-attempts-next.css'] },
   '/admin/mock-exams': { active: 'mock-tests', sheets: ['/css/admin-mock-exams-next.css', '/css/admin-exam-ops-next.css', '/css/admin-mock-corrections.css'] },
   '/admin/mock-live': { active: 'mock-tests', sheets: ['/css/admin-mock-live-next.css', '/css/admin-exam-ops-next.css'] },
-  '/admin/mock-reviews?mock_exam_id=00000000-0000-4000-8000-0000000000e1': { active: 'mock-tests', sheets: ['/css/admin-mock-reviews-next.css', '/css/admin-exam-ops-next.css'] },
-  '/admin/mock-tests': { active: 'mock-tests', sheets: ['/css/admin-mock-tests-next.css', '/css/admin-exam-ops-next.css'] },
+  '/admin/mock-reviews?mock_exam_id=00000000-0000-4000-8000-0000000000e1': { active: 'mock-tests', sheets: ['/css/admin-classes-next.css', '/css/admin-mock-reviews-next.css', '/css/admin-exam-ops-next.css'] },
+  '/admin/mock-tests': { active: 'mock-tests', sheets: ['/css/admin-classes-next.css', '/css/admin-mock-tests-next.css', '/css/admin-exam-ops-next.css'] },
   '/admin/writing': { active: 'writing', sheets: ['/css/admin-writing-hub-next.css'] },
-  '/admin/writing/new': { active: 'writing', sheets: ['/css/admin-writing-new-next.css'] },
+  '/admin/writing/new': { active: 'writing', sheets: [] },
 };
 const PAGES = Object.keys(PAGE_SPEC);
 // The 4 admin base sheets owned by (authed-admin)/layout.tsx, in order.
@@ -165,10 +165,12 @@ const pageErrors = [];
 try {
   const context = await openContext(browser);
   const page = await context.newPage();
-  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  let directLabel = 'direct';
+  page.on('pageerror', (error) => pageErrors.push(`[${directLabel}] ${String(error)}`));
 
   const direct = {};
   for (const url of PAGES) {
+    directLabel = url;
     await page.goto(`${BASE}${url}`, { waitUntil: 'domcontentloaded' });
     await settle(page, url);
     direct[url] = await snapshot(page);
@@ -189,19 +191,22 @@ try {
   const left = new Set();
   const entered = new Set();
   const walked = new Set();
-  for (const [from, to] of PAIRS) {
-    await page.goto(`${BASE}${from}`, { waitUntil: 'domcontentloaded' });
-    await settle(page, from);
-    await page.evaluate(() => { window.__adminRouteGroupMarker = 'same-document'; });
+  // Pairs do not depend on each other: every pair starts with a full load of
+  // `from`. Each walker has its own browser context, so tabs share nothing.
+  const queue = [...PAIRS];
+  const walkOne = async (tab, [from, to]) => {
+    await tab.goto(`${BASE}${from}`, { waitUntil: 'domcontentloaded' });
+    await settle(tab, from);
+    await tab.evaluate(() => { window.__adminRouteGroupMarker = 'same-document'; });
     // Sidebar click goes through ChromeNavigationBridge → router.push; a page
     // without a visible sidebar entry is opened with the same App Router call.
-    const link = page.locator(`aver-admin-chrome a.nav-item[href="${to}"]`);
+    const link = tab.locator(`aver-admin-chrome a.nav-item[href="${to}"]`);
     // A sub-item of a collapsed sidebar section is in the DOM but hidden.
     if (await link.count() && await link.first().isVisible()) await link.first().click();
-    else await page.evaluate((href) => window.next.router.push(href), to);
-    await settle(page, to);
-    const sameDocument = await page.evaluate(() => window.__adminRouteGroupMarker === 'same-document');
-    const after = await snapshot(page);
+    else await tab.evaluate((href) => window.next.router.push(href), to);
+    await settle(tab, to);
+    const sameDocument = await tab.evaluate(() => window.__adminRouteGroupMarker === 'same-document');
+    const after = await snapshot(tab);
     const label = pairLabel(from, to);
     check(`${label}: điều hướng phía client (không tải lại trang)`, sameDocument);
     // The new page's own cascade must be intact: every sheet of the direct
@@ -211,11 +216,32 @@ try {
     observe(`${label}: stylesheet trong DOM giống hệt tải trực tiếp (FR-005)`, JSON.stringify(after.sheets) === JSON.stringify(direct[to].sheets), after.sheets.slice(direct[to].sheets.length).join(' ') || 'không dư');
     check(`${label}: class <body> giống tải trực tiếp`, after.bodyClass === direct[to].bodyClass, after.bodyClass);
     check(`${label}: sidebar chọn giống tải trực tiếp`, after.activeNav === direct[to].activeNav, after.activeNav ?? 'no chrome');
-    if (CLIENT_SHOTS.has(label)) await shot(page, `client${from.replaceAll('/', '_')}_to${to.replaceAll('/', '_')}`);
+    if (CLIENT_SHOTS.has(label)) await shot(tab, `client${from.replaceAll('/', '_')}_to${to.replaceAll('/', '_')}`);
     left.add(from);
     entered.add(to);
     walked.add(label);
-  }
+  };
+  const walkers = Math.max(1, Number(process.env.ADMIN_ROUTE_GROUP_WALKERS) || 4);
+  let abortError = null;
+  await Promise.all(Array.from({ length: Math.min(walkers, PAIRS.length) }, async () => {
+    const own = await openContext(browser);
+    let walkerLabel = 'walker-init';
+    try {
+      const tab = await own.newPage();
+      tab.on('pageerror', (error) => pageErrors.push(`[${walkerLabel}] ${String(error)}`));
+      for (let pair = queue.shift(); pair && !abortError; pair = queue.shift()) {
+        walkerLabel = pairLabel(pair[0], pair[1]);
+        await walkOne(tab, pair);
+      }
+    } catch (error) {
+      console.error(`[${walkerLabel}] ${error?.message || error}`);
+      abortError ??= error;
+      throw error;
+    } finally {
+      await own.close().catch(() => {});
+    }
+  }));
+  check(`đi đủ ${PAIRS.length} cặp`, walked.size === PAIRS.length, `${walked.size}`);
   check('trang nào cũng có ít nhất một lần đi và một lần đến', PAGES.every((url) => left.has(url) && entered.has(url)), PAGES.filter((url) => !left.has(url) || !entered.has(url)).join(' '));
   check('mọi cặp chụp ảnh đều được đi', [...CLIENT_SHOTS].every((label) => walked.has(label)), [...CLIENT_SHOTS].filter((label) => !walked.has(label)).join(' | '));
   await context.close();

@@ -86,6 +86,9 @@ test('homeFaqs: trial answer promises Writing samples only when > 0 and drops Sp
 
   const bothZero = trialOf({ writingSamples: 0, speakingTotal: 0 });
   assert.equal(bothZero, 'Có. Thư viện miễn phí mở cho mọi người, không cần tài khoản: kiến thức Writing, ngữ pháp và từ vựng.');
+
+  const onlyShipped = trialOf({ writingSamples: 0, writingGuides: 0, speakingTotal: 0 });
+  assert.equal(onlyShipped, 'Có. Thư viện miễn phí mở cho mọi người, không cần tài khoản: ngữ pháp và từ vựng.');
 });
 
 test('sampleBands: first paragraph of each band, notes from the deltas, null without a 7.5 text', () => {

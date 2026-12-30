@@ -70,3 +70,35 @@ export function learnerErrorMessage(err, fallback = DEFAULT_ERROR_COPY, options 
 
   return appendErrorRef(rawMessage, err);
 }
+
+/**
+ * learnerErrorMessage for copy that goes on a page as it is. It never returns a bare
+ * "HTTP 409" (a coded refusal without words) nor untranslated text that did not come
+ * from the server.
+ *
+ * @param {unknown} err
+ * @param {string} fallback
+ * @returns {string | null} null when the request was cancelled
+ */
+export function pageErrorMessage(err, fallback) {
+  const message = learnerErrorMessage(err, fallback, { fallbackUntranslatedWithoutStatus: true });
+  if (message && /^HTTP \d{3}\b/i.test(message)) return appendErrorRef(fallback, err);
+  return message;
+}
+
+/**
+ * pageErrorMessage for a refused save. A refusal without words must not say "reload the
+ * page": what the learner typed may live only on that page.
+ *
+ * @param {unknown} err
+ * @param {string} fallback
+ * @param {string} [refused] what to say instead of "reload the page"
+ * @returns {string | null} null when the request was cancelled
+ */
+export function saveErrorMessage(err, fallback, refused = fallback) {
+  const message = pageErrorMessage(err, fallback);
+  return message?.startsWith(CLIENT_ERROR_COPY) ? refused + message.slice(CLIENT_ERROR_COPY.length) : message;
+}
+
+/** For the two Writing editors: the text is still in the box and nowhere else. */
+export const UNSAVED_WRITING_COPY = 'Chữ vẫn còn trong ô viết. Bạn chép lại một bản rồi bấm lưu lần nữa nhé.';

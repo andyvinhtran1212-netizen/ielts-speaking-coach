@@ -309,10 +309,18 @@ GENERAL PRONUNCIATION PRACTICE TIPS — up to 3 general suggestions.
   "Người Việt thường nên luyện giữ âm cuối /t/ /d/ rõ hơn khi nói nhanh").
   If the response is short or simple, give 1 general encouragement about pronunciation practice.
 
-CORRECTIONS — Pick the 2–4 most important errors. For each:
+CORRECTIONS — List only real errors: wrong grammar, wrong word form, wrong word, or a
+  phrase that is clearly unnatural in English. Between 0 and 4 items, most important
+  first. If there are more than 4 real errors, choose the 4 that matter most; otherwise
+  include every one.
+  IMPORTANT — No-error guard: return [] when the answer has no real error. Never add an
+  item to fill the list, and never rewrite a correct phrase only to make it richer,
+  longer or more advanced; show that in the sample answer instead. If your explanation
+  would say the original is already correct, leave the item out.
+  For each:
   - original:    exact phrase from the transcript (keep short, ≤ 15 words)
-  - corrected:   improved version
-  - explanation: 1–2 câu giải thích bằng tiếng Việt tại sao cách này tốt hơn
+  - corrected:   the same phrase with only the error fixed
+  - explanation: 1–2 câu tiếng Việt nói rõ chỗ đó sai ở đâu và vì sao
 
 STRENGTHS — 2–3 genuine things the learner did well (tiếng Việt).
 
@@ -362,7 +370,7 @@ STRICT OUTPUT RULES — violations cause grading failure:
   "vocabulary_evidence":  [{"evidence": "exact transcript phrase", "corrected": "corrected phrase", "issue_type": "verb_frame", "confidence": "high"}],
   "pronunciation_issues": ["Gợi ý luyện phát âm chung 1", "Gợi ý luyện phát âm chung 2"],
   "corrections": [
-    {"original": "phrase from transcript", "corrected": "better version", "explanation": "giải thích bằng tiếng Việt"}
+    {"original": "phrase from transcript", "corrected": "phrase with the error fixed", "explanation": "giải thích bằng tiếng Việt"}
   ],
   "strengths":   ["Điểm mạnh 1", "Điểm mạnh 2"],
   "sample_answer": "A complete Band 7 spoken answer here.\\nSecond sentence here.",
@@ -1318,16 +1326,186 @@ _CORRECTION_KEEP_INDICATORS = frozenset({
     "đứng sau", "đứng trước", "theo sau", "trước danh từ", "sau động từ",
 })
 
-# Markers that a vocabulary issue is a genuine weakness (not a synonym suggestion).
+# Markers that a vocabulary issue containing a style-only suggestion phrase
+# (e.g. "có thể dùng") is still a genuine weakness (Bản 1.1, Mục 760 / D-942).
 _VOCAB_GENUINE_FLAGS = (
-    "lặp", "lặp lại", "sai", "lỗi", "thiếu", "kém ấn tượng",
-    "không phù hợp", "chưa dùng", "chưa sử dụng",
-    "quá nhiều lần", "quá đơn giản", "overuse", "repetiti", "wrong",
+    "lặp", "quá nhiều lần", "dùng sai", "từ sai",
+    "sai từ", "sai nghĩa", "sai cách dùng", "sai dạng",
+    "không phù hợp", "overuse", "repetiti", "wrong",
 )
-# Pure synonym-preference framing — drop these vocabulary issues.
+_VOCAB_NEGATED_FLAG_RE = re.compile(
+    r"\bkhông(?:\s+(?:bị|dùng|hề|quá|có\s+lỗi))*\s+(?:sai|lặp(?:\s+lại)?)(?:\s+(?:từ|nghĩa|dạng|cách\s+dùng))?\b|\bnot\s+wrong\b"
+)
+# Pure synonym-preference framing — drop unless paired with a genuine marker.
 _VOCAB_STYLE_ONLY_FLAGS = (
     "có thể dùng", "alternatively", "thay thế được", "also possible",
 )
+
+# Narrow grammar-term patterns in Vietnamese explanations (Bản 1.1, Mục 760).
+# Excludes standalone "hiện tại"/"số ít" and intentionally excludes "mạo từ"
+# so a/an <-> the continues through the legacy indicator path only.
+_CORRECTION_GRAMMAR_TERM_RE = re.compile(
+    r"(?<!\w)(quá khứ|(?:thì|chia) hiện tại|hiện tại (?:đơn|tiếp diễn|hoàn thành)"
+    r"|số nhiều|(?:danh từ|chủ ngữ|dạng|ở) số ít|(?:không )?đếm được"
+    r"|chủ ngữ|ngôi thứ (?:ba|nhất|hai)|chia động từ|chia (?:quá khứ|thì|số)"
+    r"|nguyên mẫu|phân từ|giới từ)(?!\w)"
+)
+
+_FILTER_FUNCTION_WORDS = frozenset(
+    "am is are was were be been being have has had do does did "
+    "a an the he she it they we i you him her them us me "
+    "his its their our my your this that these those "
+    "in on at to of for with from by about into "
+    "doing done dont doesnt didnt isnt arent wasnt werent hasnt havent hadnt "
+    "who which whom whose some any".split()
+)
+_UK_US_PAIRS = frozenset(
+    frozenset(pair.split())
+    for pair in (
+        "analyse analyze|practise practice|program programme|defence defense|"
+        "licence license|offence offense|learnt learned|burnt burned|"
+        "dreamt dreamed|spelt spelled|jewellery jewelry|fulfil fulfill|"
+        "maths math|towards toward|afterwards afterward|grey gray|mum mom|"
+        "cheque check|tyre tire|catalogue catalog|dialogue dialog|aeroplane airplane"
+    ).split("|")
+)
+_SPELLING_RULES = (
+    (re.compile(r"our(?=$|s$|ed$|ful$|ite$)"), "or"),
+    (re.compile(r"is(e|es|ed|ing|ation)$"), r"iz\1"),
+    (re.compile(r"tre(s?)$"), r"ter\1"),
+    (re.compile(r"ll(ed|ing|er)$"), r"l\1"),
+)
+_IRREGULAR_FORMS: dict[str, set[str]] = {}
+for _group in (
+    "go goes going went gone goed|use uses used using|eat ate eaten eated|buy bought buyed|teach taught teached|"
+    "think thought thinked|run ran runned runed|sing sang sung|see saw seen seed|"
+    "say said sayed|make made maked|take took taken taked|give gave given gived|"
+    "come came comed|get got gotten getted|find found finded|feel felt feeled|"
+    "tell told telled|bring brought bringed|catch caught catched|"
+    "write wrote written writed|speak spoke spoken speaked|leave left leaved|"
+    "meet met meeted|sleep slept sleeped|wear wore worn weared|lie lay lain|"
+    "foot feet foots|tooth teeth tooths|mouse mice mouses|man men mans|"
+    "woman women womans|good better best gooder goodest|bad worse worst badder|"
+    "much many|less fewer|knife knives knifes|life lives lifes|wife wives wifes|"
+    "leaf leaves leafs|become became|begin began begun|break broke broken|build built builded|choose chose chosen|"
+    "cost costed|drink drank drunk drinked|drive drove driven drived|fall fell fallen falled|fight fought fighted|"
+    "fly flew flown flied|forget forgot forgotten forgeted|grow grew grown growed|hear heard heared|hold held holded|"
+    "keep kept keeped|know knew known knowed|learn learnt|lend lent lended|lose lost losed|mean meant meaned|"
+    "pay paid payed|read readed|ride rode ridden rided|rise rose risen rised|sell sold selled|send sent sended|"
+    "show showed shown|sit sat sitted|spend spent spended|stand stood standed|steal stole stolen|swim swam swum swimmed|"
+    "throw threw thrown throwed|understand understood understanded|wake woke woken waked|win won winned|"
+    "child children childs childrens|person people persons|high height|long length|strong strength|"
+    "choice choose|prove proof|believe belief|life live"
+).split("|"):
+    _forms = _group.split()
+    for _word in _forms:
+        _IRREGULAR_FORMS.setdefault(_word, set()).update(_forms)
+
+# Endings that make a different form of the same word. One of these on each side
+# of a shared stem is a word-form correction; any other tail is another word.
+_WORD_ENDINGS = frozenset(
+    "|e|y|s|es|ed|ing|er|ers|est|ly|ily|al|ally|ial|ic|ical|ically|ity|ty|iness|ness|ment|ments"
+    "|ion|ions|ation|ations|ition|ance|ence|ancy|ency|ant|ent|ive|ative|itive|ous|ious|able|ible|ful|iful|less|fully"
+    "|ism|ist|ists|ize|ise|ized|ised|ian|ship|hood|or|ors|ee|ees|ledge|ingly|edly".split("|")
+)
+# The only endings after a stem that ends in "e": "use" -> "used", "improve" -> "improvement",
+# never "care" -> "career". Bare "d" and "r" belong here alone ("win" -> "wind" is another word).
+_AFTER_E_ENDINGS = frozenset(("", "s", "d", "r", "rs", "st", "ly", "ty", "ment", "ments", "ness", "ful", "less"))
+_DOUBLING_ENDINGS = frozenset(("ed", "ing", "er", "est", "en", "y"))
+# Pairs whose two sides are only endings together: "important"/"importance",
+# "decide"/"decision", "advice"/"advise", "hungry"/"hunger", "analysis"/"analyse".
+_ENDING_SWAPS = frozenset(
+    frozenset(pair.split("/"))
+    for pair in (
+        "t/ce t/cy t/ces de/sion d/sion d/se d/sive ce/se ry/er is/e is/ze is/tic f/ves f/ve fe/ves "
+        "ce/tist ce/tific t/ssion t/ssive t/cial t/m ke/cation be/ption ve/ution le/ility in/nation "
+        "ary/ity e/th on/ve y/ication y/iage"
+    ).split()
+)
+_WORD_RE = re.compile(r"[a-z]+")
+_Y_SUFFIX_RE = re.compile(r"(ied|ies|ier|iest|ily)$")
+
+
+def _norm_words(text: str) -> list[str]:
+    return _WORD_RE.findall((text or "").lower().replace("’", "'").replace("'", ""))
+
+
+def _norm_spelling(word: str) -> str:
+    for pattern, repl in _SPELLING_RULES:
+        word = pattern.sub(repl, word)
+    return word
+
+
+def _is_same_word_variant(left: str, right: str) -> bool:
+    return (
+        left == right
+        or frozenset((left, right)) in _UK_US_PAIRS
+        or _norm_spelling(left) == _norm_spelling(right)
+    )
+
+
+def _same_root(left: str, right: str) -> bool:
+    """True when the two words differ only by known endings on one stem.
+
+    A shared beginning is not enough: "super" -> "superb" and "hard" -> "harsh"
+    are synonym upgrades, not grammar corrections (AGENTS.md, feedback quality).
+    """
+    left = _Y_SUFFIX_RE.sub("y", left)
+    right = _Y_SUFFIX_RE.sub("y", right)
+    if left == right:
+        return True
+    shared = 0
+    for ch_l, ch_r in zip(left, right):
+        if ch_l != ch_r:
+            break
+        shared += 1
+    # The stem may end one or two letters before the first difference:
+    # "decide"/"decision" share "deci", "hungry"/"hunger" share "hung".
+    if shared < 3 or shared / min(len(left), len(right)) < 0.6:
+        return False
+    tails = {left[shared:], right[shared:]}
+    if frozenset(tails) in _ENDING_SWAPS:
+        return True
+    last = left[shared - 1]
+    # "stop" -> "stopped", "fun" -> "funny": the stem's last letter is doubled.
+    return all(
+        tail in (_AFTER_E_ENDINGS if last == "e" else _WORD_ENDINGS)
+        or (len(tail) > 1 and tail[0] == last and tail[1:] in _DOUBLING_ENDINGS)
+        for tail in tails
+    ) and tails != {"", "e"}
+
+
+def _single_word_keep_reason(original: str, corrected: str) -> str | None:
+    """Return keep reason for a single-word correction pair, or None to drop."""
+    orig_words = _norm_words(original)
+    corr_words = _norm_words(corrected)
+    if len(orig_words) != 1 or not corr_words:
+        return None
+    orig = orig_words[0]
+    if len(corr_words) == 1 and _is_same_word_variant(orig, corr_words[0]):
+        return None
+    if orig in _FILTER_FUNCTION_WORDS:
+        if len(corr_words) != 1 or corr_words[0] not in _FILTER_FUNCTION_WORDS:
+            return None
+        corr = corr_words[0]
+        # Mục 760 Bản 1.1: keep a <-> an, never keep a/an <-> the via func-word rule.
+        articles = {"a", "an", "the"}
+        if orig in articles or corr in articles:
+            if {orig, corr} == {"a", "an"}:
+                return "article_a_an"
+            return None
+        return "function_word"
+    content = [tok for tok in corr_words if tok not in _FILTER_FUNCTION_WORDS]
+    if len(content) != 1:
+        return None
+    target = content[0]
+    if _is_same_word_variant(orig, target):
+        return "added_function_word" if len(corr_words) > 1 else None
+    if target in _IRREGULAR_FORMS.get(orig, ()):
+        return "irregular_form"
+    if _same_root(orig, target):
+        return "same_root"
+    return None
 
 
 def _content_words(text: str) -> set[str]:
@@ -1478,37 +1656,64 @@ def _filter_false_article_flags(grammar_issues: list[str], transcript: str) -> l
 def _filter_style_corrections(corrections: list[dict]) -> list[dict]:
     """
     Drop corrections that appear to be synonym-preference suggestions rather
-    than genuine errors (no error-indicator words in explanation, short original).
+    than genuine errors (no error-indicator words, narrow grammar terms, or
+    morphological/function-word/irregular single-word error shapes).
     """
     filtered = []
+    reasons: dict[str, int] = {}
+    dropped = 0
     for c in corrections:
-        explanation = c.get("explanation", "").lower()
-        original = c.get("original", "").strip()
+        explanation = (c.get("explanation") or "").lower()
+        original = (c.get("original") or "").strip()
+        corrected = (c.get("corrected") or "").strip()
+        reason: str | None = None
         if any(kw in explanation for kw in _CORRECTION_KEEP_INDICATORS):
+            reason = "indicator"
+        elif len(original.split()) >= 2:
+            reason = "multi_word"
+        elif _CORRECTION_GRAMMAR_TERM_RE.search(explanation):
+            reason = "grammar_term"
+        else:
+            reason = _single_word_keep_reason(original, corrected)
+        if reason is not None:
             filtered.append(c)
+            reasons[reason] = reasons.get(reason, 0) + 1
             continue
-        if len(original.split()) >= 2:
-            filtered.append(c)
-            continue
-        logger.debug(
-            "style-correction guard: dropped '%s' → '%s' (no error indicators)",
-            original, c.get("corrected", ""),
-        )
+        dropped += 1
+        logger.debug("style-correction guard: dropped item (no error indicators)")
+    logger.info(
+        "[speaking_filter] corrections in=%d kept=%d dropped=%d reasons=%s",
+        len(corrections), len(filtered), dropped, reasons,
+    )
     return filtered
 
 
 def _filter_style_vocab_issues(vocab_issues: list[str]) -> list[str]:
     """
     Drop vocabulary suggestions that are pure synonym preferences rather than
-    genuine weaknesses (overuse, wrong word, inappropriately informal, etc.).
+    genuine weaknesses (overuse, repetition, wrong word/meaning/form, etc.).
     """
     filtered = []
+    reasons: dict[str, int] = {}
+    dropped = 0
     for issue in vocab_issues:
-        issue_lower = issue.lower()
-        if any(flag in issue_lower for flag in _VOCAB_STYLE_ONLY_FLAGS):
-            logger.debug("vocab style-only guard: dropped '%s...'", issue[:60])
+        issue_lower = (issue or "").lower()
+        has_style_phrase = any(flag in issue_lower for flag in _VOCAB_STYLE_ONLY_FLAGS)
+        if has_style_phrase:
+            cleaned = _VOCAB_NEGATED_FLAG_RE.sub("", issue_lower)
+            if any(flag in cleaned for flag in _VOCAB_GENUINE_FLAGS):
+                filtered.append(issue)
+                reasons["style_with_genuine_flag"] = reasons.get("style_with_genuine_flag", 0) + 1
+                continue
+            dropped += 1
+            logger.debug("vocab style-only guard: dropped item")
             continue
         filtered.append(issue)
+        reasons["default_keep"] = reasons.get("default_keep", 0) + 1
+    logger.info(
+        "[speaking_filter] vocab in=%d kept=%d dropped=%d reasons=%s",
+        len(vocab_issues), len(filtered), dropped, reasons,
+    )
     return filtered
 
 

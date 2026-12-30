@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from fastapi import (
-    APIRouter, File, Header, HTTPException, Query,
+    APIRouter, File, Header, HTTPException, Query, Response,
     UploadFile,
 )
 from postgrest.exceptions import APIError
@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from config import settings
 from models.dictation_grading import (
     DictationAttemptStartResponse, DictationCapabilities, DictationGrade,
-    DictationPolicyErrorResponse, DictationResumeResponse, DictationSentenceGrade,
+    DictationPolicyErrorResponse, DictationPracticeContextResponse, DictationResumeResponse, DictationSentenceGrade,
     DictationSessionResponse, DictationStoredSessionResponse,
 )
 from services.dictation_lexical_policy import tokenize_lexical
@@ -47,6 +47,7 @@ from services.class_assignment_service import (
     validate_class_item_for_test,
 )
 from services import cambridge_access_gate
+from services import content_read_monitor
 from services.pg_search import ilike_or_filter
 from services.dictation_trends import classify_trends
 from models.listening_dictation import (
@@ -163,56 +164,8 @@ def _section_cue_start(cue_points: list, section_num) -> float | None:
     return best
 
 
-@user_router.get("/tests/{test_id}/dictation")
-async def get_listening_test_dictation(
-    test_id: uuid.UUID,
-    authorization: str | None = Header(default=None),
-    class_item: str | None = None,
-):
-    """Boot test-linked dictation.
-
-    Returns the test's audio + each section's transcript split into
-    sentences. This endpoint DELIBERATELY exposes the transcript (the
-    dictation reference) — it is separate from the player endpoint
-    (``GET /tests/{id}``) which strips transcripts to prevent students
-    reading the answers during a graded attempt.
-    """
-    test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
-    _user = await _require_auth(authorization)
-
-    res = (
-        supabase_admin.table("listening_tests")
-        .select("*")
-        .eq("id", test_id)
-        .eq("status", "published")
-        .limit(1)
-        .execute()
-    )
-    if not res.data:
-        raise HTTPException(404, "Test bundle not found or not published")
-    test = res.data[0]
-    if blackeye.is_blackeye(test):
-        raise HTTPException(422, "Black Eye dictation requires separate release.")
-    _assert_listening_exam_content_allowed(test, _user.get("id"), class_item, allow_public=False)
-    await run_in_threadpool(
-        cambridge_access_gate.require_active_cohort_for_cambridge,
-        supabase_admin,
-        test,
-        _user.get("id"),
-    )
-
-    config = None
-    done = {}
-    if class_item:
-        config = await run_in_threadpool(_class_drill_dictation_config, _user["id"], class_item, test_id)
-        done = await run_in_threadpool(_class_drill_dictation_done, class_item)
-
-    audio_url, audio_path, audio_duration = _student_audio_url_for_test(test)
-    if not audio_url:
-        raise HTTPException(
-            422, "Test chưa có audio sẵn sàng — vui lòng quay lại sau.",
-        )
-
+def _dictation_boot_sections(test_id: str, cue_points: list, only: list | None = None) -> list[dict]:
+    """The sections a learner can choose from when dictation opens."""
     sec_res = (
         supabase_admin.table("listening_content")
         .select("id,section_num,title,transcript,metadata")
@@ -220,12 +173,11 @@ async def get_listening_test_dictation(
         .order("section_num")
         .execute()
     )
-    cue_points = test.get("cue_points") or []
     sections_out: list[dict] = []
     for s in (sec_res.data or []):
-        if config is not None and s["section_num"] not in config["sections"]:
+        if only is not None and s["section_num"] not in only:
             continue
-        units = await run_in_threadpool(_dictation_units_for_content, s)
+        units = _dictation_units_for_content(s)
         sentences = [u["text"] for u in units]
         # Per-sentence audio windows (turn timing) when available → the
         # player auto-clips each sentence. null when the section has no
@@ -245,7 +197,66 @@ async def get_listening_test_dictation(
             "timings":     timings if any(timings) else None,
             "hints":       hints if any(hints) else None,
         })
+    return sections_out
 
+
+@user_router.get("/tests/{test_id}/dictation")
+async def get_listening_test_dictation(
+    test_id: uuid.UUID,
+    authorization: str | None = Header(default=None),
+    class_item: str | None = None,
+):
+    """Boot test-linked dictation.
+
+    Returns the test's audio + each section's transcript split into
+    sentences. This endpoint DELIBERATELY exposes the transcript (the
+    dictation reference) — it is separate from the player endpoint
+    (``GET /tests/{id}``) which strips transcripts to prevent students
+    reading the answers during a graded attempt.
+    """
+    test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
+    _user = await _require_auth(authorization)
+
+    res = await run_in_threadpool(
+        supabase_admin.table("listening_tests")
+        .select("*")
+        .eq("id", test_id)
+        .eq("status", "published")
+        .limit(1)
+        .execute
+    )
+    if not res.data:
+        raise HTTPException(404, "Bài này hiện không mở.")
+    test = res.data[0]
+    if blackeye.is_blackeye(test):
+        raise HTTPException(422, "Bài nghe này chưa có phần chép chính tả.", headers={"Cache-Control": "private, no-store"})
+    await run_in_threadpool(
+        lambda: _assert_listening_exam_content_allowed(test, _user.get("id"), class_item, allow_public=False),
+    )
+    await run_in_threadpool(
+        cambridge_access_gate.require_active_cohort_for_cambridge,
+        supabase_admin,
+        test,
+        _user.get("id"),
+    )
+
+    config = None
+    done = {}
+    if class_item:
+        config = await run_in_threadpool(_class_drill_dictation_config, _user["id"], class_item, test_id)
+        done = await run_in_threadpool(_class_drill_dictation_done, class_item)
+
+    audio_url, audio_path, audio_duration = await run_in_threadpool(_student_audio_url_for_test, test)
+    if not audio_url:
+        raise HTTPException(
+            422, "Test chưa có audio sẵn sàng — vui lòng quay lại sau.",
+        )
+
+    cue_points = test.get("cue_points") or []
+    sections_out = await run_in_threadpool(
+        _dictation_boot_sections, test_id, cue_points, config["sections"] if config is not None else None)
+
+    content_read_monitor.note_open(_user["id"], "listening_dictation", str(test_id))
     return {
         "id":                     test["id"],
         "test_id":                test.get("test_id"),
@@ -287,17 +298,19 @@ async def grade_listening_test_dictation(
     # user with a draft test ID could otherwise extract its transcript
     # sentence by sentence — even though the boot endpoint 404s on drafts.
     # Shared loader: published + exam_only, both BEFORE any transcript read.
-    _published_test_for_dictation(body.test_id, _user.get("id"), class_item)
+    await run_in_threadpool(
+        lambda: _published_test_for_dictation(body.test_id, _user.get("id"), class_item),
+    )
     if class_item:
         await run_in_threadpool(_validate_class_dictation_section, _user["id"], class_item, body.test_id, body.section_num)
 
-    sec_res = (
+    sec_res = await run_in_threadpool(
         supabase_admin.table("listening_content")
         .select("id,transcript,metadata")
         .eq("test_id", body.test_id)
         .eq("section_num", body.section_num)
         .limit(1)
-        .execute()
+        .execute
     )
     if not sec_res.data:
         raise HTTPException(404, "Section không tồn tại cho test này.")
@@ -346,9 +359,9 @@ def _published_test_for_dictation(test_id: str, user_id=None, class_item: str | 
         .eq("id", test_id).eq("status", "published").limit(1).execute()
     )
     if not res.data:
-        raise HTTPException(404, "Test bundle not found or not published")
+        raise HTTPException(404, "Bài này hiện không mở.")
     if blackeye.is_blackeye(res.data[0]):
-        raise HTTPException(422, "Black Eye dictation requires separate release.")
+        raise HTTPException(422, "Bài nghe này chưa có phần chép chính tả.", headers={"Cache-Control": "private, no-store"})
     _assert_listening_exam_content_allowed(res.data[0], user_id, class_item, allow_public=False)
     cambridge_access_gate.require_active_cohort_for_cambridge(supabase_admin, res.data[0], user_id)
     if class_item:
@@ -606,6 +619,19 @@ def _dictation_section_units_snapshot(test_id: str, section_num: int) -> list[di
     ]
 
 
+def _get_in_progress_dictation_attempt_sync(
+    user_id: str,
+    test_id: str,
+    section_num: int,
+    class_item: str | None,
+) -> dict:
+    _published_test_for_dictation(test_id, user_id, class_item)
+    if class_item:
+        _validate_class_dictation_section(user_id, class_item, test_id, section_num)
+    row = _find_in_progress_dictation_attempt(user_id, test_id, section_num, class_item)
+    return {"attempt": _dictation_attempt_response(row) if row else None}
+
+
 @user_router.get("/tests/{test_id}/dictation/attempts/in-progress", response_model=DictationResumeResponse,
                  response_model_exclude_unset=True, responses=_DICTATION_POLICY_ERRORS)
 async def get_in_progress_dictation_attempt(
@@ -616,11 +642,107 @@ async def get_in_progress_dictation_attempt(
 ):
     test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
     user = await _require_auth(authorization)
-    _published_test_for_dictation(test_id, user.get("id"), class_item)
+    return await run_in_threadpool(
+        _get_in_progress_dictation_attempt_sync,
+        user["id"],
+        test_id,
+        section_num,
+        class_item,
+    )
+
+
+def _start_dictation_preflight_sync(
+    user_id: str,
+    test_id: str,
+    section_num: int,
+    class_item: str | None,
+) -> dict | None:
+    _published_test_for_dictation(test_id, user_id, class_item)
     if class_item:
-        await run_in_threadpool(_validate_class_dictation_section, user["id"], class_item, test_id, section_num)
-    row = _find_in_progress_dictation_attempt(user["id"], test_id, section_num, class_item)
-    return {"attempt": _dictation_attempt_response(row) if row else None}
+        _validate_class_dictation_section(user_id, class_item, test_id, section_num)
+    if class_item and section_num in _class_drill_dictation_done(class_item):
+        raise HTTPException(409, "Đoạn chính tả này đã nộp.")
+    return _find_latest_in_progress_dictation_attempt(user_id, test_id, section_num, class_item)
+
+
+def _prepare_lexical_v2_snapshot_sync(test_id: str, section_num: int) -> tuple[list[dict], str]:
+    units_snapshot = _dictation_section_units_snapshot(test_id, section_num)
+    frozen_hash = _dictation_policy(validate_new_lexical_source, units_snapshot)
+    return units_snapshot, frozen_hash
+
+
+def _retire_and_create_dictation_attempt_sync(
+    *,
+    user_id: str,
+    test_id: str,
+    section_num: int,
+    class_item: str | None,
+    previous: dict | None,
+    units_snapshot: list[dict] | None,
+    frozen_hash: str | None,
+    requested_version: str | None,
+    affinity_aware: bool,
+) -> tuple[str, object, tuple[str, object] | None]:
+    """Retire expired previous attempt (if any), snapshot units (default path), and insert.
+
+    Returns (kind, payload, abandoned_info) so the event loop always records
+    note_abandoned_dictation_attempt BEFORE re-raising any error or binding the new row.
+    """
+    abandoned_info: tuple[str, object] | None = None
+    if previous:
+        # Preserve every answer row, but retire the expired parent from the
+        # partial one-active index before creating a fresh attempt. This stays
+        # on POST; the GET resume lookup above remains strictly read-only.
+        previous_id = previous["id"]
+        abandoned_result = None
+        try:
+            abandoned_result = supabase_admin.table("dictation_attempts").update({
+                "status": "abandoned",
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("id", previous_id).eq("status", "in_progress").execute()
+        except Exception as exc:
+            return ("error", exc, (previous_id, abandoned_result))
+        abandoned_info = (previous_id, abandoned_result)
+
+    try:
+        if units_snapshot is None:
+            units_snapshot = _dictation_section_units_snapshot(test_id, section_num)
+            if requested_version:
+                frozen_hash = _dictation_policy(reference_sha256, units_snapshot)
+        now = datetime.now(timezone.utc).isoformat()
+        expires_at = resume_expires_at(now)
+        attempt_id = str(uuid.uuid4())
+        payload = {
+            "id": attempt_id,
+            "user_id": user_id,
+            "test_id": test_id,
+            "section_num": section_num,
+            "status": "in_progress",
+            "units_snapshot": units_snapshot,
+            "started_at": now,
+            "resume_expires_at": expires_at,
+            "created_at": now,
+            "updated_at": now,
+        }
+        if class_item:
+            payload["class_assignment_item_id"] = class_item
+        if requested_version:
+            payload.update(grading_version=requested_version, reference_sha256=frozen_hash)
+        if affinity_aware:
+            payload["renderer_affinity"] = None
+        try:
+            supabase_admin.table("dictation_attempts").insert(payload).execute()
+        except Exception as exc:
+            if not _is_unique_violation(exc):
+                logger.error("[dictation-attempt] create failed: %s", exc)
+                raise HTTPException(500, "Không tạo được lượt chép chính tả.")
+            existing = _find_in_progress_dictation_attempt(user_id, test_id, section_num, class_item)
+            if not existing:
+                raise HTTPException(409, "Không thể xác định lượt chép chính tả đang mở.")
+            return ("existing", (existing, _dictation_attempt_response(existing)), abandoned_info)
+        return ("created", (payload, _dictation_attempt_response(payload)), abandoned_info)
+    except Exception as exc:
+        return ("error", exc, abandoned_info)
 
 
 @user_router.post("/tests/{test_id}/dictation/attempts", response_model=DictationAttemptStartResponse,
@@ -636,89 +758,58 @@ async def start_dictation_attempt(
     """Resume the one active section attempt, or create it without destroying progress."""
     test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
     user = await _require_auth(authorization)
-    _published_test_for_dictation(test_id, user.get("id"), class_item)
-    if class_item:
-        await run_in_threadpool(_validate_class_dictation_section, user["id"], class_item, test_id, section_num)
-    if class_item and section_num in await run_in_threadpool(_class_drill_dictation_done, class_item):
-        raise HTTPException(409, "Đoạn chính tả này đã nộp.")
-    previous = _find_latest_in_progress_dictation_attempt(
-        user["id"], test_id, section_num, class_item,
+    previous = await run_in_threadpool(
+        _start_dictation_preflight_sync, user["id"], test_id, section_num, class_item,
     )
     if previous and is_resume_active(previous):
         bind_owned_attempt(previous)
-        return {**_dictation_attempt_response(previous), "created": False}
+        resp = await run_in_threadpool(_dictation_attempt_response, previous)
+        return {**resp, "created": False}
     await ablock_new_work()  # FR-016: the resume branch above already returned; from here the attempt is NEW
     requested_version = body.grading_version if body else None
     if requested_version == LEXICAL_POLICY_VERSION and not settings.DICTATION_LEXICAL_V2_ENABLED:
         raise HTTPException(503, {"error_code": "dictation_new_policy_disabled",
                                  "message": "Chính sách chấm từ mới chưa được mở cho lượt mới."})
-    # V2 author/content gates run before retiring an expired parent or any
+    # V2 author/content gates run before admit_start, retiring an expired parent, or any
     # write. Default legacy retains its deployed retirement/error ordering.
     units_snapshot = None
     frozen_hash = None
     if requested_version == LEXICAL_POLICY_VERSION:
-        units_snapshot = _dictation_section_units_snapshot(test_id, section_num)
-        frozen_hash = _dictation_policy(validate_new_lexical_source, units_snapshot)
+        units_snapshot, frozen_hash = await run_in_threadpool(
+            _prepare_lexical_v2_snapshot_sync, test_id, section_num,
+        )
     admit_start()
-    if previous:
-        # Preserve every answer row, but retire the expired parent from the
-        # partial one-active index before creating a fresh attempt. This stays
-        # on POST; the GET resume lookup above remains strictly read-only.
-        previous_id = previous["id"]
-        abandoned_result = None
-        try:
-            abandoned_result = supabase_admin.table("dictation_attempts").update({
-                "status": "abandoned",
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }).eq("id", previous_id).eq("status", "in_progress").execute()
-        finally:
-            # A missing acknowledgement leaves commit state unknown. Record
-            # only a diagnostic gap, then preserve the original exception.
-            note_abandoned_dictation_attempt(
-                abandoned_result, attempt_id=previous_id, test_id=test_id,
-                user_id=user["id"], section_num=section_num,
-            )
-
-    if units_snapshot is None:
-        units_snapshot = _dictation_section_units_snapshot(test_id, section_num)
-        if requested_version:
-            frozen_hash = _dictation_policy(reference_sha256, units_snapshot)
-    now = datetime.now(timezone.utc).isoformat()
-    expires_at = resume_expires_at(now)
-    attempt_id = str(uuid.uuid4())
-    payload = {
-        "id": attempt_id,
-        "user_id": user["id"],
-        "test_id": test_id,
-        "section_num": section_num,
-        "status": "in_progress",
-        "units_snapshot": units_snapshot,
-        "started_at": now,
-        "resume_expires_at": expires_at,
-        "created_at": now,
-        "updated_at": now,
-    }
-    if class_item:
-        payload["class_assignment_item_id"] = class_item
-    if requested_version:
-        payload.update(grading_version=requested_version, reference_sha256=frozen_hash)
     affinity_aware = body is not None and body.renderer_affinity_protocol == "claim-v1"
-    if affinity_aware:
-        payload["renderer_affinity"] = None
-    try:
-        supabase_admin.table("dictation_attempts").insert(payload).execute()
-    except Exception as exc:
-        if not _is_unique_violation(exc):
-            logger.error("[dictation-attempt] create failed: %s", exc)
-            raise HTTPException(500, "Không tạo được lượt chép chính tả.")
-        existing = _find_in_progress_dictation_attempt(user["id"], test_id, section_num, class_item)
-        if not existing:
-            raise HTTPException(409, "Không thể xác định lượt chép chính tả đang mở.")
+    kind, result, abandoned_info = await run_in_threadpool(
+        _retire_and_create_dictation_attempt_sync,
+        user_id=user["id"],
+        test_id=test_id,
+        section_num=section_num,
+        class_item=class_item,
+        previous=previous,
+        units_snapshot=units_snapshot,
+        frozen_hash=frozen_hash,
+        requested_version=requested_version,
+        affinity_aware=affinity_aware,
+    )
+    if abandoned_info is not None:
+        previous_id, abandoned_result = abandoned_info
+        # A missing acknowledgement leaves commit state unknown. Record
+        # only a diagnostic gap, then preserve the original exception.
+        note_abandoned_dictation_attempt(
+            abandoned_result, attempt_id=previous_id, test_id=test_id,
+            user_id=user["id"], section_num=section_num,
+        )
+    if kind == "error":
+        raise result  # type: ignore[misc]
+    if kind == "existing":
+        existing, resp = result  # type: ignore[misc]
         bind_owned_attempt(existing)
-        return {**_dictation_attempt_response(existing), "created": False}
+        return {**resp, "created": False}
+    payload, resp = result  # type: ignore[misc]
     bind_owned_attempt(payload, started=True)
     return {
-        **_dictation_attempt_response(payload),
+        **resp,
         "renderer_affinity": None if affinity_aware else "legacy",
         "created": True,
     }
@@ -731,20 +822,21 @@ async def claim_dictation_attempt_renderer_affinity(
     authorization: str | None = Header(default=None),
 ):
     user = await _require_auth(authorization)
-    owned_attempt = _dictation_attempt_or_404(
+    owned_attempt = await run_in_threadpool(
+        _dictation_attempt_or_404,
         str(attempt_id), user["id"], require_in_progress=True,
     )
     await run_in_threadpool(_published_test_for_dictation, owned_attempt["test_id"], user["id"],
                             owned_attempt.get("class_assignment_item_id"))
     try:
-        result = supabase_admin.rpc(
+        result = await run_in_threadpool(supabase_admin.rpc(
             "fn_claim_dictation_attempt_renderer_affinity",
             {
                 "p_attempt_id": str(attempt_id),
                 "p_user_id": user["id"],
                 "p_renderer_affinity": body.renderer_affinity,
             },
-        ).execute()
+        ).execute)
     except Exception as exc:
         logger.error("[dictation-affinity] claim failed attempt=%s: %s", attempt_id, exc)
         if is_active_player_expired_error(exc):
@@ -758,6 +850,67 @@ async def claim_dictation_attempt_renderer_affinity(
     if affinity not in {"legacy", "next"}:
         raise HTTPException(500, "Lượt chép chính tả chưa có renderer hợp lệ.")
     return {"attempt_id": str(attempt_id), "renderer_affinity": affinity}
+
+
+def _grade_and_save_dictation_attempt_sentence_sync(
+    attempt: dict,
+    user_id: str,
+    attempt_id: str,
+    sentence_idx: int,
+    body: DictationAttemptAnswerRequest,
+) -> dict:
+    if class_item := attempt.get("class_assignment_item_id"):
+        _validate_class_dictation_section(
+            user_id, class_item, attempt["test_id"], attempt["section_num"],
+        )
+    _published_test_for_dictation(
+        attempt["test_id"], user_id, attempt.get("class_assignment_item_id"),
+    )
+    units = attempt.get("units_snapshot") or []
+    if not units:
+        raise HTTPException(409, "Lượt làm bài thiếu snapshot nội dung; vui lòng bắt đầu lại.")
+    if sentence_idx >= len(units):
+        raise HTTPException(422, f"sentence_idx {sentence_idx} ngoài phạm vi.")
+    grade = _dictation_policy(
+        grade_frozen_sentence, attempt, sentence_idx, body.user_transcript,
+        grading_version=body.grading_version, acknowledged_reference_sha256=body.reference_sha256,
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    row = {
+        "attempt_id": attempt_id,
+        "sentence_idx": sentence_idx,
+        "user_transcript": body.user_transcript,
+        "score": grade["score"],
+        "correct_words": grade["correct_words"],
+        "total_words": grade["total_words"],
+        "diff": grade["diff"],
+        "listen_count": body.listen_count,
+        "time_seconds": body.time_seconds,
+        "updated_at": now,
+    }
+    if grade["grading_version"] == LEXICAL_POLICY_VERSION:
+        row.update(
+            grading_version=LEXICAL_POLICY_VERSION,
+            reference_sha256=grade["reference_sha256"],
+            sentence_reference_sha256=grade["sentence_reference_sha256"],
+            grading_evidence=grade,
+        )
+    try:
+        supabase_admin.table("dictation_attempt_answers").upsert(
+            row, on_conflict="attempt_id,sentence_idx",
+        ).execute()
+        supabase_admin.table("dictation_attempts").update({"updated_at": now}) \
+            .eq("id", attempt_id).eq("user_id", user_id) \
+            .eq("status", "in_progress").execute()
+    except Exception as exc:
+        logger.error("[dictation-attempt] sentence save failed attempt=%s: %s", attempt_id, exc)
+        if is_active_player_expired_error(exc):
+            require_resume_active(attempt)
+            raise HTTPException(410, "Lượt chép chính tả đã hết thời gian tiếp tục.") from exc
+        if _is_dictation_attempt_conflict(exc):
+            raise HTTPException(409, "Lượt làm bài đã thay đổi; hãy tải lại tiến độ.")
+        raise HTTPException(500, "Không lưu được tiến độ câu này.")
+    return {**grade, **row}
 
 
 @user_router.post("/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}",
@@ -774,54 +927,19 @@ async def grade_and_save_dictation_attempt_sentence(
     if sentence_idx < 0:
         raise HTTPException(422, "sentence_idx phải từ 0 trở lên.")
     user = await _require_auth(authorization)
-    attempt = _dictation_attempt_or_404(
-        str(attempt_id), user["id"], require_in_progress=True,
+    attempt_id_str = str(attempt_id)
+    attempt = await run_in_threadpool(
+        _dictation_attempt_or_404, attempt_id_str, user["id"], require_in_progress=True,
     )
     bind_owned_attempt(attempt)
-    if class_item := attempt.get("class_assignment_item_id"):
-        await run_in_threadpool(_validate_class_dictation_section, user["id"], class_item,
-                                attempt["test_id"], attempt["section_num"])
-    _published_test_for_dictation(attempt["test_id"], user.get("id"),
-                                  attempt.get("class_assignment_item_id"))
-    units = attempt.get("units_snapshot") or []
-    if not units:
-        raise HTTPException(409, "Lượt làm bài thiếu snapshot nội dung; vui lòng bắt đầu lại.")
-    if sentence_idx >= len(units):
-        raise HTTPException(422, f"sentence_idx {sentence_idx} ngoài phạm vi.")
-    grade = _dictation_policy(grade_frozen_sentence, attempt, sentence_idx, body.user_transcript,
-        grading_version=body.grading_version, acknowledged_reference_sha256=body.reference_sha256)
-    now = datetime.now(timezone.utc).isoformat()
-    row = {
-        "attempt_id": str(attempt_id),
-        "sentence_idx": sentence_idx,
-        "user_transcript": body.user_transcript,
-        "score": grade["score"],
-        "correct_words": grade["correct_words"],
-        "total_words": grade["total_words"],
-        "diff": grade["diff"],
-        "listen_count": body.listen_count,
-        "time_seconds": body.time_seconds,
-        "updated_at": now,
-    }
-    if grade["grading_version"] == LEXICAL_POLICY_VERSION:
-        row.update(grading_version=LEXICAL_POLICY_VERSION, reference_sha256=grade["reference_sha256"],
-                   sentence_reference_sha256=grade["sentence_reference_sha256"], grading_evidence=grade)
-    try:
-        supabase_admin.table("dictation_attempt_answers").upsert(
-            row, on_conflict="attempt_id,sentence_idx",
-        ).execute()
-        supabase_admin.table("dictation_attempts").update({"updated_at": now}) \
-            .eq("id", str(attempt_id)).eq("user_id", user["id"]) \
-            .eq("status", "in_progress").execute()
-    except Exception as exc:
-        logger.error("[dictation-attempt] sentence save failed attempt=%s: %s", attempt_id, exc)
-        if is_active_player_expired_error(exc):
-            require_resume_active(attempt)
-            raise HTTPException(410, "Lượt chép chính tả đã hết thời gian tiếp tục.") from exc
-        if _is_dictation_attempt_conflict(exc):
-            raise HTTPException(409, "Lượt làm bài đã thay đổi; hãy tải lại tiến độ.")
-        raise HTTPException(500, "Không lưu được tiến độ câu này.")
-    return {**grade, **row}
+    return await run_in_threadpool(
+        _grade_and_save_dictation_attempt_sentence_sync,
+        attempt,
+        user["id"],
+        attempt_id_str,
+        sentence_idx,
+        body,
+    )
 
 
 @user_router.post(
@@ -968,62 +1086,61 @@ def _mark_dictation_attempt_completed(row: dict, user_id: str) -> None:
         raise HTTPException(500, "Kết quả đã ghi nhưng chưa đóng được lượt làm bài; hãy thử xác nhận lại.")
 
 
-@user_router.post("/tests/dictation/session", response_model=DictationSessionResponse,
-                 response_model_exclude_unset=True, responses=_DICTATION_POLICY_ERRORS)
-@observe_operation("listening_dictation", "submit", correlate_by=("body",))
-async def submit_listening_dictation_session(
+def _submit_dictation_lookup_sync(
+    user_id: str,
     body: DictationSessionRequest,
-    authorization: str | None = Header(default=None),
-):
-    """Persist a completed dictation section + return its summary report.
-
-    The server RE-GRADES every sentence from the submitted text (canonical
-    truth — never trusts client-computed scores) via the same units + grader
-    the grade endpoint uses, rolls up accuracy + error trends, and stores one
-    dictation_sessions row. Returns the report the completion screen renders.
-    """
-    user = await _require_auth(authorization)
-    if not body.sentences:
-        raise HTTPException(422, "Chưa có câu nào để tổng kết.")
-
-    fingerprint = _dictation_submission_fingerprint(body)
+    fingerprint: str,
+) -> tuple[str, dict | None, dict | None]:
+    """Replay checks and attempt read in a worker thread; caller binds on the event loop."""
     if body.client_request_id:
-        existing = _dictation_session_by_request(user["id"], body.client_request_id)
+        existing = _dictation_session_by_request(user_id, body.client_request_id)
         if existing:
-            await run_in_threadpool(_assert_class_dictation_report_allowed, existing, user["id"])
+            _assert_class_dictation_report_allowed(existing, user_id)
             _assert_dictation_request_replay(existing, body, fingerprint)
-            _mark_dictation_attempt_completed(existing, user["id"])
-            if existing.get("attempt_id"):
-                bind_owned_attempt({"id": existing["attempt_id"], "user_id": user["id"]})
-            return _dictation_session_response(existing)
+            _mark_dictation_attempt_completed(existing, user_id)
+            return ("replay_request", existing, _dictation_session_response(existing))
 
-    attempt = None
     if body.attempt_id:
-        existing = _dictation_session_by_attempt(user["id"], body.attempt_id)
+        existing = _dictation_session_by_attempt(user_id, body.attempt_id)
         if existing:
-            await run_in_threadpool(_assert_class_dictation_report_allowed, existing, user["id"])
+            _assert_class_dictation_report_allowed(existing, user_id)
             _assert_dictation_request_replay(existing, body, fingerprint)
-            _mark_dictation_attempt_completed(existing, user["id"])
-            bind_owned_attempt({"id": existing.get("attempt_id"), "user_id": user["id"]})
-            return _dictation_session_response(existing)
+            _mark_dictation_attempt_completed(existing, user_id)
+            return ("replay_attempt", existing, _dictation_session_response(existing))
         attempt = _dictation_attempt_or_404(
-            str(body.attempt_id), user["id"], require_in_progress=True,
+            str(body.attempt_id), user_id, require_in_progress=True,
         )
-        bind_owned_attempt(attempt)
+        return ("attempt", attempt, None)
+
+    return ("no_attempt", None, None)
+
+
+def _submit_dictation_finalize_sync(
+    user_id: str,
+    body: DictationSessionRequest,
+    fingerprint: str,
+    attempt: dict | None,
+) -> dict:
+    """Validate, grade, persist, and close the completed dictation session in one worker."""
+    if attempt is not None:
         if attempt.get("status") != "in_progress":
             raise HTTPException(409, "Lượt chép chính tả này đã kết thúc.")
-        _dictation_policy(require_write_contract, attempt, grading_version=body.grading_version,
-                          acknowledged_reference_sha256=body.reference_sha256)
+        _dictation_policy(
+            require_write_contract, attempt, grading_version=body.grading_version,
+            acknowledged_reference_sha256=body.reference_sha256,
+        )
         if class_item := attempt.get("class_assignment_item_id"):
-            await run_in_threadpool(_validate_class_dictation_section, user["id"], class_item,
-                                    body.test_id, body.section_num)
+            _validate_class_dictation_section(
+                user_id, class_item, body.test_id, body.section_num,
+            )
         _assert_dictation_attempt_submission(attempt, body)
     elif body.grading_version == LEXICAL_POLICY_VERSION or body.reference_sha256 is not None:
         raise HTTPException(409, {"error_code": "dictation_versioned_attempt_required",
                                  "message": "Chính sách mới cần một lượt Dictation đã lưu; hãy tải lại."})
 
-    test = _published_test_for_dictation(body.test_id, user.get("id"),
-                                          (attempt or {}).get("class_assignment_item_id"))
+    test = _published_test_for_dictation(
+        body.test_id, user_id, (attempt or {}).get("class_assignment_item_id"),
+    )
     sec_res = (
         supabase_admin.table("listening_content")
         .select("id,title,transcript,metadata")
@@ -1033,7 +1150,7 @@ async def submit_listening_dictation_session(
     if not sec_res.data and not attempt:
         raise HTTPException(404, "Section không tồn tại cho test này.")
     units = ((attempt.get("units_snapshot") or []) if attempt
-             else await run_in_threadpool(_dictation_units_for_content, sec_res.data[0]))
+             else _dictation_units_for_content(sec_res.data[0]))
     if not units:
         raise HTTPException(409, "Lượt làm bài thiếu snapshot nội dung; vui lòng bắt đầu lại.")
 
@@ -1081,7 +1198,7 @@ async def submit_listening_dictation_session(
     row = {
         "id":                 session_id,
         "attempt_id":         str(body.attempt_id) if body.attempt_id else None,
-        "user_id":            user["id"],
+        "user_id":            user_id,
         "test_id":            body.test_id,
         "test_id_external":   test.get("test_id"),
         "section_num":        body.section_num,
@@ -1118,23 +1235,60 @@ async def submit_listening_dictation_session(
             ) from exc
         if _is_unique_violation(exc):
             existing = (
-                _dictation_session_by_request(user["id"], body.client_request_id)
+                _dictation_session_by_request(user_id, body.client_request_id)
                 if body.client_request_id else None
             )
             if not existing and body.attempt_id:
-                existing = _dictation_session_by_attempt(user["id"], body.attempt_id)
+                existing = _dictation_session_by_attempt(user_id, body.attempt_id)
             if existing:
-                await run_in_threadpool(_assert_class_dictation_report_allowed, existing, user["id"])
+                _assert_class_dictation_report_allowed(existing, user_id)
                 _assert_dictation_request_replay(existing, body, fingerprint)
-                _mark_dictation_attempt_completed(existing, user["id"])
+                _mark_dictation_attempt_completed(existing, user_id)
                 return _dictation_session_response(existing, test.get("title"))
         if _is_dictation_attempt_conflict(exc):
             raise HTTPException(409, "Tiến độ vừa thay đổi ở phiên khác; hãy tải lại rồi hoàn tất lại.")
         logger.error("[dictation] session insert failed: %s", exc)
         raise HTTPException(500, "Không lưu được kết quả chép chính tả.")
 
-    _mark_dictation_attempt_completed(row, user["id"])
+    _mark_dictation_attempt_completed(row, user_id)
     return _dictation_session_response(row, test.get("title"))
+
+
+@user_router.post("/tests/dictation/session", response_model=DictationSessionResponse,
+                 response_model_exclude_unset=True, responses=_DICTATION_POLICY_ERRORS)
+@observe_operation("listening_dictation", "submit", correlate_by=("body",))
+async def submit_listening_dictation_session(
+    body: DictationSessionRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Persist a completed dictation section + return its summary report.
+
+    The server RE-GRADES every sentence from the submitted text (canonical
+    truth — never trusts client-computed scores) via the same units + grader
+    the grade endpoint uses, rolls up accuracy + error trends, and stores one
+    dictation_sessions row. Returns the report the completion screen renders.
+    """
+    user = await _require_auth(authorization)
+    if not body.sentences:
+        raise HTTPException(422, "Chưa có câu nào để tổng kết.")
+
+    fingerprint = _dictation_submission_fingerprint(body)
+    kind, record, response = await run_in_threadpool(
+        _submit_dictation_lookup_sync, user["id"], body, fingerprint,
+    )
+    if kind == "replay_request":
+        if record and record.get("attempt_id"):
+            bind_owned_attempt({"id": record["attempt_id"], "user_id": user["id"]})
+        return response
+    if kind == "replay_attempt":
+        bind_owned_attempt({"id": (record or {}).get("attempt_id"), "user_id": user["id"]})
+        return response
+    attempt = record if kind == "attempt" else None
+    if attempt is not None:
+        bind_owned_attempt(attempt)
+    return await run_in_threadpool(
+        _submit_dictation_finalize_sync, user["id"], body, fingerprint, attempt,
+    )
 
 
 @user_router.get("/tests/dictation/session/by-request/{client_request_id}", response_model=DictationSessionResponse,
@@ -1145,12 +1299,27 @@ async def get_listening_dictation_session_by_request(
 ):
     """Reconcile an ambiguous completion POST by its durable client receipt."""
     user = await _require_auth(authorization)
-    row = _dictation_session_by_request(user["id"], client_request_id)
+    row = await run_in_threadpool(_dictation_session_by_request, user["id"], client_request_id)
     if not row:
         raise HTTPException(404, "Chưa tìm thấy phiên cho mã gửi này.")
     await run_in_threadpool(_assert_class_dictation_report_allowed, row, user["id"])
-    _mark_dictation_attempt_completed(row, user["id"])
+    await run_in_threadpool(_mark_dictation_attempt_completed, row, user["id"])
     return _dictation_session_response(row)
+
+
+def _stored_dictation_test_title(row: dict) -> str | None:
+    """Tên đề cho báo cáo mở lại; thiếu hoặc đọc lỗi thì None, báo cáo vẫn trả đủ."""
+    test_id = row.get("test_id")
+    if not test_id:
+        return None
+    try:
+        res = (supabase_admin.table("listening_tests").select("title")
+               .eq("id", test_id).limit(1).execute())
+        title = str((res.data[0].get("title") if res.data else None) or "").strip()
+    except Exception as exc:
+        logger.warning("[dictation] report title lookup failed: %s", type(exc).__name__)
+        return None
+    return None if not title or title == row.get("test_id_external") else title
 
 
 @user_router.get("/tests/dictation/session/{session_id}", response_model=DictationStoredSessionResponse,
@@ -1161,15 +1330,110 @@ async def get_listening_dictation_session(
 ):
     """Re-read a dictation session report (owner only)."""
     user = await _require_auth(authorization)
-    res = (
+    res = await run_in_threadpool(
         supabase_admin.table("dictation_sessions").select("*")
-        .eq("id", session_id).eq("user_id", user["id"]).limit(1).execute()
+        .eq("id", session_id).eq("user_id", user["id"]).limit(1).execute
     )
     if not res.data:
         raise HTTPException(404, "Không tìm thấy phiên chép chính tả.")
     row = res.data[0]
     await run_in_threadpool(_assert_class_dictation_report_allowed, row, user["id"])
-    return {**row, **_dictation_policy(session_contract, row)}
+    title = await run_in_threadpool(_stored_dictation_test_title, row)
+    return {**row, **_dictation_policy(session_contract, row), "test_title": title}
+
+
+def _dictation_practice_attempt(session: dict, attempt: dict | None) -> dict | None:
+    """The completed attempt behind a report, or None when it cannot be practised."""
+    if not attempt or attempt.get("status") != "completed" or not attempt.get("units_snapshot"):
+        return None
+    if any(attempt.get(key) != session.get(key)
+           for key in ("test_id", "section_num", "class_assignment_item_id")):
+        return None
+    return {
+        **_dictation_policy(frozen_contract, attempt),
+        "attempt_id": attempt["id"],
+        "test_id": attempt["test_id"],
+        "section_num": attempt["section_num"],
+        "units": attempt["units_snapshot"],
+    }
+
+
+def _dictation_practice_context(session_id: str, user_id: str) -> dict:
+    """Read-only. Ownership first, then the same gates as ``…/practice``."""
+    session = (
+        supabase_admin.table("dictation_sessions").select("*")
+        .eq("id", session_id).eq("user_id", user_id).limit(1).execute()
+    ).data
+    if not session:
+        raise HTTPException(404, "Không tìm thấy phiên chép chính tả.")
+    session = session[0]
+    test_id, section_num = session.get("test_id"), session.get("section_num")
+    if not test_id or section_num is None:
+        raise HTTPException(404, "Phiên này không còn gắn với đề nào.")
+    row = (
+        supabase_admin.table("dictation_attempts").select("*")
+        .eq("id", session["attempt_id"]).eq("user_id", user_id).limit(1).execute()
+    ).data if session.get("attempt_id") else None
+    attempt = row[0] if row else None
+
+    # Either side may carry the homework item; a one-sided one is gated too.
+    class_items = {item for item in (session.get("class_assignment_item_id"),
+                                     (attempt or {}).get("class_assignment_item_id")) if item}
+    for class_item in class_items:
+        _validate_class_dictation_section(user_id, class_item, test_id, section_num)
+    for class_item in class_items or {None}:
+        _published_test_for_dictation(test_id, user_id, class_item)
+
+    practice = _dictation_practice_attempt(session, attempt)
+    audio = (
+        supabase_admin.table("listening_tests")
+        .select("id,assembled_audio_storage_path,full_audio_storage_path,full_audio_duration_seconds")
+        .eq("id", test_id).limit(1).execute()
+    ).data
+    audio = audio[0] if audio else {}
+    # Sign audio only for an attempt that can be practised.
+    audio_url, _path, duration = _student_audio_url_for_test(audio) if practice else (None, None, None)
+    # The opening route refuses a test without audio, so it has no list to offer.
+    has_audio = bool(audio.get("assembled_audio_storage_path") or audio.get("full_audio_storage_path"))
+    section_count = None
+    if not class_items:
+        section_count = sum(1 for section in _dictation_boot_sections(test_id, [])
+                            if section["sentences"]) if has_audio else 0
+    return {
+        "session_id": session["id"],
+        "attempt": practice,
+        "audio_url": audio_url,
+        "audio_duration_seconds": duration if audio_url else None,
+        "section_count": section_count,
+    }
+
+
+@user_router.get("/tests/dictation/session/{session_id}/practice-context",
+                 response_model=DictationPracticeContextResponse, responses=_DICTATION_POLICY_ERRORS)
+async def get_listening_dictation_practice_context(
+    session_id: uuid.UUID,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    """What a reopened report needs to practise its wrong sentences again.
+
+    Only this report's own sentences are returned. The opening route
+    (``GET /tests/{id}/dictation``) sends every section's transcript, so the
+    page must not use it for a section the learner has not done.
+    """
+    user = await _require_auth(authorization)
+    no_store = {"Cache-Control": "private, no-store"}
+    response.headers.update(no_store)
+    try:
+        return await run_in_threadpool(_dictation_practice_context, str(session_id), user["id"])
+    except HTTPException as exc:
+        if exc.status_code >= 500:
+            logger.error("[dictation] practice context refused session=%s status=%s", session_id, exc.status_code)
+        exc.headers = {**(exc.headers or {}), **no_store}
+        raise
+    except Exception as exc:
+        logger.error("[dictation] practice context failed session=%s: %s", session_id, type(exc).__name__)
+        raise HTTPException(500, "Chưa mở được phần luyện lại.", headers=no_store) from exc
 
 
 class DictationFlagRequest(BaseModel):
@@ -1197,14 +1461,16 @@ async def flag_listening_dictation(
     if not category and not note:
         raise HTTPException(422, "Cần chọn loại lỗi hoặc nhập mô tả.")
 
-    test = _published_test_for_dictation(body.test_id, user.get("id"), class_item)
+    test = await run_in_threadpool(
+        lambda: _published_test_for_dictation(body.test_id, user.get("id"), class_item),
+    )
     if class_item:
         await run_in_threadpool(_validate_class_dictation_section, user["id"], class_item, body.test_id, body.section_num)
     context = f"[chép chính tả · section {body.section_num}"
     context += f" · câu {body.sentence_idx + 1}]" if body.sentence_idx is not None else "]"
     flag_id = str(uuid.uuid4())
     try:
-        supabase_admin.table("user_feedback").insert({
+        await run_in_threadpool(supabase_admin.table("user_feedback").insert({
             "id":         flag_id,
             "type":       "report",
             "skill":      "listening",
@@ -1216,7 +1482,7 @@ async def flag_listening_dictation(
             "status":     "new",
             "created_by": user["id"],
             "created_at": datetime.now(timezone.utc).isoformat(),
-        }).execute()
+        }).execute)
     except Exception as exc:  # pragma: no cover
         logger.error("[dictation] flag insert failed: %s", exc)
         raise HTTPException(500, "Không gửi được báo lỗi.")
