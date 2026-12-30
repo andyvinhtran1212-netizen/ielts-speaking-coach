@@ -39,14 +39,15 @@ from typing import Any
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_DIR.parent
 
-os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
-os.environ.setdefault("SUPABASE_SERVICE_KEY", "test-service-key")
-os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
-os.environ.setdefault("OPENAI_API_KEY", "test-openai-key")
-os.environ.setdefault("ANTHROPIC_API_KEY", "test-anthropic-key")
-os.environ.setdefault("GEMINI_API_KEY", "test-gemini-key")
-os.environ.setdefault("ENVIRONMENT", "test")
-os.environ.setdefault("AI_KILL_SWITCH", "true")
+if __name__ == "__main__":  # a test that imports this file must not switch AI off for the tests after it
+    os.environ.setdefault("SUPABASE_URL", "https://example.supabase.co")
+    os.environ.setdefault("SUPABASE_SERVICE_KEY", "test-service-key")
+    os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
+    os.environ.setdefault("OPENAI_API_KEY", "test-openai-key")
+    os.environ.setdefault("ANTHROPIC_API_KEY", "test-anthropic-key")
+    os.environ.setdefault("GEMINI_API_KEY", "test-gemini-key")
+    os.environ.setdefault("ENVIRONMENT", "test")
+    os.environ.setdefault("AI_KILL_SWITCH", "true")
 
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
