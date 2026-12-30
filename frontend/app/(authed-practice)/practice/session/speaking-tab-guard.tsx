@@ -50,17 +50,15 @@ export function useSpeakingTabGuard(attemptKey: string) {
       surface: 'speaking',
       attemptKey,
       flush: () => Promise.resolve(callApp('roomFlush') ?? { secured: true, unsaved: 0 }),
-      // A tab taking over holds nothing unsent (it was read-only), so a page
-      // reload is the honest "reload the attempt from the server": it shows the
-      // answers the other tab sent, and takes the lock again on the way in. The
-      // first tab to open has nothing to catch up on and must not reload.
+      // A page reload is the honest "reload the attempt from the server": it
+      // shows the answers the other tab sent, and takes the lock again on the
+      // way in. The first tab to open has nothing to catch up on and must not
+      // reload. A take that is not sent yet lives only in this page, so the page
+      // stays: also when another tab wrote while this one was away.
       reloadFromServer: async () => {
         if (!behind && !away) return undefined;
-        if (!behind) {
-          // This tab was the writer: a take that is not sent yet lives only in this page, so the page stays.
-          const kept = await Promise.resolve(callApp('roomFlush')).catch(() => ({ secured: false })) as { secured?: boolean } | undefined;
-          if (kept && kept.secured !== true) { away = false; return undefined; }
-        }
+        const kept = await Promise.resolve(callApp('roomFlush')).catch(() => ({ secured: false })) as { secured?: boolean } | undefined;
+        if (kept && kept.secured !== true) { away = false; return undefined; }
         window.location.reload();
         return new Promise(() => {});
       },
