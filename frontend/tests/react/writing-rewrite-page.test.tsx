@@ -98,7 +98,7 @@ async function mount(props: { asked?: number | null } = {}) {
   return ui;
 }
 const box = () => screen.getByRole('textbox', { name: 'Bản viết lại' }) as HTMLTextAreaElement;
-const button = () => screen.getByRole('button', { name: /Nộp bản viết lại|Đang đối chiếu/ }) as HTMLButtonElement;
+const button = () => screen.getByRole('button', { name: /Nộp bản viết lại|Nhận lại kết quả|Đang đối chiếu/ }) as HTMLButtonElement;
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 async function send(value?: string) {
   if (value !== undefined) type(value);
@@ -170,17 +170,36 @@ describe('trước khi nộp', () => {
   it('đoạn gốc quá dài: khoá từ đầu', async () => {
     server.patch[2] = { text: words(400), source_too_long: true };
     await mount();
-    expect(screen.getByText('Đoạn này dài quá nên chưa viết lại ở đây được')).toBeTruthy();
-    expect(button().disabled).toBe(true);
-    expect(box().readOnly).toBe(true);
+    const reason = screen.getByText('Đoạn này dài quá nên chưa viết lại ở đây được');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Nộp/ })).toBeNull();
+    expect(screen.queryByText(/lượt cho đoạn này/)).toBeNull();
+    // The reason is read before the long paragraph, not after it.
+    expect(reason.compareDocumentPosition(screen.getByText(/word0 /)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('phần dài là nhận xét thì không đổ cho đoạn', async () => {
+  it('phần dài là nhận xét thì không đổ cho đoạn, nháp cũ vẫn đọc được', async () => {
+    const first = await mount();
+    type('Draft two');
+    first.unmount();
     server.patch[2] = { source_too_long: true };
     await mount();
+    expect(screen.getByText('Draft two')).toBeTruthy();
     expect(screen.queryByText('Đoạn này dài quá nên chưa viết lại ở đây được')).toBeNull();
     expect(screen.getByText('Nhận xét của đoạn này dài quá nên chưa đối chiếu ở đây được')).toBeTruthy();
-    expect(button().disabled).toBe(true);
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('chỉ thêm khoảng trắng, hoặc gõ lại y đoạn gốc hay bản trước, thì chưa nộp được', async () => {
+    server.save({ request_id: 'a', paragraph_index: 2, rewrite_text: GOOD });
+    await mount();
+    for (const same of [`  ${GOOD.replace(' ', '\n  ')} `, P2, `${P2} `]) {
+      type(same);
+      expect(button().disabled).toBe(true);
+      expect(screen.getByText('Bạn sửa đoạn này rồi mới nộp được.')).toBeTruthy();
+    }
+    type(`${GOOD} More.`);
+    expect(button().disabled).toBe(false);
   });
 
   it.each([
@@ -194,6 +213,8 @@ describe('trước khi nộp', () => {
     await mount();
     type(GOOD);
     for (const line of lines) expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.queryByText('Lỗi')).toBeNull();
+    expect(screen.queryByText('Cảnh báo')).toBeNull();
     expect(screen.queryAllByText(/00:00/)).toHaveLength(lines.filter((line) => line.includes('00:00')).length);
     expect(button().disabled).toBe(true);
     expect(box().value).toBe(GOOD);
@@ -235,6 +256,7 @@ describe('kết quả', () => {
     expect(rows[0]).toContain('Working from home saves');
     expect(rows[1]).toContain('Còn');
     expect(rows[2]).toMatch(/^A.*Lỗi mới.*workers feels/);
+    expect(screen.getByText('Còn 2/3 lượt cho đoạn này, 4/5 lượt hôm nay')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Viết lại đoạn này lần nữa' }));
     expect(screen.getByText('Còn 2/3 lượt cho đoạn này, 4/5 lượt hôm nay')).toBeTruthy();
     expect(box().value).toBe(GOOD);
@@ -281,6 +303,21 @@ describe('lỗi và mất trả lời', () => {
     expect(resultHeading()).toBeTruthy();
     expect(server.posts).toHaveLength(1);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it('mất trả lời rồi sửa chữ: nhận lại kết quả thì gửi bản cũ, khoá cũ, chữ mới còn là nháp', async () => {
+    server.script.push(() => { throw offline(); });
+    await mount();
+    await send(GOOD);
+    expect(screen.queryByText(/lượt cho đoạn này/)).toBeNull();
+    const edited = `${GOOD} ${words(140)}`;
+    type(edited);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Nhận lại kết quả' })); });
+    await flush();
+    expect(server.posts[1]).toEqual(server.posts[0]);
+    expect(resultHeading()).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Viết lại đoạn này lần nữa' }));
+    expect(box().value).toBe(edited);
   });
 
   it('chưa tới máy chủ: giữ chữ, nộp lại bằng đúng khoá cũ', async () => {
@@ -338,10 +375,13 @@ describe('lỗi và mất trả lời', () => {
     expect(resultHeading()).toBeTruthy();
   });
 
-  it('nộp lại một khoá đã hỏng: một lần bấm là đủ, bằng khoá mới', async () => {
+  it('nhận lại một lượt đã hỏng: báo hỏng, lần nộp sau dùng khoá mới', async () => {
     server.script.push(() => { throw offline(); }, () => ({ status: 'timed_out', error_code: 'timed_out' }));
     await mount();
     await send(GOOD);
+    await send();
+    expect(screen.getByText('Chưa đối chiếu được bản này.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Nộp bản viết lại' })).toBeTruthy();
     await send();
     expect(server.posts).toHaveLength(3);
     expect(server.posts[1].request_id).toBe(server.posts[0].request_id);
@@ -349,18 +389,20 @@ describe('lỗi và mất trả lời', () => {
     expect(resultHeading()).toBeTruthy();
   });
 
-  it('sửa chữ khi lượt trước đã lưu mà mất trả lời: báo có kết quả, giữ bản đang viết', async () => {
+  it('sửa chữ khi lượt trước đã lưu mà mất trả lời: hiện kết quả đó, giữ bản đang viết', async () => {
     server.script.push((_body, save) => { save(); server.readError = offline(); throw offline(); });
     await mount();
     await send(GOOD);
     server.readError = null;
     await send(`${GOOD} More.`);
-    expect(server.posts).toHaveLength(1);
-    expect(screen.getByText('Bản bạn gửi trước đó đã có kết quả.')).toBeTruthy();
+    expect(server.posts[1]).toEqual(server.posts[0]);
+    expect(server.history).toHaveLength(1);
+    expect(resultHeading()).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Viết lại đoạn này lần nữa' }));
     expect(box().value).toBe(`${GOOD} More.`);
     await send();
-    expect(server.posts).toHaveLength(2);
-    expect(server.posts[1].request_id).not.toBe(server.posts[0].request_id);
+    expect(server.posts[2].request_id).not.toBe(server.posts[0].request_id);
+    expect(server.posts[2].rewrite_text).toBe(`${GOOD} More.`);
   });
 
   it('còn đang chạy: tự hỏi lại tới khi có kết quả', async () => {
@@ -412,12 +454,13 @@ describe('lỗi và mất trả lời', () => {
     expect(box().value).toBe(GOOD);
   });
 
-  it('422: nói lý do của máy chủ', async () => {
+  it('422 vì quá dài: cùng câu với lúc khoá từ đầu, không trừ lượt', async () => {
     const message = 'Nội dung đối chiếu của lượt này quá dài nên tạm chưa gửi được.';
     server.script.push(() => { throw httpError(422, { error_code: 'payload_too_long', message }); });
     await mount();
     await send(GOOD);
-    expect(screen.getByText(new RegExp(message))).toBeTruthy();
+    expect(screen.getByText(/Nhận xét của đoạn này dài quá nên chưa đối chiếu ở đây được/)).toBeTruthy();
+    expect(screen.getByText('Còn 3/3 lượt cho đoạn này, 5/5 lượt hôm nay')).toBeTruthy();
     expect(box().value).toBe(GOOD);
   });
 

@@ -28,10 +28,11 @@ import {
   readRewriteDraft,
   RESULT_LABELS,
   REWRITE_MAX_WORDS,
+  sameWords,
   tooLongLine,
 } from '@/lib/writing-rewrite-model.mjs';
 
-import { RewriteResult } from './rewrite-result';
+import { LimitNotice, RewriteResult } from './rewrite-result';
 import styles from './rewrite.module.css';
 import { tabStorage, useRewrite, type RewriteParagraph, type RewriteView, type SendNote } from './use-rewrite';
 
@@ -223,10 +224,11 @@ function Workspace(props: WorkspaceProps) {
           version={version}
           onVersion={onShow}
           again={limitLines(paragraph, view)}
+          quota={quotaLine(paragraph, view)}
           onAgain={() => onShow(undefined)}
           sheetHref={sheetHref(essayId)}
         />
-      ) : <Editor {...props} />}
+      ) : tooLongLine(paragraph) ? <Locked {...props} reason={String(tooLongLine(paragraph))} /> : <Editor {...props} />}
     </section>
   );
 }
@@ -240,12 +242,15 @@ function Editor({ accountId, essayId, view, paragraph, rewrite, onShow, text: ty
   const words = countRewriteWords(text);
   const sending = rewrite.sending === index;
   const waiting = paragraph.in_flight || sending;
-  const tooLong = tooLongLine(paragraph);
+  const note = waiting ? undefined : rewrite.notes[index];
+  // The last send has no known outcome: the button asks for that one, whatever was typed since.
+  const pending = note?.kind === 'lost' || note?.kind === 'closed';
   // A running turn counts as used, so its paragraph can look full before it ends.
-  const limits = waiting ? [] : limitLines(paragraph, view);
-  const over = !tooLong && words > REWRITE_MAX_WORDS;
-  const unchanged = text.trim() === seed.trim();
+  const limits = waiting || pending ? [] : limitLines(paragraph, view);
+  const over = words > REWRITE_MAX_WORDS;
+  const unchanged = sameWords(text, seed) || sameWords(text, paragraph.text);
   const last = paragraph.history[paragraph.history.length - 1];
+  const ready = !waiting && (pending || (!limits.length && !over && !unchanged && words > 0));
 
   const type = (value: string) => {
     onText(value);
@@ -260,19 +265,13 @@ function Editor({ accountId, essayId, view, paragraph, rewrite, onShow, text: ty
   return (
     <div className={styles.columns}>
       <div className={styles.side}>
-        <h3 className={styles.label}>Đoạn gốc của bạn · {countRewriteWords(paragraph.text)} từ</h3>
-        <p lang="en" className={styles.essay}>
-          {markQuotes(paragraph.text, paragraph.feedback_items.map((item, i) => ({ quote: item.quote, number: i + 1 }))).map((piece, i) => (
-            piece.mark ? <span key={i}><span className={styles.markLeft}>{piece.text}</span><sup className={styles.ref}>{piece.mark.number}</sup></span> : piece.text
-          ))}
-        </p>
-        <Comments paragraph={paragraph} />
+        <Original paragraph={paragraph} />
       </div>
       <form
         className={styles.side}
         onSubmit={(event) => {
           event.preventDefault();
-          if (!waiting && !tooLong && !limits.length && !over && !unchanged && words) void rewrite.send(index, text);
+          if (ready) void rewrite.send(index, text);
         }}
       >
         <TextArea
@@ -282,31 +281,71 @@ function Editor({ accountId, essayId, view, paragraph, rewrite, onShow, text: ty
           value={text}
           spellCheck={false}
           error={over ? overLimitLine(words) : undefined}
-          readOnlyReason={tooLong ?? (waiting ? 'Đang đối chiếu, bạn sửa tiếp được khi có kết quả.' : undefined)}
+          readOnlyReason={waiting ? 'Đang đối chiếu, bạn sửa tiếp được khi có kết quả.' : undefined}
           saveStatus={saveStatus}
-          wordCount={{ count: words, limit: REWRITE_MAX_WORDS }}
+          wordCount={over ? undefined : { count: words, limit: REWRITE_MAX_WORDS }}
           onChange={type}
         />
         {/* Kept in place so a change is read out, not a new region. */}
         <p role="status" className={styles.srOnly}>{over ? overLimitLine(words) : sending ? 'Đang đối chiếu bản viết lại' : ''}</p>
-        {limits.map((line) => <Notice key={line} kind="warning" live="none" title={line} />)}
+        <LimitNotice lines={limits} />
         {waiting && !sending ? <Running gaveUp={rewrite.gaveUp} onCheck={() => void rewrite.reload()} /> : null}
-        {!waiting ? <Note note={rewrite.notes[index]} /> : null}
+        <Note note={note} />
         <div className={styles.actions}>
           <Button
             type="submit"
             loading={sending}
             loadingLabel="Đang đối chiếu…"
-            disabled={!sending && (waiting || Boolean(tooLong) || limits.length > 0 || over || unchanged || !words)}
+            disabled={!sending && !ready}
           >
-            Nộp bản viết lại
+            {pending ? 'Nhận lại kết quả' : 'Nộp bản viết lại'}
           </Button>
           <a href={sheetHref(essayId)}>Để sau</a>
           {last?.request_id ? <Button variant="text" onClick={() => onShow(String(last.request_id))}>Xem kết quả lần trước</Button> : null}
         </div>
-        <p className={page.meta}>{quotaLine(paragraph, view)}</p>
-        {unchanged && !tooLong && !limits.length && !waiting ? <p className={page.meta}>Bạn sửa đoạn này rồi mới nộp được.</p> : null}
+        {unchanged && !limits.length && !waiting && !pending ? <p className={page.meta}>Bạn sửa đoạn này rồi mới nộp được.</p> : null}
+        {pending ? null : <p className={page.meta}>{quotaLine(paragraph, view)}</p>}
       </form>
+    </div>
+  );
+}
+
+function Original({ paragraph }: { paragraph: RewriteParagraph }) {
+  return (
+    <>
+      <h3 className={styles.label}>Đoạn gốc của bạn · {countRewriteWords(paragraph.text)} từ</h3>
+      <p lang="en" className={styles.essay}>
+        {markQuotes(paragraph.text, paragraph.feedback_items.map((item, i) => ({ quote: item.quote, number: i + 1 }))).map((piece, i) => (
+          piece.mark ? <span key={i}><span className={styles.markLeft}>{piece.text}</span><sup className={styles.ref}>{piece.mark.number}</sup></span> : piece.text
+        ))}
+      </p>
+      <Comments paragraph={paragraph} />
+    </>
+  );
+}
+
+/** Too long to compare: the reason comes first, and only a draft already typed is shown, to copy. */
+function Locked({ accountId, essayId, paragraph, onShow, text, reason }: WorkspaceProps & { reason: string }) {
+  const index = paragraph.paragraph_index;
+  const [kept] = useState(() => readRewriteDraft(tabStorage(), accountId, essayId, index)?.text);
+  const draft = text ?? kept;
+  const last = paragraph.history[paragraph.history.length - 1];
+  return (
+    <div className={styles.result}>
+      <Notice live="none" title={reason} />
+      <div className={draft ? styles.columns : undefined}>
+        <div className={styles.side}><Original paragraph={paragraph} /></div>
+        {draft ? (
+          <div className={styles.side}>
+            <h3 className={styles.label}>Nháp của bạn, chọn chữ để sao chép</h3>
+            <p lang="en" className={styles.essay}>{draft}</p>
+          </div>
+        ) : null}
+      </div>
+      <div className={styles.actions}>
+        <Button variant="secondary" href={sheetHref(essayId)}>Về phiếu nhận xét</Button>
+        {last?.request_id ? <Button variant="text" onClick={() => onShow(String(last.request_id))}>Xem kết quả lần trước</Button> : null}
+      </div>
     </div>
   );
 }
@@ -356,11 +395,10 @@ function Running({ gaveUp, onCheck }: { gaveUp: boolean; onCheck: () => void }) 
 function Note({ note }: { note: SendNote | undefined }) {
   if (!note) return null;
   if (note.kind === 'closed') return <Notice kind="error" title={closedText(note.status)}>Chữ bạn viết vẫn còn ở ô trên.</Notice>;
-  if (note.kind === 'found') return <Notice title="Bản bạn gửi trước đó đã có kết quả.">Bấm Xem kết quả lần trước để đọc, hoặc nộp bản đang viết.</Notice>;
   if (note.kind === 'lost') {
     return (
       <Notice kind="error" title="Chưa nhận được kết quả của lần gửi vừa rồi.">
-        Chữ bạn viết vẫn còn. Bạn bấm nộp lại nhé; nếu bản đó đã tới nơi thì không bị tính thêm lượt.
+        Chữ bạn viết vẫn còn. Bấm &quot;Nhận lại kết quả&quot;, lần gửi đó không bị tính hai lượt.
       </Notice>
     );
   }

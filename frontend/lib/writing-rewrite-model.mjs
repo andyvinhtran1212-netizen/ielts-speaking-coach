@@ -59,6 +59,9 @@ export function tooLongLine(paragraph) {
   return countRewriteWords(paragraph.text) > REWRITE_MAX_WORDS ? PARAGRAPH_TOO_LONG : FEEDBACK_TOO_LONG;
 }
 
+/** Same words in the same order; extra spaces and line breaks do not count. @param {unknown} a @param {unknown} b */
+export const sameWords = (a, b) => String(a ?? '').trim().split(/\s+/).join(' ') === String(b ?? '').trim().split(/\s+/).join(' ');
+
 /** @param {number} words */
 export const overLimitLine = (words) => `${words} từ, tối đa ${REWRITE_MAX_WORDS} từ`;
 

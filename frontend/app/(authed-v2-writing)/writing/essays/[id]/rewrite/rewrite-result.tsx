@@ -43,12 +43,23 @@ function Marked({ text, marks }: { text: string; marks: Array<{ quote: string; m
   );
 }
 
-export function RewriteResult({ paragraph, version, onVersion, again, onAgain, sheetHref }: {
+/** Out of turns is a rule of the page, not a fault: one neutral box for every reason. */
+export function LimitNotice({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <Notice live="none">
+      {lines.map((line, index) => <span key={line}>{index ? '. ' : ''}<strong>{line}</strong></span>)}
+    </Notice>
+  );
+}
+
+export function RewriteResult({ paragraph, version, onVersion, again, quota, onAgain, sheetHref }: {
   paragraph: RewriteParagraph;
   version: Version;
   onVersion: (requestId: string) => void;
   /** Why no further version can be sent; empty when one can. */
   again: string[];
+  quota: string;
   onAgain: () => void;
   sheetHref: string;
 }) {
@@ -81,7 +92,7 @@ export function RewriteResult({ paragraph, version, onVersion, again, onAgain, s
         <p className={page.meta}>Đây không phải điểm. Viết lại một đoạn không làm đổi band của bài.</p>
       </div>
       {version.overlap_flagged ? (
-        <Notice kind="warning" live="none" title="Trùng bản sửa.">
+        <Notice live="none" title="Trùng bản sửa.">
           Bản viết lại có cụm giống hệt bản đã sửa trong phiếu nhận xét: {phrases.map((phrase, index) => (
             <span key={phrase}>{index ? '; ' : ''}<q lang="en">{phrase}</q></span>
           ))}. Bạn thử diễn đạt lại bằng lời của mình.
@@ -115,11 +126,12 @@ export function RewriteResult({ paragraph, version, onVersion, again, onAgain, s
           </li>
         ))}
       </ul>
-      {again.map((line) => <Notice key={line} kind="warning" live="none" title={line} />)}
+      <LimitNotice lines={again} />
       <div className={styles.actions}>
         {again.length ? null : <Button onClick={onAgain}>Viết lại đoạn này lần nữa</Button>}
         <Button variant="secondary" href={sheetHref}>Về phiếu nhận xét</Button>
       </div>
+      {again.length ? null : <p className={page.meta}>{quota}</p>}
     </div>
   );
 }

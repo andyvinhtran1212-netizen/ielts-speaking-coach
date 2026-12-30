@@ -16,6 +16,7 @@ import {
   attemptState,
   clearRewriteDraft,
   clearSent,
+  FEEDBACK_TOO_LONG,
   keepSent,
   paragraphAt,
   quotaIsStale,
@@ -41,10 +42,8 @@ export type SendNote =
   | { kind: 'closed'; status: number }
   /** Not compared; the text stays and can be sent again. */
   | { kind: 'failed'; message?: string }
-  /** No word from the server yet; the same key goes again. */
-  | { kind: 'lost' }
-  /** An earlier send, whose reply was lost, turned out to be saved. */
-  | { kind: 'found' };
+  /** No word from the server yet; the same text and key go again. */
+  | { kind: 'lost' };
 
 /** The server waits for two providers in turn (30 s each) before it answers. */
 const SEND_TIMEOUT_MS = 80_000;
@@ -187,7 +186,8 @@ export function useRewrite(accountId: string, essayId: string, onDone: (index: n
     const status = statusOf(error);
     const { code, detail } = (error ?? {}) as { code?: unknown; detail?: unknown };
     // Only the service's own refusals carry a code and a sentence for the learner.
-    const message = status === 422 && code && error instanceof Error ? error.message : undefined;
+    const message = code === 'payload_too_long' ? `${FEEDBACK_TOO_LONG}. Chữ bạn viết vẫn còn.`
+      : status === 422 && code && error instanceof Error ? error.message : undefined;
     let next: RewriteView;
     try {
       next = await read();
@@ -223,6 +223,10 @@ export function useRewrite(accountId: string, essayId: string, onDone: (index: n
     }
   };
 
+  /**
+   * Sends `text`. While an earlier send has no known outcome, that one goes
+   * again instead, same text and same key; what was typed since stays a draft.
+   */
   const send = async (index: number, text: string) => {
     if (busy.current) return;
     busy.current = true;
@@ -230,57 +234,25 @@ export function useRewrite(accountId: string, essayId: string, onDone: (index: n
     setSending(index);
     note(index);
     try {
-      let earlier = sentOf(index);
-      if (earlier && earlier.text !== text) {
-        // Another text went out before and its outcome is unknown. Find out first.
-        let next: RewriteView;
-        try {
-          next = await read();
-        } catch {
-          note(index, { kind: 'lost' });
-          return;
-        }
-        const state = attemptState(next, index, earlier.requestId);
-        show(next);
-        if (state === 'done') {
-          settle(index, earlier);
-          note(index, { kind: 'found' });
-          return;
-        }
-        if (state === 'running') {
-          setPollsLeft(POLL_LIMIT);
-          return;
-        }
-        forget(index);
-        earlier = null;
-        if (paragraphAt(next, index)?.blocked_reasons.length) return;
+      const attempt = sentOf(index) ?? { requestId: secureRandomUuid(), text };
+      sent.current.set(index, attempt);
+      keepSent(tabStorage(), accountId, essayId, index, attempt);
+      let reply;
+      try {
+        reply = await post(index, attempt);
+      } catch (error) {
+        await settleByReading(index, attempt, error);
+        return;
       }
-      for (let attempt = earlier ?? { requestId: secureRandomUuid(), text }, replay = Boolean(earlier); ; replay = false) {
-        sent.current.set(index, attempt);
-        keepSent(tabStorage(), accountId, essayId, index, attempt);
-        let reply;
-        try {
-          reply = await post(index, attempt);
-        } catch (error) {
-          await settleByReading(index, attempt, error);
-          return;
-        }
-        if (reply?.status === 'succeeded' && reply.rewrite) {
-          settle(index, attempt);
-          if (view.current) show(withRewrite(view.current, index, reply.rewrite));
-          done.current(index, attempt.requestId, attempt.text);
-          const at = epoch.current;
-          void read().then((next) => { if (at === epoch.current) show(next); }, () => undefined);
-          return;
-        }
-        // The old key had already failed: this press starts a new turn, once.
-        if (replay && (reply?.status === 'failed' || reply?.status === 'timed_out')) {
-          attempt = { requestId: secureRandomUuid(), text };
-          continue;
-        }
+      if (reply?.status !== 'succeeded' || !reply.rewrite) {
         await settleByReading(index, attempt);
         return;
       }
+      settle(index, attempt);
+      if (view.current) show(withRewrite(view.current, index, reply.rewrite));
+      done.current(index, attempt.requestId, attempt.text);
+      const at = epoch.current;
+      void read().then((next) => { if (at === epoch.current) show(next); }, () => undefined);
     } finally {
       busy.current = false;
       setSending(null);
@@ -291,6 +263,5 @@ export function useRewrite(accountId: string, essayId: string, onDone: (index: n
     load, reload, send, sending, running, notes,
     /** The wait ended without an answer: the learner asks again by hand. */
     gaveUp: running && pollsLeft <= 0,
-    sentText: (index: number) => sentOf(index)?.text ?? null,
   };
 }
