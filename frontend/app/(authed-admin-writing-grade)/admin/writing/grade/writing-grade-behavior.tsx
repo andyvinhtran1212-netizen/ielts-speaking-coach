@@ -140,21 +140,26 @@ function isStaleVersionConflict(caught: unknown): caught is {
   );
 }
 
+async function fetchInstructorReviewState(essayId: string, adminId: string): Promise<{ instructor: InstructorState; instructorWarning: string | null }> {
+  const statuses = ['queued', 'claimed', 'edited', 'delivered'].map((status) => `status=${status}`).join('&');
+  const items = await window.api.get<any[]>(`/admin/instructor/queue?${statuses}&essay_id=${encodeURIComponent(essayId)}`);
+  const instructor = classifyInstructorReview(items?.[0]?.review || null, adminId);
+  const instructorWarning = instructor.kind === 'missing'
+    ? 'Bài hạng giáo viên chữa nhưng chưa có lượt chấm. Có thể cần chấm lại để tạo lại mục trong hàng đợi.'
+    : null;
+  return { instructor, instructorWarning };
+}
+
 async function fetchGradeWorkspace(essayId: string, adminId: string): Promise<GradeWorkspace> {
   const detail = await window.api.get<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}`);
   let instructor: InstructorState = { kind: 'missing' };
   let instructorWarning: string | null = null;
   if (String(detail.grading_tier || 'standard').toLowerCase() === 'instructor') {
-    const statuses = ['queued', 'claimed', 'edited', 'delivered'].map((status) => `status=${status}`).join('&');
     try {
-      const items = await window.api.get<any[]>(`/admin/instructor/queue?${statuses}&essay_id=${encodeURIComponent(essayId)}`);
-      instructor = classifyInstructorReview(items?.[0]?.review || null, adminId);
-      if (instructor.kind === 'missing') {
-        instructorWarning = 'Bài tier Instructor nhưng chưa có review row. Có thể cần regrade để tạo lại queue entry.';
-      }
+      ({ instructor, instructorWarning } = await fetchInstructorReviewState(essayId, adminId));
     } catch (caught) {
       console.warn('[admin-writing-grade] instructor context failed', caught);
-      instructorWarning = `Không tải được trạng thái instructor: ${messageOf(caught)}. Bạn vẫn có thể chỉnh sửa bài, nhưng trạng thái queue chưa được xác minh.`;
+      instructorWarning = `Không tải được trạng thái giáo viên: ${messageOf(caught)}. Bạn vẫn có thể chỉnh sửa bài, nhưng trạng thái hàng đợi chưa được xác minh.`;
     }
   }
   const feedback = { ...((detail.feedback && detail.feedback.feedback_json) || {}) };
@@ -1001,7 +1006,27 @@ function RatingPanel({ detail, onSave }: { detail: any; onSave: (rating: number,
   );
 }
 
-function InstructorPanel({ accountId, state, dirty, onDeliver, onRelease }: { accountId: string; state: InstructorState; dirty: boolean; onDeliver: (note: string) => Promise<void>; onRelease: () => Promise<void> }) {
+function InstructorPanel({
+  accountId,
+  state,
+  dirty,
+  onDeliver,
+  onRelease,
+  onClaim,
+  onRefresh,
+  claimNeedsRefresh,
+  claimMessage,
+}: {
+  accountId: string;
+  state: InstructorState;
+  dirty: boolean;
+  onDeliver: (note: string) => Promise<void>;
+  onRelease: () => Promise<void>;
+  onClaim: () => Promise<void>;
+  onRefresh: () => Promise<void>;
+  claimNeedsRefresh: boolean;
+  claimMessage: { tone: 'success' | 'warn' | 'error'; text: string } | null;
+}) {
   const review = (state as any).review;
   const [note, setNote] = useState(review?.instructor_note || '');
   const [busy, setBusy] = useState(false);
@@ -1010,8 +1035,21 @@ function InstructorPanel({ accountId, state, dirty, onDeliver, onRelease }: { ac
   const mine = state.kind === 'mine';
   const delivered = state.kind === 'delivered';
   const locked = state.kind === 'locked';
-  const title = delivered ? '✓ Đã giao cho học viên' : mine ? '🟢 Bạn đã claim bài này' : locked ? '🔒 Bài đang được instructor khác review' : '⏳ Trong hàng đợi instructor';
-  const meta = delivered ? `Delivered ${relativeTime(review?.delivered_at)}` : mine ? `Claimed ${relativeTime(review?.claimed_at)}` : locked ? 'Không thể save cho tới khi claim được release hoặc deliver.' : 'Claim bài từ hàng đợi trước khi review.';
+  const queued = state.kind === 'queued';
+  const title = delivered
+    ? '✓ Đã giao cho học viên'
+    : mine
+      ? '🟢 Bạn đã nhận bài này'
+      : locked
+        ? '🔒 Bài đang được giáo viên khác chữa'
+        : '⏳ Đang chờ giáo viên nhận';
+  const meta = delivered
+    ? `Đã trả ${relativeTime(review?.delivered_at)}`
+    : mine
+      ? `Đã nhận ${relativeTime(review?.claimed_at)}`
+      : locked
+        ? 'Không thể lưu cho tới khi giáo viên đang nhận trả lại hoặc giao bài.'
+        : 'Nhận bài để bắt đầu chữa và trả cho học viên.';
   const run = async (action: () => Promise<void>) => {
     if (busy) return; setBusy(true); try { await action(); } finally { setBusy(false); }
   };
@@ -1019,10 +1057,23 @@ function InstructorPanel({ accountId, state, dirty, onDeliver, onRelease }: { ac
     <aside id="instructor-panel" className={`instructor-panel${locked ? ' locked' : ''}${delivered ? ' delivered' : ''}`}>
       <div className="instructor-panel-title" id="instructor-panel-title">{title}</div>
       <div className="instructor-panel-meta" id="instructor-panel-meta">{meta}</div>
+      {claimMessage ? <p className={`instructor-panel-hint is-${claimMessage.tone}`} role={claimMessage.tone === 'error' ? 'alert' : 'status'}>{claimMessage.text}</p> : null}
       <textarea ref={noteInputRef} aria-label="Tin nhắn cho học viên (tùy chọn)" id="instructor-note-input" maxLength={1000} disabled={!mine} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Tin nhắn cho học viên…" />
       <CommentBank accountId={accountId} scope="writing-message" value={note} maxLength={1000} disabled={!mine} textareaRef={noteInputRef} onInsert={setNote} />
-      {mine ? <div className="instructor-panel-actions"><button className="btn btn-primary" type="button" disabled={busy || dirty} title={dirty ? 'Lưu & duyệt feedback trước khi trả bài.' : ''} onClick={() => void run(() => onDeliver(note.trim()))}>✓ Trả bài cho học viên</button><button className="btn" type="button" disabled={busy} onClick={() => void run(onRelease)}>↩ Release claim</button></div> : null}
-      <p className="instructor-panel-hint">Lưu các edit bằng nút <strong>💾 Lưu &amp; duyệt</strong> trước khi trả bài.</p>
+      {queued ? (
+        <div className="instructor-panel-actions">
+          <button id="btn-instructor-claim" className="btn btn-primary" type="button" disabled={busy || claimNeedsRefresh} onClick={() => void run(onClaim)}>
+            {busy ? 'Đang nhận bài…' : 'Nhận bài để chữa'}
+          </button>
+          {claimNeedsRefresh ? (
+            <button className="btn" type="button" disabled={busy} onClick={() => void run(onRefresh)}>
+              Đọc lại trạng thái
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {mine ? <div className="instructor-panel-actions"><button className="btn btn-primary" type="button" disabled={busy || dirty} title={dirty ? 'Lưu & duyệt feedback trước khi trả bài.' : ''} onClick={() => void run(() => onDeliver(note.trim()))}>✓ Trả bài cho học viên</button><button className="btn" type="button" disabled={busy} onClick={() => void run(onRelease)}>↩ Trả lại hàng đợi</button></div> : null}
+      <p className="instructor-panel-hint">Lưu các chỉnh sửa bằng nút <strong>💾 Lưu &amp; duyệt</strong> trước khi trả bài.</p>
     </aside>
   );
 }
@@ -1394,6 +1445,24 @@ export function AdminWritingGradeBehavior({
       return { key: current.key, value: { phase: 'ready', workspace: updater(current.value.workspace) } };
     });
   }, [requestKey]);
+
+  const [claimNeedsRefresh, setClaimNeedsRefresh] = useState(false);
+  const [claimMessage, setClaimMessage] = useState<{ tone: 'success' | 'warn' | 'error'; text: string } | null>(null);
+  const claimLockRef = useRef(false);
+  useEffect(() => {
+    setClaimMessage(null);
+    setClaimNeedsRefresh(false);
+  }, [essayId]);
+  const refreshInstructorReview = useCallback(async () => {
+    const refreshed = await fetchInstructorReviewState(essayId, admin.id);
+    updateWorkspace((current) => ({
+      ...current,
+      instructor: refreshed.instructor,
+      instructorWarning: refreshed.instructorWarning,
+    }));
+    setClaimNeedsRefresh(false);
+    return refreshed.instructor;
+  }, [admin.id, essayId, updateWorkspace]);
 
   const runMutation = useCallback(async <T,>(name: string, action: () => Promise<T>): Promise<T> => {
     if (mutationRef.current.has(name)) throw new Error('Thao tác đang được xử lý.');
@@ -1852,11 +1921,12 @@ export function AdminWritingGradeBehavior({
       const payload: Record<string, unknown> = { instructor_note: note || null };
       if (regradeRequestId) payload.regrade_request_id = regradeRequestId;
       const delivered = await runMutation('instructor-deliver', () => window.api.post<any>(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/deliver`, payload));
-      if (regradeRequestId && !delivered.regrade_request_closed) setMessage('warn', 'Đã deliver, nhưng yêu cầu chấm lại chưa đóng theo. Bạn kiểm tra ở trang Yêu cầu chấm lại.');
-      else setMessage('success', 'Đã deliver. Học viên có thể xem bài.');
+      setClaimMessage(null);
+      if (regradeRequestId && !delivered.regrade_request_closed) setMessage('warn', 'Đã trả bài, nhưng yêu cầu chấm lại chưa đóng theo. Bạn kiểm tra ở trang Yêu cầu chấm lại.');
+      else setMessage('success', 'Đã trả bài. Học viên có thể xem bài.');
       setReloadToken((value) => value + 1);
     } catch (caught) {
-      setMessage('error', `Lỗi deliver: ${messageOf(caught)}`);
+      setMessage('error', `Lỗi trả bài: ${messageOf(caught)}`);
     }
   };
   const instructorDeliver = async (note: string) => {
@@ -1872,10 +1942,87 @@ export function AdminWritingGradeBehavior({
     const review = (instructor as any).review;
     if (!review) return;
     try {
+      setClaimMessage(null);
       await runMutation('instructor-release', () => window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/release`, {}));
       window.location.href = writingNavigationHref('queue', { ...navigation, from: 'instructor' });
     } catch (caught) {
-      setMessage('error', `Lỗi release: ${messageOf(caught)}`);
+      setMessage('error', `Lỗi trả lại hàng đợi: ${messageOf(caught)}`);
+    }
+  };
+  const instructorRefresh = async () => {
+    if (claimLockRef.current) return;
+    claimLockRef.current = true;
+    try {
+      const next = await refreshInstructorReview();
+      if (next.kind === 'locked') {
+        const msg = 'Giáo viên khác vừa nhận bài này.';
+        setClaimMessage({ tone: 'warn', text: msg });
+        setMessage('warn', msg);
+      } else if (next.kind === 'mine') {
+        const msg = 'Bạn đã nhận bài này.';
+        setClaimMessage({ tone: 'success', text: msg });
+        setMessage('success', msg);
+      } else {
+        setClaimMessage(null);
+      }
+    } catch (caught) {
+      const msg = `Chưa đọc lại được trạng thái bài: ${messageOf(caught)}`;
+      setClaimNeedsRefresh(true);
+      setClaimMessage({ tone: 'error', text: msg });
+      setMessage('error', msg);
+    } finally {
+      claimLockRef.current = false;
+    }
+  };
+  const instructorClaim = async () => {
+    const review = (instructor as any).review;
+    if (!review || claimLockRef.current) return;
+    claimLockRef.current = true;
+    setClaimMessage(null);
+    let claimError: unknown = null;
+    try {
+      await window.api.post(`/admin/instructor/reviews/${encodeURIComponent(review.id)}/claim`, {});
+    } catch (caught) {
+      claimError = caught;
+    }
+    try {
+      const next = await refreshInstructorReview();
+      if (claimError) {
+        if (next.kind === 'locked') {
+          const msg = 'Giáo viên khác vừa nhận bài này.';
+          setClaimMessage({ tone: 'warn', text: msg });
+          setMessage('warn', msg);
+        } else if (next.kind === 'mine') {
+          const msg = 'Bạn đã nhận bài này.';
+          setClaimMessage({ tone: 'success', text: msg });
+          setMessage('success', msg);
+        } else if (next.kind === 'delivered') {
+          const msg = 'Bài đã được giao cho học viên.';
+          setClaimMessage({ tone: 'warn', text: msg });
+          setMessage('warn', msg);
+        } else {
+          const msg = `Lỗi nhận bài: ${messageOf(claimError)}`;
+          setClaimMessage({ tone: 'error', text: msg });
+          setMessage('error', msg);
+        }
+      } else if (next.kind === 'mine') {
+        const msg = 'Đã nhận bài để chữa.';
+        setClaimMessage({ tone: 'success', text: msg });
+        setMessage('success', msg);
+      } else if (next.kind === 'locked') {
+        const msg = 'Giáo viên khác vừa nhận bài này.';
+        setClaimMessage({ tone: 'warn', text: msg });
+        setMessage('warn', msg);
+      }
+    } catch (readCaught) {
+      setClaimNeedsRefresh(true);
+      const msg = claimError
+        ? `Lỗi nhận bài (${messageOf(claimError)}) và chưa đọc lại được trạng thái (${messageOf(readCaught)}). Hãy bấm Đọc lại trạng thái trước khi thử lại.`
+        : `Đã gửi lệnh nhận bài nhưng chưa đọc lại được trạng thái (${messageOf(readCaught)}). Hãy bấm Đọc lại trạng thái.`;
+      setClaimMessage({ tone: 'error', text: msg });
+      setMessage('error', msg);
+    } finally {
+      claimLockRef.current = false;
     }
   };
   const instructorRelease = async () => {
@@ -2111,7 +2258,18 @@ export function AdminWritingGradeBehavior({
       ) : null}
 
       <RatingPanel key={`rating:${detail.id}:${detail.current_version ?? detail.feedback?.version ?? ''}:${reloadToken}:${ratingReloadEpoch}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
-      <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} accountId={admin.id} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
+      <InstructorPanel
+        key={`instructor:${(instructor as any).review?.id || detail.id}`}
+        accountId={admin.id}
+        state={instructor}
+        dirty={dirty || saveBlocked}
+        onDeliver={instructorDeliver}
+        onRelease={instructorRelease}
+        onClaim={instructorClaim}
+        onRefresh={instructorRefresh}
+        claimNeedsRefresh={claimNeedsRefresh}
+        claimMessage={claimMessage}
+      />
       <LearnerWritingContextPanel key={`learner-context:${detail.id}:${detail.student?.id ?? ''}`} detail={detail} resolveLiveHref={resolveHref} frameV2={frameV2} />
 
       <div className="grade-body">
@@ -2200,9 +2358,9 @@ export function AdminWritingGradeBehavior({
               : confirmAction?.kind === 'revoke'
                 ? 'Thu hồi bài này khỏi học viên?'
                 : confirmAction?.kind === 'instructor-deliver'
-                  ? `Deliver bài cho ${student.full_name || student.student_code || 'học viên'}?`
+                  ? `Trả bài cho ${student.full_name || student.student_code || 'học viên'}?`
                   : confirmAction?.kind === 'instructor-release'
-                    ? 'Release claim bài này?'
+                    ? 'Trả bài này lại hàng đợi?'
                     : confirmAction?.kind === 'reload-stale'
                       ? 'Tải lại bản nhận xét mới nhất?'
                       : 'Tiếp tục chấm lại khi còn chỉnh sửa chưa lưu?'
@@ -2215,7 +2373,7 @@ export function AdminWritingGradeBehavior({
               : confirmAction?.kind === 'revoke'
                 ? withRegradeNote('Học viên sẽ không còn thấy bài đã giao; feedback hiện tại được giữ nguyên.', detail.pending_regrade_request, false)
                 : confirmAction?.kind === 'instructor-deliver'
-                  ? withRegradeNote(confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.', detail.pending_regrade_request, true)
+                  ? withRegradeNote(confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi trả bài.', detail.pending_regrade_request, true)
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Chỉnh sửa chưa lưu sẽ mất và bài quay lại hàng chờ.'
                     : confirmAction?.kind === 'reload-stale'
@@ -2230,9 +2388,9 @@ export function AdminWritingGradeBehavior({
               : confirmAction?.kind === 'revoke'
                 ? 'Thu hồi bài'
                 : confirmAction?.kind === 'instructor-deliver'
-                  ? 'Deliver bài'
+                  ? 'Trả bài cho học viên'
                   : confirmAction?.kind === 'instructor-release'
-                    ? 'Release claim'
+                    ? 'Trả lại hàng đợi'
                     : confirmAction?.kind === 'reload-stale'
                       ? 'Tải lại bài'
                       : 'Tiếp tục chấm lại'
