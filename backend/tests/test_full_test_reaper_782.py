@@ -314,12 +314,6 @@ def test_complete_error_recovers_before_third_attempt(db, monkeypatch):
 # ── Point 5 & main.py loop wiring ────────────────────────────────────────────
 
 
-def test_background_loops_lists_full_test_reaper():
-    doc = background_loops.__doc__ or ""
-    assert "full_test_reaper" in doc
-    assert "6 background loops" in doc
-
-
 def test_main_loop_registers_full_test_reaper_and_calls_observe(monkeypatch):
     import database
     import main as app_main

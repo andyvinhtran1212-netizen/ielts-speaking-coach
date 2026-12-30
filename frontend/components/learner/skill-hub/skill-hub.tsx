@@ -21,11 +21,13 @@ import '@/styles/av2/base.css';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { resumeClassNote } from '@/components/learner/resume-class-due';
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { SpeakingProgress4wCard } from '@/components/learner/speaking-progress-4w-card';
 import { SpeakingRepeatedPhrasesCard } from '@/components/learner/speaking-repeated-phrases-card';
 import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
+import { PendingSubmissions } from '@/components/learner/writing-essays/pending-submissions';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -183,6 +185,7 @@ function Resume({ hub, retry }: { hub: Hub; retry: Retry }) {
                   {item.state === 'draft' ? 'Bản nháp chưa nộp' : 'Đang làm dở'}
                   {vnDateCopy(item.updatedAt) ? ` · ${vnDateCopy(item.updatedAt)}` : ''}
                 </span>
+                {resumeClassNote(item) ? <span className={styles.meta}>{resumeClassNote(item)}</span> : null}
               </div>
               <Button href={item.href} variant="secondary">Làm tiếp</Button>
             </li>
@@ -328,10 +331,10 @@ function CreditsLine({ hub }: { hub: Hub }) {
 
 /** Remounts for another skill or account, so nobody sees the previous data even for one frame. */
 export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string }) {
-  return <SkillHubPage key={`${skill}:${accountId}`} skill={skill} />;
+  return <SkillHubPage key={`${skill}:${accountId}`} skill={skill} accountId={accountId} />;
 }
 
-function SkillHubPage({ skill }: { skill: Skill }) {
+function SkillHubPage({ skill, accountId }: { skill: Skill; accountId: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [reloading, setReloading] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -442,6 +445,7 @@ function SkillHubPage({ skill }: { skill: Skill }) {
               <SkillTabs skill={skill} />
               {phase.kind === 'ready' ? <CreditsLine hub={phase.hub} /> : null}
             </header>
+            {skill === 'writing' ? <PendingSubmissions accountId={accountId} onSettled={load} /> : null}
             {body}
           </div>
         </div>

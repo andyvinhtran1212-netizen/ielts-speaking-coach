@@ -127,3 +127,16 @@ Item 1180 (D-1539). A learner without a course, or waiting for an order, can sti
 > duyệt sửa spec 0063 FR-027 và FR-028: học viên chưa có khoá hoặc đang chờ đơn vẫn thấy khối "Vừa có kết quả" khi có bài vừa được trả, đứng dưới khối bài được giao và trên khối mời hoặc khối đơn
 
 The coordinator session relayed it to this thread, which read the message back by its id from the project chat. `spec.md` before this change: sha256 `4bfa92b4468dc03769f2be5b79a95f05b5daea9f281b34dfcd6ed103c5b8fc7c`; after: sha256 `9717bd72a93fb6d4dc09ce27c905c0f86c6f65b9fb665eba1d1cd97a09c3dba4`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
+
+## A flag read that fails keeps the last value for up to 10 minutes (APPROVED by Andy 2026-12-29 14:14 UTC)
+
+Item 1306 (D-1765). The server remembers the new-interface flags for 15 seconds. When the next read failed, it dropped the value and answered "off", so learners fell back to the old interface during a short database fault. One requirement changes, with the matching sentences in `rollout.md` and the test row in `verification.md`:
+
+- FR-093: when the server cannot read `learner_v2` or `learner_v2_all`, it uses the last value it read, for at most 10 minutes. After that, or when it has never read one, the flag counts as off. A flag that is really off, or a missing `learner_v2_enabled` field, behaves as before.
+- Consequence, written in `rollout.md`: turning the flag off by SQL while the database is failing to answer can take up to 10 minutes instead of 15 seconds.
+
+**Approved.** Andy typed this himself in the project chat on 2026-12-29 at 14:14:36 UTC (21:14 Vietnam time). The line reads:
+
+> duyệt sửa spec 0063 FR-093: không đọc được cờ giao diện mới thì dùng giá trị đọc được lần cuối trong tối đa 10 phút, chưa từng đọc được thì vẫn coi là tắt
+
+The message was copied to this thread, which read it back by its id from the project chat. `spec.md` before this change: sha256 `df2482dd11a89e6de49242ae8e4399763522198890f8483664e245e29bc442f4`; after: sha256 `e2a65252bb909e306aaa76c73242c026d0643bf3e7164df2795b1af8ce793a31`. The approval covers spec text only: it does not authorize applying a migration, writing to a database, or any flag or production change.
