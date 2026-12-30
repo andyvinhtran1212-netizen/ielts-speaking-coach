@@ -1647,8 +1647,11 @@ export function ReadingExamSession() {
 
   const pastGrace = useCallback(() => !!attempt
     && Date.now() + clockOffsetMsRef.current > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
+  // A device clock that jumped is not believed until the server's time is read again: the count goes on from the last
+  // sample, so a jump cannot end the paper early, also when that read keeps failing while a submit would get through.
   const secondsLeft = useCallback(() => (attempt
-    ? readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes, Date.now(), clockOffsetMsRef.current) : 0), [attempt]);
+    ? readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes, clockWatch.jumped() ? clockWatch.steadyNow() : Date.now(), clockOffsetMsRef.current)
+    : 0), [attempt, clockWatch]);
 
   /** FR-010: after an ambiguous reply the canonical attempt decides; a submitted one shows its stored result and is never POSTed again. */
   const recoverSubmitted = useCallback(async (): Promise<any | null> => {
@@ -1905,8 +1908,8 @@ export function ReadingExamSession() {
   const sendRef = useRef<() => void>(() => {});
   sendRef.current = () => { void (roomOn ? submitRoom(true) : submit()); };
   /**
-   * Time is up on this device. The device clock may have jumped, so the server is asked first: with time left the paper
-   * opens again; with none left, or without an answer within the limit, the submit goes out as before.
+   * Time is up by `secondsLeft`, which a jump of the device clock does not move. The server is still asked first: with
+   * time left the paper opens again; with none left, or without an answer within the limit, the submit goes out.
    */
   const submitAtTimeUp = useCallback(async () => {
     if (!attempt || submittingRef.current || timeCheckRef.current) return;

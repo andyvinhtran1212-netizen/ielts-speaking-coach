@@ -26,6 +26,13 @@ export function createClockWatch({ wall = () => Date.now(), mono = () => perform
     jumped() {
       return base !== null && Math.abs((wall() - base.wall) - (mono() - base.mono)) > CLOCK_JUMP_MS;
     },
+    /**
+     * What the device clock would show now if nobody had touched it since the reference. While the device sleeps this
+     * may stand still, so it can run late, never early.
+     */
+    steadyNow() {
+      return base === null ? wall() : base.wall + (mono() - base.mono);
+    },
     /** True when there is no good sample, or the last one is older than CLOCK_SAMPLE_MAX_AGE_MS on either clock. */
     stale() {
       return base === null || !sampled
