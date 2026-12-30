@@ -1,5 +1,6 @@
 // Item 965: "Start a new attempt" over a write-guarded Listening attempt. The server answers 409
 // `attempt_guarded` to a plain start, so the page closes the old attempt first, or says what blocks it.
+import { Activity } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
@@ -261,6 +262,21 @@ it('leaving the page while the lease is being asked for stops the chain: nothing
   expect(copy()).not.toBeNull();
 });
 
+it('hidden while the lease is being asked for, the page shown again reads its attempt and can resume it', async () => {
+  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+  const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}><ListeningTestSession /></Activity>;
+  const view = render(page('visible'));
+  await screen.findByRole('button', { name: 'Resume test' });
+  queued.lease = ['hang'];
+  await confirmNew();
+  await waitFor(() => expect(count('lease')).toBe(1));
+  await act(async () => { view.rerender(page('hidden')); });
+  await act(async () => { view.rerender(page('visible')); });
+  await later();
+  expect(await screen.findByRole('button', { name: 'Resume test' })).toBeTruthy();
+  expect(count('abandon')).toBe(0); expect(count('create')).toBe(0);
+});
+
 it('an attempt the server says is not self-selected can only be resumed', async () => {
   queued.abandon = [refused(409, { reason: 'not_self_selected' })];
   await openPage(); await confirmNew();
@@ -283,7 +299,7 @@ it.each([['room on', ['listening']], ['room off', []]])('409 attempt_guarded fro
   (window as any).__AVER_RUNTIME_CONFIG__.examRoomSurfaces = surfaces;
   await openPage('&class_item=ci-1&from=my-class');
   fireEvent.click(screen.getByRole('button', { name: 'Start test' }));
-  expect(await screen.findByText('You already have this test open.')).toBeTruthy();
+  expect(await screen.findByText('You have an unfinished attempt at this test in your own practice (1 question answered). Submit or discard it first, then start the class work.')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Open that attempt' }).getAttribute('href')).toBe('/listening/test/session?id=paper-a');
   expect(screen.getByRole('link', { name: '← Back' }).getAttribute('href')).toBe('/course/assigned');
   expect(screen.queryByText(/kết nối/)).toBeNull();

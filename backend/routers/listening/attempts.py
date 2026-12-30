@@ -34,6 +34,7 @@ from models.listening_blackeye import (
     BlackEyeUnitPublic, BlackEyeSaveAck, BlackEyeInProgress,
 )
 from services import listening_blackeye as blackeye
+from services import other_open_attempt
 from services.analytics import fire_event
 from starlette.concurrency import run_in_threadpool
 from config import settings
@@ -381,9 +382,16 @@ def _get_in_progress_listening_attempt_sync(
         # (Codex review, PR #834).
         query = query.is_("sitting_id", "null")
     res = query.order("created_at", desc=True).limit(1).execute()
-    if not res.data or not is_resume_active(res.data[0]):
-        return {"attempt": None}
-    row = res.data[0]
+    row = res.data[0] if res.data and is_resume_active(res.data[0]) else None
+    # D-1245. Not for a mock exam (its start closes nothing) nor for a programme form
+    # (its start resumes instead of closing).
+    other = {} if sitting_id or (standalone and (target or {}).get("scoring_policy") == "report_only") else other_open_attempt.best_effort(
+        lambda: _other_open_listening_attempt(
+            user_id, test_id, str(row["id"]) if row else None,
+            standalone=standalone or test_type in ("drill", "practice"), class_item=class_item),
+        skill="listening")
+    if row is None:
+        return {"attempt": None, **other}
     from services.mock_paper_policy import guard_owned_attempt, attempt_receipt
     guard_owned_attempt(supabase_admin, "listening", row, purpose="resume")
     from services.mock_attempt_flags import review_flag_state
@@ -401,6 +409,7 @@ def _get_in_progress_listening_attempt_sync(
             **attempt_receipt(row),
             **review_flag_state(supabase_admin, "listening", row),
             "attempt_id": row["id"],
+            "source": other_open_attempt.attempt_source(row),
             "started_at": row.get("started_at") or row.get("created_at"),
             # Only answers with real content — a blank row is not progress and
             # would make the resume screen overstate what was recovered.
@@ -743,17 +752,8 @@ async def start_listening_test_attempt(
 
     # Abandon any open attempts for this (user, test).
     def _open_scope(query):
-        query = query.eq("user_id", user["id"]).eq("test_id", test_id).eq("status", "in_progress")
-        if standalone:
-            query = query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
-        if test_row.get("test_type") == "drill" or (
-            test_row.get("test_type") == "practice"
-            and not (body and body.mock_sitting_id)
-        ):
-            query = (query.eq("class_assignment_item_id", class_item) if class_item
-                     else query.is_("class_assignment_item_id", "null"))
-            query = query.is_("sitting_id", "null")
-        return query
+        return _start_over_scope(query, user["id"], test_id, standalone=standalone,
+                                 test_type=test_row.get("test_type"), class_item=class_item)
 
     # LISTENLEASE-0105 FR-006: starting over closes the open attempt, which a
     # tab without the lease must not do to a guarded one (its pending answers
@@ -1151,6 +1151,45 @@ def _raise_if_became_guarded(fresh: dict) -> None:
     token (it believed the attempt legacy), so say so."""
     if _attempt_is_guarded(fresh) and fresh.get("status") == "in_progress":
         raise _lease_conflict("lease_required")
+
+
+def _start_over_scope(query, user_id: str, test_id: str, *, standalone: bool,
+                      test_type: str | None, class_item: str | None):
+    """The open attempts that starting this test closes. ``other_open_attempt`` reads
+    the same scope, so the page asks about exactly what would be closed.
+
+    D-1245: an attempt of a mock exam is never among them; the database allows a
+    learner several open Listening attempts, so both simply stay open."""
+    query = (query.eq("user_id", user_id).eq("test_id", test_id).eq("status", "in_progress")
+             .is_("sitting_id", "null"))
+    # A drill or a practice set stays apart from class work, both ways (925).
+    separate = test_type in ("drill", "practice")
+    if separate and class_item:
+        return query.eq("class_assignment_item_id", class_item)
+    if standalone or separate:
+        return query.is_("class_assignment_item_id", "null")
+    return query
+
+
+def _other_open_listening_attempt(user_id: str, test_id: str, resumed_id: str | None, *,
+                                  standalone: bool, class_item: str | None) -> dict | None:
+    """The open attempt, other than the one this page resumes, that a start would close
+    or be refused for. Two reads at most. A guarded one comes first: it blocks the start."""
+    test_type = None
+    if class_item:
+        kind = (supabase_admin.table("listening_tests").select("test_type")
+                .eq("id", test_id).limit(1).execute().data or [])
+        test_type = kind[0].get("test_type") if kind else None
+    rows = _start_over_scope(
+        supabase_admin.table("listening_test_attempts").select("*"), user_id, test_id,
+        standalone=standalone, test_type=test_type, class_item=class_item).execute().data or []
+    rows = [row for row in rows if str(row.get("id")) != resumed_id and is_resume_active(row)]
+    if not rows:
+        return None
+    row = max(rows, key=lambda r: (_attempt_is_guarded(r), str(r.get("updated_at") or "")))
+    return other_open_attempt.describe(
+        row, answered=other_open_attempt.count_answered(row.get("answers")),
+        closable=not _attempt_is_guarded(row))
 
 
 def _open_guarded_attempts(scope) -> tuple[bool, list]:

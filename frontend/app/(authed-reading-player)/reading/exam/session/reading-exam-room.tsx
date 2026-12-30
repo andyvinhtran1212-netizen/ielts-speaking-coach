@@ -206,6 +206,10 @@ export function ReadingRoomPrestart(props: {
   /** `submit_deadline_passed` of the attempt in progress; a missing field is `false`. */
   overdue: boolean;
   allowNewAttempt?: boolean;
+  /** Another open attempt that a start closes (D-1245): asked first when this page has nothing to resume. */
+  startQuestion?: { title: string; body: string; confirm: string; cancel: string } | null;
+  /** Added to the question of "Start a new attempt". */
+  startWarning?: string;
   onResume(): void;
   /**
    * Start a fresh attempt. A promise resolving `false` means it could not start and the current attempt is
@@ -214,10 +218,11 @@ export function ReadingRoomPrestart(props: {
    */
   onStart(): void | Promise<boolean | 'unreachable'>;
 }) {
-  const { title, meta, backHref, resumeAvailable, overdue, allowNewAttempt = true, onResume, onStart } = props;
+  const { title, meta, backHref, resumeAvailable, overdue, allowNewAttempt = true, startQuestion = null, startWarning = '', onResume, onStart } = props;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startFailed, setStartFailed] = useState<false | 'kept' | 'unreachable'>(false);
+  const question = startQuestion?.body ?? `Your current attempt will be discarded and replaced.${startWarning ? ` ${startWarning}` : ''}`;
   const closeBox = () => { if (!starting) { setConfirmOpen(false); setStartFailed(false); } };
   const confirmStart = () => {
     if (starting) return;
@@ -240,7 +245,7 @@ export function ReadingRoomPrestart(props: {
           <Button variant="secondary" href={backHref}>Back</Button>
           {resumeAvailable && !overdue ? <Button onClick={onResume}>Continue</Button> : null}
           {!allowNewAttempt ? null : overdue || !resumeAvailable
-            ? <Button onClick={onStart}>{overdue ? 'Start a new attempt' : 'Start test'}</Button>
+            ? <Button onClick={startQuestion ? () => setConfirmOpen(true) : onStart}>{overdue ? 'Start a new attempt' : 'Start test'}</Button>
             : <Button variant="secondary" onClick={() => setConfirmOpen(true)}>Start a new attempt</Button>}
         </div>
       </div>
@@ -248,12 +253,12 @@ export function ReadingRoomPrestart(props: {
         open={confirmOpen}
         tone="warning"
         lang="en"
-        title="Start a new attempt?"
+        title={startQuestion?.title ?? 'Start a new attempt?'}
         body={startFailed
-          ? <>Your current attempt will be discarded and replaced.<br /><strong role="alert">{startFailed === 'unreachable' ? READING_START_UNREACHABLE_COPY : READING_START_FAILED_COPY}</strong></>
-          : 'Your current attempt will be discarded and replaced.'}
-        confirmLabel="Start a new attempt"
-        cancelLabel="Continue current attempt"
+          ? <>{question}<br /><strong role="alert">{startFailed === 'unreachable' ? READING_START_UNREACHABLE_COPY : READING_START_FAILED_COPY}</strong></>
+          : question}
+        confirmLabel={startQuestion?.confirm ?? 'Start a new attempt'}
+        cancelLabel={startQuestion?.cancel ?? 'Continue current attempt'}
         emphasis="cancel"
         busy={starting}
         onConfirm={confirmStart}
@@ -295,7 +300,7 @@ export function ReadingRoomPassword(props: { wrong: boolean; backHref: string; o
 
 export const READING_SEALED_COPY = 'Reading answers collected. Waiting for the next section…';
 
-export function ReadingRoomState(props: { kind: 'loading' | 'error' | 'sealed'; message?: string; backHref: string; onRetry?(): void }) {
+export function ReadingRoomState(props: { kind: 'loading' | 'error' | 'sealed'; message?: string; backHref: string; onRetry?(): void; links?: Array<{ href: string; label: string }> | null }) {
   // FR-016: the sealed screen keeps the words the legacy page shows (mock sittings move on from here).
   if (props.kind === 'sealed') return <ReadingRoomScreen><PageState kind="empty" label="Reading" title={READING_SEALED_COPY} /></ReadingRoomScreen>;
   if (props.kind === 'loading') return <ReadingRoomScreen><PageState kind="loading" title="Đang tải bài thi…" /></ReadingRoomScreen>;
@@ -304,7 +309,9 @@ export function ReadingRoomState(props: { kind: 'loading' | 'error' | 'sealed'; 
       <PageState
         kind="error"
         title={props.message || 'Đã xảy ra lỗi'}
-        action={<div className={styles.stateActions}><Button onClick={props.onRetry}>Thử lại</Button><Button variant="secondary" href={props.backHref}>Về danh sách đề</Button></div>}
+        action={<div className={styles.stateActions}>{props.links
+          ? props.links.map((link, index) => <Button key={link.href} variant={index ? 'secondary' : 'primary'} href={link.href}>{link.label}</Button>)
+          : <><Button onClick={props.onRetry}>Thử lại</Button><Button variant="secondary" href={props.backHref}>Về danh sách đề</Button></>}</div>}
       />
     </ReadingRoomScreen>
   );

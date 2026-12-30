@@ -189,6 +189,7 @@ export function normalizeListeningResume(payload) {
     renderer_affinity: rendererAffinity,
     // LISTENLEASE-0105 FR-009: a guarded attempt must always open in the guard-aware room.
     write_guarded: attempt.write_guarded === true,
+    ...('source' in attempt ? { source: attempt.source } : {}),
     ...('server_now' in attempt ? { server_now: attempt.server_now } : {}),
     ...('attempt_purpose' in attempt ? { attempt_purpose: attempt.attempt_purpose } : {}),
     ...('mock_sitting_id' in attempt ? { mock_sitting_id: attempt.mock_sitting_id } : {}),
