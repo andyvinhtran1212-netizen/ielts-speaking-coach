@@ -899,6 +899,65 @@ describe('SPK-FULLTEST-REJECTED-ANSWER-1 practice flow (#452, D-514)', () => {
     assert.equal(snap.rejectedItems[0].questionId, 'p1-q2');
   });
 
+  test('1287: an empty recording asks for a new take instead of resending it, and the test finalizes after the new take', async () => {
+    const q1 = makeQuestions(1, 2);
+    const q2 = makeQuestions(2, 1);
+    const q3 = makeQuestions(3, 1);
+    const sessions = {
+      p1: makeSession('p1', 1, 'in_progress', ['p1-q1']),
+      p2: makeSession('p2', 2, 'in_progress', ['p2-q1']),
+      p3: makeSession('p3', 3, 'in_progress', ['p3-q1']),
+    };
+    const finalized = [];
+    const uploaded = [];
+    const submitImpl = makeRealSubmitter({
+      sessions,
+      // The grading route: 0 bytes answer 422 no_answer, any other take is graded.
+      upload: async (_url, form) => {
+        const blob = form.entries.find(([name]) => name === 'audio_file')[1];
+        uploaded.push(blob.size);
+        if (blob.size === 0) {
+          throw Object.assign(new Error('Unprocessable'), {
+            status: 422,
+            detail: { code: 'no_answer', message: 'File âm thanh trống. Hãy kiểm tra microphone và ghi âm lại.' },
+          });
+        }
+        sessions.p1 = makeSession('p1', 1, 'in_progress', ['p1-q1', 'p1-q2']);
+        return { response_id: 'p1-q2-response' };
+      },
+    });
+    const h = createHarness({
+      sessions,
+      questionsBySession: { p1: q1, p2: q2, p3: q3 },
+      submitImpl,
+      finalizeImpl: async (body) => {
+        finalized.push(body);
+        return { accepted: true, session_ids: [body.p1_id, body.p2_id, body.p3_id] };
+      },
+    });
+    h.controller.restore({ ownerId: 'u1', currentSessionId: 'p3' });
+    h.controller.replaceChain(['p1', 'p2', 'p3']);
+    h.app.__test.setChain(['p1', 'p2', 'p3'], 3, sessions.p3, q3, 0);
+
+    await assert.rejects(
+      h.controller.submitAnswer({ sessionId: 'p1', questionId: 'p1-q2', blob: new Blob([], { type: 'audio/webm' }), part: 1 }),
+      (err) => err.code === 'no_answer' && err.message.startsWith('File âm thanh trống'),
+    );
+    await h.app.__test.finalize();
+    assert.equal(finalized.length, 0);
+    assert.deepEqual(uploaded, [0], 'the empty take is never sent again');
+    const snap = h.lastCompletion();
+    assert.equal(snap.reRecordVisible, true);
+    assert.equal(snap.retryVisible, false);
+    assert.deepEqual(snap.rejectedItems.map((item) => item.questionId), ['p1-q2']);
+
+    await h.controller.submitAnswer({
+      sessionId: 'p1', questionId: 'p1-q2', blob: new Blob(['voice'], { type: 'audio/webm' }), part: 1,
+    });
+    await h.app.__test.finalize();
+    assert.equal(finalized.length, 1);
+  });
+
   test('R3-5: mixed rejected (no_answer) and retryable network error (ambiguous_commit) keep both actions visible', async () => {
     const q1 = makeQuestions(1, 2);
     const q2 = makeQuestions(2, 1);

@@ -1,0 +1,149 @@
+/* Item 679: the review desk on the v2 content UI. Only --av2-*.
+   The `mrr-*` names stay on the markup: the browser scripts find the parts by them.
+   The old sheet (public/css/admin-mock-reviews-next.css) is no longer loaded here. */
+.reviews.reviews { gap: var(--av2-space-7); }
+/* Inside the console's iframe the frame already draws the edge. */
+.embedded.embedded { max-width: none; padding: var(--av2-space-6); background: var(--av2-surface); }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pillReady.pillReady { border-color: var(--av2-accent); color: var(--av2-link); }
+
+/* The admin sheet colours bare headings. */
+.reviews.reviews :is(h2, h3) { color: var(--av2-ink); }
+
+/* Form controls the page keeps native. */
+.reviews :is(select, textarea, input[type='number']) {
+  width: 100%;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: inherit;
+  font-size: var(--av2-fs-16);
+  font-weight: var(--av2-fw-regular);
+}
+.reviews textarea { padding: var(--av2-space-4); line-height: var(--av2-lh-body); resize: vertical; }
+.reviews :is(select, textarea, input[type='number']):disabled { background: var(--av2-off); color: var(--av2-muted); }
+.reviews input[type='checkbox'] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--av2-accent); }
+
+.reviews :global(.mrr-context) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--av2-space-6); padding: var(--av2-space-6) var(--av2-space-7); border: var(--av2-rule-w) solid var(--av2-ink); border-radius: var(--av2-radius); background: var(--av2-surface); }
+.reviews :global(.mrr-context) div { min-width: 0; }
+.reviews :global(.mrr-context) div > span { display: block; color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.reviews :global(.mrr-context) strong { font-size: var(--av2-fs-18); overflow-wrap: anywhere; }
+
+.reviews :is(:global(.mrr-pipeline), :global(.mrr-summary)) { display: grid; gap: var(--av2-rule-w); border: var(--av2-rule-w) solid var(--av2-rule); background: var(--av2-surface); }
+.reviews :global(.mrr-pipeline) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.reviews :global(.mrr-summary) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.reviews :is(:global(.mrr-pipeline), :global(.mrr-summary)) > * { display: grid; align-content: start; gap: var(--av2-space-1); min-width: 0; padding: var(--av2-space-5) var(--av2-space-6); box-shadow: 0 0 0 var(--av2-rule-w) var(--av2-rule); }
+.reviews :is(:global(.mrr-pipeline), :global(.mrr-summary)) :is(span, small) { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.reviews :is(:global(.mrr-pipeline), :global(.mrr-summary)) strong { font-size: var(--av2-fs-24); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.reviews :global(.mrr-summary) strong { font-size: var(--av2-fs-20); }
+.reviews :global(.mrr-pipeline) :global(.is-done) strong { color: var(--av2-ok); }
+
+.reviews :global(.mrr-retest-list) { padding: 0 var(--av2-space-7); border: var(--av2-rule-w) solid var(--av2-mark); border-inline-start-width: 4px; background: var(--av2-warn-bg); }
+.reviews :global(.mrr-retest-list) summary { min-height: var(--av2-control-md); padding: var(--av2-space-5) 0; font-weight: var(--av2-fw-strong); cursor: pointer; }
+.reviews :global(.mrr-retest-list) p { margin: 0 0 var(--av2-space-4); font-size: var(--av2-fs-14); }
+
+.reviews :global(.mrr-roster-card) { display: grid; gap: var(--av2-space-6); min-width: 0; }
+.reviews :global(.mrr-bulkbar) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--av2-space-5) var(--av2-space-7); }
+.reviews :global(.mrr-selection),
+.reviews :global(.mrr-grade-tools),
+.reviews :global(.mrr-bulk-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4); }
+.reviews :global(.mrr-selection) label { display: inline-flex; align-items: center; gap: var(--av2-space-4); min-height: var(--av2-control-md); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+.reviews :is(:global(.mrr-selection), :global(.mrr-grade-tools)) > span { color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.reviews :is(:global(.mrr-grade-tools), :global(.mrr-publish-row), :global(.mrr-essay-actions)) select { width: auto; }
+.reviews :global(.mrr-skips) { padding: var(--av2-space-6) var(--av2-space-7); border: var(--av2-rule-w) solid var(--av2-mark); border-inline-start-width: 4px; background: var(--av2-warn-bg); font-size: var(--av2-fs-14); }
+.skipList { margin: var(--av2-space-3) 0 0; padding-inline-start: var(--av2-space-8); }
+.reviews code { font-family: var(--av2-font-mono); font-size: 0.92em; }
+
+.reviews :global(.mrr-roster) { min-width: 880px; }
+.reviews :global(.mrr-roster.mrr-roster) :is(th, td) { padding-inline: var(--av2-space-4); white-space: nowrap; }
+.reviews :global(.mrr-roster.mrr-roster) tbody td { padding-block: var(--av2-space-2); vertical-align: middle; }
+/* Writing and Speaking may take two lines so the status stays on screen at 1280. */
+.reviews :global(.mrr-roster.mrr-roster) tbody td:is(:nth-child(5), :nth-child(6)) { min-width: 96px; white-space: normal; }
+/* The name stays in view while the scores scroll sideways. */
+.reviews :global(.mrr-roster) :is(th, td):nth-child(2) { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--av2-surface); }
+.reviews :global(.mrr-roster) thead th:nth-child(2) { background: var(--av2-paper); }
+.reviews :global(.mrr-roster) tbody tr:global(.is-openable) { cursor: pointer; }
+.reviews :global(.mrr-roster) tbody tr:global(.is-retest) td { background: var(--av2-warn-bg); }
+.reviews :global(.mrr-roster) tbody tr:global(.is-openable):hover td { background: var(--av2-tint); }
+.reviews :global(.mrr-roster) td small { display: block; color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.reviews :global(.mrr-check) { display: inline-flex; align-items: center; justify-content: center; min-width: var(--av2-control-md); min-height: var(--av2-control-md); cursor: pointer; }
+.reviews :global(.mrr-student) { display: block; min-width: var(--av2-control-md); max-width: 210px; min-height: var(--av2-control-md); padding: 0; overflow: hidden; border: 0; background: none; color: var(--av2-link); font: inherit; font-weight: var(--av2-fw-strong); text-align: start; text-decoration: underline; text-overflow: ellipsis; text-underline-offset: 2px; white-space: nowrap; cursor: pointer; }
+.reviews :global(.mrr-student):disabled { color: var(--av2-ink); text-decoration: none; cursor: default; }
+.reviews :global(.mrr-na-btn.mrr-na-btn) { min-height: var(--av2-control-md); max-width: 200px; margin-block: var(--av2-space-3); white-space: normal; }
+.reviews :global(.mrr-flags) { display: flex; gap: var(--av2-space-3); }
+.reviews :global(.mrr-flags) label { display: inline-flex; align-items: center; justify-content: center; gap: var(--av2-space-2); min-width: var(--av2-control-md); min-height: var(--av2-control-md); padding: 0 var(--av2-space-3); border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); background: var(--av2-surface); font-size: var(--av2-fs-13); }
+
+.reviews :global(.mrr-detail) { display: grid; gap: var(--av2-space-7); min-width: 0; }
+.reviews :global(.mrr-detail-head) { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--av2-space-6); }
+.reviews :global(.mrr-detail-head) > div:nth-child(2) { flex: 1 1 260px; min-width: 0; }
+.reviews :global(.mrr-detail-head) h2 { margin-block-start: var(--av2-space-3); overflow-wrap: anywhere; }
+.reviews :global(.mrr-detail-head) p { margin: var(--av2-space-2) 0 0; color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.reviews :global(.mrr-detail-actions) { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); }
+.reviews :global(.mrr-tabs) { display: flex; flex-wrap: wrap; border-block-end: var(--av2-rule-w) solid var(--av2-rule); }
+.reviews :global(.mrr-tabs) button { min-height: var(--av2-control-md); padding: 0 var(--av2-space-7); border: 0; border-block-end: var(--av2-rule-strong-w) solid transparent; background: transparent; color: var(--av2-muted); font: inherit; font-size: var(--av2-fs-15); font-weight: var(--av2-fw-strong); cursor: pointer; }
+.reviews :global(.mrr-tabs) button:hover { background: var(--av2-tint); }
+.reviews :global(.mrr-tabs) button[aria-pressed='true'] { border-block-end-color: var(--av2-ink); color: var(--av2-ink); }
+.reviews :is(:global(.mrr-skill-panel), :global(.mrr-band-card)) { min-width: 0; padding: var(--av2-space-7); border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); background: var(--av2-surface); }
+.reviews :global(.mrr-skill-result) { display: grid; gap: var(--av2-space-6); min-width: 0; }
+.reviews :global(.mrr-skill-result) > p { margin: 0; }
+.reviews :global(.mrr-chips) { display: flex; flex-wrap: wrap; gap: var(--av2-space-3); }
+.reviews :global(.mrr-question-table) td { overflow-wrap: anywhere; }
+.reviews :global(.mrr-question-table) :is(:global(.is-ok), :global(.is-bad), :global(.is-blank)) { font-weight: var(--av2-fw-strong); white-space: nowrap; }
+.reviews :global(.mrr-question-table) :global(.is-ok) { color: var(--av2-ok); }
+.reviews :global(.mrr-question-table) :global(.is-bad) { color: var(--av2-danger); }
+.reviews :global(.mrr-question-table) :global(.is-blank) { color: var(--av2-muted); }
+
+.reviews :is(:global(.mrr-writing), :global(.mrr-speaking-grid)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--av2-space-7); }
+.reviews :global(.mrr-writing) article { display: grid; align-content: start; justify-items: start; gap: var(--av2-space-5); min-width: 0; padding: var(--av2-space-7); border: var(--av2-rule-w) solid var(--av2-rule); }
+.reviews :global(.mrr-writing) article > div:first-child { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--av2-space-4); width: 100%; }
+.reviews :global(.mrr-writing) article > p { margin: 0; color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.reviews :global(.mrr-writing) pre { max-width: 100%; max-height: 360px; margin: 0; overflow: auto; font-family: inherit; overflow-wrap: anywhere; white-space: pre-wrap; }
+.reviews :global(.mrr-essay-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4); }
+
+.reviews :global(.mrr-speaking) { display: grid; justify-items: start; gap: var(--av2-space-6); }
+.reviews :global(.mrr-speaking) > :is(label, div) { width: 100%; }
+.reviews :is(:global(.mrr-speaking) > label, :global(.mrr-speaking-grid) > label, :global(.mrr-comment)) { display: grid; align-content: start; gap: var(--av2-space-3); min-width: 0; font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+.reviews :global(.mrr-speaking-grid) > label { padding: var(--av2-space-6); border: var(--av2-rule-w) solid var(--av2-rule); }
+.reviews :global(.mrr-machine-bands) { margin: 0; padding: var(--av2-space-5) var(--av2-space-6); background: var(--av2-tint); font-size: var(--av2-fs-14); }
+.reviews :global(.mrr-session-links) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--av2-space-7); font-size: var(--av2-fs-14); }
+.reviews :global(.mrr-session-links) a { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
+
+.reviews :global(.mrr-band-card) { display: grid; gap: var(--av2-space-7); border-color: var(--av2-ink); }
+.reviews :global(.mrr-band-card) p { margin: 0; }
+.reviews :global(.mrr-band-card) > div:first-child { display: grid; gap: var(--av2-space-2); }
+.reviews :global(.mrr-band-card) > div:first-child > p:last-child,
+.reviews :global(.mrr-caveat) { max-width: 76ch; color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.reviews :global(.mrr-band-grid) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--av2-space-6); }
+.reviews :global(.mrr-band-grid) > label { display: grid; align-content: start; gap: var(--av2-space-3); min-width: 0; padding: var(--av2-space-6); border: var(--av2-rule-w) solid var(--av2-rule); }
+.reviews :global(.mrr-band-grid) > label > span { font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
+.reviews :global(.mrr-band-grid) small { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.reviews :global(.mrr-band-grid) em { display: flex; align-items: center; gap: var(--av2-space-4); font-size: var(--av2-fs-14); font-style: normal; }
+.reviews :global(.mrr-overall) strong { margin-inline-start: var(--av2-space-4); font-size: var(--av2-fs-24); font-variant-numeric: tabular-nums; }
+.reviews :global(.mrr-publish-row) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4); }
+
+/* The comment bank is shared with Writing grading and still has the old look; here it follows this page. */
+.reviews [data-comment-bank-scope] :is(button, input) { min-width: var(--av2-control-md); min-height: var(--av2-control-md); border: var(--av2-rule-w) solid var(--av2-control-border); border-radius: var(--av2-radius); background: var(--av2-surface); color: var(--av2-ink); font-family: inherit; font-size: var(--av2-fs-14); }
+.reviews [data-comment-bank-scope] :is(button, input):disabled { background: var(--av2-off); color: var(--av2-muted); }
+.reviews [data-comment-bank-scope] button:hover:not(:disabled) { background: var(--av2-tint); }
+.reviews [data-comment-bank-scope] > div + div { border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); background: var(--av2-paper); }
+.reviews [data-comment-bank-scope] p { color: var(--av2-muted); font-size: var(--av2-fs-13); font-weight: var(--av2-fw-regular); }
+.reviews [data-comment-bank-scope] p[role='alert'] { color: var(--av2-danger); }
+
+.reviews :is(button, a, select, input, textarea, summary):focus-visible,
+.reviews [role='region']:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
+.dialogBody { display: grid; gap: var(--av2-space-6); }
+.dialogBody p { margin: 0; }
+
+@media (max-width: 900px) {
+  .reviews :global(.mrr-summary) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .reviews :is(:global(.mrr-pipeline), :global(.mrr-band-grid)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .reviews :is(:global(.mrr-writing), :global(.mrr-speaking-grid), :global(.mrr-band-grid)) { grid-template-columns: minmax(0, 1fr); }
+  .reviews :global(.mrr-summary) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reviews :global(.mrr-tabs) button { flex: 1 1 auto; padding: 0 var(--av2-space-3); }
+}

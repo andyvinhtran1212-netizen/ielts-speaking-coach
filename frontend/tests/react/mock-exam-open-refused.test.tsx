@@ -91,6 +91,8 @@ describe.each([['old frame', false], ['new frame', true]] as const)('mock exam n
 
   it.each([
     ['this test was already taken', refuse(409, 'Bạn đã hoàn thành kỳ thi này.'), [row({ code: 'mock-new', status: 'registered' })], 'Bạn đã hoàn thành kỳ thi này.'],
+    ['this test was already taken while another one is live', refuse(409, 'Bạn đã làm kỳ thi này.'),
+      [row(), row({ sitting_id: 'sit-done', code: 'mock-new', status: 'released' })], 'Bạn đã làm kỳ thi này.'],
     ['Listening is not ready', refuse(409, 'Phần Listening chưa sẵn sàng.'), [], 'Phần Listening chưa sẵn sàng.'],
     ['the other test only waits for Speaking', refuse(409, BUSY), [row({ status: 'speaking_pending' })], BUSY],
     ['the list cannot be read', refuse(409, BUSY), new TypeError('Failed to fetch'), BUSY],

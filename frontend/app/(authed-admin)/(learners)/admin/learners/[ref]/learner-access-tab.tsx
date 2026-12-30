@@ -352,7 +352,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged,
         <div className="lp-danger__row">
           <div>
             <strong>Khoá tài khoản</strong>
-            <p className="la-note">Hiện chỉ khoá được tài khoản quản trị viên và giảng viên, ở trang Người dùng. Học viên nghỉ học: dùng Lưu trữ học viên và chọn khoá luôn tài khoản.</p>
+            <p className="la-note">Hiện chỉ khoá được tài khoản quản trị viên và giảng viên, ở <a href={userId ? `/admin/users?user=${encodeURIComponent(userId)}` : '/admin/users'}>trang Người dùng</a>. Học viên nghỉ học: dùng Lưu trữ học viên và chọn khoá luôn tài khoản.</p>
           </div>
           <button type="button" className="adm-btn-secondary" disabled>Khoá tài khoản</button>
         </div>
