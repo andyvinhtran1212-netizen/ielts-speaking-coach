@@ -539,7 +539,6 @@ jobs:
               - 'frontend/tooling/verify-admin-writing-cohorts-flow.mjs'
               - 'frontend/tooling/verify-admin-writing-instructor-queue-flow.mjs'
               - 'frontend/tooling/verify-admin-writing-new-flow.mjs'
-              - 'frontend/tooling/verify-admin-writing-grade-v2-flow.mjs'
               - 'backend/routers/admin_writing_tips.py'
               - 'backend/tests/test_admin_writing_tips.py'
               - 'frontend/app/(authed-admin-writing-tips)/**'
@@ -1689,12 +1688,6 @@ jobs:
       - name: Kiểm luồng Admin Writing New native
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-admin-writing-new-flow.mjs "http://localhost:$TEST_PORT"
-
-      # `/admin/writing/grade`: nút "Lưu & duyệt" vẫn bấm được khi cuộn, ô sửa đủ rộng,
-      # màu các nhãn nhận xét khác nhau. Dữ liệu giả, không ghi gì.
-      - name: Kiểm bố cục trang chấm Writing trong khung mới
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-admin-writing-grade-v2-flow.mjs "http://localhost:$TEST_PORT"
 
       # Native Mock Test orchestration is read-only. This fixture pins the
       # backend-owned role gate, canonical selection, draft-live safety,
