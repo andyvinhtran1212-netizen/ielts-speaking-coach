@@ -234,6 +234,27 @@ it('old page opened on another tab: an empty bank still asks for the drafts it l
   await screen.findByText(TITLE);
 });
 
+it.each([
+  ['a kept draft', [session()], false],
+  ['no kept draft', [], true],
+  ['a kept draft without words', [session({ word_count: 0 })], true],
+])('old page, normal menu, empty bank with %s', async (_name, sessions, tabHidden) => {
+  replies[BANK] = { enabled: true, prompts: [] };
+  replies[ELIGIBILITY] = eligibility(sessions);
+  query.value = '';
+  window.history.replaceState(null, '', '/writing/dashboard');
+  render(<><WritingShell /><WritingBehavior /></>);
+  const tab = document.getElementById('tab-prompt-bank') as HTMLButtonElement;
+  await waitFor(() => expect(reads).toContain(ELIGIBILITY));
+  await act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
+  expect(tab.hidden).toBe(tabHidden);
+  if (tabHidden) return;
+  fireEvent.click(tab);
+  openRow(await row());
+  await waitFor(() => expect(box()?.value).toBe(TEXT));
+  expect(document.getElementById('content-prompt-bank')?.classList.contains('hidden')).toBe(false);
+});
+
 it('signing out clears the draft from the old page', async () => {
   query.value = 'tab=prompt-bank';
   window.history.replaceState(null, '', '/writing/dashboard?tab=prompt-bank');

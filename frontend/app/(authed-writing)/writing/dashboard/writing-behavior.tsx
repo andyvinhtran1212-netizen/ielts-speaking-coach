@@ -1414,9 +1414,12 @@ function spHooks(): SelfPracticeUiHooks {
 function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   ps.pbRendered = true;
   renderSelfPracticeBanner($, ps.selfPractice);
-  renderRemovedDrafts($('pb-removed-drafts'), removedPromptDrafts({
+  const removedDrafts = removedPromptDrafts({
     prompts: ps.allPrompts, enabled: ps.promptBankEnabled, eligibility: ps.selfPractice,
-  }));
+  });
+  renderRemovedDrafts($('pb-removed-drafts'), removedDrafts);
+  // An empty bank keeps its tab while it still holds a draft: there is no other way to it.
+  syncPromptBankEntrypoints(ps.promptBankEnabled && (ps.allPrompts.length > 0 || removedDrafts.length > 0));
   const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
   const topics = promptBankTopics(ps.allPrompts);
   const difficulties = promptBankDifficulties(ps.allPrompts);

@@ -48,6 +48,37 @@ async function readBank(signal: AbortSignal): Promise<Bank> {
   return { enabled: (bank as { enabled?: boolean }).enabled === true, prompts, eligibility, essays };
 }
 
+/**
+ * The bank's turns. Once they are used up, `reset_at` brings them back: they are read
+ * again then, or on the next return to a tab that slept through it. A failed read keeps
+ * what is known. Only the turns are read, so an open prompt or draft stays open.
+ */
+function useTurns(bank: Bank | null): Eligibility | null {
+  const [later, setLater] = useState<{ bank: Bank; eligibility: Eligibility } | null>(null);
+  const eligibility = later && later.bank === bank ? later.eligibility : bank?.eligibility ?? null;
+  const resetAt = eligibility && eligibility.remaining <= 0 && eligibility.resetAt ? Date.parse(eligibility.resetAt) : NaN;
+  useEffect(() => {
+    if (!bank || Number.isNaN(resetAt)) return undefined;
+    const controller = new AbortController();
+    let reading = false;
+    const read = async () => {
+      if (reading || Date.now() < resetAt) return;
+      reading = true;
+      const next = await withDeadline(getBrowserJson('/api/writing/self-practice/eligibility', undefined, controller.signal))
+        .then(normalizeSelfPracticeEligibility, () => null);
+      reading = false;
+      if (next && !controller.signal.aborted) setLater({ bank, eligibility: next });
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') void read(); };
+    const wait = resetAt - Date.now();
+    // A second late, so the server's day has turned too.
+    const timer = wait > 0 ? setTimeout(() => void read(), wait + 1000) : undefined;
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [bank, resetAt]);
+  return eligibility;
+}
+
 function creditCopy(raw: unknown): string | null {
   const line = creditsLine(normalizeSkillHub(raw, 'writing')?.credits ?? null, 'writing');
   if (!line || line.kind === 'not_metered') return null;
@@ -95,6 +126,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   const credits = useListLoad(`writing-bank-credits:${accountId}`, async (signal) => (
     creditCopy(await getBrowserJson('/api/student/skill-hub', new URLSearchParams({ skill: 'writing' }), signal))
   )).state;
+  const turns = useTurns(state.status === 'ready' ? state.data : null);
   /** This page added the entry, so closing is Back; a shared link only drops `prompt`. */
   const pushedPrompt = useRef(false);
 
@@ -140,12 +172,13 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   } else if (!state.data.prompts.length) {
     body = (
       <>
-        <RemovedDrafts drafts={removedPromptDrafts(state.data)} />
+        <RemovedDrafts drafts={removedPromptDrafts({ ...state.data, eligibility: turns })} />
         <PageState kind="empty" title="Chưa có đề nào" body="Đề mới sẽ hiện ở đây khi được phát hành." />
       </>
     );
   } else {
-    const { prompts, eligibility, essays } = state.data;
+    const { prompts, essays } = state.data;
+    const eligibility = turns;
     const taskCounts = promptBankTaskCounts(prompts);
     const topics = promptBankTopics(prompts);
     const difficulties = promptBankDifficulties(prompts);
@@ -222,7 +255,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
             <FilterSelect label="Độ khó" value={valueOf(difficulty)} options={options(difficulties, facets.difficulties)} onChange={chip('difficulty')} />
           ) : null}
         </FilterBar>
-        <RemovedDrafts drafts={removedPromptDrafts(state.data)} />
+        <RemovedDrafts drafts={removedPromptDrafts({ ...state.data, eligibility: turns })} />
         {matches.length ? (
           <div onClick={openPrompt}>
             <PagedList

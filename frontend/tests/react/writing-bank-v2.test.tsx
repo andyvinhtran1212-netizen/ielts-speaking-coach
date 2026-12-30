@@ -361,3 +361,46 @@ it('phone: no status when the history is unknown; turning to a wider screen puts
   expect(group('Task').getByRole('button', { name: 'Task 2' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Bộ lọc' })).toBeNull();
 });
+
+// The turns come back at `reset_at`; the list must not wait for a reload (item 961).
+const RESET = '2026-12-31T00:00:00+07:00';
+const usedUp = { ...ELIGIBLE, used: 3, remaining: 0, reset_at: RESET };
+const turnsBack = { ...ELIGIBLE, used: 0, remaining: 3, reset_at: '2027-01-01T00:00:00+07:00' };
+const canWrite = () => Boolean(within(row('Old Letters')).queryByRole('link', { name: /^Viết bài/ }));
+const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+it('left open past 00:00 with no turn left, the list opens by itself and keeps the open prompt', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse(RESET) - 60_000 });
+  try {
+    replies['/api/writing/self-practice/eligibility'] = usedUp;
+    open('?tab=prompt-bank&prompt=p-new');
+    await table();
+    expect(canWrite()).toBe(false);
+    await settle(30_000);
+    replies['/api/writing/self-practice/eligibility'] = turnsBack;
+    expect(canWrite()).toBe(false);
+    await settle(32_000);
+    expect(canWrite()).toBe(true);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'Viết bài' })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/đã nộp đủ 3 bài/);
+  } finally { vi.useRealTimers(); }
+});
+
+it('a tab that slept through 00:00 reads on return; a failed read keeps the lock and the next return tries again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse(RESET) + 5_000 });
+  try {
+    replies['/api/writing/self-practice/eligibility'] = usedUp;
+    open('?tab=prompt-bank');
+    await table();
+    replies['/api/writing/self-practice/eligibility'] = new Error('offline');
+    fireEvent(document, new Event('visibilitychange'));
+    await settle(50);
+    expect(canWrite()).toBe(false);
+    expect(document.body.textContent).toMatch(/đã nộp đủ 3 bài/);
+    replies['/api/writing/self-practice/eligibility'] = turnsBack;
+    fireEvent(document, new Event('visibilitychange'));
+    await settle(50);
+    expect(canWrite()).toBe(true);
+  } finally { vi.useRealTimers(); }
+});
