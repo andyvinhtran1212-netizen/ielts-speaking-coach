@@ -41,7 +41,7 @@ beforeEach(() => {
   learnerMe.current = { status: 'loading', me: null };
   docReplace = vi.spyOn(documentNavigation, 'replace').mockImplementation(() => {});
 });
-afterEach(() => { cleanup(); replace.mockReset(); docReplace.mockRestore(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); replace.mockReset(); docReplace.mockRestore(); });
 
 it('four skill cards in the order Speaking, Writing, Listening, Reading, to the existing hubs, with no band or credit count', async () => {
   install(async () => today({ resume: RESUME }));
@@ -207,6 +207,8 @@ const CLASS_LINES = [
 ] as const;
 
 it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  // Dates outside the current year carry the year, so the clock is pinned to the year of the data.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T03:00:00Z') });
   install(async () => today({ resume: [{ ...RESUME[0], ...fields }] }));
   render(<PracticeHubPage accountId="learner-1" />);
   const block = await screen.findByRole('region', { name: 'Làm tiếp' });
