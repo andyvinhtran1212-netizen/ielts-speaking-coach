@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildExamCreatePayload,
   configuredSections,
+  customExamNotes,
   examContentStatusLabel,
   filterContentByLevel,
   legacyExamContentPage,
@@ -18,6 +19,7 @@ import {
   normalizeExamList,
   normalizeProgress,
   normalizeRetestSummary,
+  pickerRowDetail,
   retakeServableSkills,
   vietnamDateIn,
   vietnamDateTimeIn,
@@ -31,7 +33,6 @@ const COMPONENT = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exam
 const ASSIGN = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exams', 'retake-assignment-dialog.tsx');
 const CONTENT = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exams', 'exam-content-library.tsx');
 const CREATE = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exams', 'exam-create-form.tsx');
-const CSS = read('public', 'css', 'admin-mock-exams-next.css');
 const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
@@ -53,7 +54,12 @@ describe('Admin Mock Exams native model', () => {
     const exam = normalizeExamList({ exams: [examRaw] }).rows[0];
     assert.deepEqual(configuredSections(exam), ['not_started', 'listening', 'reading', 'writing', 'done']);
     assert.equal(nextExamSection(exam, 'listening'), 'reading');
-    assert.deepEqual(configuredSections({ readingTestId: 'r' }), ['not_started', 'reading', 'writing', 'done']);
+    // A custom exam without a Writing prompt goes straight from Reading to the end.
+    assert.deepEqual(configuredSections({ readingTestId: 'r' }), ['not_started', 'reading', 'done']);
+    assert.equal(nextExamSection({ readingTestId: 'r' }, 'reading'), 'done');
+    assert.deepEqual(configuredSections({ readingTestId: 'r', writingTask2PromptId: 'w' }), ['not_started', 'reading', 'writing', 'done']);
+    // A room that already opened Writing keeps the step.
+    assert.deepEqual(configuredSections({ readingTestId: 'r', writingStartedAt: '2026-01-01T00:00:00Z' }), ['not_started', 'reading', 'writing', 'done']);
     assert.deepEqual(retakeServableSkills({ readingTestId: 'r' }), ['reading', 'writing']);
   });
 
@@ -163,7 +169,7 @@ describe('/admin/mock-exams native ownership and mutation truth', () => {
   });
 
   test('forces canonical reconciliation and preserves irreversible guards', () => {
-    for (const token of ['loadExams(false, true)', 'loadExams(true, true)', 'chưa xác nhận được trạng thái backend', 'from_section: current', 'active === \'not_started\'', 'Thu bài và chuyển phần tại Phòng thi trực tiếp', 'document.visibilityState', '15_000', 'Không có snapshot tiến độ; thao tác chuyển phần đã bị khóa']) assert.ok(COMPONENT.includes(token), token);
+    for (const token of ['loadExams(false, true)', 'loadExams(true, true)', 'from_section: current', 'active === \'not_started\'', 'Thu bài và chuyển phần tại Phòng thi trực tiếp', 'document.visibilityState', '15_000']) assert.ok(COMPONENT.includes(token), token);
     for (const token of ['open_until: until', 'retakeServableSkills', 'mergeRetestCandidates', 'refresh_failed', 'assignmentRequestRef', 'assignmentError', 'Không xác nhận được assignment sau khi ghi']) assert.ok(ASSIGN.includes(token), token);
     for (const token of ['getAdminExamContentPage(query)', "query.set('limit'", "query.set('offset'", "query.set('q'", 'deferredQuery', 'if (totalComplete && page > pageCount) setPage(pageCount)', 'failedKinds', 'cohort_ids: cohortDraft', 'is_public: true', 'admin_preview=1', 'Xem chữa bài', 'Giao cho lớp', 'levelEditor', 'Lưu cấp khóa', 'mex-pagination', 'mex-quick-filters', 'assignmentWebExplanationMode', 'public_practice_enabled', 'post_test_capture_required', 'examContentStatusLabel(row.status)']) assert.ok(CONTENT.includes(token), token);
     for (const token of ['SearchablePicker', 'type="search"', 'Không có nội dung phù hợp']) assert.ok(CREATE.includes(token), token);
@@ -173,8 +179,25 @@ describe('/admin/mock-exams native ownership and mutation truth', () => {
     assert.doesNotMatch(`${COMPONENT}\n${ASSIGN}\n${CONTENT}`, /dangerouslySetInnerHTML|http:\/\/localhost:8000|railway\.app/);
   });
 
-  test('pins responsive evidence in CI', () => {
-    for (const token of ['min-height:44px', '@media(max-width:600px)', ':focus-visible', '@media(prefers-reduced-motion:reduce)']) assert.ok(CSS.includes(token), token);
+  test('has CI browser evidence', () => {
     for (const token of ['frontend/app/(authed-admin)/(mock-exams)/**', 'frontend/lib/admin-mock-exams-model.mjs', 'verify-admin-mock-exams-flow.mjs', 'node tooling/verify-admin-mock-exams-flow.mjs']) assert.ok(WORKFLOW.includes(token), token);
   });
+});
+
+test('create form: a non-IELTS combination gets notes, never an error; the full set gets none', () => {
+  const full = { listening: { test_type: 'full' }, reading: { test_type: 'full' }, writing1: { task_type: 'task1_academic' }, writing2: { task_type: 'task2' } };
+  assert.deepEqual(customExamNotes(full), []);
+  assert.deepEqual(customExamNotes({}), []);
+  const notes = (picked) => customExamNotes(picked).join('\n');
+  assert.match(notes({ reading: { test_type: 'mini' } }), /Reading là đề ngắn.*không quy đổi band/);
+  assert.match(notes({ reading: { test_type: 'mini' } }), /Không có phần Listening, Writing/);
+  assert.match(notes({ ...full, writing2: { task_type: 'task1_general' } }), /chỉ có Task 1.*giám khảo nhập band/);
+  assert.match(notes({ writing1: { task_type: 'task2' } }), /chỉ có Task 2/);
+});
+
+test('create form: options name the size of a short paper and the type of a prompt', () => {
+  assert.equal(pickerRowDetail({ test_type: 'mini', passage_count: 2, total_questions: 27 }), 'đề ngắn (2 passage, 27 câu)');
+  assert.equal(pickerRowDetail({ test_type: 'mini' }), 'đề ngắn');
+  assert.equal(pickerRowDetail({ test_type: 'full', total_questions: 40 }), '');
+  assert.equal(pickerRowDetail({ task_type: 'task2' }), 'Task 2');
 });

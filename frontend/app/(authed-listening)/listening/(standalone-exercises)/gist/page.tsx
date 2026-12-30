@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 
+import { ListeningDrillSwitch } from '@/components/learner/listening-drill/listening-drill-switch';
+
 import { ListeningStandaloneWorkspace } from '../_components/listening-standalone-workspace';
 
 export const metadata: Metadata = {
@@ -8,5 +10,10 @@ export const metadata: Metadata = {
 };
 
 export default function ListeningGistPage() {
-  return <><aver-chrome active="listening" /><ListeningStandaloneWorkspace mode="gist" /></>;
+  return (
+    <ListeningDrillSwitch page="gist">
+      <aver-chrome active="listening" />
+      <ListeningStandaloneWorkspace mode="gist" />
+    </ListeningDrillSwitch>
+  );
 }

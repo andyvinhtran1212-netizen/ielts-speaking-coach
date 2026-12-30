@@ -64,6 +64,18 @@ it('"Làm tiếp" lists the resume rows from Today', async () => {
   expect(getWith).toHaveBeenCalledWith('/api/student/today?view=resume', undefined, expect.anything());
 });
 
+it('D-153: an assigned Writing draft is a row of its own kind', async () => {
+  const draft = { kind: 'writing', title: 'Cities and cars', href: '/writing/dashboard?view=all&assignment_id=wa-1', progress: null };
+  install(async () => today({ resume: [draft, ...RESUME] }));
+  render(<PracticeHubPage accountId="learner-1" />);
+  const block = await screen.findByRole('region', { name: 'Làm tiếp' });
+  const rows = within(block).getAllByRole('listitem');
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByText('Writing · bản nháp')).toBeTruthy();
+  expect(within(rows[0]).getByText('Cities and cars')).toBeTruthy();
+  expect(within(rows[0]).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe(draft.href);
+});
+
 it('nothing in progress: no "Làm tiếp" block, the cards stay', async () => {
   install(async () => today());
   const { container } = render(<PracticeHubPage accountId="learner-1" />);
@@ -184,4 +196,22 @@ it('another tab signing out removes the learner’s practice data and sends this
   expect(screen.queryByText('Test 2')).toBeNull();
   expect(docReplace).toHaveBeenCalledExactlyOnceWith('/login');
   expect(getWith).toHaveBeenCalledTimes(1);
+});
+
+/** Item 927: [what, the two server fields, the line]. */
+const CLASS_LINES = [
+  ['still open', { class_due_at: '2026-12-25T12:00:00Z', class_closed: false }, 'Bài của lớp · hạn 19:00, 25/12'],
+  ['past the deadline', { class_due_at: '2026-12-25T12:00:00Z', class_closed: true }, 'Đã quá hạn nộp cho lớp. Bạn vẫn làm tiếp được để luyện.'],
+  ['fields left out', {}, null],
+  ['fields empty', { class_due_at: null, class_closed: null }, null],
+] as const;
+
+it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  install(async () => today({ resume: [{ ...RESUME[0], ...fields }] }));
+  render(<PracticeHubPage accountId="learner-1" />);
+  const block = await screen.findByRole('region', { name: 'Làm tiếp' });
+  const row = within(block).getByRole('listitem');
+  expect(within(row).getByRole('link', { name: 'Làm tiếp' })).toBeTruthy();
+  if (line) expect(within(row).getByText(line)).toBeTruthy();
+  else expect(row.textContent).not.toMatch(/lớp|hạn/);
 });

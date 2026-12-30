@@ -29,6 +29,7 @@ from fastapi import HTTPException
 
 from database import supabase_admin
 from services import learner_attention, test_data_visibility
+from services.name_search import fold
 from services.class_membership_service import active_memberships_for_students
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,10 @@ class Person:
         return f"u-{self.user['id']}" if self.user else f"s-{self.student['id']}"
 
     @property
+    def user_id(self) -> Optional[str]:
+        return str(self.user["id"]) if self.user else None
+
+    @property
     def student_id(self) -> Optional[str]:
         return str(self.student["id"]) if self.student else None
 
@@ -66,16 +71,10 @@ class Person:
 
     def attention_input(self) -> dict[str, Any]:
         return {"key": self.ref, "student_id": self.student_id,
-                "user_id": str(self.user["id"]) if self.user else None,
+                "user_id": self.user_id,
                 "has_account": self.user is not None,
                 "last_active_at": (self.user or {}).get("last_seen_at"),
                 "account_created_at": (self.user or {}).get("created_at")}
-
-
-def fold(text: Any) -> str:
-    """Lower case without Vietnamese accents, for search and sorting."""
-    value = unicodedata.normalize("NFD", str(text or "")).replace("đ", "d").replace("Đ", "D")
-    return "".join(ch for ch in value if not unicodedata.combining(ch)).lower().strip()
 
 
 def sort_key(person: Person) -> tuple[str, str, str]:

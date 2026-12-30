@@ -20,6 +20,8 @@ export type BandValue = number | string | null;
 
 export interface WritingTask {
   task?: string | null;
+  /** "Task 1", "Task 2", or "Task 1A"/"Task 1B" for two tasks of one type. */
+  label?: string | null;
   state?: string | null;
   essay_id?: string | null;
   word_count?: number | null;
@@ -115,6 +117,9 @@ function bandPercent(value: BandValue | undefined) {
 }
 
 function taskLabel(task: WritingTask) {
+  // The server names each task by its prompt type: a custom exam may set two
+  // Task 1s, or a single Task 2 in the first slot.
+  if (task.label) return task.label;
   const key = textOf(task.task);
   return TASK_LABELS[key] || key;
 }
@@ -497,7 +502,9 @@ export function ResultContent({ data, sittingId, sittings = null, v2 = false }: 
           ) : null}
           {weakest ? (
             <p className="trf-next-hints__weakest" data-testid="mock-weakest-skill">
-              Kỹ năng thấp nhất: {weakest.label} ({weakest.bandText}) ·{' '}
+              {weakest.allTied
+                ? null
+                : `${weakest.tiedCount > 1 ? 'Một trong các kỹ năng' : 'Kỹ năng'} thấp nhất: ${weakest.label} (${weakest.bandText}) · `}
               <a className="trf-next-hints__link" href={weakest.href}>
                 Luyện {weakest.label} →
               </a>

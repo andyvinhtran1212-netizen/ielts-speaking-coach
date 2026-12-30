@@ -1,17 +1,19 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { primaryReportWikiTarget } from '@/lib/grammar-checkup-review-links.mjs';
 import { grammarLessonSourcesText } from '@/lib/learning-labels.mjs';
 import type { ApiGetJson, ApiPostJson } from '@/lib/openapi-contract';
+import { LastCheckupAccount } from './last-account';
 
 type Session = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}'>;
 type NextResponse = ApiPostJson<'/api/grammar/diagnostics/sessions/{session_id}/next'>;
 type Item = NonNullable<NextResponse['item']>;
 type AnswerResponse = ApiPostJson<'/api/grammar/diagnostics/sessions/{session_id}/responses'>;
-type Report = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}/report'>;
+export type Report = ApiGetJson<'/api/grammar/diagnostics/sessions/{session_id}/report'>;
 type Availability = ApiGetJson<'/api/grammar/diagnostics/availability'>;
 
 function messageOf(caught: unknown) {
@@ -19,7 +21,8 @@ function messageOf(caught: unknown) {
   return String(caught || 'Có lỗi xảy ra.');
 }
 
-export function GrammarCheckup() {
+/** The whole check-up run (boot, start, answer, report), for both trees. */
+export function useGrammarCheckup() {
   const router = useRouter();
   const search = useSearchParams();
   const assignmentItem = search?.get('assignment_item') || '';
@@ -44,8 +47,10 @@ export function GrammarCheckup() {
   // still in flight for the previous one.
   const account = status === 'signed-in' ? user?.id || '' : '';
   const bootedFor = useRef('');
+  const lastAccount = useContext(LastCheckupAccount);
   const generation = useRef(0);
   const [owner, setOwner] = useState('');
+  const [bootVersion, setBootVersion] = useState(0);
 
   // U-03: fail closed for signed-out visitors (ADR-011) — replace() like
   // /profile so Back cannot restore the private shell.
@@ -82,8 +87,10 @@ export function GrammarCheckup() {
     // window.api. A direct load used to call window.api.get before the script
     // arrived and showed "Cannot read properties of undefined (reading 'get')".
     if (!account || bootedFor.current === account) return;
-    const switched = bootedFor.current !== '';
+    const previous = bootedFor.current || lastAccount?.current || '';
+    const switched = previous !== '' && previous !== account;
     bootedFor.current = account;
+    if (lastAccount) lastAccount.current = account;
     const gen = ++generation.current;
     setOwner(account);
     // A session id in the URL belongs to the previous account.
@@ -115,7 +122,7 @@ export function GrammarCheckup() {
         setPhase(availability.assigned_only ? 'assigned-only' : 'setup');
       } catch (caught) { if (gen === generation.current) { setError(messageOf(caught)); setPhase('error'); } }
     })();
-  }, [account, assignmentItem, enterSession, requestedSession, requestedView, router, showReport]);
+  }, [account, assignmentItem, bootVersion, enterSession, lastAccount, requestedSession, requestedView, router, showReport]);
 
   const start = async () => {
     if (busy) return;
@@ -152,9 +159,28 @@ export function GrammarCheckup() {
     finally { if (gen === generation.current) setBusy(false); }
   };
 
-  // Until signed in, render only the neutral loading state: no error box or
-  // setup screen may flash before the signed-out redirect (U-03 / G-01).
-  if (status !== 'signed-in' || owner !== account || phase === 'loading') return <main className="gd-shell"><div className="gd-empty">Đang mở Grammar Check-up…</div></main>;
+  /** Opens the same link again after a failed boot. */
+  const retry = () => {
+    bootedFor.current = '';
+    setPhase('loading'); setError(''); setBootVersion((value) => value + 1);
+  };
+
+  return {
+    // Until signed in, only the neutral loading state: no error box or setup
+    // screen may flash before the signed-out redirect (U-03 / G-01).
+    phase: status !== 'signed-in' || owner !== account ? 'loading' as const : phase,
+    session, item, report, selected, setSelected, busy, error,
+    mode, setMode, module, setModule, length, setLength, start, answer, retry,
+  };
+}
+
+export function GrammarCheckup() {
+  const {
+    phase, session, item, report, selected, setSelected, busy, error,
+    mode, setMode, module, setModule, length, setLength, start, answer,
+  } = useGrammarCheckup();
+
+  if (phase === 'loading') return <main className="gd-shell"><div className="gd-empty">Đang mở Grammar Check-up…</div></main>;
   if (phase === 'error') return <main className="gd-shell"><div className="gd-empty gd-error" role="alert"><strong>Không mở được Grammar Check-up.</strong><p>{error}</p><a className="av-button av-button-secondary" href="/course/assigned">Quay lại Lớp học</a></div></main>;
   if (phase === 'assigned-only') return <main className="gd-shell"><div className="gd-empty"><strong>Grammar Check-up đang ở giai đoạn giao qua lớp.</strong><p>Hãy mở bài Grammar giáo viên đã giao trong Lớp học. Chế độ tự luyện công khai sẽ được mở ở một đợt riêng sau khi hoàn tất đánh giá thực tế.</p><a className="av-button av-button-primary" href="/course/assigned">Mở Lớp học</a></div></main>;
 
@@ -191,7 +217,7 @@ export function GrammarCheckup() {
         <p className="gd-save">Câu trả lời được lưu sau mỗi câu · có thể quay lại sau</p>
         <section className="gd-question" aria-labelledby="gd-question-text">
           <div className="gd-question-meta"><span>{item.phase === 'BASELINE' ? 'Sàng lọc' : 'Xác nhận'}</span><span>Chọn một đáp án</span></div>
-          <h2 id="gd-question-text">{item.prompt}</h2>
+          <h2 id="gd-question-text"><InlineBold text={item.prompt} /></h2>
           <div className="gd-options" role="radiogroup" aria-label="Các lựa chọn">
             {item.options.map((option, index) => <button key={`${index}-${option}`} type="button" role="radio" className={selected === index ? 'is-selected' : ''} aria-checked={selected === index} onClick={() => setSelected(index)}><b>{String.fromCharCode(65 + index)}</b><span>{option}</span></button>)}
           </div>
@@ -211,7 +237,7 @@ export function GrammarCheckup() {
         <section className="gd-report-section"><div className="gd-section-title"><span>01</span><div><p>Ưu tiên ôn tập</p><h2>Tập trung tối đa ba điểm gốc</h2></div></div>{report.priorities.length ? <div className="gd-priority-list">{report.priorities.map((priority, index) => {
           const suggestedLessons = grammarLessonSourcesText(priority.lesson_sources);
           return <article className="gd-priority" key={priority.attribute_id}><div className="gd-priority-no">{index + 1}</div><div><div className="gd-priority-head"><span>Trọng tâm ôn tập</span><span>{priority.confidence_label}</span></div><h3>{priority.title}</h3><p>{priority.observed_pattern}</p><p className="gd-risk">{priority.risk}</p>{priority.contrast_example && <code>{priority.contrast_example}</code>}<p><strong>Bước tiếp theo:</strong> {priority.next_action}</p><div className="gd-evidence">{priority.evidence_status.independent_items} mẫu độc lập{suggestedLessons ? ` · ${suggestedLessons}` : ''}</div>{priority.route_id && <a className="av-button av-button-secondary" href={`/course/grammar-checkup/review/${encodeURIComponent(priority.route_id)}?session=${encodeURIComponent(report.session_id)}`}>Mở tuyến ôn</a>}</div></article>;
-        })}</div> : <div className="gd-empty">Chưa có điểm yếu đủ bằng chứng để đưa vào top ưu tiên.</div>}</section>
+        })}</div> : <div className="gd-empty">Chưa có điểm yếu đủ bằng chứng để đưa vào top ưu tiên.</div>}{typeof report.hidden_review_count === 'number' && report.hidden_review_count > 0 && <p className="gd-meta">Còn {report.hidden_review_count} nhóm khác cũng nên ôn. Bắt đầu từ nhóm nền này trước.</p>}</section>
         <section className="gd-report-grid"><div><p className="gd-kicker">Điểm đang làm được</p><h2>Tín hiệu tích cực</h2>{report.strengths.length ? report.strengths.map((row) => <div className="gd-mini-card" key={row.attribute_id}><strong>{row.title}</strong><span>{row.state === 'CONFIRMED_STRENGTH' ? 'Đã xác nhận' : 'Tạm thời'} · {row.independent_items} mẫu</span></div>) : <p>Chưa có vùng đủ bằng chứng để gọi là điểm mạnh.</p>}</div><div><p className="gd-kicker">Cần thêm bằng chứng</p><h2>Chưa kết luận</h2><div className="gd-tags">{report.insufficient_evidence.map((row) => <span key={row.attribute_id}>{row.title}</span>)}</div></div></section>
         <div className="gd-note"><strong>Phần viết tạo câu:</strong> {report.productive_note}</div>
         <div className="gd-report-actions"><a className="av-button av-button-secondary" href={wikiTarget.href}>{wikiTarget.label}</a><a className="av-button av-button-secondary" href="/grammar/exercises">Luyện quiz ngữ pháp</a>{report.assigned ? <a className="av-button av-button-primary" href="/course/assigned">Quay lại Lớp học</a> : <a className="av-button av-button-primary" href="/course/grammar-checkup">Làm lượt mới</a>}</div>

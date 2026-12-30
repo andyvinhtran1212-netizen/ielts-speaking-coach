@@ -1,0 +1,9 @@
+# UI States — `CONTENTVERSIONS-0109` (`Mục 727 · D-863, D-873`)
+
+> Áp dụng cho V2 (luồng nhập/thay đề) và V3 (thẻ Lịch sử và lọc danh sách). V1 không có giao diện.
+
+| Surface | Loading | Empty | Success | Error/retry | Permission | Responsive/theme/a11y |
+| --- | --- | --- | --- | --- | --- | --- |
+| Admin — màn Thay đề / Dry-run (V2) | Khoá nút xác nhận khi đang chạy kiểm hoặc gọi RPC | Chưa chọn tệp nhập | Dry-run nêu rõ: `"sẽ thay bản n, bản cũ vào lịch sử, giữ x bài nộp"`; cảnh báo `"bản mới chưa có lời giải"`; hỏi riêng mật khẩu/link chia sẻ | `409` khi còn bài giao/kỳ thi/lượt dở (lưu nháp bản mới, nói rõ đang vướng gì) hoặc trùng thay đồng thời; lỗi chép `content_change_log` thì không sửa | Chỉ admin | Đủ label form, focus và `role="alert"` ở `1280`/`390px` sáng/tối |
+| Admin — thẻ Lịch sử trên chi tiết đề (V3) | Khung chờ danh sách phiên bản | Chỉ có 1 bản hiện hành, ghi rõ chưa có bản cũ | Liệt kê từng bản: số bản, ngày, người thay, lý do, số lượt làm; mở xem bản cũ chỉ đọc; nút `"Dùng lại bản này"` | `409` khi không thể đổi vai do còn vướng; không lộ `before` của `content_change_log` | Chỉ admin | Thao tác bàn phím đầy đủ trên bảng và nút `"Dùng lại bản này"` ở `1280`/`390px` |
+| Danh sách đề học viên / admin / bộ chọn đề (V1 cho `fn_admin_exam_content_page_ids`, V3 cho `list_exam_content` và các màn còn lại) | Khung chờ danh sách hiện tại | Thông báo rỗng hiện có khi không còn đề `current` | Phần lọc trong `fn_admin_exam_content_page_ids` có hiệu lực ngay khi áp `521` (không đợi V3). V3 hoàn tất lọc ở `list_exam_content` và các danh sách còn lại: chỉ hiện `role = 'current'` (và đề chưa có dòng `content_versions`); loại `old` và `exam_copy` | Giữ nguyên trạng thái lỗi API hiện có | Theo vai trò hiện tại của từng màn | Giữ nguyên layout hiện có ở `1280`/`390px` sáng/tối |

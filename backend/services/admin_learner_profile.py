@@ -369,8 +369,11 @@ def assigned(person: Person, *, now: datetime) -> dict[str, Any]:
             continue
         if due is not None and now > due:
             if not it["handed_in"]:
-                missing += 1
-                overdue.append({**row, "days_overdue": (now - due).days, "last_reminded_at": None})
+                # Mục 920 · D-1192: học viên chưa có tài khoản không cộng missing
+                # và không liệt kê vào overdue.
+                if person.user is not None:
+                    missing += 1
+                    overdue.append({**row, "days_overdue": (now - due).days, "last_reminded_at": None})
             elif submitted is not None and submitted > due:
                 late += 1
             else:
@@ -410,9 +413,48 @@ def scores(person: Person) -> dict[str, Any]:
             if bank and bank.get("skill_area") == "grammar":
                 grammar.append({"at": _iso(r["ended_at"]), "pct": round(float(r["accuracy"]) * 100),
                                 "lesson_no": bank.get("lesson_no")})
-        for s in _paged(lambda: supabase_admin.table("sessions").select("id, started_at, overall_band")
-                        .eq("user_id", uid).eq("status", "completed").not_.is_("overall_band", "null")
-                        .is_("sitting_id", "null").order("id")):
+        from services.speaking_session_links import (
+            attempt_complete_band,
+            is_full_test_with_attempt,
+        )
+
+        spk_rows = _paged(
+            lambda: supabase_admin.table("sessions")
+            .select("id, started_at, overall_band, part, mode, status, sitting_id, full_test_attempt_id")
+            .eq("user_id", uid).eq("status", "completed").not_.is_("overall_band", "null")
+            .is_("sitting_id", "null").order("id")
+        )
+        ft_attempt_ids = sorted({
+            str(s["full_test_attempt_id"])
+            for s in spk_rows
+            if is_full_test_with_attempt(s)
+        })
+        ft_siblings: dict[str, list[dict[str, Any]]] = {}
+        for offset in range(0, len(ft_attempt_ids), _ID_CHUNK):
+            chunk = ft_attempt_ids[offset:offset + _ID_CHUNK]
+            for sib in _paged(
+                lambda c=chunk: supabase_admin.table("sessions")
+                .select("id, started_at, part, status, mode, overall_band, sitting_id, full_test_attempt_id")
+                .eq("user_id", uid).in_("full_test_attempt_id", c).order("id")
+            ):
+                att = sib.get("full_test_attempt_id")
+                if att:
+                    ft_siblings.setdefault(str(att), []).append(sib)
+        seen_ft: set[str] = set()
+        for s in spk_rows:
+            if is_full_test_with_attempt(s):
+                att_id = str(s["full_test_attempt_id"])
+                if att_id in seen_ft:
+                    continue
+                seen_ft.add(att_id)
+                sibs = ft_siblings.get(att_id, ())
+                excluded = {str(x["sitting_id"]) for x in sibs if x.get("sitting_id")}
+                avg = attempt_complete_band(sibs, excluded)
+                if avg is not None:
+                    part1 = next((x for x in sibs if x.get("part") == 1), None)
+                    at_ts = part1.get("started_at") if part1 else s.get("started_at")
+                    speaking.append({"at": _iso(at_ts), "band": _num(avg)})
+                continue
             band = _num(s.get("overall_band"))
             if band is not None:
                 speaking.append({"at": _iso(s.get("started_at")), "band": band})
@@ -465,6 +507,8 @@ def scores(person: Person) -> dict[str, Any]:
 def side(due_notes: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
     """Right column. ``due_notes`` is the care notes' booked work
     (:func:`services.learner_care_notes.due`; ``None`` when it could not be
-    read). Courses and credits arrive with G04's read API; until then each is
-    ``None`` (never 0)."""
+    read). The profile page now reads courses and credits directly from G04
+    (``GET /admin/users/{id}/access`` and ``GET /admin/users/{id}/credits``,
+    mục 136 · D-474); these overview fields stay ``None`` (never 0) for
+    backwards compatibility."""
     return {"due_notes": due_notes, "courses": None, "credits_left": None, "credits_carried": None}

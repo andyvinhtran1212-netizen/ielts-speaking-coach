@@ -6,7 +6,7 @@ import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import {
   assignmentFilters, assignmentHref, assignmentMatches, assignmentPrefill, buildAssignmentDeadlinePatch,
-  cohortDeadlineExtendWarning, groupAssignments, isAssignmentDeadlineEditable, isAssignmentDeletable,
+  cohortDeadlineExtendWarning, filterAssignmentPrompts, filterAssignmentStudents, groupAssignments, isAssignmentDeadlineEditable, isAssignmentDeletable,
   normalizeAssignmentList, normalizeDuplicatesPreview, normalizeCohortDetail, normalizeCohortOptions, normalizeCreateReceipt,
   normalizeFanoutReceipt, normalizePromptDetail, normalizePromptOptions, normalizeStudentDetail, normalizeStudentOptions,
   normalizeStoredAssignmentReceipt, normalizeStoredAssignmentRequest, receiptMatchesVerification, isDefinitiveClientRejection,
@@ -43,6 +43,8 @@ export function AdminWritingAssignments() {
   const prefill = useMemo(() => assignmentPrefill({ assign_student: params?.get('assign_student'), assign_cohort: params?.get('assign_cohort'), prompt_id: params?.get('prompt_id') }) as { studentId: string; cohortId: string; promptId: string; conflict: boolean }, [params]);
   const prefillKey = prefill.conflict ? 'conflict' : prefill.studentId || prefill.cohortId || prefill.promptId
     ? `student:${prefill.studentId}|cohort:${prefill.cohortId}|prompt:${prefill.promptId}` : '';
+  // A page opened by an assign link carries `view` once the link is spent, or the next filter is redirected to /admin/classes.
+  const ledgerView = params?.get('view') === 'so-giao' || prefillKey ? 'so-giao' : '';
   const [query, setQuery] = useState(filters.q); const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [prompts, setPrompts] = useState<PromptOption[]>([]); const [students, setStudents] = useState<StudentOption[]>([]); const [cohorts, setCohorts] = useState<CohortOption[]>([]);
   const [sourceErrors, setSourceErrors] = useState<Record<string, string>>({}); const [optionWarnings, setOptionWarnings] = useState<string[]>([]);
@@ -87,14 +89,14 @@ export function AdminWritingAssignments() {
   useEffect(() => { void loadOptions(); return () => { optionSequence.current += 1; }; }, [profile.id, loadOptions]);
   useEffect(() => { setQuery(filters.q); }, [filters.q]);
 
-  const navigate = (next: { status: string; cohort: string; q: string }) => { if (!busy) router.replace(assignmentHref(next), { scroll: false }); };
+  const navigate = (next: { status: string; cohort: string; q: string }) => { if (!busy) router.replace(assignmentHref({ ...next, view: ledgerView }), { scroll: false }); };
   const visible = useMemo(() => rows.filter((row) => assignmentMatches(row, query)), [rows, query]);
   const groups = useMemo(() => groupAssignments(visible) as Array<{ key: string; groupId: string | null; name: string | null; createdAt: string | null; rows: Assignment[] }>, [visible]);
   const selectedCohort = cohorts.find((item) => item.id === draft.cohortId) || null;
   const validation = validateAssignmentDraft(draft, selectedPrompts.size, selectedStudents.size, selectedCohort?.studentCount ?? 0) as { ok: boolean; error?: string; expectedCount?: number; timeLimitMinutes?: number | null; deadline?: string | null };
   const stale = Boolean(loadError && snapshot?.account === profile.id);
-  const filteredPrompts = prompts.filter((item) => (!promptCourse || (promptCourse === 'unassigned' ? !item.courses.length : item.courses.includes(promptCourse))) && `${item.title} ${item.taskType}`.toLowerCase().includes(promptQuery.trim().toLowerCase()));
-  const filteredStudents = students.filter((item) => `${item.name || ''} ${item.code || ''}`.toLowerCase().includes(studentQuery.trim().toLowerCase()));
+  const filteredPrompts = filterAssignmentPrompts(prompts, promptCourse, promptQuery) as PromptOption[];
+  const filteredStudents = filterAssignmentStudents(students, studentQuery) as StudentOption[];
 
   const startCreate = () => { if (pendingReceipt || pendingRequest) { setOpen(true); setReviewing(true); return; } prefillSequence.current += 1; setPrefillVerifying(false); setDraft(initialDraft()); setSelectedPrompts(new Set()); setSelectedStudents(new Set()); setPromptCourse(''); setPromptQuery(''); setStudentQuery(''); setDialogError(null); setReviewing(false); setOpen(true); void loadOptions(); };
   useEffect(() => {
@@ -163,7 +165,7 @@ export function AdminWritingAssignments() {
   }, [prefill, prefillKey, optionsLoading, optionsReady, pendingReceipt, pendingRequest, profile.id, sourceErrors, students, cohorts, prompts]);
 
   const clearPrefillUrl = () => {
-    const cleanHref = assignmentHref(filters);
+    const cleanHref = assignmentHref({ ...filters, view: ledgerView });
     if (`${window.location.pathname}${window.location.search}` !== cleanHref) window.history.replaceState(window.history.state, '', cleanHref);
   };
   const leaveReview = () => { overlapSequence.current += 1; setOverlap(null); setOverlapAck(false); setReviewing(false); };

@@ -85,10 +85,7 @@ describe('roster — bulk release (công bố hàng loạt)', () => {
   test('only a reviewed sitting counts toward the release button', () => {
     assert.match(TSX, /disabled=\{!actionRows\(\['reviewed'\]\)\.length \|\| Boolean\(busy\)\} onClick=\{\(\) => setReleaseTarget\(\{ kind: 'bulk'/);
   });
-  test('it confirms with the count before publishing, and says it is not freely undoable', () => {
-    assert.match(TSX, /`Công bố \$\{releaseTarget\.ids\.length\} kết quả\?`/);
-    assert.match(TSX, /cần quy trình thu hồi riêng/);
-  });
+  // Confirmation title and non-reversible copy: tests/react/admin-mock-reviews-v2.test.tsx.
   test('refusals are named per sitting, not just counted', () => {
     assert.match(TSX, /skips\.map\(\(skip\) => <li key=\{`\$\{skip\.sittingId\}:\$\{skip\.reason\}`\}><code>\{skip\.sittingId\.slice\(0, 8\)\}<\/code> — \{skip\.reason\}<\/li>\)/);
   });
@@ -110,6 +107,6 @@ describe('roster — bulk release, review fixes', () => {
   });
   test('the grading control is what depends on essays; release does not', () => {
     assert.match(TSX, /\(row\.writing\.task1EssayId \|\| row\.writing\.task2EssayId\)\) \|\| Boolean\(busy\)\} onClick=\{\(\) => void bulkGrade\(\)\}/);
-    assert.doesNotMatch(block(/<button className="adm-btn-primary" disabled=\{!actionRows\(\['reviewed'\]\)[^>]*>/, 'release button'), /EssayId/);
+    // Release without an essay: tests/react/admin-mock-reviews-v2.test.tsx.
   });
 });

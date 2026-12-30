@@ -2,10 +2,10 @@
 // switch. Cases from plan.md "T14": the four states, the three banners, one
 // broken block, N = 0, overdue first, legacy class code without credits, goal
 // without an exam date, every null source hides its block, and the seen call
-// only after "Vừa có kết quả" rendered.
+// only after the last row of "Vừa có kết quả" was on screen.
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TodayV2 } from '@/app/(authed-home)/home/today-v2';
 
@@ -59,6 +59,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   push.mockReset();
   // /home now remembers the learner_v2 hint (HOME-V2-NO-FLASH-1); start each test without one.
   window.localStorage.clear();
@@ -76,6 +77,28 @@ it('N = 0 says there is nothing due, never "0 việc" (FR-020)', async () => {
   mount(payload());
   expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/0 việc/);
+});
+
+const LESSON = { title: 'Bài 3: Mở bài Task 2', href: '/course/lesson?id=l3', course_name: 'IELTS 6.5',
+  stage_no: 1, lesson_no: 3, lesson_count: 24, video_seconds: 720, practice_items: 8, resume_seconds: null };
+
+// TODAY-V2-DEGRADED-HEADING-1 (D-631): work that failed to load is never "nothing due" or a short count.
+it.each([
+  ['assigned failed, nothing counted', { degraded: ['assigned'] }],
+  ['assigned failed, a next lesson known', { degraded: ['assigned'], next_lesson: LESSON }],
+  ['course read failed, no next lesson', { degraded: ['course_state'] }],
+  ['course read failed, no next lesson, work due', { degraded: ['course_state'], assigned_due_soon: 2 }],
+])('the heading only greets when %s', async (_label, over) => {
+  mount(payload(over));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh.');
+});
+
+it('a failed course read with a known next lesson, or another failed part, keeps the usual heading', async () => {
+  mount(payload({ degraded: ['course_state', 'credits'], next_lesson: LESSON }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Chào Minh Anh. Hôm nay bạn có 1 việc.');
+  cleanup();
+  mount(payload({ degraded: ['credits'] }));
+  expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Hôm nay không có bài đến hạn.');
 });
 
 it('N counts due-soon work before the cap plus the next lesson (FR-020, FR-021)', async () => {
@@ -125,7 +148,14 @@ it('repeat_error renders distinct-session frequency, review link, and hides when
   expect(within(block).getByText('Gặp ở 1 trên 4 bài gần đây.')).toBeTruthy();
   expect(within(block).getByRole('link', { name: 'Ôn 10 phút' }).getAttribute('href')).toBe('/grammar/tenses/present-perfect-vs-past');
   expect(within(block).getByRole('link', { name: 'Xem cả 2 lỗi' }).getAttribute('href')).toBe('/grammar?mode=learning#diem-can-cung-co');
+  expect(within(block).queryByText(/Chưa đọc được/)).toBeNull();
   view.unmount();
+
+  const unread = mount(payload({
+    repeat_error: { label: 'Mạo từ', count: 1, of: 4, review_href: null, total_errors: 2, practice_events_unavailable: true },
+  }));
+  expect(await screen.findByText(/Chưa đọc được kết quả luyện tập gần đây/)).toBeTruthy();
+  unread.unmount();
 
   mount(payload({ repeat_error: null }));
   await screen.findByRole('heading', { level: 1 });
@@ -152,7 +182,7 @@ it('assigned: overdue first with a text label, later count, exact item opened (F
   expect(items[0].textContent).toMatch(/Bài late/);
   expect(within(items[0]).getByText('Quá hạn')).toBeTruthy();
   expect(within(items[1]).queryByText('Quá hạn')).toBeNull();
-  expect(within(block).getByText(/Còn 3 bài hạn sau ngày mai, không tính vào việc hôm nay\./)).toBeTruthy();
+  expect(within(block).getByText(/Còn 3 bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay\./)).toBeTruthy();
 
   post.mockImplementation(async (url: string) => {
     expect(url).toBe('/api/class/assignments/soon/start');
@@ -185,9 +215,18 @@ it('a broken part fails only its own block (FR-026)', async () => {
     resume: [{ kind: 'listening', title: 'Test 2', href: '/core-player/launch?surface=listening_test&id=lt1', progress: null }],
   }));
   const assigned = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
-  expect(within(assigned).getByText('Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.')).toBeTruthy();
+  expect(within(assigned).getByText('Phần này chưa tải được. Các phần khác vẫn dùng được.')).toBeTruthy();
   const resume = screen.getByRole('region', { name: 'Làm tiếp khi rảnh' });
   expect(within(resume).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_test&id=lt1');
+});
+
+it('D-153: "Làm tiếp khi rảnh" lists an assigned Writing draft with its own label', async () => {
+  const href = '/writing/dashboard?view=all&assignment_id=wa-1';
+  mount(payload({ resume: [{ kind: 'writing', title: 'Cities and cars', href, progress: null }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp khi rảnh' });
+  expect(within(block).getByText('Cities and cars')).toBeTruthy();
+  expect(within(block).getByText('Writing · bản nháp')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Làm tiếp' }).getAttribute('href')).toBe(href);
 });
 
 it('credits: one total, two rows by kind, hidden for a legacy class code (FR-024)', async () => {
@@ -220,17 +259,106 @@ it('every null source hides its block (FR-026, FR-077)', async () => {
   expect(document.body.textContent).not.toMatch(/(^|\s)—(\s|$)/);
 });
 
-it('sends the seen cursor once, only after "Vừa có kết quả" rendered (FR-078)', async () => {
-  mount(payload({
-    new_results: [{ kind: 'writing', title: 'Writing Task 2', returned_at: '2026-11-23T01:00:00Z',
-      key: 'writing:e2', href: '/writing/result?essay_id=e2' }],
-    new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
-  }));
-  const block = await screen.findByRole('region', { name: 'Vừa có kết quả' });
-  expect(within(block).getByRole('link', { name: 'Mở phiếu' }).getAttribute('href')).toBe('/writing/result?essay_id=e2');
-  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+// Scenario 5 (D-633): a stand-in for the browser's viewport watcher.
+class FakeObserver {
+  static live: FakeObserver[] = [];
+  watched: Element[] = [];
+  off = false;
+  constructor(private readonly notify: (entries: unknown[], self: unknown) => void, readonly options?: IntersectionObserverInit) { FakeObserver.live.push(this); }
+  observe(target: Element) { this.watched.push(target); }
+  unobserve() {}
+  disconnect() { this.off = true; }
+  show(target: Element, intersectionRatio: number) {
+    if (this.off || !this.watched.includes(target)) return;
+    act(() => this.notify([{ target, isIntersecting: intersectionRatio > 0, intersectionRatio }], this));
+  }
+}
+/** `row` is on screen by `ratio`: every live observer that watches it is told. */
+const scrollTo = (row: Element, ratio = 1) => FakeObserver.live.forEach((observer) => observer.show(row, ratio));
+function watchViewport() {
+  FakeObserver.live = [];
+  vi.stubGlobal('IntersectionObserver', FakeObserver);
+}
+
+const TWO_RESULTS = payload({
+  new_results: [
+    { kind: 'writing', title: 'Writing Task 2', returned_at: '2026-11-23T01:00:00Z', key: 'writing:e2', href: '/writing/result?essay_id=e2' },
+    { kind: 'writing', title: 'Writing Task 1', returned_at: '2026-11-22T01:00:00Z', key: 'writing:e1', href: '/writing/result?essay_id=e1' },
+  ],
+  new_results_cursor: { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' },
+});
+const resultRows = async () => {
+  const rows = within(await screen.findByRole('region', { name: 'Vừa có kết quả' })).getAllByRole('listitem');
+  // The rows are drawn before the effect that watches them runs.
+  if (window.IntersectionObserver as unknown === FakeObserver) {
+    await waitFor(() => expect(FakeObserver.live.some((o) => !o.off && o.watched.some((el) => rows.includes(el as HTMLElement)))).toBe(true));
+  }
+  return rows;
+};
+
+it('sends the seen cursor once, only when the last result has been on screen (FR-078, Scenario 5)', async () => {
+  watchViewport();
+  mount(TWO_RESULTS);
+  const [first, last] = await resultRows();
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(first);
+  scrollTo(last, 0.3);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(last, 0.5);
+  scrollTo(last);
+  expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith('/api/student/today/seen',
     { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' });
+});
+
+it('turning the device to phone width watches again above the bottom bar; what was seen is sent once', async () => {
+  let phone = false;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() { return query === '(max-width: 767px)' && phone; },
+    media: query,
+    addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+  }));
+  const turn = (toPhone: boolean) => act(() => { phone = toPhone; listeners.forEach((listener) => listener()); });
+  const watching = () => FakeObserver.live.filter((observer) => !observer.off);
+  watchViewport();
+  mount(TWO_RESULTS);
+  const [, last] = await resultRows();
+  // jsdom does not inherit custom properties: the shell's value goes on the row itself.
+  last.style.setProperty('--av2-bottombar-h', '64px');
+  expect(watching().map((observer) => observer.options?.rootMargin)).toEqual(['0px 0px -0px 0px']);
+  turn(true);
+  expect(watching().map((observer) => observer.options?.rootMargin)).toEqual(['0px 0px -64px 0px']);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo(last);
+  turn(false);
+  scrollTo(last);
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it('a browser that cannot watch the viewport marks the results seen at once', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  mount(TWO_RESULTS);
+  await resultRows();
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+});
+
+it('a row of the account that left never marks its results seen, and the next account marks its own', async () => {
+  watchViewport();
+  const view = mount(TWO_RESULTS);
+  const [, oldLast] = await resultRows();
+  get.mockResolvedValue(payload({
+    new_results: [{ kind: 'speaking', title: 'Speaking Part 2', returned_at: '2026-11-23T02:00:00Z', key: 'speaking:s9', href: '/result?id=s9' }],
+    new_results_cursor: { seen_until: '2026-11-23T02:00:00Z', seen_key: 'speaking:s9' },
+  }));
+  view.rerender(<TodayV2 accountId="learner-2" />);
+  scrollTo(oldLast);
+  await screen.findByText('Speaking Part 2');
+  scrollTo(oldLast);
+  expect(post).not.toHaveBeenCalled();
+  scrollTo((await resultRows())[0]);
+  expect(post.mock.calls.map((call) => call[1])).toEqual([{ seen_until: '2026-11-23T02:00:00Z', seen_key: 'speaking:s9' }]);
 });
 
 it('no new results: no seen call', async () => {
@@ -575,6 +703,21 @@ it('a failed load shows one notice with a retry that calls the API again', async
   expect(get).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+  ['a failed load', Object.assign(new Error('HTTP 500'), { status: 500 }), 'Chưa tải được việc hôm nay'],
+  ['a session open on another device', Object.assign(new Error('HTTP 409'), { status: 409, code: 'session_not_current' }),
+    'Tài khoản đang mở ở một thiết bị khác.'],
+])('%s keeps the page heading "Hôm nay"', async (_name, error, notice) => {
+  get = vi.fn().mockRejectedValue(error);
+  post = vi.fn();
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+  render(<TodayV2 accountId="learner-1" />);
+  // Still loading: the page has no name yet, so nothing is announced too early.
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  expect((await screen.findByRole('alert')).textContent).toContain(notice);
+  expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Hôm nay']);
+});
+
 it('a response outside the contract is an error, not a blank page', async () => {
   mount({ state: 'unknown' });
   expect(await screen.findByText('Chưa tải được việc hôm nay')).toBeTruthy();
@@ -820,4 +963,215 @@ it.each(OPEN_FAILURES)('assigned: a %s failure on open gives learner copy and fr
   else expect(window.showToast).not.toHaveBeenCalled();
   fireEvent.click(button);
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+});
+
+// WRITING-PERSONAL-GIVE-HIDDEN-V2-1: work given to one learner belongs to no class.
+// What the server answers a paying learner when `entitlements` cannot be read.
+it.each([[['access', 'course_state']], [['access']], [['assigned']], [['course_state']]])(
+  'no_course with %j unread never says the learner has no course', async (degraded) => {
+    mount(payload({ state: 'no_course', degraded }));
+    expect(await screen.findByRole('heading', { name: 'Khoá học của bạn' })).toBeTruthy();
+    expect(screen.queryByText('Bạn chưa có khoá học')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
+  },
+);
+
+it('order_pending with no order in the list and access unread never says the learner has no course', async () => {
+  mount(payload({ state: 'order_pending', orders_open: [], degraded: ['access'] }));
+  expect(await screen.findByRole('heading', { name: 'Khoá học của bạn' })).toBeTruthy();
+  expect(screen.queryByText('Bạn chưa có khoá học')).toBeNull();
+});
+
+it.each(['no_course', 'order_pending'])('%s: work given personally shows above the state block', async (state) => {
+  mount(payload({ state, assigned_due_soon: 1, assigned: [row('rieng', { due: '2026-11-23T10:00:00Z' })],
+    ...(state === 'order_pending' ? { orders_open: [{ order_code: 'AV1', product_name: 'IELTS 6.5', status: 'pending' }] } : {}) }));
+  const work = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  expect(within(work).getByText('Bài rieng')).toBeTruthy();
+  const all = [...document.querySelectorAll('section')];
+  expect(all.indexOf(work as HTMLElement)).toBeLessThan(all.length - 1);
+});
+
+/** Item 927: [what, the two server fields, the line]. */
+const CLASS_LINES = [
+  ['still open', { class_due_at: '2026-12-25T12:00:00Z', class_closed: false }, 'Bài của lớp · hạn 19:00, 25/12'],
+  ['past the deadline', { class_due_at: '2026-12-25T12:00:00Z', class_closed: true }, 'Đã quá hạn nộp cho lớp. Bạn vẫn làm tiếp được để luyện.'],
+  ['fields left out', {}, null],
+  ['fields empty', { class_due_at: null, class_closed: null }, null],
+] as const;
+
+it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  mount(payload({ resume: [{ kind: 'listening', title: 'Test 2', href: '/listening/x', progress: null, ...fields }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp khi rảnh' });
+  const row = within(block).getByRole('listitem');
+  expect(within(row).getByRole('link', { name: 'Làm tiếp' })).toBeTruthy();
+  if (line) expect(within(row).getByText(line)).toBeTruthy();
+  else expect(row.textContent).not.toMatch(/lớp|hạn/);
+});
+
+// TODAY-RESULTS-NO-COURSE-1 (item 1180): work just returned shows without a course too.
+describe.each([
+  ['no_course', {}, /Bạn chưa có khoá/],
+  ['order_pending', { orders_open: [{ order_code: 'AV-1029', status: 'needs_info', product_title: 'IELTS 6.5 online' }] }, /AV-1029/],
+] as const)('1180: %s', (state, over, stateBlock) => {
+  const body = (more: Record<string, unknown> = {}) => ({ ...TWO_RESULTS, state, ...over, ...more });
+
+  it('results stand under the given work and above the state block; seen is sent once', async () => {
+    watchViewport();
+    mount(body({ assigned_due_soon: 1, assigned: [row('rieng', { due: '2026-11-23T10:00:00Z' })] }));
+    const [, last] = await resultRows();
+    const results = screen.getByRole('region', { name: 'Vừa có kết quả' });
+    const work = screen.getByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+    const after = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(work.compareDocumentPosition(results) & after).toBeTruthy();
+    expect(results.compareDocumentPosition(screen.getAllByText(stateBlock)[0]) & after).toBeTruthy();
+    expect(within(results).getAllByRole('link', { name: 'Mở phiếu' }).map((a) => a.getAttribute('href')))
+      .toEqual(['/writing/result?essay_id=e2', '/writing/result?essay_id=e1']);
+    scrollTo(last);
+    scrollTo(last);
+    expect(post.mock.calls).toEqual([['/api/student/today/seen', { seen_until: '2026-11-23T01:00:00Z', seen_key: 'writing:e2' }]]);
+  });
+
+  it('no result: no block; a failed read: the block says so and the state block stays', async () => {
+    mount(body({ new_results: [], new_results_cursor: null }));
+    expect((await screen.findAllByText(stateBlock)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('region', { name: 'Vừa có kết quả' })).toBeNull();
+    cleanup();
+    mount(body({ new_results: [], new_results_cursor: null, degraded: ['new_results'] }));
+    expect(await screen.findByRole('region', { name: 'Vừa có kết quả' })).toBeTruthy();
+    expect(screen.getAllByText(stateBlock).length).toBeGreaterThan(0);
+  });
+});
+
+// TODAY-COURSE-BLOCK-RETRY-1 (item 696): "Thử lại" in a failed block.
+const ASSIGNED_BLOCK = 'Bài được giao, hạn hôm nay và ngày mai';
+const RESUME_ITEM = { kind: 'reading', title: 'Đề đọc số 2', href: '/reading/exam?test_id=r2', progress: null };
+const WORK = { assigned_due_soon: 1, assigned: [row('soon', { due: '2026-11-24T10:00:00Z' })] };
+const RESULT = { kind: 'writing', key: 'k1', title: 'Phiếu Writing 1', href: '/writing/result?essay_id=e1', returned_at: '2026-11-22T03:00:00Z' };
+const retryButton = (name = 'Bài được giao') => screen.getByRole('button', { name: `Thử lại ${name}` });
+/** The next read waits for `answer()`. */
+function hold(body: unknown) {
+  let answer: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { answer = resolve; });
+  get.mockImplementationOnce(async () => {
+    await gate;
+    if (body instanceof Error) throw body;
+    return body;
+  });
+  return () => act(async () => { answer(); await gate; await new Promise((r) => setTimeout(r, 0)); });
+}
+
+it('696: a retry brings the failed block in, keeps the page up meanwhile, and two clicks send one request', async () => {
+  mount(payload({ degraded: ['assigned'], resume: [RESUME_ITEM] }));
+  await screen.findByText('Đề đọc số 2');
+  const answer = hold(payload({ ...WORK, resume: [RESUME_ITEM] }));
+  const button = retryButton();
+  button.focus();
+  act(() => { button.click(); button.click(); });
+  expect(screen.getByRole('button', { name: 'Đang tải Bài được giao' })).toBe(button);
+  expect(screen.getByText('Đề đọc số 2')).toBeTruthy();
+  fireEvent.click(button);
+  await answer();
+  expect(get).toHaveBeenCalledTimes(2);
+  const block = screen.getByRole('region', { name: ASSIGNED_BLOCK });
+  expect(within(block).getByText('Bài soon')).toBeTruthy();
+  expect(within(block).queryByRole('button', { name: /Thử lại/ })).toBeNull();
+  expect(document.activeElement).toBe(within(block).getByRole('heading', { name: ASSIGNED_BLOCK }));
+});
+
+it('696: a block that was fine stays when the new read fails on it', async () => {
+  mount(payload({ degraded: ['assigned'], resume: [RESUME_ITEM] }));
+  await screen.findByText('Đề đọc số 2');
+  const answer = hold(payload({ ...WORK, degraded: ['resume'] }));
+  fireEvent.click(retryButton());
+  await answer();
+  expect(screen.getByText('Bài soon')).toBeTruthy();
+  expect(screen.getByText('Đề đọc số 2')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Thử lại/ })).toBeNull();
+});
+
+it('696: results just seen stay after a retry and are not marked seen again', async () => {
+  mount(payload({ degraded: ['assigned'], new_results: [RESULT],
+    new_results_cursor: { seen_until: '2026-11-22T03:00:00Z', seen_key: 'k1' } }));
+  await screen.findByText('Phiếu Writing 1');
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  // Item 749: the server keeps sending the latest seen results.
+  const answer = hold(payload({ ...WORK, new_results: [{ ...RESULT, seen: true }] }));
+  fireEvent.click(retryButton());
+  await answer();
+  expect(screen.getByText('Bài soon')).toBeTruthy();
+  expect(screen.getByText('Phiếu Writing 1')).toBeTruthy();
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['the request fails', () => Object.assign(new Error('HTTP 500'), { status: 500 })],
+  ['the block fails again', () => payload({ degraded: ['assigned', 'resume'] })],
+])('696: when %s nothing is lost and the block says so', async (_label, body) => {
+  mount(payload({ degraded: ['assigned'], resume: [RESUME_ITEM] }));
+  await screen.findByText('Đề đọc số 2');
+  const answer = hold(body());
+  retryButton().focus();
+  fireEvent.click(retryButton());
+  await answer();
+  expect(screen.getByRole('status').textContent).toBe('Vẫn chưa tải được. Bạn thử lại sau ít phút.');
+  expect(screen.getByText('Đề đọc số 2')).toBeTruthy();
+  expect(document.activeElement).toBe(retryButton());
+  fireEvent.click(retryButton());
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+});
+
+it('696: several failed blocks turn busy together on one request', async () => {
+  mount(payload({ degraded: ['assigned', 'resume'] }));
+  await screen.findByRole('region', { name: 'Làm tiếp khi rảnh' });
+  const answer = hold(payload({ degraded: ['resume'], ...WORK }));
+  fireEvent.click(retryButton('Làm tiếp khi rảnh'));
+  expect(screen.getAllByRole('button', { name: /^Đang tải/ })).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Đang tải Bài được giao' }));
+  await answer();
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Bài soon')).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: /^Thử lại/ })).toHaveLength(1);
+});
+
+it('696: the block is gone after the retry: focus goes to the page heading, unless the learner moved on', async () => {
+  mount(payload({ degraded: ['resume'], ...WORK }));
+  await screen.findByText('Bài soon');
+  let answer = hold(payload(WORK));
+  retryButton('Làm tiếp khi rảnh').focus();
+  fireEvent.click(retryButton('Làm tiếp khi rảnh'));
+  await answer();
+  expect(screen.queryByRole('region', { name: 'Làm tiếp khi rảnh' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  cleanup();
+
+  mount(payload({ degraded: ['resume'], ...WORK }));
+  await screen.findByText('Bài soon');
+  answer = hold(payload(WORK));
+  fireEvent.click(retryButton('Làm tiếp khi rảnh'));
+  const other = screen.getByRole('button', { name: 'Làm bài' });
+  other.focus();
+  await answer();
+  expect(document.activeElement).toBe(other);
+});
+
+it('696: a session taken over by another device still shows its own screen', async () => {
+  mount(payload({ degraded: ['assigned'] }));
+  await screen.findByRole('region', { name: ASSIGNED_BLOCK });
+  const answer = hold(Object.assign(new Error('HTTP 409'), { status: 409, code: 'session_not_current' }));
+  fireEvent.click(retryButton());
+  await answer();
+  expect(screen.getByText('Tài khoản đang mở ở một thiết bị khác.')).toBeTruthy();
+});
+
+it('696: an account change drops the late answer and leaves the next account free to retry', async () => {
+  const view = mount(payload({ degraded: ['assigned'] }));
+  await screen.findByRole('region', { name: ASSIGNED_BLOCK });
+  const answer = hold(payload(WORK));
+  fireEvent.click(retryButton());
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  view.rerender(<TodayV2 accountId="learner-2" />);
+  await screen.findByRole('region', { name: ASSIGNED_BLOCK });
+  await answer();
+  expect(screen.queryByText('Bài soon')).toBeNull();
+  expect(retryButton().getAttribute('aria-disabled')).toBeNull();
 });

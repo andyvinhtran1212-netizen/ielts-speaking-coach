@@ -173,7 +173,7 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
   thử lại", kèm "Retry"/"Thử lưu lại" khi hết lượt thử tự động. Giờ là lần lưu
   thành công gần nhất theo giờ máy.
 - **FR-014:** Mất mạng (sự kiện `offline` hoặc một lần lưu thất bại vì mạng): dải
-  trên cùng không che ô làm bài, "Connection lost. Your work was saved up to
+  nằm ngay trên thanh dưới của phòng thi, không che ô làm bài và không đẩy đề, "Connection lost. Your work was saved up to
   [HH:MM]…" (test) hoặc "Mất kết nối mạng. Bài của bạn đã lưu tới [HH:MM]…" (luyện).
   Nút nộp tay đổi thành "Waiting for connection"/"Chờ kết nối", bị khoá có lý do
   bằng chữ. Khoá này chỉ áp cho nút nộp tay; đồng hồ về 0 khi đang offline vẫn nộp tự
@@ -215,10 +215,18 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
     FR-035), chuyển chỉ-đọc, rồi mới nhả khoá. Tab mới chỉ ghi sau khi đã giữ khoá và đọc
     lại trạng thái lượt từ máy chủ.
   - Không giữ được khoá trong 5 giây (tab cũ treo, hoặc đang flush): tab mới **vẫn
-    chỉ-đọc**, huỷ yêu cầu khoá, và báo "The other tab is not responding. Close it, then
-    select Reload."/"Tab kia không phản hồi. Bạn đóng tab đó rồi bấm Tải lại." với nút
+    chỉ-đọc**, huỷ yêu cầu khoá, và báo "The other tab is not responding. Check that tab
+    first. If it is frozen, close it, then select Reload."/"Tab kia không phản hồi. Bạn xem
+    lại tab đó trước. Nếu tab bị treo thì đóng lại rồi bấm Tải lại." với nút
     "Reload"/"Tải lại" (thử lấy khoá lại từ đầu). Tab cũ phản hồi muộn sau đó không làm
     tab mới tự ghi.
+  - Tab cũ không giữ được câu cuối (chưa lên máy chủ, chưa vào bản sao) thì từ chối nhường
+    và ghi tiếp. Tab mới chỉ-đọc và báo "The other tab still has answers that are not saved.
+    Go back to that tab and keep working there. Do not close it."/"Tab kia còn câu chưa lưu.
+    Bạn quay lại tab đó làm tiếp và đừng đóng tab đó." với cùng nút "Reload"/"Tải lại".
+    Lời từ chối tới sau 5 giây vẫn đổi câu báo, không đổi quyền ghi. Tab chưa bấm "Use this
+    tab" kể từ lần Reload gần nhất thì không đổi câu. Phòng Speaking giữ câu riêng về bản
+    ghi chưa gửi (Amendment 6).
   - Trình duyệt không có Web Locks: dùng BroadcastChannel cùng mã ghi
     `exam-room:writer:{surface}:{attemptKey}` trong `localStorage`, và tab kiểm mã đó
     trước mỗi lần lưu, thấy không phải của mình thì ngừng ghi. Cách này chỉ là cảnh báo,
@@ -311,6 +319,8 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
   ngày), `exam-room:local-copy:{surface}:{ownerKey}:{attemptKey}`, khoá Web Locks `exam-room:{surface}:{attemptKey}`, mã ghi dự phòng `exam-room:writer:{surface}:{attemptKey}`, BroadcastChannel
   `aver-exam-room`. Mọi đọc/ghi bọc `try/catch`; bộ nhớ không dùng được thì khung vẫn
   chạy, không chặn làm bài. Bản sao tại máy không bao giờ tự ghi đè bản trên server.
+  Riêng phòng Reading giữ tô chữ (`reading-hl:{attemptId}`) và ghi chú (`reading-notes:{attemptId}`)
+  trong `sessionStorage`: còn khi tải lại trong phiên, xoá khi nộp (D-242, D-660).
 - **FR-033:** Sự kiện qua `POST /api/analytics/events` hiện có (tên khớp
   `^[a-zA-Z0-9_.:-]+$`, tối đa 64 ký tự, đã kiểm `backend/routers/analytics.py`):
   `exam_room_submit_dialog_opened` `{surface, unanswered}`,
@@ -339,7 +349,8 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
     ghi nhận bản cuối): "This test was closed by our server at [HH:MM]. Answers after
     [HH:MM] may not have been recorded."/"Máy chủ đã đóng bài lúc [HH:MM]. Các câu sau
     [HH:MM] có thể chưa được ghi nhận." với nút về `exit.href`. Không thử lại; bản sao tại
-    máy bị xoá theo FR-035 vì không còn gửi được.
+    máy bị xoá theo FR-035 vì không còn gửi được, trừ phần Writing của phòng Thi thử
+    (EXAMMOCK-0071 FR-010).
   - `expired_unsubmitted` (sửa đổi 1 mục (a): máy chủ từ chối lần nộp tới sau ân hạn, ví
     dụ Reading `submit` trả 422 "attempt expired"; lượt không được nộp): "Time ran out
     before your answers reached our server. This attempt was not submitted and has no
@@ -368,7 +379,9 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
     `paste-log` đổi `writing_drafts.updated_at`) và đồng hồ máy học viên khác máy chủ. Bản
     sao không có `baseValue` (ghi trước sửa đổi này) thì không tự gửi lại mà hỏi học viên
     giữ bản nào. Lượt đã nộp hoặc đã đóng
-    thì không gửi gì, chỉ xoá bản sao. Gửi xong và máy chủ xác nhận thì xoá bản sao.
+    thì không gửi gì, chỉ xoá bản sao. Ngoại lệ: phần Writing của phòng Thi thử giữ lại
+    task có chữ khác chữ máy chủ để học viên xem và sao chép, không gửi, tối đa 24 giờ kể
+    từ giờ máy chủ thu (EXAMMOCK-0071 FR-010). Gửi xong và máy chủ xác nhận thì xoá bản sao.
   - Dọn: xoá khi máy chủ xác nhận đã lưu các câu đó hoặc đã nộp; khi lượt được bỏ
     (`exit.abandon`); khi đăng xuất (bản của tài khoản đó); khi đăng nhập bằng tài khoản
     khác (mọi bản có `ownerKey` khác, xoá mà không đọc nội dung); và khi quá `expiresAt`
@@ -433,7 +446,9 @@ trên `staging` @ `cc6dd4c8` (23/11/2026):
   "Use this tab" ở B **Then** A lưu nốt hàng đợi rồi mới chuyển chỉ-đọc và nhả khoá, B chỉ ghi sau
   khi giữ khoá. **Given** A treo **When** bấm "Use this tab" ở B **Then** sau 5 giây B vẫn
   chỉ-đọc với "The other tab is not responding…"; A phản hồi muộn thì B vẫn không tự ghi;
-  đóng A rồi bấm "Reload" ở B thì B giữ khoá và ghi.
+  đóng A rồi bấm "Reload" ở B thì B giữ khoá và ghi. **Given** A còn câu chưa lưu được
+  **When** bấm "Use this tab" ở B **Then** A ghi tiếp, B chỉ-đọc với "The other tab still has
+  answers that are not saved…" và không bảo đóng A, kể cả khi A trả lời sau 5 giây.
 
 ### Scenario 5: mất mạng lúc nộp
 

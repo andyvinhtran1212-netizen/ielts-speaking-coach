@@ -53,6 +53,7 @@ function normalizeResult(value) {
     correct: intOf(r.correct),
     total: intOf(r.total),
     pending: r.pending === true,
+    state: r.state === 'failed' || r.state === 'not_graded' ? r.state : null,
   };
 }
 
@@ -86,7 +87,9 @@ export function normalizeSkillHub(raw, skill) {
       const href = hrefOf(r.href);
       const title = textOf(r.title);
       return href && title ? [{ kind: textOf(r.kind), title, state: textOf(r.state), href,
-        updatedAt: textOf(r.updated_at) || null }] : [];
+        updatedAt: textOf(r.updated_at) || null,
+        classDueAt: textOf(r.class_due_at) || null,
+        classClosed: typeof r.class_closed === 'boolean' ? r.class_closed : null }] : [];
     }),
     starter: starter && hrefOf(starter.href) && textOf(starter.title)
       ? { title: textOf(starter.title), meta: textOf(starter.meta) || null,
@@ -167,6 +170,8 @@ export function resultCopy(result) {
   if (result.total !== null && result.total > 0 && result.correct !== null) {
     return `Đúng ${result.correct} trên ${result.total} câu`;
   }
+  if (result.state === 'failed') return 'Chưa chấm được';
+  if (result.state === 'not_graded') return 'Bị đánh dấu';
   return result.pending ? 'Đang chấm' : '';
 }
 
@@ -202,6 +207,40 @@ export function wantsClassicView(search) {
   } catch {
     return false;
   }
+}
+
+/** The screen a Speaking or Writing address asks for, whether or not its v2 is built. */
+function askedScreen(skill, params) {
+  const all = params.get('view') === 'all';
+  const tab = (params.get('tab') || '').trim().toLowerCase();
+  if (skill === 'writing') {
+    // The composer lives in the existing page: an assignment, a prompt to practise, a blank or sample sheet.
+    if (params.get('assignment_id') || params.get('self_practice_prompt_id') || params.get('compose') === '1') {
+      return 'classic';
+    }
+    if (tab === 'prompt-bank') return 'writing-bank';
+    if (tab === 'essays') return 'writing-essays';
+    // Outlines ("Xem dàn bài mẫu Task 2") have no other home yet.
+    if (tab === 'tips') return 'classic';
+    return all ? 'writing-essays' : 'hub';
+  }
+  if (tab === 'fulltest') return 'speaking-full-test';
+  if (tab === 'history') return 'speaking-history';
+  if (tab === 'partbpart' || tab === 'practice') return 'speaking-topics';
+  return all ? 'speaking-topics' : 'hub';
+}
+
+/**
+ * Which screen `/speaking`, `/writing/dashboard` or `/listening` shows while
+ * learner_v2 is on. One named piece of work (an assignment, a prompt to
+ * practise, a blank sheet) wins over `tab`, and `tab` wins over `view=all`. A
+ * screen missing from `built` falls back to the existing page. `essay_id` and
+ * `session_id` open the hub: nothing links here with them.
+ */
+export function skillScreen(skill, search, built = []) {
+  if (skill !== 'speaking' && skill !== 'writing') return wantsClassicView(search) ? 'classic' : 'hub';
+  const screen = askedScreen(skill, new URLSearchParams(textOf(search)));
+  return screen === 'hub' || built.includes(screen) ? screen : 'classic';
 }
 
 /**

@@ -10,8 +10,8 @@
 // or slow profile never blanks the page. HOME-V2-NO-FLASH-1: when this browser
 // remembers 'on' for the account, the v2 "Đang mở Hôm nay" frame shows instead
 // while `useLearnerV2HintWait` reads `/auth/me` itself (`<aver-chrome>`, which
-// would read it, lives in the legacy tree); after 4 s without a profile the
-// legacy tree shows as before. `useLearnerV2` writes the hint from /home too.
+// would read it, lives in the legacy tree); after 12 s without an account, or
+// 4 s with an account but no profile, the legacy tree shows as before. `useLearnerV2` writes the hint from /home too.
 // `?classic` skips the wait.
 //
 // HOME-V2-PREHYDRATE-HINT-1: before hydration AuthedShell's anti-flash script

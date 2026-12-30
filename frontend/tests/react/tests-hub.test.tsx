@@ -8,7 +8,7 @@ vi.mock('next/font/google', () => ({
   Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/tests' }));
-vi.mock('next/dynamic', () => ({ default: () => () => <p>v2 page</p> }));
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => () => <p>v2 page</p> }));
 vi.mock('@/components/learner/learner-frame', () => ({
   LearnerFrame: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
 }));
@@ -41,9 +41,12 @@ const body = (over: Body = {}): Body => ({
 });
 
 let getWith: ReturnType<typeof vi.fn>;
+let credits: unknown;
+const metered = (required: number, balance: number, credit_source = 'online') => ({ metered: true, required, balance, credit_source });
 function serve(tests: unknown, sittings: unknown = { sittings: [] }) {
   getWith = vi.fn(async (path: string) => {
-    const answer = path.startsWith('/api/mock-exams/my-sittings') ? sittings : tests;
+    const answer = path === '/sessions/full-test-credits' ? credits
+      : path.startsWith('/api/mock-exams/my-sittings') ? sittings : tests;
     const value = typeof answer === 'function' ? answer(path) : answer;
     if (value instanceof Error) throw value;
     return value;
@@ -53,7 +56,7 @@ function serve(tests: unknown, sittings: unknown = { sittings: [] }) {
 const width = (px: number) => Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: px });
 const region = (name: string) => screen.findByRole('region', { name });
 
-beforeEach(() => { width(1280); profile.current = null; window.history.replaceState(null, '', '/tests'); });
+beforeEach(() => { credits = { metered: false }; width(1280); profile.current = null; window.history.replaceState(null, '', '/tests'); });
 afterEach(() => { cleanup(); delete (window as any).api; });
 
 it('a learner with nothing assigned gets the self-chosen tests, an empty result line and no mock block', async () => {
@@ -67,7 +70,7 @@ it('a learner with nothing assigned gets the self-chosen tests, an empty result 
   ]);
   expect(self.textContent).not.toMatch(/lượt chấm AI|Không đủ lượt/);
   expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-  expect(getWith.mock.calls.map((c) => c[0]).sort()).toEqual(['/api/mock-exams/my-sittings', '/api/student/tests']);
+  expect(getWith.mock.calls.map((c) => c[0]).sort()).toEqual(['/api/mock-exams/my-sittings', '/api/student/tests', '/sessions/full-test-credits']);
 });
 
 it('each assigned exam says its state in words and only open or released ones have a button', async () => {
@@ -85,6 +88,34 @@ it('each assigned exam says its state in words and only open or released ones ha
   ]);
   ['Đang mở', 'Sắp diễn ra', 'Đã thi, chờ kết quả', 'Đã có kết quả', 'Đã đóng, bạn chưa thi']
     .forEach((label, i) => expect(within(rows[i]).getByText(label)).toBeTruthy());
+});
+
+it('a retake exam is labelled beside its name, an ordinary one is not', async () => {
+  serve(body({ assigned_exams: [
+    exam({ is_retake: true, skills: ['writing'] }),
+    exam({ exam_id: 'e2', title: 'Kỳ hai' }),
+  ] }));
+  render(<TestsHubV2 />);
+  const rows = within(await region('Mock test được giao')).getAllByRole('listitem');
+  expect(within(rows[0]).getByText('Bài thi lại').parentElement?.textContent).toBe('Thi thử tháng 12 Bài thi lại');
+  expect(within(rows[0]).getByText('Gồm: Writing')).toBeTruthy();
+  expect(within(rows[1]).queryByText('Bài thi lại')).toBeNull();
+});
+
+it('says how long results take only while waiting, and only with a number from the server', async () => {
+  const wait = /Thường có kết quả/;
+  serve(body({ assigned_exams: [
+    exam({ state: 'submitted', result_wait_days: 3 }),
+    exam({ exam_id: 'e2', title: 'Kỳ hai', state: 'submitted', result_wait_days: null }),
+    exam({ exam_id: 'e3', title: 'Kỳ ba', state: 'submitted' }),
+    exam({ exam_id: 'e4', title: 'Kỳ bốn', state: 'open', result_wait_days: 3 }),
+    exam({ exam_id: 'e5', title: 'Kỳ năm', state: 'released', result_wait_days: 3 }),
+  ] }));
+  render(<TestsHubV2 />);
+  const rows = within(await region('Mock test được giao')).getAllByRole('listitem');
+  expect(rows.map((row) => within(row).queryByText(wait)?.textContent ?? null)).toEqual([
+    'Thường có kết quả sau khoảng 3 ngày kể từ ngày thi.', null, null, null, null,
+  ]);
 });
 
 it('a started sitting comes first, reopens on a phone, and holds back the other exams', async () => {
@@ -124,16 +155,61 @@ it('a phone has no way into a full test or a new exam, mini tests stay open', as
   expect(self.textContent).toContain('Cần màn hình rộng từ 768px');
 });
 
+const SPEAKING = 'Chọn đề full test Speaking';
 it.each([
-  [0, 'Bạn đã hết lượt chấm AI.'],
-  [2, 'Full test Speaking cần 3 lượt, bạn còn 2.'],
-])('with %i credits the Speaking row explains instead of opening', async (total, line) => {
-  serve(body({ credits: { total } }));
+  [6, 0, 'Bạn đã hết lượt chấm AI.', 'Full test Speaking cần 6 lượt.'],
+  [6, 5, 'Full Test cần 6 lượt chấm AI, bạn còn 5 lượt Speaking.', null],
+  [4, 3, 'Full Test cần 4 lượt chấm AI, bạn còn 3 lượt Speaking.', null],
+])('the server asks %i, %i left: the Speaking row explains instead of opening', async (required, balance, line, cost) => {
+  credits = metered(required, balance);
+  serve(body());
   render(<TestsHubV2 />);
   fireEvent.click(await screen.findByRole('button', { name: 'Xem cách thêm lượt' }));
-  expect(screen.getByText(line as string, { exact: false })).toBeTruthy();
-  expect(screen.queryByRole('link', { name: 'Chọn đề full test Speaking' })).toBeNull();
+  expect(screen.getByText(line, { exact: false })).toBeTruthy();
+  if (cost) expect(screen.getByText(cost, { exact: false })).toBeTruthy();
+  expect(screen.getByText(new RegExp(`dùng ${required} lượt chấm AI`))).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+  expect(screen.queryByRole('link', { name: SPEAKING })).toBeNull();
   expect(screen.getByRole('link', { name: 'Chọn đề full test Reading' })).toBeTruthy();
+});
+
+it.each([5, 0])('a class learner with %i credits is sent to the teacher', async (balance) => {
+  credits = metered(6, balance, 'class');
+  serve(body());
+  render(<TestsHubV2 />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Xem cách thêm lượt' }));
+  expect(screen.getByText(/Liên hệ giáo viên để được cấp thêm\./)).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Xem khoá học và lượt AI' })).toBeNull();
+});
+
+it('exactly enough credits opens the test and says the cost', async () => {
+  credits = metered(6, 6);
+  serve(body());
+  render(<TestsHubV2 />);
+  expect(await screen.findByText(/dùng 6 lượt chấm AI/)).toBeTruthy();
+  expect(screen.getByRole('link', { name: SPEAKING })).toBeTruthy();
+});
+
+it('credits that cannot be read say nothing and block nothing', async () => {
+  credits = new Error('down');
+  serve(body());
+  render(<TestsHubV2 />);
+  await screen.findByText('Bạn chưa nộp bài thi nào.');
+  await waitFor(() => expect(getWith.mock.calls.some(([path]) => path === '/sessions/full-test-credits')).toBe(true));
+  await act(async () => {});
+  expect(screen.getByRole('link', { name: SPEAKING })).toBeTruthy();
+  expect(screen.queryByText(/lượt/)).toBeNull();
+});
+
+it('credits added elsewhere open the row on coming back to the tab', async () => {
+  credits = metered(6, 5);
+  serve(body());
+  render(<TestsHubV2 />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Xem cách thêm lượt' }));
+  credits = metered(6, 6);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(await screen.findByRole('link', { name: SPEAKING })).toBeTruthy();
+  expect(screen.queryByText('Không đủ lượt chấm AI.')).toBeNull();
 });
 
 it('loads the next page of results after the first, without repeating a row', async () => {
@@ -180,10 +256,11 @@ it('result words never show a score the server withheld', () => {
   const read = (over: Body) => resultText(normalizeTests(body({ results: [result({ band: null, ...over })] }))!.results[0]);
   expect(read({ kind: 'mock', state: 'reviewing', overall: 7 })).toBe('Đang chờ công bố');
   expect(read({ kind: 'mock', state: 'released', overall: 6 })).toBe('Overall 6.0');
-  expect(read({ kind: 'mock', state: 'released', pending_skills: ['writing'] })).toBe('Còn chờ chấm Writing');
+  expect(read({ kind: 'mock', state: 'released', pending_skills: ['writing'] })).toBe('Đã có kết quả, Writing không có band');
   expect(read({ kind: 'listening_mini', correct: 8, total: 10 })).toBe('Đúng 8 trên 10 câu');
   expect(read({ kind: 'listening_mini', correct: 0, total: 0 })).toBe('Đã nộp, không quy ra band');
   expect(read({ kind: 'speaking_full' })).toBe('Đang chấm');
+  expect(read({ kind: 'speaking_full', state: 'failed' })).toBe('Có phần chấm lỗi');
 });
 
 it('exam facts use Vietnam time and leave out what the server did not say', () => {

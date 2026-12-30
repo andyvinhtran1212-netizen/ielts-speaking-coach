@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
 import { AFTER_DEADLINE_MS, readLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1', email: 'learner@aver.test' } }),
 }));
@@ -264,7 +265,7 @@ it('adjusts on-device local draft copy expiry to device time when device clock i
   fireEvent.click(await screen.findByRole('button', { name: /Resume test/i }));
   const input = await screen.findByLabelText<HTMLInputElement>('Answer 1');
   await waitFor(() => expect(api.postWith).toHaveBeenCalledWith(
-    expect.stringContaining('/write-lease'), {}, {}, { noRedirect: true },
+    expect.stringContaining('/write-lease'), {}, {}, { noRedirect: true, signal: expect.any(AbortSignal) },
   ));
   await waitFor(() => expect(api.getWith).toHaveBeenCalledWith(
     expect.stringContaining('/attempts/in-progress'), {}, { noRedirect: true },

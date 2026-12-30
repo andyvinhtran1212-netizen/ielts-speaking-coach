@@ -41,6 +41,19 @@ describe('DictationComparison spelling variants (#171)', () => {
     expect(grade.total_words).toBe(4);
   });
 
+  it('a variant before a full stop is still labelled a variant, with the word as typed (683)', () => {
+    const { container } = render(<DictationComparison grade={{
+      grading_version: 'legacy-whitespace-v1',
+      diff: [
+        { op: 'match', expected: 'the', actual: 'the' },
+        { op: 'wrong', expected: 'centre.', actual: 'Center.' },
+      ],
+    }} />);
+    expect(container.querySelector('.is-variant')?.textContent).toContain('Khác cách viết');
+    expect(container.querySelector('.is-variant s')?.textContent).toBe('Center.');
+    expect(screen.queryByTitle('Sai từ')).toBeNull();
+  });
+
   it('lexical-v2 marks BOTH reference and user sides neutrally for paired variant wrong ops while keeping regular wrong red', () => {
     const grade = {
       grading_version: LEXICAL_DICTATION_POLICY,

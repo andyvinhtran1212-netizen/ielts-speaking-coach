@@ -7,6 +7,7 @@ import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingTestShell } from './page-shell';
@@ -28,9 +29,14 @@ interface RawTest {
   total_questions?: unknown;
   time_limit_minutes?: unknown;
   band_target?: unknown;
+  user_best_score?: unknown;
+  user_attempt_count?: unknown;
+  user_submitted_attempt_count?: unknown;
+  user_has_resumable_attempt?: unknown;
+  user_latest_attempt_id?: unknown;
 }
 
-interface ReadingTest {
+export interface ReadingTest {
   key: string;
   testId: string;
   title: string;
@@ -39,6 +45,11 @@ interface ReadingTest {
   totalQuestions: number | null;
   timeLimitMinutes: number | null;
   bandTarget: string | null;
+  bestScore: number | null;
+  attemptCount: number;
+  submittedAttemptCount: number;
+  hasResumableAttempt: boolean;
+  latestAttemptId: string | null;
 }
 
 interface RecentReadingAttempt {
@@ -71,8 +82,20 @@ const RESUME_STARTED_FORMAT = new Intl.DateTimeFormat('vi-VN', {
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; tests: ReadingTest[]; total: number }
+  | { status: 'ready'; tests: ReadingTest[]; total: number; attemptsLookupFailed: boolean }
   | { status: 'error' };
+
+function nonNegInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+}
+
+function nullableScore(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+}
+
+function normalizeAttemptsLookupFailed(payload: unknown): boolean {
+  return Boolean(payload && typeof payload === 'object' && (payload as { attempts_lookup_failed?: unknown }).attempts_lookup_failed === true);
+}
 
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -83,7 +106,7 @@ function displayValue(value: unknown): string | null {
   return textValue(value) || null;
 }
 
-function normalizeTests(payload: unknown): ReadingTest[] {
+function normalizeTests(payload: unknown, attemptsLookupFailed = false): ReadingTest[] {
   const items = payload && typeof payload === 'object'
     ? (payload as { items?: unknown }).items
     : null;
@@ -103,6 +126,11 @@ function normalizeTests(payload: unknown): ReadingTest[] {
       totalQuestions: positiveReadingInt(raw?.total_questions),
       timeLimitMinutes: positiveReadingInt(raw?.time_limit_minutes),
       bandTarget: displayValue(raw?.band_target),
+      bestScore: attemptsLookupFailed ? null : nullableScore(raw?.user_best_score),
+      attemptCount: attemptsLookupFailed ? 0 : nonNegInt(raw?.user_attempt_count),
+      submittedAttemptCount: attemptsLookupFailed ? 0 : nonNegInt(raw?.user_submitted_attempt_count),
+      hasResumableAttempt: attemptsLookupFailed ? false : raw?.user_has_resumable_attempt === true,
+      latestAttemptId: attemptsLookupFailed ? null : (textValue(raw?.user_latest_attempt_id) || null),
     }];
   });
 }
@@ -164,6 +192,14 @@ function normalizeResumeItems(payload: unknown): ResumeReadingItem[] {
   }).slice(0, MAX_RESUME_ITEMS);
 }
 
+/** The hub answers 200 and names the parts it could not read: an empty list there is not "none". */
+function hasUnreadAttempts(payload: unknown): boolean {
+  const degraded = payload && typeof payload === 'object'
+    ? (payload as { degraded?: unknown }).degraded
+    : null;
+  return Array.isArray(degraded) && (degraded.includes('resume') || degraded.includes('history'));
+}
+
 function normalizeRecentAttempts(payload: unknown): RecentReadingAttempt[] {
   const history = payload && typeof payload === 'object'
     ? (payload as { history?: unknown }).history
@@ -205,7 +241,8 @@ export function ReadingTestBehavior() {
   return <ReadingTestLibrary accountKey={accountKey} key={accountKey || status} />;
 }
 
-function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
+/** The tests, the open attempts and the last submissions; shared by both trees. */
+export function useReadingTests(accountKey: string | null) {
   const [module, setModule] = useState('');
   const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
@@ -240,14 +277,20 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       query.set('test_type', 'full');
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           `/api/reading/test?${query.toString()}`,
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (disposed) return;
-        const tests = normalizeTests(payload);
-        setState({ status: 'ready', tests, total: normalizeTotal(payload, tests.length) });
+        const attemptsLookupFailed = normalizeAttemptsLookupFailed(payload);
+        const tests = normalizeTests(payload, attemptsLookupFailed);
+        setState({
+          status: 'ready',
+          tests,
+          total: normalizeTotal(payload, tests.length),
+          attemptsLookupFailed,
+        });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
         setState({ status: 'error' });
@@ -279,15 +322,15 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       if (!ready || disposed) return;
 
       try {
-        const payload = await window.api.getWith<unknown>(
+        const payload = await withDeadline(window.api.getWith<unknown>(
           '/api/student/skill-hub?skill=reading',
           undefined,
           { signal: controller.signal },
-        );
+        ));
         if (!disposed) {
           setResumeItems(normalizeResumeItems(payload));
           setRecentAttempts(normalizeRecentAttempts(payload));
-          setHistoryFailed(false);
+          setHistoryFailed(hasUnreadAttempts(payload));
         }
       } catch (caught: unknown) {
         // D-419: say so instead of silently hiding the resume card and history.
@@ -303,6 +346,17 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
     };
   }, [accountKey, historyRetryToken]);
 
+  return {
+    state, module, setModule, resumeItems, recentAttempts, historyFailed,
+    retry: () => setRetryToken((value) => value + 1),
+    retryHistory: () => setHistoryRetryToken((value) => value + 1),
+  };
+}
+
+function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
+  const {
+    state, module, setModule, resumeItems, recentAttempts, historyFailed, retry, retryHistory,
+  } = useReadingTests(accountKey);
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
   const { structureLabel, durationLabel } = state.status === 'ready'
@@ -325,7 +379,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       {historyFailed ? (
         <p className="rv-error" id="reading-history-error" role="status">
           Chưa tải được bài đang làm và lịch sử.{' '}
-          <button type="button" onClick={() => setHistoryRetryToken((value) => value + 1)}>Thử lại</button>
+          <button type="button" onClick={retryHistory}>Thử lại</button>
         </p>
       ) : null}
       {resumeItems.length ? (
@@ -402,7 +456,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         </div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
+        <div className="rv-error" id="state-error" role="alert">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={retry}>Thử lại</button></div>
       ) : null}
       {state.status === 'ready' && state.tests.length ? (
         <div className="rv-grid rv-grid--tests" id="rv-grid">

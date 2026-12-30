@@ -19,8 +19,12 @@
 //   notice with "Huỷ yêu cầu xoá" and the "Dữ liệu của tôi" block. Otherwise it
 //   shows the usual blocks plus "Dữ liệu của tôi" and the danger zone. A 404
 //   (routes not deployed) hides both blocks.
+// - ACCOUNT-SECTION-RETRY-1: each block that failed to load has its own "Thử
+//   lại", which re-reads that block only. The rest of the page stays mounted,
+//   so an email half typed in the danger zone is kept.
 // - Every link goes through `liveHref`: a planned page is never linked.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
 
 import { getBrowserJson } from '@/lib/browser-api';
 import type { ApiGetJson, ApiGetPath } from '@/lib/openapi-contract';
@@ -51,11 +55,12 @@ import {
   type MyCourse,
   type MyCourses,
 } from '@/lib/account-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './account.module.css';
 
-type Read<Path extends ApiGetPath> = { ok: true; data: ApiGetJson<Path> } | { ok: false; status: number | null };
+type Read<Path extends ApiGetPath> = { ok: true; data: ApiGetJson<Path> } | { ok: false; status: number | null; timedOut: boolean };
 type ClassRow = ReturnType<typeof classesFromClassMe>[number];
 /** `absent`: the ACCOUNTDATA-0100 routes answer 404 (not deployed). */
 type DataRights = 'absent' | 'failed' | 'none';
@@ -69,6 +74,9 @@ type History =
   | { kind: 'loading' }
   | { kind: 'error' }
   | { kind: 'ready'; items: CreditRow[]; nextCursor: string | null; more: 'idle' | 'loading' | 'error' };
+/** The blocks that can be read again on their own. Courses and classes share one read. */
+type RetryBlock = 'courses' | 'history' | 'dataRights';
+const NOT_RETRYING: Record<RetryBlock, boolean> = { courses: false, history: false, dataRights: false };
 
 const ACTIVATE = liveHref({ href: '/activate', today: null });
 const COURSES = liveHref({ href: '/courses', today: null });
@@ -79,12 +87,61 @@ const HELP = liveHref({ href: '/help', today: null });
 
 async function read<Path extends ApiGetPath>(path: Path, signal?: AbortSignal, query?: URLSearchParams): Promise<Read<Path>> {
   try {
-    const data = await getBrowserJson(path, query, signal);
+    const data = await withDeadline(getBrowserJson(path, query, signal));
     return { ok: true, data };
   } catch (error) {
     const status = (error as { status?: unknown })?.status;
-    return { ok: false, status: typeof status === 'number' ? status : null };
+    const timedOut = (error as { timeout?: unknown })?.timeout === true;
+    return { ok: false, status: typeof status === 'number' ? status : null, timedOut };
   }
+}
+
+/** Credit history, page 1. `null` once the page has moved on (`signal`). */
+async function readHistory(signal: AbortSignal): Promise<History | null> {
+  const res = await read('/api/me/credits', signal, new URLSearchParams({ limit: '20' }));
+  if (signal.aborted) return null;
+  const page = res.ok ? normalizeCreditPage(res.data) : null;
+  return page ? { kind: 'ready', items: page.items, nextCursor: page.nextCursor, more: 'idle' } : { kind: 'error' };
+}
+
+type ClassesRead = { ok: boolean; classes: ClassRow[]; classesIncomplete: boolean };
+/** A failed or degraded class read is not "no class": warn instead. */
+const CLASSES_UNREAD: ClassesRead = { ok: false, classes: [], classesIncomplete: true };
+
+async function readClasses(signal: AbortSignal): Promise<ClassesRead> {
+  const res = await read('/api/class/me', signal, new URLSearchParams({ summary: 'true' }));
+  return res.ok
+    ? { ok: true, classes: classesFromClassMe(res.data), classesIncomplete: classMeIncomplete(res.data) }
+    : CLASSES_UNREAD;
+}
+
+/**
+ * Commit a retry's result. When the pressed button goes away with its notice
+ * and the reader has not moved elsewhere, the focus goes to the block's
+ * heading (the first of `headings` on the page) instead of being lost.
+ */
+function commitRetry(button: HTMLElement, headings: string[], update: () => void) {
+  const active = document.activeElement;
+  const stayed = active === button || active === null || active === document.body;
+  flushSync(update);
+  if (!stayed || button.isConnected) return;
+  const heading = headings.map((id) => document.getElementById(id)).find((el) => el !== null);
+  if (!heading) return;
+  heading.setAttribute('tabindex', '-1');
+  heading.focus();
+}
+
+function RetryButton({ busy, onRetry }: { busy: boolean; onRetry: (button: HTMLElement) => void }) {
+  return (
+    <Button
+      variant="secondary"
+      loading={busy}
+      loadingLabel="Đang tải…"
+      onClick={(event: MouseEvent<HTMLButtonElement>) => onRetry(event.currentTarget)}
+    >
+      Thử lại
+    </Button>
+  );
 }
 
 function renewAction(course: MyCourse) {
@@ -199,6 +256,8 @@ function AccountContent({ email }: { email: string | null }) {
   const [cancelled, setCancelled] = useState(false);
   const [exportAbsent, setExportAbsent] = useState(false);
   const alive = useRef<AbortController | null>(null);
+  const [retrying, setRetrying] = useState(NOT_RETRYING);
+  const inFlight = useRef(new Set<RetryBlock>());
   const learner = useLearnerMe();
   const role = learner.status === 'ready' ? learner.me?.role ?? null : null;
   const onCancelled = useCallback(() => { setCancelled(true); setReload((n) => n + 1); }, []);
@@ -211,10 +270,8 @@ function AccountContent({ email }: { email: string | null }) {
 
   const loadHistory = useCallback(async (signal: AbortSignal) => {
     setHistory({ kind: 'loading' });
-    const res = await read('/api/me/credits', signal, new URLSearchParams({ limit: '20' }));
-    if (signal.aborted) return;
-    const page = res.ok ? normalizeCreditPage(res.data) : null;
-    setHistory(page ? { kind: 'ready', items: page.items, nextCursor: page.nextCursor, more: 'idle' } : { kind: 'error' });
+    const next = await readHistory(signal);
+    if (next) setHistory(next);
   }, []);
 
   useEffect(() => {
@@ -222,6 +279,8 @@ function AccountContent({ email }: { email: string | null }) {
     alive.current = abort;
     setPhase({ kind: 'loading' });
     setHistory({ kind: 'idle' });
+    inFlight.current.clear();
+    setRetrying(NOT_RETRYING);
     (async () => {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (account)');
       if (abort.signal.aborted) return;
@@ -229,6 +288,8 @@ function AccountContent({ email }: { email: string | null }) {
       // ACCOUNTDATA-0100 FR-003: read first; a pending account reaches no other route.
       const del = await read('/api/account/deletion-request', abort.signal);
       if (abort.signal.aborted) return;
+      // The server is not answering: say so now instead of waiting out every other read.
+      if (!del.ok && del.timedOut) { setPhase({ kind: 'error' }); return; }
       const deletion = del.ok ? normalizeDeletion(del.data) : null;
       if (deletion && deletion.status !== 'none') { setPhase({ kind: 'pending', deletion }); return; }
       const dataRights: DataRights = deletion ? 'none' : (!del.ok && del.status === 404 ? 'absent' : 'failed');
@@ -240,11 +301,9 @@ function AccountContent({ email }: { email: string | null }) {
       let classes: ClassRow[] = [];
       let classesIncomplete = false;
       if (!courses) {
-        // A failed or degraded class read is not "no class": warn instead.
-        const cls = await read('/api/class/me', abort.signal, new URLSearchParams({ summary: 'true' }));
+        const cls = !res.ok && res.timedOut ? CLASSES_UNREAD : await readClasses(abort.signal);
         if (abort.signal.aborted) return;
-        classes = cls.ok ? classesFromClassMe(cls.data) : [];
-        classesIncomplete = !cls.ok || classMeIncomplete(cls.data);
+        ({ classes, classesIncomplete } = cls);
       }
       setPhase({ kind: 'ready', courses, coursesFailed, classes, classesIncomplete, dataRights });
       if (courses) void loadHistory(abort.signal);
@@ -264,6 +323,76 @@ function AccountContent({ email }: { email: string | null }) {
       : { ...history, more: 'error' });
   }, [history]);
 
+  // ACCOUNT-SECTION-RETRY-1. `task` reads one block again and returns the state
+  // update, or null when there is nothing to commit. A result that arrives
+  // after an account change or the switch to the pending screen is dropped:
+  // both abort the signal of this load.
+  const retry = useCallback(async (
+    block: RetryBlock,
+    button: HTMLElement,
+    headings: string[],
+    task: (signal: AbortSignal) => Promise<(() => void) | null>,
+  ) => {
+    const signal = alive.current?.signal;
+    if (!signal || signal.aborted || inFlight.current.has(block)) return;
+    inFlight.current.add(block);
+    setRetrying((current) => ({ ...current, [block]: true }));
+    const update = await task(signal);
+    if (signal.aborted) return;
+    inFlight.current.delete(block);
+    commitRetry(button, headings, () => {
+      setRetrying((current) => ({ ...current, [block]: false }));
+      update?.();
+    });
+  }, []);
+
+  const retryHistory = (button: HTMLElement) => retry('history', button, ['lich-su-luot'], async (signal) => {
+    const next = await readHistory(signal);
+    return next && (() => setHistory(next));
+  });
+
+  const retryCourses = (button: HTMLElement, heading: string) => retry('courses', button, [heading], async (signal) => {
+    const res = await read('/api/me/courses', signal);
+    if (signal.aborted) return null;
+    const courses = res.ok ? normalizeMyCourses(res.data) : null;
+    if (courses) {
+      return () => {
+        setPhase((current) => current.kind === 'ready'
+          ? { ...current, courses, coursesFailed: false, classes: [], classesIncomplete: false }
+          : current);
+        void loadHistory(signal);
+      };
+    }
+    const failed = !(res.ok || res.status === 404);
+    const cls = !res.ok && res.timedOut ? CLASSES_UNREAD : await readClasses(signal);
+    return () => setPhase((current) => {
+      if (current.kind !== 'ready') return current;
+      return {
+        ...current,
+        // A block that was fine stays fine: this read may only repair.
+        coursesFailed: current.coursesFailed && failed,
+        ...(cls.ok && (current.classesIncomplete || !cls.classesIncomplete)
+          ? { classes: cls.classes, classesIncomplete: cls.classesIncomplete }
+          : {}),
+      };
+    });
+  });
+
+  const retryDataRights = (button: HTMLElement) => retry('dataRights', button, ['du-lieu-cua-toi', 'xoa-tai-khoan'], async (signal) => {
+    const del = await read('/api/account/deletion-request', signal);
+    if (signal.aborted) return null;
+    const deletion = del.ok ? normalizeDeletion(del.data) : null;
+    if (deletion && deletion.status !== 'none') {
+      // FR-003: a pending account reaches no other route, so every request
+      // still running is dropped before the screen changes.
+      alive.current?.abort();
+      setPhase({ kind: 'pending', deletion });
+      return null;
+    }
+    const dataRights: DataRights = deletion ? 'none' : (!del.ok && del.status === 404 ? 'absent' : 'failed');
+    return () => setPhase((current) => current.kind === 'ready' ? { ...current, dataRights } : current);
+  });
+
   const actions = [
     ACTIVATE ? { href: ACTIVATE, label: 'Nhập mã kích hoạt của lớp' } : null,
     COURSES ? { href: COURSES, label: 'Đăng ký thêm khoá' } : null,
@@ -275,7 +404,7 @@ function AccountContent({ email }: { email: string | null }) {
       <header className={styles.header}>
         <p className={styles.eyebrow}>Tài khoản</p>
         <h1 className={styles.title}>Khoá học và lượt chấm</h1>
-        <p className={styles.lead}>Khoá bạn đang có, số lượt chấm AI còn lại và lịch sử dùng lượt.</p>
+        <p className={styles.lead}>Khoá bạn đang có và lịch sử dùng lượt chấm.</p>
       </header>
 
       {phase.kind === 'loading' ? <PageState kind="loading" title="Đang tải tài khoản…" /> : null}
@@ -303,8 +432,13 @@ function AccountContent({ email }: { email: string | null }) {
             </Notice>
           ) : null}
           {phase.coursesFailed ? (
-            <Notice kind="error" live="alert" className={styles.notice}>
-              Chưa tải được thông tin khoá. Tải lại trang để thử lại.
+            <Notice
+              kind="error"
+              live="alert"
+              className={styles.notice}
+              action={<RetryButton busy={retrying.courses} onRetry={(button) => void retryCourses(button, 'khoa-online')} />}
+            >
+              Chưa tải được thông tin khoá.
             </Notice>
           ) : null}
 
@@ -343,8 +477,13 @@ function AccountContent({ email }: { email: string | null }) {
             ) : phase.classes.length || phase.classesIncomplete ? (
               <>
               {phase.classesIncomplete ? (
-                <Notice kind="warning" live="alert" className={styles.notice}>
-                  Chưa tải đủ thông tin lớp của bạn. Tải lại trang để thử lại.
+                <Notice
+                  kind="warning"
+                  live="alert"
+                  className={styles.notice}
+                  action={<RetryButton busy={retrying.courses} onRetry={(button) => void retryCourses(button, 'khoa-lop')} />}
+                >
+                  Chưa tải đủ thông tin lớp của bạn.
                 </Notice>
               ) : null}
               <ul className={styles.rows}>
@@ -366,7 +505,7 @@ function AccountContent({ email }: { email: string | null }) {
             )}
           </section>
 
-          {phase.courses && phase.courses.total !== null ? (
+          {phase.courses && phase.courses.total !== null && !phase.courses.noCreditSource ? (
             <section className={styles.section} aria-labelledby="luot-cham">
               <h2 id="luot-cham" className={styles.sectionTitle}>Lượt chấm AI còn lại</h2>
               <p className={styles.total}>
@@ -403,7 +542,13 @@ function AccountContent({ email }: { email: string | null }) {
                 <p role="status" className={styles.muted}>Đang tải lịch sử lượt…</p>
               ) : null}
               {history.kind === 'error' ? (
-                <Notice kind="error" live="alert">Chưa tải được lịch sử lượt. Tải lại trang để thử lại.</Notice>
+                <Notice
+                  kind="error"
+                  live="alert"
+                  action={<RetryButton busy={retrying.history} onRetry={(button) => void retryHistory(button)} />}
+                >
+                  Chưa tải được lịch sử lượt.
+                </Notice>
               ) : null}
               {history.kind === 'ready' ? (
                 history.items.length ? (
@@ -434,8 +579,13 @@ function AccountContent({ email }: { email: string | null }) {
           ) : null}
 
           {phase.dataRights === 'failed' ? (
-            <Notice kind="error" live="alert" className={styles.notice}>
-              Chưa tải được phần dữ liệu và xoá tài khoản. Tải lại trang để thử lại.
+            <Notice
+              kind="error"
+              live="alert"
+              className={styles.notice}
+              action={<RetryButton busy={retrying.dataRights} onRetry={(button) => void retryDataRights(button)} />}
+            >
+              Chưa tải được phần dữ liệu và xoá tài khoản.
             </Notice>
           ) : null}
           {phase.dataRights === 'none' && !exportAbsent ? <DataExportBlock onUnavailable={onExportAbsent} /> : null}

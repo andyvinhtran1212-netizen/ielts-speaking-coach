@@ -12,7 +12,7 @@ import { normalizeClassAssignment } from './my-class-model.mjs';
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
 const BANNERS = new Set(['expiring', 'expired', 'out_of_credits', 'credits_upcoming']);
 const ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
-const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation']);
+const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation', 'writing']);
 const RESULT_KINDS = new Set(['writing', 'speaking']);
 const RETURNING_SKILLS = new Set(['speaking', 'reading', 'listening', 'writing']);
 const SKILL_HUBS = {
@@ -51,6 +51,8 @@ function normalizeResume(value) {
   return {
     kind: row.kind, title, href,
     progress: done !== null && total ? { done, total } : null,
+    classDueAt: textOf(row.class_due_at) || null,
+    classClosed: typeof row.class_closed === 'boolean' ? row.class_closed : null,
   };
 }
 
@@ -179,7 +181,10 @@ function normalizeRepeatError(value) {
   const of = countOf(row?.of);
   const total = countOf(row?.total_errors);
   if (!row || !label || !count || !of || total === null) return null;
-  return { label, count, of, totalErrors: total, reviewHref: safePath(row.review_href) };
+  return {
+    label, count, of, totalErrors: total, reviewHref: safePath(row.review_href),
+    practiceUnread: row.practice_events_unavailable === true,
+  };
 }
 
 function normalizeNextLesson(value) {
@@ -217,7 +222,13 @@ function normalizeMockExam(value) {
   const href = safePath(row?.href);
   const title = textOf(row?.title);
   if (!row || !href || !title) return null;
-  return { title, href, state: textOf(row.state), closesAt: textOf(row.closes_at) || null };
+  return {
+    title,
+    href,
+    state: textOf(row.state),
+    closesAt: textOf(row.closes_at) || null,
+    hasSittingInProgress: row.has_sitting_in_progress === true,
+  };
 }
 
 /**
@@ -232,6 +243,8 @@ export function normalizeToday(value) {
   const degraded = listOf(row.degraded).filter((item) => typeof item === 'string');
   const cursor = objectOf(row.new_results_cursor);
   const nextLesson = normalizeNextLesson(row.next_lesson);
+  const newResults = listOf(row.new_results).map(normalizeResult).filter(Boolean);
+  const seenKeys = new Set(listOf(row.new_results).filter((item) => objectOf(item)?.seen === true).map((item) => item.key));
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
@@ -249,7 +262,10 @@ export function normalizeToday(value) {
     credits: normalizeCredits(row.credits),
     orders: listOf(row.orders_open).map(normalizeOrder).filter(Boolean),
     goal: normalizeGoal(row.goal),
-    newResults: listOf(row.new_results).map(normalizeResult).filter(Boolean),
+    newResults,
+    // The rows not scrolled to yet. The server also sends the latest seen ones
+    // (item 749); a backend that does not say `seen` yet only sends unseen rows.
+    unseenKeys: newResults.map((result) => result.key).filter((key) => !seenKeys.has(key)),
     seenCursor: textOf(cursor?.seen_until) && textOf(cursor?.seen_key)
       ? { seen_until: textOf(cursor.seen_until), seen_key: textOf(cursor.seen_key) } : null,
     repeatError: normalizeRepeatError(row.repeat_error),
@@ -258,6 +274,51 @@ export function normalizeToday(value) {
     mockExams: listOf(row.mock_exams).map(normalizeMockExam).filter(Boolean),
     degraded: new Set(degraded),
   };
+}
+
+// What each `degraded` name empties in the answer.
+const TODAY_PARTS = {
+  assigned: ['assigned', 'dueSoon', 'dueLater', 'overdueOld'],
+  resume: ['resume'],
+  goal: ['goal'],
+  new_results: ['newResults', 'seenCursor', 'unseenKeys'],
+  access: ['access', 'credits', 'orders'],
+  course_state: ['nextLesson', 'completedCourse'],
+  returning: ['returning'],
+};
+// The server works these out from three parts together: one of them failing can
+// turn a class learner into "no course".
+const STATE_PARTS = ['access', 'assigned', 'course_state'];
+const STATE_FIELDS = ['state', 'banner', 'hasClass', 'trialTodayLeft'];
+
+/** True when a part behind `state` was not read, so "no_course" may be wrong. */
+export function stateUnread(today) {
+  return STATE_PARTS.some((part) => today.degraded.has(part));
+}
+
+/**
+ * Item 615: a quiet re-read laid over the page on screen, part by part. A part
+ * that failed this time keeps what is shown; every other part is the new one.
+ * The results are the server's list as it is: it keeps the latest seen ones
+ * itself (item 749), at most two unseen and two seen (spec 0063 FR-025), so rows
+ * held over here would pile up past that and outlive their three days.
+ */
+export function mergeToday(shown, fresh) {
+  const merged = { ...fresh, degraded: new Set(fresh.degraded) };
+  const keeps = (part) => fresh.degraded.has(part) && !shown.degraded.has(part);
+  const keep = (fields) => { for (const field of fields) merged[field] = shown[field]; };
+  for (const [part, fields] of Object.entries(TODAY_PARTS)) {
+    if (!keeps(part)) continue;
+    keep(fields);
+    merged.degraded.delete(part);
+  }
+  if (STATE_PARTS.some(keeps)) keep(STATE_FIELDS);
+  if (!fresh.degraded.has('new_results')) {
+    const had = new Set(shown.newResults.map((result) => result.key));
+    // An answer that left before "seen" was saved still sends the seen rows.
+    merged.unseenKeys = fresh.unseenKeys.filter((key) => !had.has(key) || shown.unseenKeys.includes(key));
+  }
+  return merged;
 }
 
 /** N of FR-020: due-soon assigned work (counted before the cap) + the next course lesson. */
@@ -269,6 +330,22 @@ export function todayCount(today) {
 export function headingCopy(name, count) {
   const who = name || 'bạn';
   return count > 0 ? `Chào ${who}. Hôm nay bạn có ${count} việc.` : 'Hôm nay không có bài đến hạn.';
+}
+
+/**
+ * TODAY-V2-DEGRADED-HEADING-1 (D-631): the heading claims a count, or "nothing
+ * due", only when the work behind it was read. A failed assigned list, or a
+ * failed course read without a next lesson, greets the learner instead.
+ */
+export function todayHeading(today) {
+  const unread = today.degraded.has('assigned')
+    || (today.degraded.has('course_state') && !today.nextLesson);
+  return unread ? greetingCopy(today.name) : headingCopy(today.name, todayCount(today));
+}
+
+/** The heading with no claim about today's work. */
+export function greetingCopy(name) {
+  return `Chào ${name || 'bạn'}.`;
 }
 
 /** FR-070: "Mục tiêu 6.5 · còn 17 tuần tới ngày thi", or just the target. */
@@ -448,6 +525,7 @@ export function accessBannerView(today) {
 
 const RESUME_LABELS = {
   speaking: 'Speaking', reading: 'Reading', listening: 'Listening', dictation: 'Chép chính tả',
+  writing: 'Writing · bản nháp',
 };
 
 export function resumeKindCopy(kind) {
@@ -506,6 +584,7 @@ export function hasAssignedWork(today) {
     || (today.dueLater || 0) > 0
     || (today.overdueOld || 0) > 0
     || listOf(today.mockExams).length > 0
+    || isDegraded(today.degraded, 'mock_exams')
   );
 }
 
@@ -522,6 +601,7 @@ export function emptyDay(today) {
     && !today.completedCourse
     && !hasAssignedWork(today)
     && !today.degraded?.has('assigned')
+    && !today.degraded?.has('mock_exams')
     // A failed lesson/progress read is not "no lesson" (D-337 HOLD).
     && !today.degraded?.has('course_state')
   );

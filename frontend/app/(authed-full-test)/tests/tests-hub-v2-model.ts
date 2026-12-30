@@ -17,6 +17,9 @@ export type AssignedExam = {
   skills: string[];
   totalMinutes: number | null;
   inProgress: boolean;
+  retake: boolean;
+  /** "Results in about N days"; null when the server has nothing true to say. */
+  resultWaitDays: number | null;
   href: string | null;
 };
 
@@ -38,12 +41,8 @@ export type TestsHub = {
   assigned: AssignedExam[];
   results: ExamResult[];
   nextCursor: string | null;
-  creditsTotal: number | null;
   degraded: Set<string>;
 };
-
-/** Credits one self-chosen Speaking full test uses: one per Part (FR-084). */
-export const SPEAKING_FULL_CREDITS = 3;
 
 export const ASSIGNED_STATE_LABELS: Record<AssignedState, string> = {
   upcoming: 'Sắp diễn ra',
@@ -105,6 +104,8 @@ export function normalizeTests(raw: unknown): TestsHub | null {
         skills: skillsOf(e.skills),
         totalMinutes: num(e.total_minutes),
         inProgress: e.has_sitting_in_progress === true,
+        retake: e.is_retake === true,
+        resultWaitDays: num(e.result_wait_days),
         href: safeHref(e.href),
       } satisfies AssignedExam];
     }),
@@ -126,7 +127,6 @@ export function normalizeTests(raw: unknown): TestsHub | null {
       } satisfies ExamResult];
     }),
     nextCursor: text(body.results_next_cursor) || null,
-    creditsTotal: num(record(body.credits)?.total),
     degraded: new Set(Array.isArray(body.degraded) ? body.degraded.map(text) : []),
   };
 }
@@ -146,11 +146,14 @@ export function resultText(r: ExamResult): string {
     return r.pendingSkills?.length
       // The row does not say whether the exam set four skills, so it never
       // promises an Overall that a shorter exam will not have.
-      ? `Còn chờ chấm ${r.pendingSkills.map(skillName).join(', ')}`
+      // A published result has nothing left to mark: a skill without a band here
+      // is a short paper or a Writing part the examiner left blank.
+      ? `Đã có kết quả, ${r.pendingSkills.map(skillName).join(', ')} không có band`
       : 'Đã có kết quả từng kỹ năng';
   }
   if (r.band !== null) return `Band ${r.band.toFixed(1)}`;
   if (r.correct !== null && r.total !== null && r.total > 0) return `Đúng ${r.correct} trên ${r.total} câu`;
+  if (r.state === 'failed') return 'Có phần chấm lỗi';
   if (r.kind === 'speaking_full' || r.kind === 'writing_full') return 'Đang chấm';
   return 'Đã nộp, không quy ra band';
 }
@@ -178,8 +181,10 @@ export function assignedFacts(e: AssignedExam): string[] {
   const time = [opens && `Mở lúc ${opens}`, closes && `đóng lúc ${closes}`].filter(Boolean).join(', ');
   const oneGo = e.mode === 'self_paced' && e.totalMinutes
     ? `Làm liền một mạch khoảng ${e.totalMinutes} phút. Đã bắt đầu thì không dừng giữa các phần.` : '';
+  const wait = e.state === 'submitted' && e.resultWaitDays
+    ? `Thường có kết quả sau khoảng ${e.resultWaitDays} ngày kể từ ngày thi.` : '';
   const facts = [mode, partial].filter(Boolean).join(' · ');
-  return [facts, time && time[0].toUpperCase() + time.slice(1), oneGo].filter(Boolean);
+  return [facts, time && time[0].toUpperCase() + time.slice(1), oneGo, wait].filter(Boolean);
 }
 
 /** Handed-in sittings that still owe their Speaking part (`GET /api/mock-exams/my-sittings`). */

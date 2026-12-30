@@ -21,11 +21,13 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { TextArea } from '@/components/ui/text-area';
 import { getBrowserJson, getBrowserJsonAt, postBrowserJsonAtWith } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { formatRenewalStart } from '@/lib/account-model.mjs';
 import {
   carryFor,
   carryText,
   dateText,
   holdHours,
+  isEarlyRenewal,
   normalizeOrder,
   pollsStatus,
   rawAccountNo,
@@ -48,6 +50,12 @@ import styles from './enroll-order.module.css';
 /** FR-040: ask again every 20 s while the tab is visible, at most 30 min. */
 export const POLL_MS = 20_000;
 export const POLL_LIMIT_MS = 30 * 60_000;
+/** ORDER-TRANSFER-SCREEN-STALE-1: least time between two reads on coming back to the tab. */
+export const RETURN_READ_GAP_MS = 5_000;
+/** The server closes overdue orders every 5 minutes, so the read at `payBy` is usually too early to see it. */
+export const AFTER_HOLD_MS = 6 * 60_000;
+/** The longest delay a browser timer holds; a later deadline is waited for in steps. */
+const TIMER_MAX_MS = 2 ** 31 - 1;
 const COPIED_MS = 3_000;
 
 const resolve = (href: string) => liveHref({ href, today: null });
@@ -55,6 +63,7 @@ const ORDERS = resolve('/account/orders') ?? '/account/orders';
 
 type ApiError = { status?: number; detail?: { error_code?: string } | string };
 const statusOf = (e: unknown) => (e && typeof e === 'object' ? (e as ApiError).status ?? null : null);
+const MOVED_ON = 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.';
 const codeOf = (e: unknown) => {
   const detail = e && typeof e === 'object' ? (e as ApiError).detail : null;
   return detail && typeof detail === 'object' ? detail.error_code ?? null : null;
@@ -122,6 +131,9 @@ function OrderContent({
   const opened = useRef(Date.now());
   // A second click before the re-render must not post twice (FR-039 idempotent anyway).
   const inFlight = useRef(false);
+  const page = useRef<HTMLDivElement | null>(null);
+  // Set when the learner's own action changed the order (never by polling).
+  const acted = useRef(false);
   const path = `/api/enrollment-orders/${encodeURIComponent(code)}`;
   const notFoundHref = missingOrderRedirectHref(ORDERS, code);
 
@@ -152,6 +164,15 @@ function OrderContent({
     })();
     return () => abort.abort();
   }, [attempt, read, show]);
+
+  // The button just pressed is often gone from the new screen: focus would fall
+  // to the top of the document, so it goes to the heading that says the new state.
+  useEffect(() => {
+    if (!acted.current) return;
+    acted.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) page.current?.querySelector<HTMLElement>('h1')?.focus();
+  }, [load]);
 
   const order = load.kind === 'ready' ? load.order : null;
   const screen = screenFor(order);
@@ -189,20 +210,72 @@ function OrderContent({
     };
   }, [polling, read, show]);
 
-  // FR-055: carried credits come from G04's course list, never computed here.
-  const unlockedSlug = screen === 'unlocked' ? order?.slug ?? null : null;
+  // ORDER-TRANSFER-SCREEN-STALE-1 (item 940): the learner leaves screen 2 for the
+  // bank app, and meanwhile the order can be confirmed or expire. Coming back to
+  // the tab reads it once. Screen 2 left open also reads when `payBy` passes and
+  // once more after the server has closed overdue orders (item 951). An expired
+  // order is read on coming back too: admin can still confirm it.
+  const orderStatus = order?.status ?? null;
+  const payBy = orderStatus === 'awaiting_transfer' ? order?.payBy ?? null : null;
+  const lastReturnRead = useRef(-Infinity);
+  const rereads = (orderStatus === 'awaiting_transfer' || orderStatus === 'expired') && !busy;
   useEffect(() => {
-    if (!unlockedSlug) return;
+    if (!rereads) return undefined;
+    let pending: AbortController | undefined;
+    const timers = new Map<number, ReturnType<typeof setTimeout>>();
+    const reread = async () => {
+      pending?.abort();
+      const request = new AbortController();
+      pending = request;
+      const next = await read(request.signal);
+      // A button pressed meanwhile answers for the order, not this older read.
+      if (request.signal.aborted || inFlight.current) return;
+      show(next, true);
+      if (next && next !== 'missing' && next.status !== orderStatus) {
+        setConfirmCancel(false);
+        setMessage({ kind: 'warning', text: MOVED_ON });
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastReturnRead.current < RETURN_READ_GAP_MS) return;
+      lastReturnRead.current = Date.now();
+      void reread();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const waitUntil = (at: number) => {
+      const left = at - Date.now();
+      timers.set(at, setTimeout(() => {
+        if (left > TIMER_MAX_MS) waitUntil(at);
+        else void reread();
+      }, Math.min(left, TIMER_MAX_MS)));
+    };
+    const deadline = payBy ? Date.parse(payBy) : NaN;
+    for (const at of [deadline, deadline + AFTER_HOLD_MS]) if (at > Date.now()) waitUntil(at);
+    return () => {
+      pending?.abort();
+      timers.forEach((timer) => clearTimeout(timer));
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [orderStatus, payBy, read, rereads, show]);
+
+  // FR-055: carried credits come from G04's course list, matched to this order's entitlement.
+  const unlockedSlug = screen === 'unlocked' ? order?.slug ?? null : null;
+  const unlockedExpiresAt = screen === 'unlocked' ? order?.entitlementExpiresAt ?? null : null;
+  useEffect(() => {
+    if (!unlockedSlug || !unlockedExpiresAt) {
+      setCarry(null);
+      return;
+    }
     const signal = alive.current?.signal;
     (async () => {
       try {
         const courses = await getBrowserJson('/api/me/courses', undefined, signal);
-        if (!signal?.aborted) setCarry(carryFor(courses, unlockedSlug));
+        if (!signal?.aborted) setCarry(carryFor(courses, unlockedSlug, unlockedExpiresAt));
       } catch {
         if (!signal?.aborted) setCarry(null);
       }
     })();
-  }, [unlockedSlug]);
+  }, [unlockedSlug, unlockedExpiresAt]);
 
   const act = useCallback(async (action: 'report-transfer' | 'supplement' | 'cancel', body: object, done?: string): Promise<boolean> => {
     if (inFlight.current) return false;
@@ -215,7 +288,7 @@ function OrderContent({
       const reply = await postBrowserJsonAtWith(`/api/enrollment-orders/{order_code}/${action}`, `${path}/${action}`, body, { signal });
       if (signal?.aborted) return false;
       const next = normalizeOrder(reply);
-      if (next) { setLoad({ kind: 'ready', order: next }); ok = true; if (done) setMessage({ kind: 'success', text: done }); }
+      if (next) { acted.current = true; setLoad({ kind: 'ready', order: next }); ok = true; if (done) setMessage({ kind: 'success', text: done }); }
       else setMessage({ kind: 'error', text: 'Chưa gửi được. Thử lại.' });
     } catch (error) {
       if (signal?.aborted) return false;
@@ -223,8 +296,9 @@ function OrderContent({
       if (codeOf(error) === 'invalid_transition' && signal) {
         const latest = await read(signal);
         if (signal.aborted) return false;
+        acted.current = !!latest && latest !== 'missing';
         show(latest, true);
-        setMessage({ kind: 'warning', text: 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.' });
+        setMessage({ kind: 'warning', text: MOVED_ON });
       } else if (codeOf(error) === 'invalid_note') {
         setMessage({ kind: 'error', text: 'Ghi chú cần ít nhất 3 ký tự.' });
       } else {
@@ -286,7 +360,7 @@ function OrderContent({
   }
 
   return (
-    <div className={styles.page}>
+    <div ref={page} className={styles.page}>
       <p className={styles.back}><a href={ORDERS}>‹ Đơn đăng ký của tôi</a></p>
       {message && !(cancelOpen && message.kind === 'error') ? <Notice kind={message.kind} live={message.kind === "error" ? "alert" : "status"} className={styles.message}>{message.text}</Notice> : null}
 
@@ -361,7 +435,7 @@ function Header({ eyebrow, title, children }: { eyebrow: string; title: string; 
   return (
     <header className={styles.header}>
       <p className={styles.eyebrow}>{eyebrow}</p>
-      <h1 className={styles.title}>{title}</h1>
+      <h1 tabIndex={-1} className={styles.title}>{title}</h1>
       {children}
     </header>
   );
@@ -482,6 +556,7 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
   order: EnrollOrder; email: string | null; busy: string | null; onReport: (note?: string) => void; onCancel: () => void;
 }) {
   const [note, setNote] = useState('');
+  const reportNoteId = useId();
   const payBy = whenText(order.payBy);
   const hours = holdHours(order);
   return (
@@ -498,12 +573,14 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
       <ManualTransfer order={order} />
       <TransferNoteDisclosure note={note} onChange={setNote} disabled={!order.transfer || busy !== null} />
       <div className={styles.actions}>
-        <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer}>
-          Tôi đã chuyển khoản
-        </Button>
+        <div className={styles.report}>
+          <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer} aria-describedby={reportNoteId}>
+            Tôi đã chuyển khoản
+          </Button>
+          <p id={reportNoteId} className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
+        </div>
         <Button variant="secondary" onClick={onCancel} disabled={busy !== null}>Huỷ đơn này</Button>
       </div>
-      <p className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
     </>
   );
 }
@@ -634,19 +711,37 @@ function WaitingScreen({ order, email, enroll, busy, pollStopped, onCheck, onSup
 
 function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: string | null; carry: ReturnType<typeof carryFor> }) {
   const until = dateText(order.entitlementExpiresAt);
+  const early = isEarlyRenewal(order);
+  const startFmt = early ? formatRenewalStart(order.entitlementStartsAt) : null;
+  const isFutureTerm = Boolean(early && startFmt);
   const courseBase = resolve('/course');
   const start = order.slug && courseBase ? courseHubHref(order.slug) : (courseBase ?? resolve('/home') ?? '/home');
   const carried = carryText(carry);
   return (
     <>
-      <Header eyebrow={`Đơn ${order.code} · đã xác nhận`} title={`${order.title} đã mở`}>
-        <p className={styles.lead}>Đã nhận đủ học phí{order.tuition !== null ? ` ${vnd(order.tuition)}` : ''}. Khoá nằm trong tài khoản của bạn từ bây giờ.</p>
+      <Header
+        eyebrow={`Đơn ${order.code} · đã xác nhận`}
+        title={isFutureTerm ? `${order.title}: đã đăng ký kỳ mới` : `${order.title} đã mở`}
+      >
+        {isFutureTerm && startFmt ? (
+          <p className={styles.lead}>
+            Đã nhận đủ học phí{order.tuition !== null ? ` ${vnd(order.tuition)}` : ''}.{' '}
+            Kỳ mới bắt đầu {startFmt.isMidnight ? `ngày ${startFmt.full}` : `từ ${startFmt.full}`}, nối tiếp kỳ đang học.
+          </p>
+        ) : (
+          <p className={styles.lead}>Đã nhận đủ học phí{order.tuition !== null ? ` ${vnd(order.tuition)}` : ''}. Khoá nằm trong tài khoản của bạn từ bây giờ.</p>
+        )}
       </Header>
       {order.overpaid ? (
         <section className={styles.block} aria-labelledby="overpaid-title">
-          <h2 id="overpaid-title" className={styles.blockTitle}>Thừa tiền · đã mở khoá</h2>
+          <h2 id="overpaid-title" className={styles.blockTitle}>
+            {isFutureTerm ? 'Thừa tiền · đơn đã xác nhận' : 'Thừa tiền · đã mở khoá'}
+          </h2>
           <p>Đã nhận {vnd(order.received)}, đơn cần {vnd(order.tuition)}, thừa <strong>{vnd(order.overpaid)}</strong>.</p>
-          <p>Khoá đã mở bình thường. Phần thừa được hoàn về tài khoản đã chuyển; cần đổi tài khoản nhận thì báo cho chúng tôi.</p>
+          <p>
+            {isFutureTerm ? 'Đơn đã được xác nhận bình thường.' : 'Khoá đã mở bình thường.'}{' '}
+            Phần thừa được hoàn về tài khoản đã chuyển; cần đổi tài khoản nhận thì báo cho chúng tôi.
+          </p>
           {order.adminMessage ? <p className={styles.verbatim}>{order.adminMessage}</p> : null}
         </section>
       ) : null}
@@ -656,8 +751,17 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
           <div>
             <dt>Lượt chấm AI</dt>
             <dd>
-              {order.creditsGranted} lượt · cộng vào số lượt bạn đang có; dùng cho kỹ năng có trong khoá này
-              {order.creditValidDays ? `, dùng trong ${order.creditValidDays} ngày` : ''}
+              {isFutureTerm && startFmt ? (
+                <>
+                  {order.creditsGranted} lượt · dùng được từ {startFmt.full}; dùng cho kỹ năng có trong khoá này
+                  {order.creditValidDays ? `, trong ${order.creditValidDays} ngày kể từ ngày đó` : ''}
+                </>
+              ) : (
+                <>
+                  {order.creditsGranted} lượt · cộng vào số lượt bạn đang có; dùng cho kỹ năng có trong khoá này
+                  {order.creditValidDays ? `, dùng trong ${order.creditValidDays} ngày` : ''}
+                </>
+              )}
               {carried ? <span className={styles.carry}>{carried}</span> : null}
             </dd>
           </div>
@@ -669,7 +773,7 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
         {email ? <div><dt>Email xác nhận</dt><dd>gửi tới {email}</dd></div> : null}
       </dl>
       <div className={styles.actions}>
-        <Button variant="primary" href={start}>Bắt đầu học</Button>
+        <Button variant="primary" href={start}>{isFutureTerm ? 'Tiếp tục học' : 'Bắt đầu học'}</Button>
         <Button variant="secondary" href={ORDERS}>Xem đơn đăng ký của tôi</Button>
       </div>
     </>

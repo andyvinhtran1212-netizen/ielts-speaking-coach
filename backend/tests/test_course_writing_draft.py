@@ -15,6 +15,8 @@ import inspect
 import pathlib
 import re
 
+import pytest
+
 from services import quiz_service as qs
 
 MIG = (pathlib.Path(__file__).parent.parent / "migrations"
@@ -129,13 +131,47 @@ def test_the_server_copy_is_a_backup_not_the_source_of_truth():
     assert "fn_save_course_writing_draft" not in src
 
 
-def test_a_failed_draft_read_is_simply_no_backup():
-    """Không đọc được bản dự phòng và chưa có bản dự phòng dẫn tới CÙNG một hành
-    động (dùng bản trong máy), nên không tách chúng bằng một cờ riêng nữa."""
-    src = inspect.getsource(qs.course_writing_state)
-    assert "draft_unavailable" not in src
-    seg = _draft_block()
-    assert "except Exception" in seg and "draft = None" in seg
+class _Table:
+    def __init__(self, rows): self._rows = rows
+    def __getattr__(self, _name): return lambda *_a, **_k: self
+    def execute(self):
+        if isinstance(self._rows, Exception):
+            raise self._rows
+        return type("Resp", (), {"data": self._rows})()
+
+
+def _state(monkeypatch, drafts, *, lab=False, submissions=()):
+    tables = {
+        "quiz_questions": [{"qid": "E1", "prompt": "Viết lại", "segments": {}}],
+        "course_writing_submissions": list(submissions),
+        "course_writing_drafts": drafts,
+    }
+    db = type("DB", (), {"table": lambda _self, name: _Table(tables[name])})()
+    monkeypatch.setattr(qs, "supabase_admin", db)
+    monkeypatch.setattr(qs, "_assignment_item_for_review", lambda *_a, **_k: {"id": "it1"})
+    monkeypatch.setattr(qs, "_bank_meta_for_review_or_404", lambda *_a, **_k: {"id": "b1", "meta": {}})
+    monkeypatch.setattr(qs, "course_section_attempt_no", lambda _item: 1)
+    monkeypatch.setattr(qs.sentence_lab_grader, "is_sentence_lab_bank", lambda _bank: lab)
+    return qs.course_writing_state(user_id="u1", bank_id="b1")
+
+
+@pytest.mark.parametrize("lab", [False, True])
+def test_a_failed_draft_read_is_told_apart_from_no_draft(monkeypatch, lab):
+    """COURSE-WRITING-DRAFT-TWO-DEVICES-1: máy đang mở mà tưởng "chưa có nháp"
+    thì gửi bản cũ của nó đè bản mới hơn viết ở máy khác. Đọc hỏng phải có cờ,
+    và vẫn không chặn học viên khỏi phần viết."""
+    failed = _state(monkeypatch, RuntimeError("db down"), lab=lab)
+    assert failed["draft"] is None
+    assert failed["draft_unavailable"] is True
+    assert failed["submitted"] is False and failed["questions"]
+
+    empty = _state(monkeypatch, [], lab=lab)
+    assert empty["draft"] is None
+    assert empty["draft_unavailable"] is False
+
+    kept = _state(monkeypatch, [{"answers": {"E1": "x"}, "attempt_no": 1}], lab=lab)
+    assert kept["draft"]["answers"] == {"E1": "x"}
+    assert kept["draft_unavailable"] is False
 
 
 def test_the_cleanup_is_its_own_migration_not_an_edit_to_194():

@@ -10,6 +10,17 @@ const check = (name, ok, detail = '') => {
   console.log(`  ${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`);
 };
 
+// A dialog moves focus a moment after it is shown or hidden: wait for it, and
+// report false when the control still does not hold focus after two seconds.
+const takesFocus = async (locator) => {
+  const deadline = Date.now() + 2_000;
+  for (;;) {
+    if (await locator.evaluate((node) => document.activeElement === node)) return true;
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+};
+
 async function launch() {
   // CHROMIUM_EXECUTABLE: a preinstalled Chromium when the pinned Playwright build is absent.
   try { return await chromium.launch(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}); } catch (error) {
@@ -191,12 +202,12 @@ for (let guard = 0; guard < 8; guard += 1) {
       const dialog = run.page.getByRole('dialog');
       await dialog.waitFor();
       const close = run.page.getByRole('button', { name: 'Đóng', exact: true }).first();
-      const initiallyFocused = await run.page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Đóng');
+      const initiallyFocused = await takesFocus(close);
       await run.page.keyboard.press('Shift+Tab');
       const trapped = await run.page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')));
       await run.page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'detached' });
-      const restored = await opener.evaluate((node) => document.activeElement === node);
+      const restored = await takesFocus(opener);
       modalContract = initiallyFocused && trapped && restored;
     }
   } else {
@@ -288,9 +299,12 @@ const drillRun = await fixture({ progressFailures: 1, endDelayMs: 150, drill: tr
 await drillRun.page.goto(`${BASE}/quiz?bank=bank-1`, { waitUntil: 'domcontentloaded' });
 await drillRun.page.locator('[data-exam-room][data-surface="drill"][data-mode="practice"]').waitFor();
 const bar = drillRun.page.locator('header').first();
-check('drill: thanh trên có Thoát, tên bài và "Câu 1"',
+// 390px wide: the bar holds the exit and the title, the count has its own line under it.
+const counter = drillRun.page.getByText(/^Câu \d+ · Đã thuộc \d+\/\d+$/);
+check('drill: thanh trên có Thoát và tên bài; "Câu 1" có dòng riêng, không nằm cuối tiêu đề',
   await bar.getByRole('button', { name: /Thoát/ }).count() === 1
-    && (await bar.innerText()).includes('Fixture Quick-Check') && /Câu 1 · Đã thuộc 0\/2/.test(await bar.innerText()),
+    && (await bar.innerText()).includes('Fixture Quick-Check') && !/Câu/.test(await bar.innerText())
+    && await counter.isVisible() && (await counter.innerText()) === 'Câu 1 · Đã thuộc 0/2',
   await bar.innerText());
 let drillAnswered = 0;
 let drillWrong = false;
@@ -299,7 +313,7 @@ const counters = [];
 for (let guard = 0; guard < 8; guard += 1) {
   await drillRun.page.getByText(ROOM_PROMPT).or(drillRun.page.getByRole('heading', ROOM_SUMMARY)).first().waitFor();
   if (await drillRun.page.getByRole('heading', ROOM_SUMMARY).count()) break;
-  counters.push((/Câu (\d+)/.exec(await bar.innerText()) || [])[1]);
+  counters.push((/Câu (\d+)/.exec(await counter.innerText()) || [])[1]);
   const prompt = await drillRun.page.getByText(ROOM_PROMPT).innerText();
   if (prompt.includes('Choose alpha')) {
     await drillRun.page.getByRole('button', { name: drillWrong ? 'Correct choice' : 'Distractor' }).click();
@@ -311,7 +325,7 @@ for (let guard = 0; guard < 8; guard += 1) {
       await dialog.waitFor();
       await drillRun.page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'hidden' });
-      drillCard = await opener.evaluate((node) => document.activeElement === node);
+      drillCard = await takesFocus(opener);
     }
     check(`drill: phản hồi "Đúng."/"Sai." sau câu ${drillAnswered + 1}`, await drillRun.page.getByText(/^(Đúng|Sai)\.$/).count() === 1);
   } else {
@@ -365,7 +379,7 @@ await drillResetButton.evaluate((node) => {
 });
 const resetBox = drillReset.page.getByRole('alertdialog', { name: 'Xoá tiến độ của bài này?' });
 await resetBox.waitFor();
-const keepFocused = await resetBox.getByRole('button', { name: 'Giữ tiến độ' }).evaluate((node) => document.activeElement === node);
+const keepFocused = await takesFocus(resetBox.getByRole('button', { name: 'Giữ tiến độ' }));
 await resetBox.getByRole('button', { name: 'Giữ tiến độ' }).click();
 const keptPosts = drillReset.resetPosts;
 await drillResetButton.click();

@@ -31,11 +31,11 @@
 
 ## Rollback and repair
 
-- Giao diện: tắt `runtime_flags('learner_v2')` (và `learner_v2_all` nếu đã bật) — hiệu lực khi tải lại sau bộ đệm 15 giây, cây cũ không đổi nên an toàn.
+- Giao diện: tắt `runtime_flags('learner_v2')` (và `learner_v2_all` nếu đã bật) — hiệu lực khi tải lại sau bộ đệm 15 giây, cây cũ không đổi nên an toàn. 15 giây là khi kho dữ liệu khoẻ; kho đang đọc hỏng thì tắt bằng SQL có thể mất tới 10 phút, vì máy chủ dùng giá trị đọc được lần cuối (FR-093).
 - API: revert PR T13; route mới không có người gọi nào ngoài cây mới (cây mới ẩn khi cờ tắt).
 - Cờ: revert PR T05; frontend đọc mềm nên thiếu trường = false.
 - Lộ trình, Luyện tập, Thi thử (bản sửa đổi 1): tắt `runtime_flags('learner_v2')` đưa người bật lẻ về trang tạm; revert PR T15/T16 đưa registry về `planned` và thanh 5 mục về `NAV_PLAN.today`. Hai API mới chỉ đọc, không dữ liệu nào phải sửa.
-- Tài khoản chưa kích hoạt (bản sửa đổi 2): tắt `runtime_flags('learner_v2')`: sau bộ đệm cờ 15 giây, lần tải trang kế tiếp của tài khoản chưa kích hoạt (tab của họ không có dấu đã kích hoạt nên lần tải nào cũng hỏi `check-active`) đưa họ về `/login` như hôm nay; trang đang mở không bị đẩy ra giữa chừng, còn hai route miễn trả 403 như cổng ngay khi cờ tắt (handler đọc cờ); revert PR T26 bỏ hai dòng miễn cổng và quyết định `inactive_open` cùng lúc. `PATCH /auth/profile` còn tắt được riêng bằng cờ `profile_update` hiện có.
+- Tài khoản chưa kích hoạt (bản sửa đổi 2): tắt `runtime_flags('learner_v2')`: sau bộ đệm cờ 15 giây, lần tải trang kế tiếp của tài khoản chưa kích hoạt (tab của họ không có dấu đã kích hoạt nên lần tải nào cũng hỏi `check-active`) đưa họ về `/login` như hôm nay; 15 giây là khi kho dữ liệu khoẻ, kho đang đọc hỏng thì tắt bằng SQL có thể mất tới 10 phút (FR-093); trang đang mở không bị đẩy ra giữa chừng, còn hai route miễn trả 403 như cổng ngay khi máy chủ đọc thấy cờ tắt (handler đọc cờ); revert PR T26 bỏ hai dòng miễn cổng và quyết định `inactive_open` cùng lúc. `PATCH /auth/profile` còn tắt được riêng bằng cờ `profile_update` hiện có.
 - Đề khởi đầu (FR-126): gỡ một đề bằng `PATCH` với `"value": null` (có lý do, có nhật ký); khối ẩn ngay khi đề đóng hoặc bị gỡ (bộ đệm 60 giây). Revert PR T25s: khoá `learner_starters` còn trong `admin_settings` nhưng không ai đọc.
 - Buổi học (bản sửa đổi 6): tắt cờ về `/my-class`; revert PR T30c bỏ thẻ và trường `lesson_id` (chỉ thêm, không ai khác đọc).
 - Hub kỹ năng (bản sửa đổi 5): tắt cờ về bốn trang cũ (`/reading` về chuyển sang `/reading/vocab`); revert PR T25 đưa `/reading` về `redirect()` phía máy chủ như cũ.

@@ -22,7 +22,7 @@ import base64
 import binascii
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
@@ -43,6 +43,10 @@ _MOCK_SCAN = 200  # a learner's own mock sittings: small, ordered here, not in S
 
 _DEGRADABLE = ("assigned_exams", "results", "credits")
 _BAND_SKILLS = ("listening", "reading", "writing", "speaking")
+# Kỳ đã đóng mà chưa thi chỉ được nhắc trong chừng này ngày; kỳ cùng giờ quá giờ
+# hẹn mà phòng chưa mở thì thôi báo "Sắp diễn ra" sau chừng này giờ.
+_MISSED_DAYS = 14
+_LATE_START_HOURS = 24
 _LIVE_SITTING = ("registered", "lrw_in_progress")
 _SITTING_STATE = {
     "lrw_submitted": "submitted",
@@ -131,6 +135,10 @@ def _int(value: Any) -> Optional[int]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return int(value)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _band(value: Any) -> Optional[float]:
@@ -318,7 +326,9 @@ def _speaking_rows(sb, user_id: str, anchors: List[Dict[str, Any]]) -> List[Dict
         done = all((chain.get(p) or {}).get("status") == "completed" for p in (1, 2, 3))
         band = ielts_round(sum(bands) / 3) if done and all(b is not None for b in bands) else None
         href = f"/full-test-result?{urlencode({'session_id': str(p1['id'])})}"
-        out.append(_result("speaking_full", str(p1["id"]), "Speaking Full Test", ts, href, band=band))
+        out.append(_result("speaking_full", str(p1["id"]), "Speaking Full Test", ts, href, band=band,
+                           state="failed" if any((chain.get(p) or {}).get("status") == "analysis_failed"
+                                                 for p in (1, 2, 3)) else None))
     return out
 
 
@@ -349,8 +359,8 @@ def released_scores(sitting: Dict[str, Any], final_bands: Optional[Dict[str, Any
 
 def mock_results(sb, user_id: str, before) -> List[Dict[str, Any]]:
     sittings = (sb.table("mock_exam_sittings")
-                .select("id, mock_exam_id, status, created_at, assigned_skills, listening_submitted_at, "
-                        "reading_submitted_at, writing_submitted_at, speaking_completed_at")
+                .select("id, mock_exam_id, status, created_at, assigned_skills, writing_not_applicable_at, "
+                        "listening_submitted_at, reading_submitted_at, writing_submitted_at, speaking_completed_at")
                 .eq("user_id", user_id).in_("status", list(_SITTING_STATE))
                 .order("created_at", desc=True).limit(_MOCK_SCAN).execute().data or [])
     exams = _tests_by_id(sb, "mock_exams", "id, title",
@@ -394,21 +404,126 @@ def build_results(sb, user_id: str, before) -> Dict[str, Any]:
 # ── assigned mock exams (FR-081) ──────────────────────────────────────────────
 
 
-def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
+def _exam_days(sb, user_id: str, sitting_ids: List[str]) -> Dict[str, date]:
+    """The Vietnam day each sitting was handed in (its last part)."""
+    if not sitting_ids:
+        return {}
+    rows = (sb.table("mock_exam_sittings")
+            .select("id, created_at, listening_submitted_at, reading_submitted_at, "
+                    "writing_submitted_at, speaking_completed_at")
+            .eq("user_id", user_id).in_("id", sitting_ids).execute().data or [])
+    stamps = {str(r["id"]): _sitting_submitted_at(r) for r in rows}
+    return {sid: ts.astimezone(student_today.VN_TZ).date() for sid, ts in stamps.items() if ts is not None}
+
+
+def _result_wait_days(sla: Any, exam_day: Optional[date]) -> Optional[int]:
+    """The exam's own "results in about N days", until N days after the exam day.
+    Past that the page says nothing: a promise already missed helps nobody."""
+    days = _int(sla)
+    if exam_day is None or days is None or days <= 0:
+        return None
+    waited = (_now().astimezone(student_today.VN_TZ).date() - exam_day).days
+    return days if waited <= days else None
+
+
+def _timed_minutes(ms, exam: Dict[str, Any], skills: List[str]) -> Optional[int]:
+    """Minutes of the timed parts THIS learner sits; the exam total covers every skill."""
+    seconds = sum(ms.section_duration_seconds(exam, s) or 0 for s in skills)
+    return -(-seconds // 60) or None
+
+
+def _not_open_state(exam: Dict[str, Any], aud: Dict[str, Any], self_paced: bool,
+                    now: datetime) -> Optional[Dict[str, Any]]:
+    """`upcoming` or `closed_missed` with its times; None when the page says nothing."""
+    parse = student_today._parse_ts
+    if self_paced:
+        opens, closes = parse(aud.get("open_from")), parse(aud.get("open_until"))
+        if opens and now < opens:
+            state = "upcoming"
+        elif closes and closes < now <= closes + timedelta(days=_MISSED_DAYS):
+            state = "closed_missed"
+        else:
+            return None
+    else:
+        opens, closes = parse(exam.get("starts_at")), None
+        section = exam.get("active_section") or "not_started"
+        if opens is None:
+            return None
+        if section == "not_started" and now <= opens + timedelta(hours=_LATE_START_HOURS):
+            state = "upcoming"
+        elif section == "done" and now <= opens + timedelta(days=_MISSED_DAYS):
+            state = "closed_missed"
+        else:
+            return None  # the room is running with its door shut: neither word is true
+    return {"state": state, "opens_at": _iso(opens) if opens else None,
+            "closes_at": _iso(closes) if closes else None}
+
+
+def build_assigned_exams(sb, user_id: str, *, open_only: bool = False) -> List[Dict[str, Any]]:
     """Before G09-T31: open exams the learner is really assigned to, plus the
-    exams of their own submitted or released sittings. `mode` stays null and
-    there is no `upcoming` / `closed_missed` until the roster exists."""
+    exams of their own submitted or released sittings. An exam with an audience
+    list also carries its mode and times, and is announced before it opens
+    (`upcoming`) and for a while after it closed unsat (`closed_missed`).
+
+    With ``open_only=True`` (Today page, #902), finished sittings still filter
+    out already-sat exams, but no rows or ``sitting_skills`` reads are built
+    for finished or not-yet-open exams."""
     ms = _mock()
-    open_rows = ms.list_open_exams(user_id)
-    sittings = ms.list_my_sittings(user_id)
+    ctx = ms.list_open_exams_context(user_id)
+    open_rows = ctx["open_rows"]
+    assignments_by_exam = ctx["assignments_by_exam"]
+    audience_enabled = ctx["audience_enabled"]
+    audience_exams = ctx["audience_exams"]
+    audience_by_exam = ctx["audience_by_exam"]
+    sittings = ms.list_my_sittings_context(user_id)
+    by_sitting_id: Dict[str, Dict[str, Any]] = {}
     done: Dict[str, Dict[str, Any]] = {}
     for s in sittings:  # newest first: keep each exam's newest finished sitting
+        if s.get("sitting_id") is not None:
+            by_sitting_id[str(s["sitting_id"])] = s
         if s.get("status") in _LIVE_SITTING or s.get("status") not in _SITTING_STATE:
             continue
         done.setdefault(str(s.get("mock_exam_id")), s)
-    exam_ids = sorted({str(e["id"]) for e in open_rows} | set(done))
-    meta = _tests_by_id(sb, "mock_exams", "id, cohort_id, total_minutes", exam_ids)
-    retake = {str(x) for x in ms._retake_assigned_exam_ids(user_id)}
+    sat = {str(s.get("mock_exam_id")) for s in sittings}
+    waiting = [] if open_only else [e for e in ctx.get("named_not_open") or () if str(e["id"]) not in sat]
+    exam_ids = sorted(
+        {str(e["id"]) for e in open_rows}
+        if open_only
+        else {str(e["id"]) for e in [*open_rows, *waiting]} | set(done)
+    )
+    # `starts_at` comes with migration 445, as the list does: never named with the flag off.
+    cols = "id, cohort_id, total_minutes, exam_mode, review_sla_days" + (
+        ", starts_at, listening_test_id, reading_minutes, writing_minutes" if audience_enabled else "")
+    meta = _tests_by_id(sb, "mock_exams", cols, exam_ids)
+
+    # The Today page shows no finished exam, so it does not read their days.
+    exam_days = {} if open_only else _exam_days(
+        sb, user_id, [str(s["sitting_id"]) for s in done.values() if s.get("status") != "released"])
+
+    def _open_skills(exam_id: str, exam_row: Dict[str, Any], in_audience: bool) -> Optional[List[str]]:
+        if in_audience:
+            aud = audience_by_exam.get(exam_id)
+            if not aud or not aud.get("skills"):
+                return None
+            return ms.sitting_skills({"mock_exam_id": exam_id, "assigned_skills": aud["skills"]})
+        if ms.is_retake(meta.get(exam_id) or exam_row):
+            assignment = assignments_by_exam.get(exam_id)
+            if assignment is not None:
+                if not assignment.get("skills"):
+                    return None
+                return ms.sitting_skills({"mock_exam_id": exam_id, "assigned_skills": assignment["skills"]})
+        return ms.sitting_skills({"mock_exam_id": exam_id})
+
+    def _audience_facts(exam_id: str, e: Dict[str, Any], skills: Optional[List[str]]) -> Dict[str, Any]:
+        row, aud = {**e, **(meta.get(exam_id) or {})}, audience_by_exam[exam_id]
+        if not ms.is_retake(row):
+            opens = student_today._parse_ts(row.get("starts_at"))
+            return {"mode": "live", "opens_at": _iso(opens) if opens else None, "closes_at": None,
+                    "total_minutes": _int(e.get("total_minutes"))}
+        opens, closes = (student_today._parse_ts(aud.get(c)) for c in ("open_from", "open_until"))
+        return {"mode": "self_paced", "opens_at": _iso(opens) if opens else None,
+                "closes_at": _iso(closes) if closes else None,
+                "total_minutes": _timed_minutes(ms, row, skills or [])}
 
     out: List[Dict[str, Any]] = []
     for e in open_rows:
@@ -416,8 +531,12 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
         mine = e.get("my_sitting_id")
         if exam_id in done and not mine:
             continue  # already sat: the finished sitting row below stands for it
+        in_audience = audience_enabled and exam_id in audience_exams
+        # Assigned by name: match create_sitting's precedence — audience list
+        # only when flag on and the exam has audience rows, else old assignments.
+        is_named = exam_id in audience_by_exam if in_audience else exam_id in assignments_by_exam
         cohort_id = (meta.get(exam_id) or {}).get("cohort_id")
-        if not (mine or exam_id in retake or (cohort_id and ms._user_in_cohort(user_id, cohort_id))):
+        if not (mine or is_named or (not in_audience and cohort_id and ms._user_in_cohort(user_id, cohort_id))):
             continue  # open to everyone is not "assigned"
         href = (f"/mock-exam?{urlencode({'sitting': str(mine)})}" if mine
                 else f"/mock-exam?{urlencode({'code': str(e.get('code') or '')})}")
@@ -425,26 +544,57 @@ def build_assigned_exams(sb, user_id: str) -> List[Dict[str, Any]]:
             continue
         # A live sitting supersedes the previous finished sitting in this list.
         done.pop(exam_id, None)
+        skills = (ms.sitting_skills(by_sitting_id.get(str(mine)) or {"mock_exam_id": exam_id})
+                  if mine else _open_skills(exam_id, e, in_audience))
         out.append({
-            "exam_id": exam_id, "title": e.get("title") or "Mock test", "mode": None, "state": "open",
-            "opens_at": None, "closes_at": None,
-            "skills": ms.sitting_skills({"mock_exam_id": exam_id}),
-            "total_minutes": _int(e.get("total_minutes")),
+            "exam_id": exam_id, "title": e.get("title") or "Mock test", "state": "open",
+            "skills": skills,
+            # A started sitting may run under the older per-section menu: no
+            # mode, and its window no longer decides when it ends.
+            **(_audience_facts(exam_id, e, skills) if in_audience and not mine else
+               {"mode": None, "opens_at": None, "closes_at": None,
+                "total_minutes": _int(e.get("total_minutes"))}),
             "has_sitting_in_progress": bool(mine),
+            "is_retake": ms.is_retake(meta.get(exam_id) or e),
+            "result_wait_days": None,
             "href": href,
         })
+    if open_only:
+        return [r for r in out if r["state"] == "open"]
     for exam_id, s in done.items():
         released = s.get("status") == "released"
+        exam = meta.get(exam_id) or {}
         out.append({
             "exam_id": exam_id, "title": s.get("title") or "Mock test", "mode": None,
             "state": "released" if released else "submitted",
             "opens_at": None, "closes_at": None,
-            "skills": ms.sitting_skills({"mock_exam_id": exam_id}),
-            "total_minutes": _int((meta.get(exam_id) or {}).get("total_minutes")),
+            "skills": ms.sitting_skills(s),
+            "total_minutes": _int(exam.get("total_minutes")),
             "has_sitting_in_progress": False,
+            "is_retake": ms.is_retake(exam),
+            "result_wait_days": None if released else _result_wait_days(
+                exam.get("review_sla_days"), exam_days.get(str(s["sitting_id"]))),
             "href": f"/mock/result?{urlencode({'sitting': str(s['sitting_id'])})}",
         })
-    return out
+    now = datetime.now(timezone.utc)
+    announced: Dict[str, List[Dict[str, Any]]] = {"upcoming": [], "closed_missed": []}
+    for e in waiting:
+        exam_id = str(e["id"])
+        found = _not_open_state({**e, **(meta.get(exam_id) or {})}, audience_by_exam[exam_id],
+                                ms.is_retake(e), now)
+        if found is None:
+            continue
+        skills = _open_skills(exam_id, e, True)
+        announced[found["state"]].append({
+            "exam_id": exam_id, "title": e.get("title") or "Mock test", "skills": skills,
+            **_audience_facts(exam_id, e, skills), **found,
+            "has_sitting_in_progress": False,
+            "href": "",  # nothing to open: the page draws no button for these states
+        })
+    announced["upcoming"].sort(key=lambda r: r["opens_at"])
+    announced["closed_missed"].sort(key=lambda r: r["closes_at"] or r["opens_at"], reverse=True)
+    opened = [r for r in out if r["state"] == "open"]
+    return opened + announced["upcoming"] + out[len(opened):] + announced["closed_missed"]
 
 
 # ── assembly ──────────────────────────────────────────────────────────────────

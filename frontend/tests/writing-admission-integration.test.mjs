@@ -8,8 +8,10 @@ import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import * as admission from '../lib/writing-admission.mjs';
 import * as localDraft from '../lib/writing-local-draft.mjs';
+import * as submitConflict from '../lib/writing-submit-conflict.mjs';
 import { createDraftQueue, saveDraftRevision } from '../lib/writing-draft-queue.mjs';
 import * as draftSavers from '../lib/auth/draft-savers.mjs';
+import * as ownTextPaste from '../lib/writing-own-text-paste.mjs';
 
 const source = readFileSync(new URL('../app/(authed-writing)/writing/dashboard/writing-behavior.tsx', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -55,6 +57,8 @@ function harness(enabled) {
   h.submittedText = [];
   vm.runInNewContext(compiled + `
     const fixtureModalState = createModalState(createPageState());
+    // The question before a timed start has its own tests (react/writing-timed-start.test.tsx); here the editor opens at once.
+    fixtureModalState.page.untimedAssignmentIds = { has: () => true };
     exports.renderWorkspace = renderModal;
     exports.saveDraft = saveDraft;
     showTimerToast = () => {};
@@ -73,8 +77,10 @@ function harness(enabled) {
       // EXAMWRITE-0068: these tests are the flag-off contract; the exam-room fork reads the flag once.
       : path === '@/lib/exam-room/flags.mjs' ? { examRoomEnabled: () => false }
       : path === '@/lib/writing-local-draft.mjs' ? localDraft
+      : path === '@/lib/writing-submit-conflict.mjs' ? submitConflict
       : path === '@/lib/writing-draft-queue.mjs' ? { writingDraftQueue: createDraftQueue(), saveDraftRevision }
       : path === '@/lib/auth/draft-savers.mjs' ? draftSavers
+      : path === '@/lib/writing-own-text-paste.mjs' ? ownTextPaste
       : path === '@/lib/core-operation-intent.mjs' ? { coreOperationRequest: (input, send) => send({}) } : {},
     window: h.window, document: { activeElement: null, getElementById: id => id === 'assignments-list' ? h.list ?? null : h.nodes[id] ?? null }, HTMLElement: class {},
     URL,
@@ -202,7 +208,7 @@ for (const withReceipt of [false, true]) {
     const h = harness(true);
     h.nodes['modal-essay-textarea'] = { value: 'stale other assignment', dataset: {} };
     h.modal.assignmentId = h.assignment;
-    if (withReceipt) h.window.WritingSubmitReceipt.read = () => ({ essayText: 'pending exact essay' });
+    if (withReceipt) h.window.WritingSubmitReceipt.read = () => ({ essayText: 'pending exact essay', baseText: 'canonical saved draft' });
     h.renderWorkspace({ assignment: { id: h.assignment, writing_prompts: { task_type: 'task2' } },
       draft: { draft_text: 'canonical saved draft' } }, { is_timed: true, time_limit_minutes: 40, is_expired: true });
     assert.equal(h.modal.workspaceReady, true);

@@ -13,7 +13,7 @@
 | FR-007 | kind=test; ref=frontend/tests/mock-exam-room-model.test.mjs (mockSubmitOutcome: confirmed only with server *SubmittedAt for the section plus a prior unsaved:0 flush; flush-ack alone stays submitting; flush-ack ok but domain submit fails → unconfirmed, never submitted; collection started (collected_section set, *SubmittedAt null) with a failing final save → stays submitting and retries; server closed (*SubmittedAt set) with unconfirmed last answers → closed_unconfirmed with the server timestamp only; 3 retries then unconfirmed_manual; 403/404) | PENDING |
 | FR-008 | kind=test; ref=frontend/tests/react/mock-exam-room.test.tsx (Leave this test? dialog, no Abandon test, flush before leaving, unsaved count, return resumes the running section) | PENDING |
 | FR-009 | kind=test; ref=frontend/tests/react/mock-exam-room.test.tsx (collection locks the body with Saving your final answers…, an open Leave dialog closes, no blocking dialog) | PENDING |
-| FR-010 | kind=test; ref=frontend/tests/mock-exam-room-model.test.mjs (reconcileMockWritingCopy: compare by baseText, legacy equal → dropped, differs → ask, legacy key kept until new key reads back, other owner never read) + mock-exam-room.test.tsx (read-back on leave) | PENDING |
+| FR-010 | kind=test; ref=frontend/tests/mock-exam-room-model.test.mjs (reconcileMockWritingCopy: compare by baseText, legacy equal → dropped, differs → ask, legacy key kept until new key reads back, other owner never read) + mock-exam-room.test.tsx (read-back on leave; a newer server text from another device is never overwritten by a save or the final submit → ask; own unanswered save → no question; section closed before a choice → the server text is submitted and the device text stays readable for 24 hours) | PENDING |
 | FR-011 | kind=test; ref=frontend/tests/react/mock-exam-room.test.tsx (offline banner, owed timed submit queued) | PENDING |
 | FR-012 | kind=test; ref=frontend/tests/react/mock-exam-room.test.tsx (noRedirect on runner calls, 401 dialog, /login fallback only after verified copy, other account sees no copy) | PENDING |
 | FR-013 | kind=test; ref=frontend/tests/react/mock-exam-room.test.tsx (read-only tab: no writing save, no flush-ack, no submit, no iframe) | PENDING |
@@ -75,3 +75,11 @@ Review độc lập lần 1, ngày 23/11/2026 (R134). Đối tượng: chuỗi #
   - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
 - Staging SHA and checks: PENDING (chờ bật cờ `exam_room=on` cho `mock` / `mock_exam_audiences_learner` và nghiệm thu `NT` trên staging).
 - Production verification: PENDING (N/A cho tới khi anh Andy cho bật).
+
+## ROOM-MOCK (mục 505 · D-585, 22/12/2026)
+
+- Trước đó phòng nằm trên trang không nạp `--av2-*`, `base.css` và phông mới, nên cờ bật thì khung gần như không có kiểu. Nay `mock-exam-runner.tsx` nạp phòng qua `lazyLegacyRoom`; cờ tắt không tải thêm gì.
+- Phần thi lấp hết phần còn lại của màn (`layout.fill`), thay cho `70vh`. `tests/reading-native/mock-exam-room.spec.js` đo với trang Reading thật ở 1280x720, 390x844, 390x664, 844x390.
+- Kịch bản 1–4 chạy trên Chromium với API giả, cờ `mock` bật; kịch bản 6 là `verify-mock-exam-flow.mjs`.
+- Kịch bản 2: màn chờ và màn thu bài không còn nói "submitted" hay "received" khi phần thi ở `closed_unconfirmed`. Dải phần vẫn theo mốc của máy chủ.
+- Chưa thử: staging, Safari, Firefox, điện thoại thật.

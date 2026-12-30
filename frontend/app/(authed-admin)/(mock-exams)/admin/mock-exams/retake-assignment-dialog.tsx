@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { messageOf } from '@/components/admin-directory-ui';
-import { useDialogFocus } from '@/lib/use-dialog-focus';
+import { AdminV2Dialog, Button, Notice, adminV2MessageOf as messageOf, adminV2Styles } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import {
   formatVietnamDateTime,
   mergeRetestCandidates,
@@ -13,6 +13,8 @@ import {
   vietnamDateTimeIn,
   vietnamLocalToIso,
 } from '@/lib/admin-mock-exams-model.mjs';
+
+import styles from './admin-mock-exams.module.css';
 
 type Exam = {
   id: string; code: string; title: string; status: string; cohortId: string | null;
@@ -50,13 +52,9 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
   const [warning, setWarning] = useState<string | null>(null);
   const assignmentRequestRef = useRef(0);
   const candidateRequestRef = useRef(0);
-  const dialogRef = useRef<HTMLElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
   const servable = useMemo(() => retakeServableSkills(exam), [exam]);
   const cohortNames = useMemo(() => new Map(cohorts.map((row) => [row.id, row.name || row.id])), [cohorts]);
   const sources = exams.filter((row) => row.id !== exam.id && row.status === 'published');
-
-  useDialogFocus({ open: true, busy, onClose, dialogRef, initialFocusRef: closeRef });
 
   const loadAssignments = async () => {
     const request = ++assignmentRequestRef.current;
@@ -178,28 +176,35 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
   };
 
   return (
-    <div className="mex-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <section ref={dialogRef} className="mex-dialog" role="dialog" aria-modal="true" aria-labelledby="mex-assign-title" tabIndex={-1}>
-        <div className="mex-dialog-head"><div><p className="mex-kicker">Gán lượt test lại</p><h2 id="mex-assign-title">Gán test lại · {exam.code}</h2></div><button ref={closeRef} className="adm-btn-secondary" type="button" onClick={onClose} disabled={busy}>Đóng</button></div>
-        {error && <div className="mex-alert is-error" role="alert">{error}</div>}
-        {warning && <div className="mex-alert is-warning" role="alert">{warning}</div>}
+    <AdminV2Dialog
+      open
+      size="md"
+      className={cx(styles.dialog, styles.wide)}
+      eyebrow="Gán lượt test lại"
+      title={`Gán test lại · ${exam.code}`}
+      busy={busy}
+      onClose={onClose}
+      actions={<Button onClick={() => void assign()} disabled={busy || loadingAssignments || Boolean(assignmentError) || loadingCandidates || !sourceId}>{busy ? 'Đang ghi…' : 'Gán assignment đã chọn'}</Button>}
+    >
+      <div className={styles.stack}>
+        {error && <Notice kind="error">{error}</Notice>}
+        {warning && <Notice kind="warning">{warning}</Notice>}
         <div className="mex-dialog-grid">
           <label><span>Đề gốc</span><select value={sourceId} onChange={(event) => void chooseSource(event.target.value)} disabled={busy}><option value="">Chọn đề có kết quả cần test lại</option>{sources.map((row) => <option key={row.id} value={row.id}>{row.code} · {row.title}{row.cohortId ? ` · ${cohortNames.get(row.cohortId) || row.cohortId}` : ''}</option>)}</select></label>
           <label><span>Mở từ (giờ Việt Nam)</span><input type="datetime-local" value={openFrom} onChange={(event) => setOpenFrom(event.target.value)} /></label>
           <label><span>Đóng lúc * (giờ Việt Nam)</span><input type="datetime-local" value={openUntil} onChange={(event) => setOpenUntil(event.target.value)} required /></label>
         </div>
         <p className="mex-help">Kỹ năng phục vụ được: {servable.join(', ')}. Kỹ năng thiếu đề bị khóa trước khi gửi.</p>
-        <div className="mex-table-wrap">
+        <div className={cx('mex-table-wrap', adminV2Styles.tableWrap)}>
           {loadingCandidates ? <p role="status">Đang tải học viên…</p> : !sourceId ? <p>Chọn đề gốc để hiện học viên cần test lại.</p> : !candidates.length ? <p>Không có học viên được đánh dấu test lại.</p> : (
-            <table className="mex-table"><thead><tr><th>Chọn</th><th>Học viên</th>{SKILLS.map((skill) => <th key={skill.id}>{skill.label}</th>)}</tr></thead><tbody>{candidates.map((row) => {
+            <table className={cx('mex-table', adminV2Styles.table)}><thead><tr><th>Chọn</th><th>Học viên</th>{SKILLS.map((skill) => <th key={skill.id}>{skill.label}</th>)}</tr></thead><tbody>{candidates.map((row) => {
               const active = (picked[row.userId] || []).length > 0;
               return <tr key={row.userId}><td><input aria-label={`Chọn ${row.studentName}`} type="checkbox" checked={active} onChange={(event) => toggleStudent(row.userId, event.target.checked)} /></td><td>{row.studentName}</td>{SKILLS.map((skill) => <td key={skill.id}><input aria-label={`${row.studentName} · ${skill.label}`} type="checkbox" disabled={!servable.includes(skill.id)} checked={(picked[row.userId] || []).includes(skill.id)} onChange={(event) => toggleSkill(row.userId, skill.id, event.target.checked)} /></td>)}</tr>;
             })}</tbody></table>
           )}
         </div>
-        <div className="mex-dialog-actions"><button className="adm-btn-primary" type="button" onClick={() => void assign()} disabled={busy || loadingAssignments || Boolean(assignmentError) || loadingCandidates || !sourceId}>{busy ? 'Đang ghi…' : 'Gán assignment đã chọn'}</button></div>
-        <div className="mex-current"><h3>Assignment hiện tại</h3>{loadingAssignments ? <p role="status">Đang tải danh sách phân công…</p> : assignmentError ? <div className="mex-alert is-error" role="alert"><span>Không đọc được assignment hiện tại: {assignmentError}</span><button className="adm-btn-secondary" type="button" onClick={() => void retryAssignments()} disabled={busy}>Thử lại</button></div> : !assignments.length ? <p>Chưa gán học viên nào.</p> : <ul>{assignments.map((row) => <li key={row.userId}><span><strong>{row.studentName}</strong><small>{row.skills.join(', ')}{row.openUntil ? ` · hạn ${formatVietnamDateTime(row.openUntil)} (giờ VN)` : ''}</small></span><button className="adm-btn-secondary" type="button" onClick={() => void unassign(row)} disabled={busy}>Gỡ</button></li>)}</ul>}</div>
-      </section>
-    </div>
+        <div className="mex-current"><h3>Assignment hiện tại</h3>{loadingAssignments ? <p role="status">Đang tải danh sách phân công…</p> : assignmentError ? <Notice kind="error" action={<Button size="sm" variant="secondary" onClick={() => void retryAssignments()} disabled={busy}>Thử lại</Button>}>Không đọc được assignment hiện tại: {assignmentError}</Notice> : !assignments.length ? <p>Chưa gán học viên nào.</p> : <ul>{assignments.map((row) => <li key={row.userId}><span><strong>{row.studentName}</strong><small>{row.skills.join(', ')}{row.openUntil ? ` · hạn ${formatVietnamDateTime(row.openUntil)} (giờ VN)` : ''}</small></span><Button variant="secondary" onClick={() => void unassign(row)} disabled={busy}>Gỡ</Button></li>)}</ul>}</div>
+      </div>
+    </AdminV2Dialog>
   );
 }

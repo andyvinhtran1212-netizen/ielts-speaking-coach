@@ -208,6 +208,8 @@ main { position: relative; z-index: 1; }
   cursor: pointer;
 }
 .wd-notice-action:hover:not(:disabled) { background: var(--av-primary-soft); }
+.wd-notice-action.is-primary { background: var(--av-primary); color: var(--av-text-on-primary); }
+.wd-notice-action.is-primary:hover:not(:disabled) { background: var(--av-primary-hover); }
 .wd-notice-action:disabled { opacity: 0.55; cursor: default; }
 .wd-notice-action:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
 .wd-notice-action[hidden],
@@ -1609,6 +1611,10 @@ body.av-page .hover\:text-white:hover {
   font-size: var(--av-fs-sm);
   line-height: 1.45;
   resize: vertical;
+}
+/* iOS Safari zooms the page when a focused control is smaller than 16px. */
+@media (pointer: coarse) {
+  .wd-sp-outline__input { font-size: max(16px, 1em); }
 }
 .wd-sp-outline__input:focus {
   outline: none;

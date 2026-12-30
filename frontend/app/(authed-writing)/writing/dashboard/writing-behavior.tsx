@@ -16,6 +16,8 @@
 //   < 50 ký tự    → silent, không ghi log
 //   50–200 ký tự  → allow + POST /paste-log với blocked:false
 //   > 200 ký tự   → preventDefault() + alert + POST /paste-log với blocked:true
+//   chữ vừa cắt/chép từ chính bài hoặc dàn ý đang viết → allow, không ghi log,
+//   mọi độ dài (FREETRIAL-0047 FR-019, Q-9 bổ sung 24/12/2026)
 // Thresholds là cổng đánh giá: thay đổi chúng phá test.
 //
 // SUBMIT PHẢI GỬI essay_text TƯỜNG MINH (requirement 3). Backend coi essay_text
@@ -34,6 +36,8 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, createElement, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { countWords } from '@/lib/writing-word-count.mjs';
+import { clockLabel } from '@/lib/writing-exam-room-model.mjs';
+import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
@@ -53,6 +57,8 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeWritingContentList, WRITING_LIBRARY_MARKER } from '@/lib/writing-content-navigation.mjs';
 import { createWritingContentDialog } from '@/lib/writing-content-dialog';
 import { getWithTimeout, withDeadline } from '@/lib/request-with-timeout.mjs';
+import { getAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 import { renderTipBody, upgradeTipWhenRendererArrives, waitForTipRenderer } from '@/lib/writing-tip-markdown.mjs';
 import { writingTipMatchesFilters } from '@/lib/writing-tip-filter.mjs';
 import {
@@ -60,6 +66,7 @@ import {
   promptBankDifficulties,
   promptBankDifficultyLabel,
   promptBankFacetCounts,
+  promptBankFilterFromUrl,
   promptBankTaskCounts,
   promptBankTopics,
 } from '@/lib/writing-prompt-bank-model.mjs';
@@ -82,6 +89,7 @@ import {
 } from '@/lib/writing-task2-outline.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
+import { writingRoomReturnHref } from '@/lib/writing-exam-room-model.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { essayDocxErrorCopy, essayDocxErrorDetail } from '@/lib/essay-docx-error.mjs';
@@ -96,6 +104,11 @@ import {
   settleSubmittedLocalDraft,
 } from '@/lib/writing-local-draft.mjs';
 import { saveDraftRevision, writingDraftQueue } from '@/lib/writing-draft-queue.mjs';
+import { createOwnTextMemory, normalizeLineBreaks, selectedText, type OwnTextMemory } from '@/lib/writing-own-text-paste.mjs';
+import {
+  choiceLine, dropRejectedReceipt, EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, isClosedByArchive, refusedNotice,
+  releaseRefusedReceipt, REOPEN_CHOICE, retainedDraftsHint, showsRetainedDraft, writtenAfterSubmit,
+} from '@/lib/writing-submit-conflict.mjs';
 import {
   fetchSelfPracticeEligibility,
   openSelfPracticeSession,
@@ -107,6 +120,7 @@ import {
   type SelfPracticeModalSession,
   type SelfPracticeUiHooks,
 } from './writing-self-practice-behavior';
+import { loadTimedStartQuestion, timedStartQuestion } from './writing-timed-start';
 
 /** Trạng thái toàn trang — giữ trong object để cleanup dứt điểm. */
 type ModalState = {
@@ -123,10 +137,19 @@ type ModalState = {
   admission: ReturnType<typeof createWritingAdmissionController> | null;
   /** EXAMWRITE-0068: the exam-room editor while one is open (flag on); null otherwise. */
   room: { controller: WritingRoomController; root: Root; host: HTMLElement } | null;
+  /** The question before a timed assignment starts: being prepared (no dialog yet) or on screen. */
+  timedStart: { dialog: { close: () => void } | null; showReady: () => void } | null;
+  /** The last piece copied or cut from the essay box while this answer is open. */
+  ownText: OwnTextMemory;
   /** `updated_at` of the server draft the textarea text is based on (R119). */
   draftBase: string | null;
   /** An unchosen tab copy must survive while the editor displays different text. */
   draftRecovery: 'offered' | 'receipt_pending' | null;
+  /** An unanswered submission holds one of the texts to choose from: a submit at time-up waits for the choice. */
+  submitWaitsForChoice: boolean;
+  submitAfterChoice: boolean;
+  /** The server draft as this page last knew it. */
+  serverText: string;
   selfPractice: SelfPracticeModalSession | null;
   composeScratchpad: boolean;
   elapsedInterval: NodeJS.Timeout | null;
@@ -134,6 +157,8 @@ type ModalState = {
 
 type PageState = {
   allEssays: any[];
+  /** Assignments the loaded list says have no time limit; they open without the timed-start question. */
+  untimedAssignmentIds: Set<string>;
   currentFilter: string;
   allTips: any[];
   tipsLoaded: boolean;
@@ -142,6 +167,8 @@ type PageState = {
   allPrompts: any[];
   pbRendered: boolean;
   pbFilter: string;
+  // `task` from a hub link, held until the prompts are loaded; null once used.
+  pbFilterFromUrl: string | null;
   pbTopicFilter: string;
   pbDifficultyFilter: string;
   selfPractice: SelfPracticeEligibility | null;
@@ -164,9 +191,9 @@ type ListenerRegistrar = (el: Element | Document | null, ev: string, fn: any) =>
 // this factory result while all helpers still receive the same object.
 function createPageState(): PageState {
   return {
-    allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
+    allEssays: [], untimedAssignmentIds: new Set<string>(), currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
+    pbFilter: 'all', pbFilterFromUrl: null, pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
@@ -176,8 +203,8 @@ function createModalState(page: PageState): ModalState {
     page,
     assignmentId: null, accountId: null, autoSaveTimer: null,
     countdownInterval: null, allowSoftCheck: false, returnFocus: null,
-    dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null,
-    draftBase: null, draftRecovery: null, selfPractice: null, composeScratchpad: false, elapsedInterval: null,
+    dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null, timedStart: null, ownText: createOwnTextMemory(),
+    draftBase: null, draftRecovery: null, submitWaitsForChoice: false, submitAfterChoice: false, serverText: '', selfPractice: null, composeScratchpad: false, elapsedInterval: null,
   };
 }
 
@@ -559,7 +586,9 @@ function readOutlineDomValues(ms?: ModalState) {
   };
 }
 
+// Every way in and out of an answer comes through here, so what was copied in it is forgotten here too.
 function resetOutlinePanel(ms?: ModalState) {
+  ms?.ownText.forget();
   const { panel, thesis, body1, body2, samplesLink } = outlineElements();
   if (ms?.selfPractice) {
     ms.selfPractice.lastOutlineCopy = null;
@@ -683,8 +712,10 @@ function keepModalLocalDraft(ms: ModalState): boolean {
  * After a server ack: drop the copy if it is that text (unless a pending receipt covers older text), else rebase it.
  * `accountId` is the one the save was made for: the ack may come after the editor closed (item 703).
  */
-function settleModalLocalDraft(ms: ModalState, assignmentId: string, savedText: string, updatedAt: unknown, accountId = ms.accountId) {
+function settleModalLocalDraft(ms: ModalState, assignmentId: string, savedText: string, updatedAt: unknown, accountId: string | null, sentAt: number) {
   const shown = ms.accountId === accountId && ms.assignmentId === assignmentId;
+  if (shown) ms.serverText = savedText;
+  (window as any).WritingSubmitReceipt?.draftSaved?.(accountId, assignmentId, savedText, sentAt);
   let base = shown ? ms.draftBase : null;
   if (typeof updatedAt === 'string' && updatedAt) {
     base = updatedAt;
@@ -721,15 +752,72 @@ function offerLocalDraft(ms: ModalState, text: string) {
     'warning',
     'Bài này đã được lưu ở nơi khác sau lần bạn viết trên máy này. Chọn bản bạn muốn tiếp tục sửa.',
   );
+  addDraftChoices(ms, notice, [
+    { label: 'Dùng bản viết dở trên máy này', pick: (textarea, { accountId, assignmentId }) => {
+      dropAnsweredChoiceReceipt(accountId, assignmentId);
+      textarea.value = text;
+      updateModalWordCount();
+      keepModalLocalDraft(ms);
+      scheduleModalAutoSave(ms);
+    } },
+    { label: 'Tiếp tục với bản đã lưu', pick: (_textarea, { accountId, assignmentId }) => {
+      dropAnsweredChoiceReceipt(accountId, assignmentId);
+      clearLocalDraft(draftStorage(), accountId, assignmentId);
+      // An earlier submission may still land and make the server drop its draft.
+      if ((window as any).WritingSubmitReceipt?.read(accountId, assignmentId)) keepModalLocalDraft(ms);
+    } },
+  ]);
+}
+
+/** The learner has picked a text (FR-009): the submission that never arrived is given up. */
+function dropAnsweredChoiceReceipt(accountId: string, assignmentId: string) {
+  const receipts = (window as any).WritingSubmitReceipt;
+  if (receipts?.read(accountId, assignmentId)?.textReplaced === false) receipts.remove(accountId, assignmentId);
+}
+
+/** WRITING-REOPEN-CHOOSE-1: words written after a submission that never arrived. Nothing is sent before the pick. */
+function offerAfterSubmit(ms: ModalState, receipt: any, later: string, laterAt: number | string | null) {
+  const notice = $('modal-notice');
+  if (!notice) return;
+  showModalNotice('warning', '');
+  const line = (tag: 'strong' | 'p', content: string) => {
+    const el = document.createElement(tag);
+    el.textContent = content;
+    notice.appendChild(el);
+  };
+  line('strong', REOPEN_CHOICE.title);
+  line('p', REOPEN_CHOICE.intro);
+  line('p', choiceLine(REOPEN_CHOICE.later, countWords(later), clockLabel(laterAt)));
+  line('p', choiceLine(REOPEN_CHOICE.submitted, countWords(receipt.essayText), clockLabel(receipt.createdAt)));
+  line('p', REOPEN_CHOICE.warning);
+  const pick = (text: string) => (textarea: HTMLTextAreaElement, { accountId, assignmentId }: { accountId: string; assignmentId: string }) => {
+    textarea.value = text;
+    updateModalWordCount();
+    const onServer = text === ms.serverText;
+    if (onServer) clearLocalDraft(draftStorage(), accountId, assignmentId);
+    const kept = onServer || keepModalLocalDraft(ms);
+    // A tab that cannot keep the submitted words leaves them in the receipt, their only copy.
+    if (kept || text === later) (window as any).WritingSubmitReceipt.remove(accountId, assignmentId);
+    if (!onServer) scheduleModalAutoSave(ms);
+  };
+  addDraftChoices(ms, notice, [
+    { label: REOPEN_CHOICE.useLater, primary: true, pick: pick(later) },
+    { label: REOPEN_CHOICE.useSubmitted, pick: pick(receipt.essayText) },
+  ]);
+}
+
+type DraftChoice = { label: string; primary?: boolean; pick: (textarea: HTMLTextAreaElement, ids: { accountId: string; assignmentId: string }) => void };
+
+function addDraftChoices(ms: ModalState, notice: HTMLElement, choices: DraftChoice[]) {
   const generation = ms.openGeneration;
-  const accountId = ms.accountId;
-  const assignmentId = ms.assignmentId;
+  const { accountId, assignmentId } = ms;
+  if (!accountId || !assignmentId) return;
   const actions = document.createElement('div');
   actions.className = 'wd-notice-actions';
-  const addChoice = (label: string, useLocal: boolean) => {
+  choices.forEach(({ label, primary, pick }) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'wd-notice-action';
+    button.className = primary ? 'wd-notice-action is-primary' : 'wd-notice-action';
     button.textContent = label;
     button.addEventListener('click', () => {
       if (button.disabled || ms.dead || !ms.workspaceReady || ms.openGeneration !== generation || ms.draftRecovery !== 'offered'
@@ -741,20 +829,15 @@ function offerLocalDraft(ms: ModalState, text: string) {
       $('modal-btn-save')?.classList.remove('hidden');
       $('modal-btn-submit')?.classList.remove('hidden');
       hideModalNotice();
-      if (useLocal) {
-        textarea.value = text;
-        updateModalWordCount();
-        keepModalLocalDraft(ms);
-        scheduleModalAutoSave(ms);
-      } else {
-        clearLocalDraft(draftStorage(), accountId, assignmentId);
-      }
-      textarea.focus();
+      pick(textarea, { accountId, assignmentId });
+      const submitNow = ms.submitAfterChoice;
+      ms.submitWaitsForChoice = false;
+      ms.submitAfterChoice = false;
+      if (submitNow) void submitFromModal(ms, true);
+      else textarea.focus();
     });
     actions.appendChild(button);
-  };
-  addChoice('Dùng bản viết dở trên máy này', true);
-  addChoice('Tiếp tục với bản đã lưu', false);
+  });
   notice.appendChild(actions);
 }
 
@@ -797,30 +880,57 @@ async function reconcileSubmission(receipt: any, api: any, requestOptions: Recor
   }
 }
 
+const ARCHIVED_CLASS_MESSAGE = 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.';
+
+/** Opening an assignment was refused (409) while an earlier submission is unanswered; null when there is none. */
+function keepPendingReceiptText(accountId: string, assignmentId: string, keepReceipt = false) {
+  const receipts = (window as any).WritingSubmitReceipt;
+  if (!receipts?.read(accountId, assignmentId)) return null;
+  return releaseRefusedReceipt({ storage: draftStorage(), receipts, accountId, assignmentId, keepReceipt });
+}
+
+function showNotGradedNotice(acks: any[]) {
+  const messages = new Set(acks.map((ack) => ack.message || 'Bài đã nộp nhưng không được chấm.'));
+  showSubmissionNotice('warning', [...messages, 'Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.'].join(' '));
+}
+
+// The server has these essays. One it will not grade is told as in a normal submit, also among others.
+function showReconciledNotice(acks: any[]) {
+  const notGraded = acks.filter((ack) => ack.isFlagged);
+  if (notGraded.length) showNotGradedNotice(notGraded);
+  else showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+}
+
 async function reconcilePendingSubmissions(accountId: string, api: any, ms: ModalState) {
   const helper = (window as any).WritingSubmitReceipt;
   const pending = helper?.list(accountId) || [];
-  let confirmed = 0;
+  const confirmed: any[] = [];
   let superseded = 0;
+  let textKept = false;
   for (const receipt of pending) {
     try {
-      if (await reconcileSubmission(receipt, api)) confirmed += 1;
+      const ack = await reconcileSubmission(receipt, api);
+      if (ack) confirmed.push(ack);
     } catch (err) {
       if (statusCode(err) === 409) {
-        helper.remove(accountId, receipt.assignmentId);
+        const outcome = releaseRefusedReceipt({
+          storage: draftStorage(), receipts: helper, accountId, assignmentId: receipt.assignmentId,
+        });
+        if (outcome === 'kept') textKept = true;
         superseded += 1;
       }
       // Preserve ambiguous receipts and surface one truthful warning below.
     }
   }
   if (ms.accountId !== accountId) return;
-  if (confirmed > 0 || superseded > 0) {
-    showSubmissionNotice(
-      confirmed > 0 ? 'success' : 'warning',
-      confirmed > 0
-        ? 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.'
-        : 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.'
-    );
+  if (confirmed.length > 0 || superseded > 0) {
+    if (confirmed.length > 0) showReconciledNotice(confirmed);
+    else {
+      showSubmissionNotice(
+        'warning',
+        refusedNotice('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.', textKept ? 'kept' : null)
+      );
+    }
     await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
   } else if (pending.length > 0) {
     showSubmissionNotice(
@@ -1318,7 +1428,6 @@ function spHooks(): SelfPracticeUiHooks {
   return {
     $,
     escapeHtml,
-    countWords,
     statusCode,
     showSubmissionNotice,
     showModalNotice,
@@ -1354,6 +1463,15 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
   const topics = promptBankTopics(ps.allPrompts);
   const difficulties = promptBankDifficulties(ps.allPrompts);
+  if (ps.pbFilterFromUrl !== null) {
+    ps.pbFilter = promptBankFilterFromUrl(ps.pbFilterFromUrl, taskCounts);
+    ps.pbFilterFromUrl = null;
+    // Drop `task` so a reload does not override the chip picked since then.
+    // Keep history.state: it may carry the library marker used by Back.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('task');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }
   if (ps.pbFilter !== 'all' && !taskCounts[ps.pbFilter]) ps.pbFilter = 'all';
   if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
     ps.pbTopicFilter = 'all';
@@ -1518,6 +1636,7 @@ function wirePromptFilterTabs(ps: PageState, ms: ModalState, on: ListenerRegistr
   const btns = document.querySelectorAll<HTMLElement>('[data-pb-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
+      ps.pbFilterFromUrl = null;
       ps.pbFilter = btn.getAttribute('data-pb-filter') || 'all';
       btns.forEach((b) => {
         const active = b === btn;
@@ -1682,7 +1801,8 @@ function buildAssignmentCardHtml(a: any): string {
 
   const deadlineLine = buildAssignmentDeadlineHtml(a.deadline);
 
-  const startLabel = a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
+  // `null`: the draft read failed, so do not imply that no draft exists.
+  const startLabel = a.has_draft === null ? 'Mở bài' : a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
 
   return (
     '<div class="assignment-card" data-assignment-id="' + escapeHtml(a.id) + '"' +
@@ -1728,7 +1848,8 @@ const RETAINED_DRAFTS_ID = 'retained-drafts';
  * H99: unsent Writing text that outlived its assignment (auto-submit while a
  * competing copy was unchosen, or typing after an ambiguous submit). Read-only:
  * it never reopens the submitted assignment. Only this account's copies, only
- * for assignments that are no longer open and have no pending receipt.
+ * for assignments that are no longer open and have no pending receipt, or whose
+ * class was archived before they were handed in.
  */
 function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
   document.getElementById(RETAINED_DRAFTS_ID)?.remove();
@@ -1739,9 +1860,7 @@ function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
   const byId = new Map<string, any>((assignments || []).map((a: any) => [String(a.id), a]));
   const items = listLocalDrafts(draftStorage(), accountId).filter((copy) => {
     if (copy.assignmentId === SCRATCHPAD_DRAFT_ID) return false;
-    const listed = byId.get(copy.assignmentId);
-    if (listed && ACTIVE_ASSIGNMENT_STATES.includes(listed.status)) return false;
-    return !helper?.read(accountId, copy.assignmentId);
+    return showsRetainedDraft(byId.get(copy.assignmentId), Boolean(helper?.read(accountId, copy.assignmentId)));
   });
   if (!items.length) return;
 
@@ -1754,7 +1873,7 @@ function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
   title.textContent = 'Bản viết dở chưa được nộp';
   panel.appendChild(title);
   const hint = document.createElement('p');
-  hint.textContent = 'Bài đã được nộp, nhưng máy này còn giữ đoạn chữ bên dưới. Hãy sao chép nếu bạn cần.';
+  hint.textContent = retainedDraftsHint(items.some((copy) => isClosedByArchive(byId.get(copy.assignmentId))));
   panel.appendChild(hint);
 
   items.forEach((copy, index) => {
@@ -1905,7 +2024,17 @@ function scheduleModalAutoSave(ms: ModalState) {
   if (pendingEl) pendingEl.classList.remove('hidden');
   const statusEl = $('modal-save-status');
   if (statusEl) statusEl.classList.add('hidden');
-  ms.autoSaveTimer = setTimeout(() => saveDraft(ms), 3000);
+  ms.autoSaveTimer = setTimeout(() => { ms.autoSaveTimer = null; void saveDraft(ms); }, 3000);
+}
+
+/** Leaving before the 3 s autosave fires: send what was just typed while the editor is still on the page. */
+function flushPendingAutoSave(ms: ModalState, unloading: boolean) {
+  if (!ms.autoSaveTimer || ms.dead || !ms.workspaceReady) return;
+  if (unloading && !ms.selfPractice) return;
+  clearTimeout(ms.autoSaveTimer);
+  ms.autoSaveTimer = null;
+  if (unloading) void saveSelfPracticeDraft(ms, spHooks(), true);
+  else void saveDraft(ms);
 }
 
 const DRAFT_SAVE_TIMEOUT_MS = 30_000;
@@ -1941,6 +2070,7 @@ async function saveDraft(ms: ModalState) {
   // may be closed, or show another assignment, by the time it is sent.
   const text = textarea ? textarea.value || '' : '';
   const base = ms.draftBase;
+  const sentAt = Date.now();
   const path = '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + '/draft';
   const acknowledged = (reply: { assignment_id?: string } | null | undefined) => reply?.assignment_id === assignmentId;
   const timeIsUp = (err: any) => String(err?.message || '').indexOf('Hết giờ') !== -1;
@@ -1977,7 +2107,7 @@ async function saveDraft(ms: ModalState) {
     },
   });
 
-  if (outcome.status === 'saved') settleModalLocalDraft(ms, assignmentId, text, outcome.reply?.updated_at, accountId);
+  if (outcome.status === 'saved') settleModalLocalDraft(ms, assignmentId, text, outcome.reply?.updated_at, accountId, sentAt);
   if (!isCurrent() || outcome.status === 'replaced') return;
   if (outcome.status === 'failed' && timeIsUp(outcome.error)) {
     if (pending) pending.classList.add('hidden');
@@ -2024,7 +2154,7 @@ function startModalCountdown(ms: ModalState, initialSeconds: number) {
     if (remaining <= 0) {
       if (ms.countdownInterval) clearInterval(ms.countdownInterval);
       ms.countdownInterval = null;
-      showTimerToast('⏰ Hết giờ! Đang nộp bài…');
+      if (!ms.submitWaitsForChoice) showTimerToast('⏰ Hết giờ! Đang nộp bài…');
       await submitFromModal(ms, true);
       return;
     }
@@ -2055,12 +2185,20 @@ function startModalCountdown(ms: ModalState, initialSeconds: number) {
   }, 1000);
 }
 
+/** Copied or cut from the essay box, or from an outline that never took outside text. */
+function isOwnWritingText(pasted: string, ms: ModalState): boolean {
+  return ms.ownText.owns(pasted)
+    || Boolean(ms.selfPractice && isOutlineCopyPaste(normalizeLineBreaks(pasted), ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms)));
+}
+
 function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: ListenerRegistrar) {
+  for (const evName of ['copy', 'cut']) on(textarea, evName, () => ms.ownText.remember(textarea));
   on(textarea, 'paste', async (ev: ClipboardEvent) => {
     if (ms.draftRecovery) { ev.preventDefault(); return; }
     const clip = ev.clipboardData || (window as any).clipboardData;
     const pasted = clip ? clip.getData('text') : '';
     const len = (pasted || '').length;
+    if (isOwnWritingText(pasted, ms)) return;
 
     if (len > PASTE_BLOCK_THRESHOLD) {
       ev.preventDefault();
@@ -2083,12 +2221,6 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     }
 
     if (len >= PASTE_LOG_THRESHOLD && ms.selfPractice) {
-      if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms))) {
-        if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
-          ms.selfPractice.lastOutlineCopy = null;
-        }
-        return;
-      }
       recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
       return;
     }
@@ -2170,16 +2302,31 @@ function hideSpellPanel() {
   if (panel) panel.classList.add('hidden');
 }
 
+/** `force` means time is up: no spelling panel, no question. Every other submit asks first. */
 async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text: string) => Promise<any[]>) {
   if (ms.selfPractice) return submitSelfPracticeFromModal(ms, force, spHooks());
   if (!ms.assignmentId || !ms.accountId || !ms.workspaceReady || ms.dead) return;
   if (ms.draftRecovery === 'offered' && !force) return;
+  if (ms.submitWaitsForChoice) {
+    // Time is up on two texts: the one the learner picks is submitted at once.
+    if (!ms.submitAfterChoice) {
+      ms.submitAfterChoice = true;
+      const line = document.createElement('p');
+      line.textContent = REOPEN_CHOICE.timeUp;
+      $('modal-notice')?.prepend(line);
+    }
+    return;
+  }
   const assignmentId = ms.assignmentId;
   const accountId = ms.accountId;
   const generation = ms.openGeneration;
   const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === generation;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   let text = textarea ? textarea.value : '';
+
+  // The essay is on its way: a spelling panel left open would ask about it again.
+  if (force) hideSpellPanel();
 
   if (!force && ms.allowSoftCheck) {
     const checkSpell = softCheck ?? runSpellCheck;
@@ -2187,7 +2334,8 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       const checkedText = text;
       let spellIssues: any[] = [];
       try { spellIssues = await checkSpell(checkedText); } catch (e) { spellIssues = []; }
-      if (!isCurrent()) return;
+      // Time can run out while the dictionary loads; that submit already owns the essay.
+      if (!isCurrent() || submitBtn?.disabled) return;
       const latestText = textarea ? textarea.value : '';
       if (latestText !== checkedText) {
         text = latestText;
@@ -2199,19 +2347,19 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
   }
 
   text = textarea ? textarea.value : text;
-  const wc = countWords(text);
 
   if (!force) {
-    if (wc < 100) {
-      if (!confirm('Bài viết chỉ có ' + wc + ' từ.\nIELTS Task 2 yêu cầu tối thiểu 250 từ.\nBạn chắc muốn nộp bài?')) return;
-    }
-    if (!confirm('Sau khi nộp bạn không thể chỉnh sửa. Bạn chắc muốn nộp bài?')) return;
+    const question = ungradedEssayWarning(text)?.question
+      ?? 'Sau khi nộp bạn không thể chỉnh sửa. Bạn chắc muốn nộp bài?';
+    if (!confirm(question)) return;
   }
 
   text = textarea ? textarea.value : text;
   const helper = (window as any).WritingSubmitReceipt;
-  const receipt = helper.begin(accountId, assignmentId, text);
-  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
+  const earlier = helper.read(accountId, assignmentId);
+  const receipt = helper.begin(accountId, assignmentId, text, ms.serverText);
+  // The text changed after an unanswered submission: that one may still hold the last credit.
+  const replacesEarlier = Boolean(earlier) && earlier.requestId !== receipt.requestId && !earlier.textReplaced;
   const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
   const choiceButtons = ms.draftRecovery === 'offered'
     ? $('modal-notice')?.querySelectorAll<HTMLButtonElement>('.wd-notice-action') : undefined;
@@ -2230,13 +2378,6 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
   const releaseDrafts = writingDraftQueue.hold(accountId, assignmentId);
   let saveAgain: 'always' | 'if-dropped' | null = null;
 
-  if (receipt.essayText !== text) {
-    showSubmissionNotice(
-      'warning',
-      'Đang có một lần nộp chưa xác nhận với nội dung trước đó. Hệ thống sẽ đối chiếu lần đó trước.'
-    );
-  }
-
   try {
     const raw = await (window as any).api.postWith(
       '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + '/submit',
@@ -2247,7 +2388,7 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
     const result = helper.normalizeAck(raw, assignmentId);
     if (!result) throw new Error('Phản hồi nộp bài không khớp assignment.');
     // H99: the server acknowledged `receipt.essayText`. Drop the tab copy only
-    // when it is exactly that text; anything else stays for the recovery list.
+    // when it is that text; anything else stays for the recovery list.
     settleSubmittedLocalDraft(draftStorage(), accountId, assignmentId, receipt.essayText);
     helper.remove(accountId, assignmentId);
 
@@ -2257,12 +2398,10 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
     }
 
     if (result.isFlagged) {
-      showSubmissionNotice(
-        'warning',
-        (result.message || 'Bài đã nộp nhưng không được chấm.') +
-        ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.'
-      );
-    } else if (!force) {
+      showNotGradedNotice([result]);
+    } else if (force) {
+      showSubmissionNotice('success', 'Hết giờ. Bài của bạn đã được nộp.');
+    } else {
       showSubmissionNotice('success', 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.');
     }
 
@@ -2274,18 +2413,31 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
     try { ack = await reconcileSubmission(receipt, (window as any).api); } catch (_) {}
     if (!isCurrent()) return;
     if (ack) {
-      showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+      showReconciledNotice([ack]);
       closeModal(ms);
       await Promise.all([loadAssignments((window as any).api, ms), loadEssays((window as any).api, ms)]);
     } else if (statusCode(err) === 409) {
-      helper.remove(accountId, assignmentId);
-      showSubmissionNotice('warning', 'Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.');
-      closeModal(ms);
+      // Archived class: nothing was submitted, so the receipt stays, as when opening the assignment.
+      const archived = isArchivedClassError(err);
+      const outcome = releaseRefusedReceipt({
+        storage: draftStorage(), receipts: helper, accountId, assignmentId,
+        text: textarea ? textarea.value : text, base: ms.draftBase, keepReceipt: archived,
+        // The box shows the server text while another copy waits for the learner's choice: that copy stays.
+        keepExistingCopy: ms.draftRecovery !== null,
+      });
+      showSubmissionNotice('warning', archived
+        ? err.detail.message || ARCHIVED_CLASS_MESSAGE
+        : refusedNotice('Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.', outcome));
+      // This browser could not keep the text: the box is its only place, so the editor stays open.
+      if (outcome !== 'failed') closeModal(ms);
       await Promise.all([loadAssignments((window as any).api, ms), loadEssays((window as any).api, ms)]);
     } else if (isDefinitiveSubmitRejection(err)) {
-      helper.remove(accountId, assignmentId);
+      dropRejectedReceipt(helper, receipt, earlier);
+      // With an earlier submission still open, this copy outlives the draft save below.
+      keepModalLocalDraft(ms);
       const rejection = learnerErrorMessage(err, 'yêu cầu bị từ chối');
-      if (rejection) showSubmissionNotice('error', 'Không nộp được bài: ' + rejection);
+      if (statusCode(err) === 402 && replacesEarlier) showSubmissionNotice('error', EARLIER_SUBMIT_HOLDS_CREDIT);
+      else if (rejection) showSubmissionNotice('error', 'Không nộp được bài: ' + rejection);
       saveAgain = 'always';
     } else {
       saveAgain = 'if-dropped';
@@ -2321,10 +2473,12 @@ function showPendingReceiptWithLocalDraft() {
 }
 
 function closeModal(ms: ModalState) {
+  closeTimedStart(ms);
   if (ms.room) { closeExamRoom(ms); }
   ms.openGeneration = (ms.openGeneration || 0) + 1;
   ms.workspaceReady = false;
   ms.draftRecovery = null;
+  ms.submitWaitsForChoice = false;
   ms.admission?.dispose();
   ms.admission = null;
   if (ms.countdownInterval) {
@@ -2388,6 +2542,23 @@ function closeModal(ms: ModalState) {
   if (returnFocus?.isConnected) returnFocus.focus();
 }
 
+/**
+ * The learner closes the editor. With the new UI a self-practice draft goes
+ * back to the new prompt bank (item 550), but only once the server has it: a
+ * failed save stays here, where the old page can still show the prompt.
+ */
+function closeByLearner(ms: ModalState) {
+  const text = ($('modal-essay-textarea') as HTMLTextAreaElement | null)?.value;
+  const toBank = Boolean(ms.selfPractice) && learnerV2Enabled(getAuthMeProfile(ms.accountId));
+  const saving = text || ms.selfPractice ? saveDraft(ms) : null;
+  closeModal(ms);
+  if (!toBank || !saving) return;
+  const generation = ms.openGeneration;
+  void saving.then((saved) => {
+    if (saved === true && !ms.dead && ms.openGeneration === generation) window.location.assign('/writing/dashboard?tab=prompt-bank');
+  });
+}
+
 function openScratchpadComposer(ms: ModalState) {
   ms.admission?.dispose();
   ms.admission = null;
@@ -2395,6 +2566,7 @@ function openScratchpadComposer(ms: ModalState) {
   ms.selfPractice = null;
   ms.draftBase = null;
   ms.draftRecovery = null;
+  ms.submitWaitsForChoice = false;
   ms.allowSoftCheck = false;
   ms.dead = false;
   ms.composeScratchpad = true;
@@ -2422,12 +2594,12 @@ function openScratchpadComposer(ms: ModalState) {
   const titleEl = $('modal-title');
   if (titleEl) titleEl.textContent = 'Trình soạn bài viết';
   const metaEl = $('modal-prompt-meta');
-  if (metaEl) metaEl.textContent = 'Tự viết tự do · CHỜ G08';
+  if (metaEl) metaEl.textContent = 'Tự viết tự do';
   const promptTitleEl = $('modal-prompt-title');
   if (promptTitleEl) promptTitleEl.textContent = 'Trình soạn mở trống (chưa điền sẵn đề)';
   const promptTextEl = $('modal-prompt-text');
   if (promptTextEl) {
-    promptTextEl.textContent = 'Trình soạn chưa tự điền đề từ Thư viện bài mẫu (CHỜ G08). Bạn có thể tự luyện viết nháp ở đây hoặc đóng hộp này để chọn đề trong Bài giao / Kho đề.';
+    promptTextEl.textContent = 'Đề của bài mẫu chưa được điền sẵn. Bạn viết nháp ở đây, hoặc đóng hộp này rồi chọn đề trong Bài giao hay Kho đề nếu muốn bài được chấm.';
   }
 
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
@@ -2455,7 +2627,7 @@ function openScratchpadComposer(ms: ModalState) {
   updateModalWordCount();
   showModalNotice(
     'warning',
-    'Chế độ nháp tự do (CHỜ G08): đề từ Thư viện chưa được chọn sẵn và bản nháp chỉ lưu trên trình duyệt này.',
+    'Đây là bản nháp tự do: không được chấm và chỉ lưu trên trình duyệt này.',
   );
   textarea?.focus();
 }
@@ -2559,20 +2731,30 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
   // A pending submission receipt takes precedence over an older server draft.
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
   // A read-only open (archived class, FR-004) shows the stored draft only.
-  const pending = readOnly ? null : (window as any).WritingSubmitReceipt?.read(ms.accountId, ms.assignmentId);
+  const receipt = readOnly ? null : (window as any).WritingSubmitReceipt?.read(ms.accountId, ms.assignmentId);
+  // After a refused resubmission the learner's newer words are the draft, not the receipt.
+  const pending = receipt?.textReplaced ? null : receipt;
   // R119: text typed here that the server never acknowledged (for example
   // the device was signed out because another device took the session).
   // A pending submit receipt wins; a read-only open shows the server draft.
   ms.draftBase = typeof draft.updated_at === 'string' && draft.updated_at ? draft.updated_at : null;
   const local = readOnly ? null : readLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
-  const localDecision = pending ? 'none' : localDraftDecision(local, draft.draft_text, draft.updated_at);
-  if (!pending && localDecision === 'none' && local) clearLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
-  ms.draftRecovery = localDecision === 'offer' ? 'offered'
+  ms.serverText = typeof draft.draft_text === 'string' ? draft.draft_text : '';
+  let localDecision = localDraftDecision(local, draft.draft_text, draft.updated_at);
+  // The server still has the draft of that submit: nothing was written elsewhere, though pasting moved its `updated_at`.
+  if (localDecision === 'offer' && pending?.baseText === ms.serverText) localDecision = 'restore';
+  const restored = localDecision === 'restore' && local ? local.text : ms.serverText;
+  // Two texts already have to be chosen from in an offer; that is the only question then (FR-009).
+  const chooseAfterSubmit = Boolean(pending) && localDecision !== 'offer'
+    && writtenAfterSubmit({ receipt: pending, found: restored, copySavedAt: local?.savedAt ?? null, serverText: ms.serverText });
+  const useReceipt = Boolean(pending) && localDecision !== 'offer' && !chooseAfterSubmit;
+  ms.submitWaitsForChoice = Boolean(pending) && !useReceipt;
+  ms.submitAfterChoice = false;
+  if (!receipt && localDecision === 'none' && local) clearLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
+  ms.draftRecovery = localDecision === 'offer' || chooseAfterSubmit ? 'offered'
     : pending && local && pending.essayText !== local.text ? 'receipt_pending' : null;
   if (textarea) {
-    textarea.value = pending
-      ? pending.essayText
-      : (localDecision === 'restore' && local ? local.text : (draft.draft_text || ''));
+    textarea.value = useReceipt ? pending.essayText : restored;
     textarea.readOnly = readOnly || ms.draftRecovery !== null;
     textarea.dataset.wordTarget = prompt.task_type === 'task2' ? '250' : '150';
   }
@@ -2580,7 +2762,9 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
   // cannot save or submit even if a control is reached.
   ms.workspaceReady = !readOnly;
   updateModalWordCount();
-  if (localDecision === 'restore') {
+  if (chooseAfterSubmit) {
+    offerAfterSubmit(ms, pending, restored, localDecision === 'restore' && local ? local.savedAt : draft.updated_at ?? null);
+  } else if (localDecision === 'restore' && !useReceipt) {
     showModalNotice('success', 'Đã khôi phục phần bài bạn viết dở trên máy này. Bài sẽ được lưu lên máy chủ sau vài giây.');
     scheduleModalAutoSave(ms);
   } else if (localDecision === 'offer' && local) {
@@ -2616,7 +2800,7 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
     if (totalEl) totalEl.textContent = 'Tổng thời gian: ' + timer.time_limit_minutes + ' phút';
     if (timer.is_expired) {
       if (displayEl) displayEl.textContent = 'Hết giờ';
-      showTimerToast('⏰ Hết giờ — đang nộp bài tự động.');
+      if (!ms.submitWaitsForChoice) showTimerToast('⏰ Hết giờ — đang nộp bài tự động.');
       submitFromModal(ms, true);
     } else if (typeof timer.time_remaining_seconds === 'number') {
       if (displayEl) displayEl.textContent = formatTimer(timer.time_remaining_seconds);
@@ -2676,14 +2860,39 @@ function retireLegacyEditorIds() {
   const legacy = $('submit-modal');
   if (!legacy || legacy.dataset.examRoomRetired) return;
   legacy.dataset.examRoomRetired = '1';
-  // Keep the ids test and write flows know (FR-002) for the room alone.
-  legacy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
-  legacy.removeAttribute('id');
+  // Keep the ids test and write flows know (FR-002) for the room alone while it is open.
+  [legacy, ...legacy.querySelectorAll<HTMLElement>('[id]')].forEach((el) => {
+    el.dataset.examRoomId = el.id;
+    el.removeAttribute('id');
+  });
+}
+
+/** Self practice still writes in the old editor, so it gets its ids back once the room is gone. */
+function restoreLegacyEditorIds() {
+  const legacy = document.querySelector<HTMLElement>('[data-exam-room-retired]');
+  if (!legacy) return;
+  [legacy, ...legacy.querySelectorAll<HTMLElement>('[data-exam-room-id]')].forEach((el) => {
+    // The page may have drawn a new editor meanwhile; an id stays on one element only.
+    const id = el.dataset.examRoomId;
+    if (id && !document.getElementById(id)) el.id = id;
+    delete el.dataset.examRoomId;
+  });
+  delete legacy.dataset.examRoomRetired;
+}
+
+/** The room covers the page: the list under it takes no scroll, focus or screen-reader reading meanwhile. */
+function setPageBehindRoom(covered: boolean) {
+  document.documentElement.style.overflow = covered ? 'hidden' : '';
+  document.querySelectorAll<HTMLElement>('main.shell, aver-chrome').forEach((el) => {
+    if (covered) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  });
 }
 
 function closeExamRoom(ms: ModalState) {
   const room = ms.room;
   if (!room) return;
+  const assignmentId = ms.assignmentId;
   ms.room = null;
   ms.assignmentId = null;
   ms.openGeneration += 1;
@@ -2693,9 +2902,21 @@ function closeExamRoom(ms: ModalState) {
   try { room.controller.dispose(); } catch { /* already closed */ }
   room.root.unmount();
   room.host.remove();
-  const returnFocus = ms.returnFocus;
+  restoreLegacyEditorIds();
+  setPageBehindRoom(false);
+  // The card opens the room through a page load, so usually nothing had focus before it: go back to the card.
+  const opener = ms.returnFocus?.isConnected && ms.returnFocus !== document.body
+    ? ms.returnFocus
+    : [...document.querySelectorAll<HTMLElement>('.assignment-card')].find((el) => el.dataset.assignmentId === assignmentId)
+      ?.querySelector<HTMLElement>('.btn-start-assignment');
   ms.returnFocus = null;
-  if (returnFocus?.isConnected) returnFocus.focus();
+  opener?.focus();
+}
+
+/** With the new learner UI on, the page under the room is the old one: name the new screen to leave for. */
+function examRoomReturnHref(accountId: string): string | null {
+  if (!learnerV2Enabled(getAuthMeProfile(accountId))) return null;
+  return writingRoomReturnHref(document.referrer, window.location.origin);
 }
 
 async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalState, allowCreateAdmission: boolean) {
@@ -2727,6 +2948,8 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
     reconcile: (receipt) => reconcileSubmission(receipt, api, { noRedirect: true }),
     runSpellCheck,
     storage: () => { try { return window.localStorage; } catch { return null; } },
+    tabStorage: draftStorage,
+    returnHref: () => examRoomReturnHref(accountId),
     preflight: async (id) => {
       try {
         const pending = (window as any).WritingSubmitReceipt?.read(accountId, id);
@@ -2734,7 +2957,7 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
           const ack = await reconcileSubmission(pending, api, { noRedirect: true });
           if (!isCurrent()) return { kind: 'done' };
           if (ack) {
-            showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+            showReconciledNotice([ack]);
             await refreshLists();
             return { kind: 'done' };
           }
@@ -2789,12 +3012,13 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
         if (!isCurrent()) return { kind: 'done' };
         if (err?.writingAdmission) {
           showSubmissionNotice('warning', err.message);
-        } else if (err?.detail?.code === 'cohort_archived') {
-          showSubmissionNotice('warning', err.detail.message || 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.');
+        } else if (isArchivedClassError(err)) {
+          keepPendingReceiptText(accountId, id, true);
+          showSubmissionNotice('warning', err.detail.message || ARCHIVED_CLASS_MESSAGE);
           await refreshLists();
         } else if (statusCode(err) === 409) {
-          (window as any).WritingSubmitReceipt?.remove(accountId, id);
-          showSubmissionNotice('warning', 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.');
+          const outcome = keepPendingReceiptText(accountId, id);
+          showSubmissionNotice('warning', refusedNotice('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.', outcome));
           await refreshLists();
         } else {
           showSubmissionNotice('error', 'Không tải được bài: ' + ((err && err.message) || 'không xác định'));
@@ -2805,25 +3029,127 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
   };
 
   retireLegacyEditorIds();
+  setPageBehindRoom(true);
   const mount = document.createElement('div');
   mount.dataset.writingExamRoomRoot = '';
   document.body.appendChild(mount);
   const root = createRoot(mount);
-  const controller = createWritingRoomController(host, assignmentId, () => {
+  const controller = createWritingRoomController(host, assignmentId, (byLearner) => {
     // The room closed itself (saved + closed, submitted, nothing to open).
-    if (ms.room?.controller === controller) closeExamRoom(ms);
+    if (ms.room?.controller !== controller) return;
+    closeExamRoom(ms);
+    // A room that closed on its own leaves its reason on this page, so only the learner's own close moves on.
+    const href = byLearner ? host.returnHref?.() : null;
+    if (href) window.location.assign(href);
   });
   ms.room = { controller, root, host: mount };
   root.render(createElement(Suspense, { fallback: null }, createElement(writingRoom(), { controller })));
   controller.start();
 }
 
+function closeTimedStart(ms: ModalState) {
+  const asking = ms.timedStart;
+  ms.timedStart = null;
+  asking?.showReady();
+  asking?.dialog?.close();
+}
+
+function assignmentStartButton(assignmentId: string): HTMLElement | null {
+  const card = Array.from(document.querySelectorAll<HTMLElement>('.assignment-card'))
+    .find((el) => el.getAttribute('data-assignment-id') === assignmentId);
+  return card?.querySelector<HTMLElement>('.btn-start-assignment') ?? null;
+}
+
+/** "Đang mở bài…" on the card while the assignment is read, so a slow network does not look like a dead button. */
+function showAssignmentOpening(assignmentId: string): () => void {
+  const button = assignmentStartButton(assignmentId);
+  if (!button) return () => {};
+  const label = button.textContent;
+  button.textContent = 'Đang mở bài…';
+  button.setAttribute('aria-busy', 'true');
+  let busy = true;
+  return () => {
+    if (!busy) return;
+    busy = false;
+    button.textContent = label;
+    button.removeAttribute('aria-busy');
+  };
+}
+
+/** "Để sau": a reload must not ask again. Everything else in the address and the history entry stays. */
+function forgetRequestedAssignment(assignmentId: string) {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get('assignment_id') === assignmentId) {
+    url.searchParams.delete('assignment_id');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }
+  assignmentStartButton(assignmentId)?.focus();
+}
+
+/** The one way into an assignment: a timed one that has not started asks first (FR-001), then the editor opens. */
 async function openSubmitModal(
   assignmentId: string,
   win: any,
   api: any,
   ms: ModalState,
   allowCreateAdmission = true,
+) {
+  closeTimedStart(ms);
+  const accountId = ms.accountId;
+  // Straight in, with the same requests as before: no time limit, a submit still to reconcile,
+  // or a room already open (it answers itself).
+  if (!accountId || ms.room || ms.page.untimedAssignmentIds.has(assignmentId)
+    || (window as any).WritingSubmitReceipt?.read(accountId, assignmentId)) {
+    return openAssignmentEditor(assignmentId, win, api, ms, allowCreateAdmission);
+  }
+
+  const asking: NonNullable<ModalState['timedStart']> = { dialog: null, showReady: showAssignmentOpening(assignmentId) };
+  ms.timedStart = asking;
+  const { openGeneration } = ms;
+  const isCurrent = () => ms.timedStart === asking && ms.accountId === accountId && ms.openGeneration === openGeneration;
+  let question;
+  let show;
+  try {
+    // The list can be old: only the assignment itself tells whether the clock already runs.
+    const detail: any = await getWithTimeout(api, '/api/writing/my-assignments/' + encodeURIComponent(assignmentId));
+    if (!isCurrent()) return;
+    if (!detail?.assignment) throw new Error('không có dữ liệu bài');
+    question = timedStartQuestion(detail);
+    show = question ? await loadTimedStartQuestion() : null;
+    if (!isCurrent()) return;
+  } catch (err: any) {
+    if (!isCurrent()) return;
+    ms.timedStart = null;
+    showSubmissionNotice('error', 'Không tải được bài: ' + ((err && err.message) || 'không xác định'));
+    return;
+  } finally {
+    asking.showReady();
+  }
+  if (!question || !show) {
+    ms.timedStart = null;
+    return openAssignmentEditor(assignmentId, win, api, ms, allowCreateAdmission);
+  }
+  asking.dialog = show(question, {
+    onStart: () => {
+      if (!isCurrent()) return;
+      ms.timedStart = null;
+      // The press is the learner's own action, so it may create the admission a bare URL may not.
+      void openAssignmentEditor(assignmentId, win, api, ms, true);
+    },
+    onLater: () => {
+      if (!isCurrent()) return;
+      ms.timedStart = null;
+      forgetRequestedAssignment(assignmentId);
+    },
+  });
+}
+
+async function openAssignmentEditor(
+  assignmentId: string,
+  win: any,
+  api: any,
+  ms: ModalState,
+  allowCreateAdmission: boolean,
 ) {
   // EXAMWRITE-0068 FR-001: the single fork. Flag off → everything below, unchanged.
   if (examRoomEnabled('writing')) return openExamRoom(assignmentId, win, api, ms, allowCreateAdmission);
@@ -2836,6 +3162,7 @@ async function openSubmitModal(
   ms.composeScratchpad = false;
   ms.workspaceReady = false;
   ms.draftRecovery = null;
+  ms.submitWaitsForChoice = false;
   hideSpellPanel();
   // The same modal is reused for inline card entry. Hidden text from a previous
   // assignment is not a draft for this one; persistent receipts remain intact.
@@ -2866,7 +3193,7 @@ async function openSubmitModal(
       const ack = await reconcileSubmission(pending, api);
       if (!isCurrent()) return;
       if (ack) {
-        showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+        showReconciledNotice([ack]);
         closeModal(ms);
         await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
         return;
@@ -2939,22 +3266,24 @@ async function openSubmitModal(
     if (loadingEl) loadingEl.classList.add('hidden');
     if (contentEl) contentEl.classList.remove('hidden');
     renderModal(data, ms, startResult ? startResult.timer : null);
-    const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
-    if (textarea) textarea.focus();
+    // A question about two texts comes first: on a phone the focused box would scroll it off the screen.
+    const choice = ms.draftRecovery === 'offered' ? modal?.querySelector<HTMLElement>('#modal-notice .wd-notice-action') : null;
+    (choice ?? $('modal-essay-textarea'))?.focus();
   } catch (err: any) {
     if (!isCurrent()) return;
     if (err?.writingAdmission) {
       // A baseline/admission conflict is NOT a submission acknowledgment and
       // must never discard a pending WritingSubmitReceipt or learner text.
       showSubmissionNotice('warning', err.message);
-    } else if (err?.detail?.code === 'cohort_archived') {
+    } else if (isArchivedClassError(err)) {
       // Archived after the read: nothing was written. The receipt is not a
       // submission, so it is kept and the learner is told why.
-      showSubmissionNotice('warning', err.detail.message || 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.');
+      keepPendingReceiptText(accountId, assignmentId, true);
+      showSubmissionNotice('warning', err.detail.message || ARCHIVED_CLASS_MESSAGE);
       await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
     } else if (statusCode(err) === 409) {
-      (window as any).WritingSubmitReceipt?.remove(accountId, assignmentId);
-      showSubmissionNotice('warning', 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.');
+      const outcome = keepPendingReceiptText(accountId, assignmentId);
+      showSubmissionNotice('warning', refusedNotice('Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.', outcome));
       await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
     } else {
       showSubmissionNotice('error', 'Không tải được bài: ' + ((err && err.message) || 'không xác định'));
@@ -2980,6 +3309,7 @@ async function loadAssignments(api: any, ms: ModalState): Promise<boolean> {
     if (data.student) renderStudent(data.student);
 
     const all = data.assignments || [];
+    ps.untimedAssignmentIds = new Set(all.filter((a: any) => !a.is_timed).map((a: any) => String(a.id)));
     const active = all.filter((a: any) => ACTIVE_ASSIGNMENT_STATES.includes(a.status));
 
     const countEl = $('assignments-count');
@@ -3112,7 +3442,7 @@ async function prepareWritingPreview(permissions: Promise<any>, isCurrent: () =>
   try {
     const perms = await permissions;
     if (perms && isCurrent()) {
-      $('writing-preview-banner')?.classList.toggle('hidden', perms.writing === true);
+      $('writing-preview-banner')?.classList.toggle('hidden', perms.writing === true || perms.permissions_unavailable === true);
     }
   } catch {
     // Preserve the existing permission-failure behavior; the post-render gate
@@ -3128,6 +3458,7 @@ async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => 
       ? apiOrPromise
       : apiOrPromise.get('/api/student/permissions'));
     if (!perms || !isCurrent()) return false;
+    const permsUnavailable = perms.permissions_unavailable === true;
     const permitted = perms.writing === true;
     const assignmentButtons = document.querySelectorAll<HTMLButtonElement>('.btn-start-assignment');
     const modalSubmit = $('modal-btn-submit') as HTMLButtonElement | null;
@@ -3142,6 +3473,19 @@ async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => 
         modalSubmit.disabled = false;
         modalSubmit.classList.remove('opacity-50', 'cursor-not-allowed');
         modalSubmit.title = '';
+      }
+    } else if (permsUnavailable) {
+      const msg = 'Chưa đọc được quyền của bạn. Tải lại trang để thử lại.';
+      assignmentButtons.forEach((btn) => {
+        btn.disabled = true;
+        btn.classList.add('opacity-50', 'cursor-not-allowed');
+        btn.title = msg;
+        btn.textContent = msg;
+      });
+      if (modalSubmit) {
+        modalSubmit.disabled = true;
+        modalSubmit.classList.add('opacity-50', 'cursor-not-allowed');
+        modalSubmit.title = msg;
       }
     } else {
       assignmentButtons.forEach((btn) => {
@@ -3264,11 +3608,14 @@ export function WritingBehavior() {
     ps.generation = generation;
     ps.dead = false;
     ps.allEssays = [];
+    ps.untimedAssignmentIds = new Set();
     ps.allTips = [];
     ps.tipsLoaded = false;
     ps.allPrompts = [];
     ps.pbRendered = false;
     ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.pbTopicFilter = 'all'; ps.pbDifficultyFilter = 'all'; ps.currentFilter = 'all';
+    const openedWith = new URLSearchParams(window.location.search);
+    ps.pbFilterFromUrl = openedWith.get('tab') === 'prompt-bank' ? openedWith.get('task') : null;
     document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
     });
@@ -3351,6 +3698,16 @@ export function WritingBehavior() {
     // the open editor's text in this tab; `false` (nothing open or blank)
     // keeps /login from claiming a draft was saved.
     cleanups.push(registerDraftSaver(() => keepModalLocalDraft(ms)));
+    // Back/Forward can swap this page for a new screen (item 557). Capture runs
+    // before the listener that swaps it, so the editor's text is still there.
+    const onPopState = () => flushPendingAutoSave(ms, false);
+    const onPageHide = () => flushPendingAutoSave(ms, true);
+    window.addEventListener('popstate', onPopState, true);
+    window.addEventListener('pagehide', onPageHide);
+    cleanups.push(() => {
+      window.removeEventListener('popstate', onPopState, true);
+      window.removeEventListener('pagehide', onPageHide);
+    });
 
     const isCurrent = () => !ps.dead && ps.generation === generation && ms.accountId === user.id;
     // Wired once `prepare` has the globals; `load` and the tail below reuse them.
@@ -3422,6 +3779,7 @@ export function WritingBehavior() {
           pbDifficultyFilter: ps.pbDifficultyFilter,
         }),
         restoreFilters: filters => {
+          ps.pbFilterFromUrl = null; // coming back from a prompt wins over the link
           Object.assign(ps, {
             tipFilter: filters.tipFilter,
             tipTypeFilter: filters.tipTypeFilter,
@@ -3465,18 +3823,12 @@ export function WritingBehavior() {
           return;
         }
         if (ev.key === 'Escape' && !ms.room && !$('submit-modal')?.classList.contains('hidden')) {
-          if (textarea?.value || ms.selfPractice) saveDraft(ms);
-          closeModal(ms);
+          closeByLearner(ms);
         }
       });
 
       // Modal wiring — dùng ms (modal state) duy nhất
-      on(modalClose, 'click', () => {
-        if ((textarea && textarea.value) || ms.selfPractice) {
-          saveDraft(ms);
-        }
-        closeModal(ms);
-      });
+      on(modalClose, 'click', () => closeByLearner(ms));
 
       if (textarea) {
         on(textarea, 'input', () => {
@@ -3516,6 +3868,8 @@ export function WritingBehavior() {
         for (const evName of ['copy', 'cut'] as const) {
           on(fieldEl, evName, () => {
             if (!ms.selfPractice || ms.dead) return;
+            // Copying with nothing selected leaves the clipboard as it was.
+            if (ms.selfPractice.lastOutlineCopy && !selectedText(fieldEl)) return;
             const copied = extractCopiedOutlineText(fieldEl, document);
             if (!copied) return;
             ms.selfPractice.lastOutlineCopy = {
@@ -3531,6 +3885,7 @@ export function WritingBehavior() {
           const clip = ev.clipboardData || (window as any).clipboardData;
           const pasted = clip ? clip.getData('text') : '';
           const len = (pasted || '').length;
+          if (isOwnWritingText(pasted, ms)) return;
           if (len > PASTE_BLOCK_THRESHOLD) {
             ev.preventDefault();
             showModalNotice('warning', 'Không dán được đoạn dài ' + len + ' ký tự vào dàn ý. Bạn hãy tự ghi ý chính.');
@@ -3538,12 +3893,6 @@ export function WritingBehavior() {
             return;
           }
           if (len >= PASTE_LOG_THRESHOLD) {
-            if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms))) {
-              if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
-                ms.selfPractice.lastOutlineCopy = null;
-              }
-              return;
-            }
             ms.selfPractice.outlineHasExternalPaste = true;
             if (ms.accountId && isActiveSelfPracticeTask2(ms)) {
               writeTask2Outline(outlineStorage(), ms.accountId, ms.selfPractice.sessionId, readOutlineDomValues(ms));
@@ -3592,7 +3941,8 @@ export function WritingBehavior() {
 
       on(spellBtnSubmit, 'click', () => {
         hideSpellPanel();
-        submitFromModal(ms, true);
+        // Skips the spelling step only: the learner still gets the submit question.
+        submitFromModal(ms, false, async () => []);
       });
     };
 
@@ -3695,6 +4045,7 @@ export function WritingBehavior() {
       ps.contentNavigation?.dispose(); ps.contentNavigation = null;
       if (ps.generation === generation) ps.dead = true;
       ms.dead = true;
+      closeTimedStart(ms);
       if (ms.accountId === user.id) {
         closeModal(ms);
         ms.accountId = null;
