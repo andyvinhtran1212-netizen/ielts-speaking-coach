@@ -501,3 +501,20 @@ def test_listening_agreement_never_reaches_a_guarded_or_mock_attempt(listening):
         _begin_agreed(listening, [_agree(guarded, 9)])
     assert refused.value.detail["reason"] == "attempt_guarded"
     assert guarded["id"] in _open_ids(listening)
+
+
+@pytest.mark.parametrize("guarded", [False, True])
+def test_listening_attempt_to_resume_does_not_hide_the_other_one(listening, guarded):
+    """A full test open from the library and from an assignment: starting over closes both."""
+    listening.tables["listening_tests"][0]["test_type"] = "full"
+    other_row = _add(listening, guarded=guarded, created_at="2026-12-20T00:00:00+00:00", answers=("a", "b"))
+    mine = _add(listening, class_assignment_item_id=CLASS_A)
+    body = _open(listening, class_item=CLASS_A)
+    assert body["attempt"]["attempt_id"] == mine["id"]
+    named = body["other_open_attempt"]
+    assert (named["source"], named["answered"], named["closable"]) == ("self", 2, not guarded)
+    if not guarded:
+        assert named["closes"] == [{"attempt_id": other_row["id"], "source": "self", "answered": 2}]
+        assert len(_refused(listening, [_agree(mine, 1)], class_item=CLASS_A)["closes"]) == 2
+        started = _begin_agreed(listening, [_agree(mine, 1), _agree(other_row, 2)], class_item=CLASS_A)
+        assert _open_ids(listening) == {started["attempt_id"]}

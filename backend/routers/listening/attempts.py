@@ -421,7 +421,8 @@ def _get_in_progress_listening_attempt_sync(
             # guard-aware room, whatever the page-load room flag says.
             "write_guarded": _attempt_write_guarded(str(row["id"])),
             "server_now": datetime.now(timezone.utc).isoformat(),
-        }
+        },
+        **other,
     }
 
 
