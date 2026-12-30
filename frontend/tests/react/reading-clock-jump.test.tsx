@@ -150,6 +150,26 @@ describe.each([['new room', true], ['old room', false]] as const)('%s', (_name, 
     expect(Math.abs(submits[0].at - 60 * MINUTE)).toBeLessThanOrEqual(3 * SECOND);
   });
 
+  // The two endpoints can fail on their own: the time cannot be read while a submit would still be taken.
+  it.each([['down', 7], ['hang', 7], ['no-time', 7], ['down', -7]] as const)(
+    'the time cannot be read (%s) while a submit would get through: a jump of %d minutes does not move the end', async (how, minutes) => {
+      await enter(room, 5);
+      net = how;
+      jump(minutes);
+      for (let turn = 0; turn < 8; turn += 1) {
+        await pass(30 * SECOND);
+        expect(submits).toHaveLength(0);
+        expect(locked()).toBe(false);
+        expect(Math.abs(seconds() - serverLeft())).toBeLessThanOrEqual(1);
+      }
+      type('after');
+      await pass(MINUTE + 8 * SECOND);
+      expect(submits).toHaveLength(1);
+      expect(submits[0].at).toBeGreaterThanOrEqual(60 * MINUTE - 3 * SECOND);
+      expect(submits[0].at).toBeLessThanOrEqual(60 * MINUTE + 7 * SECOND);
+      expect(sent()).toContain('after');
+    });
+
   it('adds up small steps', async () => {
     await enter(room, 40);
     for (let step = 0; step < 3; step += 1) { jump(1.5 / 60); await pass(SECOND); }
@@ -212,13 +232,13 @@ describe.each([['new room', true], ['old room', false]] as const)('%s', (_name, 
 });
 
 describe('new room: after an automatic submit that failed', () => {
-  it('one minute left, seven minutes jumped, offline for twenty seconds: the paper opens again', async () => {
+  it('one minute left, seven minutes jumped, offline for twenty seconds: the paper stays open', async () => {
     await enter(true, 1);
     net = 'down'; submitNet = 'down';
     jump(7);
     await pass(20 * SECOND);
     expect(submits).toHaveLength(0);
-    expect(locked()).toBe(true);
+    expect(locked()).toBe(false);
     net = 'ok'; submitNet = 'ok';
     act(() => { window.dispatchEvent(new Event('online')); });
     await pass(6 * SECOND);
@@ -231,14 +251,15 @@ describe('new room: after an automatic submit that failed', () => {
   });
 
   it('"Try again" asks for the time first', async () => {
-    await enter(true, 30);
+    await enter(true, 1);
     // The read answers without a time, so the submit goes out as before and is not confirmed.
     net = 'no-time'; submitNet = 'down';
-    jump(40);
     // In steps: each submit waits for a real digest, which one long jump of the fake clock would starve.
     for (let turn = 0; turn < 12; turn += 1) await pass(30 * SECOND);
     const again = screen.getByRole('button', { name: /try again/i });
     net = 'ok'; submitNet = 'ok';
+    // The server gives this attempt twenty more minutes.
+    serverZero -= 20 * MINUTE;
     fireEvent.click(again);
     await pass(200);
     expect(submits).toHaveLength(0);
@@ -246,11 +267,10 @@ describe('new room: after an automatic submit that failed', () => {
     expect(Math.abs(seconds() - serverLeft())).toBeLessThanOrEqual(1);
   });
 
-  it('says "Time is up" again at the real end after a false one', async () => {
-    await enter(true, 5);
+  it('says "Time is up" at the real end, not when the clock jumps', async () => {
+    await enter(true, 1);
     net = 'hang';
-    jump(7);
-    await pass(2 * SECOND);
+    await pass(MINUTE + 2 * SECOND);
     const said = () => [...document.querySelectorAll('[aria-live="assertive"]')].map((node) => node.textContent).join('|');
     expect(said()).toMatch(/time is up/i);
     cleanup();
