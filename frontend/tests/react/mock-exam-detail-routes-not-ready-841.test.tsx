@@ -8,6 +8,7 @@ vi.mock('@/components/admin-access-gate', () => ({
 }));
 
 import { MockExamDetail } from '@/app/(authed-admin)/(mock-tests)/admin/mock-tests/[examId]/mock-exam-detail';
+import { EXAM_DETAIL_ROUTES_READY } from '@/lib/mock-exam-detail-model.mjs';
 
 const EXAMS = { exams: [{
   id: 'ex-1', code: 'M1', title: 'Mock 1', status: 'published', exam_mode: 'sequential', exam_mode_v2: 'live',
@@ -132,4 +133,30 @@ it('a release whose list cannot be read again asks to compare instead of reporti
   fireEvent.click(screen.getByRole('button', { name: 'Xác nhận trả kết quả' }));
   expect(await screen.findByText(/chưa đọc lại được danh sách để xác nhận/)).toBeTruthy();
   expect(post).toHaveBeenCalledTimes(1);
+});
+
+it('enables the exam detail routes flag once backend routes are present', () => {
+  expect(EXAM_DETAIL_ROUTES_READY).toBe(true);
+});
+
+it('disables release when the marking tab has unsaved changes', async () => {
+  const post = mount('cham', true);
+  fireEvent.click(await screen.findByRole('button', { name: 'Học viên A' }));
+  const comment = () => screen.getByRole('textbox', { name: /Nhận xét tổng cho học viên/, hidden: true }) as HTMLTextAreaElement;
+  await waitFor(() => comment());
+  fireEvent.change(comment(), { target: { value: 'Bản nháp chưa lưu' } });
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Trả kết quả' }));
+  const releaseBtn = await screen.findByRole('button', { name: 'Trả kết quả…' });
+  await waitFor(() => expect(screen.getByText(/Thẻ Chấm còn thay đổi chưa lưu/)).toBeTruthy());
+  expect((releaseBtn as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(releaseBtn);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Chấm' }));
+  fireEvent.change(comment(), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('tab', { name: 'Trả kết quả' }));
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Trả kết quả…' }) as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByText(/Thẻ Chấm còn thay đổi chưa lưu/)).toBeNull();
 });

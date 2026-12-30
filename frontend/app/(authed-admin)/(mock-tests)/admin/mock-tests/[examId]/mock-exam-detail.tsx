@@ -698,7 +698,7 @@ export function MockExamDetail({
   };
 
   const openReleaseDialog = () => {
-    if (!exam) return;
+    if (!exam || markingUnsaved) return;
     setReleaseMode('complete_only');
     setReleaseConfirmTitle('');
     setReleaseError('');
@@ -710,7 +710,7 @@ export function MockExamDetail({
   };
 
   const submitRelease = async () => {
-    if (!exam || busyRef.current) return;
+    if (!exam || busyRef.current || markingUnsaved) return;
     if (releaseConfirmTitle.trim() !== exam.title.trim()) {
       setReleaseError('Hãy gõ chính xác tên kỳ thi để xác nhận.');
       return;
@@ -1424,13 +1424,18 @@ export function MockExamDetail({
                 </Button>
                 {!routesReady && <Button onClick={() => selectTab('cham')}>Trả kết quả ở thẻ Chấm</Button>}
                 {routesReady && <Button
-                  disabled={rosterLoading || Boolean(rosterError) || Boolean(busyKey) || (readyCandidates.length === 0 && !(partialReleaseEnabled && waitingCandidates.length > 0))}
+                  disabled={markingUnsaved || rosterLoading || Boolean(rosterError) || Boolean(busyKey) || (readyCandidates.length === 0 && !(partialReleaseEnabled && waitingCandidates.length > 0))}
                   onClick={openReleaseDialog}
                 >
                   Trả kết quả…
                 </Button>}
               </div>
             </div>
+            {routesReady && markingUnsaved && (
+              <Notice kind="warning">
+                Thẻ Chấm còn thay đổi chưa lưu. Lưu hoặc huỷ thay đổi trước khi trả kết quả.
+              </Notice>
+            )}
             {rosterLoading && <PageState kind="loading" title="Đang tải danh sách thí sinh…" />}
             {rosterError && (
               <Notice kind="error" title="Chưa đọc được danh sách trả kết quả">
