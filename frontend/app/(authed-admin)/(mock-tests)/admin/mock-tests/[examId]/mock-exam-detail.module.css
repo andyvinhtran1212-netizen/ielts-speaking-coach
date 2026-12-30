@@ -76,6 +76,10 @@
   background: var(--av2-surface);
 }
 
+.card[hidden] {
+  display: none;
+}
+
 .card h2 {
   margin: 0;
   font-size: var(--av2-fs-16);

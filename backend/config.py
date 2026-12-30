@@ -388,6 +388,11 @@ class Settings(BaseSettings):
     # ffprobe when metadata is unavailable. Keep whisper-1 until A/B verification.
     WHISPER_STT_MODEL: str = "whisper-1"
 
+    # Optional single-shot fallback STT model (AUDIODEPR-0051 T006 / Mục 998).
+    # Empty by default (preserves existing single-model SDK retry behavior).
+    # When set, both primary and fallback use max_retries=0 within a 120 s total budget.
+    STT_FALLBACK_MODEL: str = ""
+
     # audit #8 — request Whisper WORD-level timestamps and feed measured pause/
     # articulation-rate into the FC prompt (services.fluency_signals) instead of
     # the coarse total-words/total-duration heuristic. Default OFF: turning it on
@@ -623,6 +628,11 @@ class Settings(BaseSettings):
     # the primary model.
     WRITING_REAPER_ENABLED: bool = True
     WRITING_REAPER_INTERVAL_SECONDS: int = 120
+
+    # Full Test finalizer backstop: finishes parts left 'submitted' when the
+    # server restarts mid-finalize. Must stay above the finalizer's ~220 s window.
+    FULL_TEST_REAPER_ENABLED: bool = True
+    FULL_TEST_REAPER_INTERVAL_SECONDS: int = Field(default=300, ge=300)
 
     # Retake self-timing backstop (mode='retake'): an in-process loop collects a
     # retaker's section when its per-sitting clock expires even if their browser

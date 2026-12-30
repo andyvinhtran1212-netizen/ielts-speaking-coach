@@ -238,7 +238,7 @@ def _recovered_transition(action: str, actor_id: str, before: Optional[dict], af
     return not _same_timestamp(after_ts, (before or {}).get(ts_col))
 
 
-@router.post("/groups/bulk", response_model=IncidentBulkOut)
+@router.post("/groups/bulk", response_model=IncidentBulkOut, response_model_exclude_unset=True)
 async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Header(default=None)):
     admin = await require_admin(authorization)
     sources = sorted({g.source for g in body.groups})
@@ -254,7 +254,7 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
         raise HTTPException(503, {"code": "source_unavailable",
                                   "message": "Chưa tải được nguồn sự cố để kiểm số lần. Thử lại sau ít phút."})
 
-    changed, conflicts, dismiss_failed, write_failed = 0, [], [], 0
+    changed, conflicts, dismiss_failed, reopen_warnings, write_failed = 0, [], [], [], 0
     note = (body.note or "").strip() or None
     seen: set = set()
     for ref in body.groups:
@@ -309,6 +309,30 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
             logger.warning("incident inbox: transition outcome recovered via read-back action=%s key=%s",
                            body.action, key)
             result = {"status": _TRANSITION_RECOVERY[body.action][0], "changed": True}
+        if body.action == "reopen" and ref.source == "feedback":
+            # Mục 1275 (D-1671): second pass after the group reopens, using the
+            # pre-transition snapshot (row) whose resolved_at = T was cleared by
+            # transition(); retry once, then warn + log instead of staying silent.
+            reopen_ok = False
+            for attempt in range(2):
+                try:
+                    await asyncio.to_thread(inbox.reopen_feedback_rows, group, row)
+                    reopen_ok = True
+                    break
+                except Exception:
+                    if attempt == 0:
+                        logger.warning(
+                            "incident inbox: post-transition reopen failed, retrying key=%s", key,
+                            exc_info=True,
+                        )
+                    else:
+                        logger.exception(
+                            "incident inbox: post-transition reopen failed after retry key=%s", key,
+                        )
+            if not reopen_ok:
+                reopen_warnings.append(
+                    "Đã mở lại nhóm nhưng chưa mở lại được hết dòng phản hồi. Hãy kiểm tra trang Phản hồi."
+                )
         if body.action in ("resolve", "ignore") and ref.source == "feedback" and group:
             # Also when nothing changed: the group is then already closed this
             # way, and its rows may be open from a failed or older closing.
@@ -336,8 +360,10 @@ async def bulk_action(body: IncidentBulkIn, authorization: Optional[str] = Heade
     logger.info("incident_group_action action=%s groups=%d changed=%d conflicts=%d dismiss_failed=%d",
                 body.action, len(seen), changed, len(conflicts), len(dismiss_failed))
     out = {"changed": changed, "conflicts": conflicts, "dismiss_failed": dismiss_failed}
+    if reopen_warnings:
+        out["warnings"] = reopen_warnings
     processed_ok = len(seen) - len(conflicts)
     if conflicts and processed_ok == 0:
         status_code = 503 if write_failed and write_failed == len(conflicts) else 409
-        return JSONResponse(status_code=status_code, content=IncidentBulkOut(**out).model_dump())
+        return JSONResponse(status_code=status_code, content=IncidentBulkOut(**out).model_dump(exclude_unset=True))
     return out

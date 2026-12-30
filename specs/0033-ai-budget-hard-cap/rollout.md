@@ -59,6 +59,13 @@ key, token or `.env` value. Evidence records variable **names** and
 - The Speaking and Writing deferred paths are dark-launched behind
   `AI_BUDGET_MODE`. `shadow` reserves and logs `would_refuse` but never
   refuses. `enforce` refuses. Any other value, or no value, means `enforce`.
+- **Công tắc `ai_budget_guard` (Amendment 2, 30/12/2026, `Mục: 1098` / `1417 · D-1895`):**
+  Mặc định **TẮT**, chưa bật ở bất kỳ môi trường nào, và chưa chạy migration nào.
+  Không có dòng, tắt, hoặc đọc lỗi đều là **TẮT** (không giữ chỗ, không ước lượng,
+  không từ chối lượt nào vì ngân sách; các luật "từ chối khi lỗi" của FR-005 chỉ áp
+  khi cờ bật — ngoại lệ có chủ ý với câu cuối FR-006, phải quyết lại trước khi bật
+  chế độ chặn). `AI_KILL_SWITCH` độc lập và luôn có tác dụng; `AI_BUDGET_MODE` giữ
+  nghĩa cũ. Bật `ai_budget_guard` ở môi trường nào cũng cần dòng duyệt riêng của anh Andy.
 
 ## Staging
 

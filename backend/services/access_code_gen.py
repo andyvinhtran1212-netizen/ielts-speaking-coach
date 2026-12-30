@@ -269,6 +269,7 @@ def _codes_from_db_rows(rows: Any, ids: list[str], fallback: list[str]) -> list[
 def _insert(table: Callable[[], Any], rows: list[dict], *, single: bool) -> tuple[Any, list[str]]:
     # Pre-assign stable UUIDs ONCE before any write so lost-reply retries reuse
     # the exact same ids (even across code regenerations on 23505 collisions).
+    caller_supplied_ids = any(row.get("id") for row in rows)
     ids = [str(row.get("id") or uuid.uuid4()) for row in rows]
     rejected: set[str] = set()
     attempt = 0
@@ -295,10 +296,12 @@ def _insert(table: Callable[[], Any], rows: list[dict], *, single: bool) -> tupl
                 # Point 4: On 23505, ALWAYS read back by `id` BEFORE _is_code_collision,
                 # because _is_code_collision returns False when the duplicate key is `id`.
                 if is_unique_violation(exc):
-                    if attempt == 0 and not resent_uncertain and is_id_collision(exc):
-                        # The very first insert hit the PK: the row belongs to a concurrent
-                        # 916 replay, so let the caller read it back and report
-                        # `replayed: True`. After any earlier insert the row may be ours.
+                    # When the caller supplied an idempotency `id` on the very first insert
+                    # and we have NOT resent after an uncertain error, an `id` collision
+                    # belongs to a competing 916 replay — re-raise so the caller validates
+                    # payload and reports `replayed=True`. After any earlier insert the row
+                    # may be ours (Mục 916 vs 1219 / 1257).
+                    if caller_supplied_ids and attempt == 0 and not resent_uncertain and is_id_collision(exc):
                         raise
                     found = _fetch_rows_by_ids(table, ids)
                     if len(found) == len(ids):

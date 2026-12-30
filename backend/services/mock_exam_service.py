@@ -37,7 +37,7 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from config import settings
@@ -110,6 +110,31 @@ class NotEligibleError(MockExamError):
 
 class SittingConflictError(MockExamError):
     """State-machine transition not allowed from the current status."""
+
+
+class WritingDraftMovedError(SittingConflictError):
+    """Another device saved a newer Writing draft before this write landed."""
+
+    def __init__(self, writing_submission: dict | None):
+        super().__init__(
+            "Có bản nháp Writing mới hơn từ thiết bị khác — hãy tải lại trước khi lưu."
+        )
+        ws = writing_submission if isinstance(writing_submission, dict) else {}
+        task1 = ws.get("task1") if isinstance(ws.get("task1"), dict) else None
+        task2 = ws.get("task2") if isinstance(ws.get("task2"), dict) else None
+        self.saved_at = task1.get("submitted_at") if task1 else None
+        self.writing_submission = {"task1": task1, "task2": task2}
+
+    def to_detail(self) -> dict:
+        return {
+            "code": "writing_draft_moved",
+            "message": str(self),
+            "saved_at": self.saved_at,
+            "writing_submission": self.writing_submission,
+        }
+
+
+_UNSET = object()
 
 
 class DuplicateExamCodeError(MockExamError):
@@ -219,6 +244,9 @@ def list_open_exams_context(user_id: str) -> dict:
     # actually in the middle of.
     live = live_sitting_for_user(user_id)
     out = []
+    # Kỳ học viên có tên trong danh sách nhưng lúc này chưa vào được, hoặc đã
+    # đóng: trang Thi thử báo trước giờ thi, màn vào thi không dùng.
+    named_not_open: list[dict] = []
     mine_exam_id = str(live["mock_exam_id"]) if live else None
     my_cohort_ids: set[str] | None = None
     for e in (resp.data or []):
@@ -239,8 +267,10 @@ def list_open_exams_context(user_id: str) -> dict:
                     continue
                 if is_retake(e):
                     if not _audience_window_open(aud_row):
+                        named_not_open.append(e)
                         continue
                 elif not e.get("is_open") or (e.get("active_section") or "not_started") == "done":
+                    named_not_open.append(e)
                     continue
         elif is_retake(e):
             if eid not in assignments_by_exam and not is_mine:
@@ -276,6 +306,7 @@ def list_open_exams_context(user_id: str) -> dict:
         "audience_enabled": audience_enabled,
         "audience_exams": audience_exams,
         "audience_by_exam": audience_by_exam,
+        "named_not_open": named_not_open,
     }
 
 
@@ -420,6 +451,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
     assigned = sitting.get("assigned_skills")
     available = set(assigned) if assigned is not None else {*_LRW_ORDER, "speaking"}
     out: dict = {
+        "exam_title": exam.get("title"),
         "listening_test_id": exam.get("listening_test_id") if "listening" in available else None,
         "reading_test_code": None,
         "writing_task1": None,
@@ -1726,7 +1758,7 @@ def _word_count(text: str) -> int:
 
 def submit_writing(
     sitting_id: str, user_id: str, task1_text: str, task2_text: str,
-    *, finalize: bool = False,
+    *, finalize: bool = False, base_saved_at: Any = _UNSET,
 ) -> dict:
     """Store the two essay texts on the sitting (P1 native writing capture).
 
@@ -1806,12 +1838,48 @@ def submit_writing(
         # The student would then submit one essay and have a stale draft graded
         # (Codex review, PR #835).
         update[_SUBMITTED_COL["writing"]] = now
-    resp = supabase_admin.table("mock_exam_sittings").update(update).eq(
+    q = supabase_admin.table("mock_exam_sittings").update(update).eq(
         "id", str(sitting_id),
     ).in_("status", list(_LIVE_STATUSES)).is_("writing_submitted_at", "null").is_(
         "writing_not_applicable_at", "null",
-    ).execute()
+    )
+    if base_saved_at is not _UNSET:
+        if base_saved_at is None:
+            q = q.is_("writing_submission", "null")
+        else:
+            q = q.eq("writing_submission->task1->>submitted_at", str(base_saved_at))
+    resp = q.execute()
     if not resp.data:
+        if base_saved_at is not _UNSET:
+            current = get_sitting(sitting_id)
+            if (
+                not current
+                or current.get("status") not in _LIVE_STATUSES
+                or current.get("writing_submitted_at")
+                or current.get("writing_not_applicable_at")
+            ):
+                raise SittingConflictError(
+                    "Phần Writing vừa được thu — bản nháp gửi sau không được ghi đè."
+                )
+            current_exam = get_published_exam_by_id(current["mock_exam_id"]) or {}
+            if (
+                not finalize
+                and not is_retake(current_exam)
+                and current_exam.get("collected_section") == "writing"
+            ):
+                raise SittingConflictError(
+                    "Phần Writing đã được thu bài — không nhận thêm bản nháp."
+                )
+            saved = current.get("writing_submission")
+            saved_at = (
+                ((saved or {}).get("task1") or {}).get("submitted_at")
+                if isinstance(saved, dict)
+                else None
+            )
+            if (base_saved_at is None and saved is not None) or (
+                base_saved_at is not None and saved_at != str(base_saved_at)
+            ):
+                raise WritingDraftMovedError(saved)
         raise SittingConflictError(
             "Phần Writing vừa được thu — bản nháp gửi sau không được ghi đè."
         )
@@ -2145,7 +2213,8 @@ def lr_skill_states(sitting: dict) -> list:
       no_answers   — submitted, but not one question answered → blank paper
       self_check_only — reference-answer review, no auto-scored questions
       mixed_no_band — scored and reference-answer questions, no official band
-      no_band      — a paper without exactly 40 auto-scored questions
+      no_band      — a paper without exactly 40 auto-scored questions, or a
+                     40-question paper sat in an exam that has one
       general_training_raw — Reading General Training (no Phase-1 band table yet;
                              surface raw score instead of "below table")
       below_table  — answered some, scored too low for the published table
@@ -2219,6 +2288,8 @@ def lr_skill_states(sitting: dict) -> list:
             state = "no_answers"
         elif module == "general_training":
             state = "general_training_raw"
+        elif exam_lr_short_paper(get_published_exam_by_id(sitting.get("mock_exam_id")), skill):
+            state = "no_band"
         else:
             state = "below_table"
         out.append({
@@ -2288,27 +2359,52 @@ def exam_writing_no_auto_band(exam: Optional[dict]) -> bool:
     return len(kinds) == 1 or (len(kinds) == 2 and len(set(kinds.values())) == 1)
 
 
-def exam_lr_short_paper(exam: Optional[dict], skill: str) -> bool:
-    """True when the exam's Listening/Reading paper has no raw/40 band table
-    for anyone (reuses the grader's single `has_band_table` rule).
+def exam_reports_raw_scores(exam: Optional[dict], *, strict: bool = False) -> bool:
+    """True when the exam has a Listening/Reading paper without a raw/40 band
+    table (the grader's `has_band_table` rule). Both papers then report raw
+    scores: the 40-question one must not be the only one converted.
 
-    Fail-closed: returns False when the test_id is absent or the question count
-    cannot be read (None), so the examiner is still required to enter a band."""
-    if not exam:
-        return False
-    if skill == "listening":
-        tid = exam.get("listening_test_id")
-        if not tid:
-            return False
-        total = _listening_total_questions(tid)
-        return total is not None and not listening_has_band_table(total)
-    if skill == "reading":
-        tid = exam.get("reading_test_id")
-        if not tid:
-            return False
-        total = _reading_total_questions(tid)
-        return total is not None and not reading_has_band_table(total)
-    return False
+    A paper with only self-check questions decides nothing. An unread exam or
+    count means "not raw", so bands stay required; ``strict`` raises instead."""
+    kwargs = {"strict": True} if strict else {}
+    if strict and not exam:
+        raise LookupError("mock exam not found")
+    raw = False
+    for tid, count, has_band_table in (
+        ((exam or {}).get("listening_test_id"), _listening_total_questions, listening_has_band_table),
+        ((exam or {}).get("reading_test_id"), _reading_total_questions, reading_has_band_table),
+    ):
+        total = count(tid, **kwargs) if tid else None
+        raw = raw or (total is not None and not has_band_table(total))
+    return raw
+
+
+def exam_lr_short_paper(exam: Optional[dict], skill: str) -> bool:
+    """True when `skill` is a Listening/Reading paper of a raw-score exam.
+
+    Fail-closed: False when the test_id is absent or the question count cannot
+    be read, so the examiner is still required to enter a band."""
+    return (skill in ("listening", "reading") and bool((exam or {}).get(f"{skill}_test_id"))
+            and exam_reports_raw_scores(exam))
+
+
+def drop_band_in_raw_exam(attempt: dict, skill: str, result: dict) -> None:
+    """Blank `result["band_estimate"]` when the attempt's exam reports raw scores.
+
+    Done before the attempt is saved, so every reader of the row (class roster,
+    band draft, result sheet, progress) agrees. A practice attempt is untouched.
+    A failed lookup keeps the band: submitting must not depend on it."""
+    if not attempt.get("sitting_id") or result.get("band_estimate") is None:
+        return
+    try:
+        sitting = supabase_admin.table("mock_exam_sittings").select("mock_exam_id").eq(
+            "id", str(attempt["sitting_id"])).limit(1).execute().data
+        exam = get_published_exam_by_id(sitting[0]["mock_exam_id"]) if sitting else None
+        if exam_lr_short_paper(exam, skill):
+            result["band_estimate"] = None
+    except Exception:  # noqa: BLE001
+        logger.warning("[mock-exam] raw-score lookup failed %s attempt=%s",
+                       skill, attempt.get("id"), exc_info=True)
 
 
 def writing_task_states(
@@ -2648,6 +2744,7 @@ def start_section(sitting_id: str, user_id: str, section: str) -> dict:
 def submit_section(
     sitting_id: str, user_id: str, section: str,
     task1_text: str = "", task2_text: str = "",
+    *, base_saved_at: Any = _UNSET,
 ) -> dict:
     """Collect ONE section for this sitting — the sequential-model equivalent
     of the old all-at-once `submit_lrw`.
@@ -2751,9 +2848,15 @@ def submit_section(
         # empty essay is a valid, if weak, submission — not an error).
         # finalize=True so the payload and the submitted stamp land together;
         # see submit_writing for the race that two statements left open.
-        sitting = submit_writing(
-            sitting_id, user_id, task1_text, task2_text, finalize=True,
-        )
+        if base_saved_at is _UNSET:
+            sitting = submit_writing(
+                sitting_id, user_id, task1_text, task2_text, finalize=True,
+            )
+        else:
+            sitting = submit_writing(
+                sitting_id, user_id, task1_text, task2_text, finalize=True,
+                base_saved_at=base_saved_at,
+            )
         _promote_writing_essays(sitting_id)
     else:
         _assert_prior_section_submitted(sitting, section)
@@ -4853,6 +4956,7 @@ def _grade_and_finalize_listening(attempt_id: str) -> None:
                 attempt.get("answers") or [], answer_key,
                 number_forms=new_forms,
                 answer_forms=new_forms and grader.answer_forms_allowed(attempt))
+            drop_band_in_raw_exam(attempt, "listening", result)
             update.update({
                 "score":           result["score"],
                 "grading_details": result["per_question"],
@@ -4973,6 +5077,7 @@ def _grade_and_finalize_reading(attempt_id: str) -> None:
                 for qn, ua in sorted(answers_by_qnum.items())
             ]
             result = grader.grade_attempt(user_answers, answer_key, module=module or "academic")
+            drop_band_in_raw_exam(attempt, "reading", result)
             update.update({
                 "answers":         user_answers,
                 "score":           result["score"],
@@ -6915,7 +7020,7 @@ def _answer_progress(rows, answer_key="user_answer", ts_key="answered_at") -> tu
     return answered, last
 
 
-def _listening_total_questions(test_id) -> Optional[int]:
+def _listening_total_questions(test_id, *, strict: bool = False) -> Optional[int]:
     """How many questions a listening test HAS.
 
     `listening_tests` has NO question-count column and never has — mig 065
@@ -6939,19 +7044,22 @@ def _listening_total_questions(test_id) -> Optional[int]:
             supabase_admin.table("listening_content").select("id")
             .eq("test_id", str(test_id)).execute().data or []
         )]
-        if not section_ids:
-            return None
         rows = (supabase_admin.table("listening_exercises").select("payload")
-                .in_("content_id", section_ids).execute().data or [])
+                .in_("content_id", section_ids).execute().data or []) if section_ids else []
         key = grader.collect_answer_key(rows)
+        if strict and not key:
+            raise LookupError(f"listening test {test_id} has no answer key")
         # The grader expands self_check to the whole mcq_multi selection group.
-        return grader.grade_attempt([], key)["max_score"] or None
+        # 0 = every question is self-check: a real paper that has no score.
+        return (grader.grade_attempt([], key)["max_score"] or None) if key else None
     except Exception:  # noqa: BLE001 — a denominator is never worth a 500
+        if strict:
+            raise
         logger.warning("[mock-exam] listening total lookup failed test=%s", test_id)
         return None
 
 
-def _reading_total_questions(test_id) -> Optional[int]:
+def _reading_total_questions(test_id, *, strict: bool = False) -> Optional[int]:
     """Reading's counterpart. `reading_tests.total_questions` IS a real column
     (mig 086), but the read is guarded all the same: this powers a live console
     polled every few seconds during an exam, and no denominator is worth taking
@@ -6961,8 +7069,13 @@ def _reading_total_questions(test_id) -> Optional[int]:
     try:
         row = supabase_admin.table("reading_tests").select("total_questions").eq(
             "id", str(test_id)).limit(1).execute().data or []
-        return (row[0].get("total_questions") if row else None) or None
+        total = (row[0].get("total_questions") if row else None) or None
+        if strict and total is None:
+            raise LookupError(f"reading test {test_id} has no question count")
+        return total
     except Exception:  # noqa: BLE001
+        if strict:
+            raise
         logger.warning("[mock-exam] reading total lookup failed test=%s", test_id)
         return None
 

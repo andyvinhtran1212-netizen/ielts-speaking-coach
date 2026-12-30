@@ -96,7 +96,7 @@ export function AdminIncidents() {
   const allChecked = items.length > 0 && chosen.length === items.length;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
 
-  const run = async (action: IncidentAction, groups: IncidentGroup[], fromUndo = false) => {
+  const run = async (action: IncidentAction, groups: IncidentGroup[], fromUndo = false, fromRetry = false) => {
     setBusy(true);
     try {
       const out = await postIncidentBulk(action, bulkRefs(groups));
@@ -106,7 +106,7 @@ export function AdminIncidents() {
       const retryGroups = retryDismissGroups(action, groups, out.dismiss_failed) as IncidentGroup[];
       setBanner({
         kind: out.conflicts.length && !out.changed ? 'error' : 'success',
-        text: bulkResultText(action, out),
+        text: bulkResultText(action, out, { fromRetry }),
         ...(undo && !fromUndo && out.changed ? { undo: { action: undo, groups: changed } } : {}),
         ...(retryGroups.length ? { retry: { action, groups: retryGroups } } : {}),
       });
@@ -183,7 +183,7 @@ export function AdminIncidents() {
           <span>{banner.text}</span>
           {banner.retry ? (
             <button type="button" disabled={busy}
-              onClick={() => { const r = banner.retry!; setBanner(null); void run(r.action, r.groups, true); }}>Làm nốt</button>
+              onClick={() => { const r = banner.retry!; setBanner(null); void run(r.action, r.groups, true, true); }}>Làm nốt</button>
           ) : null}
           {banner.undo ? (
             <button type="button" disabled={busy}
