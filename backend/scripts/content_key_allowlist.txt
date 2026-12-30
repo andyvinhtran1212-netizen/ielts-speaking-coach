@@ -1,3 +1,4 @@
 # Ngoại lệ của check_no_new_answer_keys.py (mục 704, D-828).
 # Mỗi dòng đúng một tệp: đường dẫn | lý do | mã D
 # Không nhận ký tự đại diện hay thư mục. Fixture giả lớn hơn ngưỡng cũng ghi ở đây.
+backend/tests/fixtures/quiz_grader_parity.json | ca thử tự viết để hai bộ chấm quiz ra cùng kết quả, không phải đề thật | D-1854

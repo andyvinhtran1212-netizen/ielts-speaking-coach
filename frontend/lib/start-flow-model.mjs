@@ -50,9 +50,30 @@ export function startingPoint({ online, inClass }) {
   return online ? 'online' : 'none';
 }
 
-/** True for a real calendar day in the form the server keeps (YYYY-MM-DD). @param {string} value */
-export function isGoalDate(value) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+/** Years a goal date may fall in: from this one to ten years after the current year in Vietnam. */
+const FIRST_GOAL_YEAR = 2020;
+const GOAL_YEARS_AHEAD = 10;
+
+/**
+ * True for a real calendar day in the form the server keeps (YYYY-MM-DD), in a year an
+ * exam can be in. A date box takes "30/12/26" as the year 0026 and calls it valid
+ * (item 1154). Ask only when saving: typing 2026 passes through 0002, 0020 and 0202.
+ * @param {string} value @param {number} [nowMs]
+ */
+export function isGoalDate(value, nowMs = Date.now()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) return false;
+  const year = Number(value.slice(0, 4));
+  const thisYear = new Date(nowMs + 7 * 3_600_000).getUTCFullYear();
+  return year >= FIRST_GOAL_YEAR && year <= thisYear + GOAL_YEARS_AHEAD;
+}
+
+/**
+ * A saved goal date as the date boxes show it: one that could not be saved today shows as
+ * empty, so saving the form clears it. Keep the raw value to compare with.
+ * @param {string | null | undefined} saved @param {number} [nowMs]
+ */
+export function shownGoalDate(saved, nowMs = Date.now()) {
+  return saved && isGoalDate(saved, nowMs) ? saved : '';
 }
 
 /**

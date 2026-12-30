@@ -105,6 +105,7 @@ function normalizeExam(raw) {
     : {};
   return Object.freeze({
     listeningTestId: nullableText(exam.listening_test_id),
+    examTitle: text(exam.exam_title),
     readingTestCode: nullableText(exam.reading_test_code),
     readingTitle: text(exam.reading_title),
     writingTask1: normalizePrompt(exam.writing_task1),
@@ -169,6 +170,10 @@ export function mockBlockingSitting(payload, requestedCode) {
   const rows = /** @type {{ sittings?: unknown } | null} */ (payload)?.sittings;
   if (!Array.isArray(rows)) return null;
   const wanted = text(requestedCode).toUpperCase();
+  // Already taken: for an exam with its own learner list the server refuses for
+  // that first, and finishing the other one would not let them in. A class exam
+  // may be taken again; there the server's sentence still names the other test.
+  if (rows.some((item) => item && item.status === 'released' && text(item.code).toUpperCase() === wanted)) return null;
   const row = rows.find((item) => item && text(item.sitting_id)
     && MOCK_LIVE_STATUSES.includes(item.status) && text(item.code).toUpperCase() !== wanted);
   return row ? { sittingId: text(row.sitting_id), name: nullableText(row.title) || nullableText(row.code) } : null;

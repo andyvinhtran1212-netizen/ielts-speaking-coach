@@ -759,3 +759,84 @@ def test_empty_hmac_secret_fails_closed():
         with pytest.raises(HTTPException) as exc:
             asyncio.run(sessions_router.create_session(req, authorization="Bearer tok"))
     assert exc.value.status_code == 503
+
+
+def _submitted_parts():
+    return [
+        {
+            "id": f"s-p{part}", "user_id": "u-1", "sitting_id": "sit-1", "mode": "test_full",
+            "part": part, "status": "submitted", "started_at": _iso(-30 + part),
+            "resume_expires_at": _iso(-6), "full_test_attempt_id": "att-full",
+        }
+        for part in (1, 2, 3)
+    ]
+
+
+def _state_patches(db):
+    from routers import mock_exams as mock_exams_router
+
+    return (
+        patch.object(svc, "supabase_admin", db),
+        patch.object(svc, "get_published_exam_by_id", return_value=_mock_exam()),
+        patch.object(svc, "_reconcile_terminal", side_effect=svc.get_sitting),
+        patch.object(mock_exams_router, "attach_signed_image_urls"),
+        mock_exams_router,
+    )
+
+
+def test_state_shows_submitted_speaking_in_the_same_response():
+    db = _FakeDB({
+        "sessions": _submitted_parts(),
+        "responses": [{"id": f"r{p}", "session_id": f"s-p{p}"} for p in (1, 2, 3)],
+        "mock_exam_sittings": [_mock_sitting()],
+    })
+    a, b, c, d, router = _state_patches(db)
+    with a, b, c, d:
+        state = router._sitting_state_sync("sit-1", "u-1")
+    assert state["speaking_resume"]["already_submitted"] is True
+    assert state["sitting"]["speaking_completed_at"]
+    assert state["sitting"]["speaking_session_ids"] == ["s-p1", "s-p2", "s-p3"]
+
+
+def test_state_does_not_claim_submitted_when_recording_fails():
+    # No responses: record_speaking refuses, so the canonical row is unchanged.
+    db = _FakeDB({
+        "sessions": _submitted_parts(),
+        "responses": [],
+        "mock_exam_sittings": [_mock_sitting()],
+    })
+    a, b, c, d, router = _state_patches(db)
+    with a, b, c, d:
+        state = router._sitting_state_sync("sit-1", "u-1")
+    assert state["sitting"]["speaking_completed_at"] is None
+
+
+def _save_custom(session_row):
+    questions = []
+    db = _FakeDB({"sessions": [session_row], "questions": questions})
+    body = questions_router._CustomQBody(questions=["Do you like tea?"])
+    with patch.object(questions_router, "get_supabase_user", new=AsyncMock(return_value={"id": "u-1"})), \
+         patch.object(questions_router, "require_resume_active"), \
+         patch.object(questions_router, "require_speaking_entitlement"), \
+         patch.object(questions_router, "supabase_admin", db):
+        return db, asyncio.run(
+            questions_router.save_custom_questions("s-p1", body, authorization="Bearer tok")
+        )
+
+
+def _custom_session(sitting_id):
+    return {
+        "id": "s-p1", "user_id": "u-1", "part": 1, "mode": "test_full",
+        "status": "in_progress", "class_assignment_item_id": None, "sitting_id": sitting_id,
+    }
+
+
+def test_custom_questions_refused_for_a_mock_exam_session():
+    with pytest.raises(HTTPException) as exc:
+        _save_custom(_custom_session("sit-1"))
+    assert exc.value.status_code == 403
+
+
+def test_custom_questions_still_saved_outside_a_mock_exam():
+    _, saved = _save_custom(_custom_session(None))
+    assert [q["question_text"] for q in saved] == ["Do you like tea?"]

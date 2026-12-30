@@ -852,7 +852,10 @@ def _persist_regraded_response_sync(
             )
 
         new_recs = grading.get("grammar_recommendations") or []
-        if new_recs:
+        # Without the old ids the old rows cannot be removed, so adding new ones
+        # would leave two sets for one response. Keep the old set, as when the
+        # insert itself fails.
+        if new_recs and can_replace_old_recs:
             _premint_grammar_rec_ids(grading)
             prior = prev_row or {}
             rec_created_at = (

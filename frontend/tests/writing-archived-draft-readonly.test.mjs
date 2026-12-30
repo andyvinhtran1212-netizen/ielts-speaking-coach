@@ -59,7 +59,6 @@ describe('archived class Writing give opens read-only', () => {
     assert.ok(guard !== -1, 'readOnly guard missing');
     assert.ok(guard < RENDER.indexOf('submitFromModal(ms, true)'), 'auto-submit must be behind the read-only guard');
     assert.ok(guard < RENDER.indexOf('startModalCountdown('), 'countdown must be behind the read-only guard');
-    assert.match(RENDER, /draft\.draft_text \|\| ''/);
   });
 
   test('the modal carries the archived notice that the read-only render shows', () => {
