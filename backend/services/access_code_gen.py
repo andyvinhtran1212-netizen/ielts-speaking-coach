@@ -269,6 +269,7 @@ def _codes_from_db_rows(rows: Any, ids: list[str], fallback: list[str]) -> list[
 def _insert(table: Callable[[], Any], rows: list[dict], *, single: bool) -> tuple[Any, list[str]]:
     # Pre-assign stable UUIDs ONCE before any write so lost-reply retries reuse
     # the exact same ids (even across code regenerations on 23505 collisions).
+    has_caller_ids = any(row.get("id") for row in rows)
     ids = [str(row.get("id") or uuid.uuid4()) for row in rows]
     rejected: set[str] = set()
     attempt = 0
@@ -292,6 +293,11 @@ def _insert(table: Callable[[], Any], rows: list[dict], *, single: bool) -> tupl
                 result = table().insert(payload[0] if single else payload).execute()
                 return result, _codes_from_db_rows(getattr(result, "data", None), ids, codes)
             except Exception as exc:
+                # When the caller supplied deterministic ids (e.g. 916 client_request_id)
+                # and this is not a resend after an uncertain error, let an id collision
+                # propagate so the caller can run its replay path and return replayed=True.
+                if has_caller_ids and not resent_uncertain and is_id_collision(exc):
+                    raise
                 # Point 4: On 23505, ALWAYS read back by `id` BEFORE _is_code_collision,
                 # because _is_code_collision returns False when the duplicate key is `id`.
                 if is_unique_violation(exc):
