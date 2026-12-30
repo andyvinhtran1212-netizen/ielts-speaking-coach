@@ -212,6 +212,11 @@ export class SpeakingRecorderController {
         const callback = this.onRecorded;
         this.onRecorded = null;
         if (callback) callback(blob, this.elapsed);
+        // An empty take means this stream delivers nothing, so the next take must
+        // ask for the microphone again. Keep this AFTER the callback: the page
+        // checks there whether the track has ended, and releasing first would
+        // report a lost microphone. Skip it when the callback began a new take.
+        if (blob.size === 0 && !this.isStarting() && !this.isRecording()) this.#releaseMedia();
       };
 
       recorder.start(250);

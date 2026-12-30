@@ -2118,6 +2118,9 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         for qn, ua in sorted(answers_by_qnum.items())
     ]
     result = grader.grade_attempt(user_answers, answer_key, module=test_row.get("module") or "academic")
+    if attempt.get("sitting_id"):
+        from services import mock_exam_service
+        mock_exam_service.drop_band_in_raw_exam(attempt, "reading", result)
 
     # Re-check the hard player deadline atomically with the final write. The
     # answer-key reads and grading above can straddle resume_expires_at even

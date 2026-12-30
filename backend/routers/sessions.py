@@ -26,6 +26,7 @@ from services.core_attempt_observation import (
 )
 from services.core_attempt_outcomes import observe_speaking_background
 from services import activation_gate
+from services import speaking_followup
 from services import speaking_progress
 from services import staff_guard
 from services.recording_audio import attach_playback_urls, PLAYBACK_TTL
@@ -59,6 +60,7 @@ from services.retention import DEFAULT_WINDOW, RetentionPolicy, compute_expiry, 
 from services import retention_policy
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
+    is_resume_active,
     require_resume_active,
 )
 
@@ -110,11 +112,13 @@ def _compute_session_bands(session_id: str) -> dict:
     """
     r_res = (
         supabase_admin.table("responses")
-        .select("overall_band, final_band_p, final_overall_band, feedback")
+        .select("question_id, overall_band, final_band_p, final_overall_band, feedback")
         .eq("session_id", session_id)
         .execute()
     )
-    responses = r_res.data or []
+    responses = speaking_followup.filter_followup_responses(
+        supabase_admin, r_res.data or []
+    )
 
     fc_vals, lr_vals, gra_vals, p_vals, r_bands = [], [], [], [], []
     for r in responses:
@@ -1434,7 +1438,7 @@ async def list_sessions(
             else:
                 q = q.limit(limit)
 
-            result = q.execute()
+            result = await asyncio.to_thread(q.execute)
             rows = result.data or []
             total = int(result.count or 0)
     except Exception as e:
@@ -1521,14 +1525,14 @@ async def get_session_stats(
 
     # Recent completed sessions for chart / last_topic
     try:
-        s_res = (
+        s_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("id, started_at, mode, part, topic, sitting_id, band_fc, band_lr, band_gra, band_p, overall_band, status")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .order("started_at", desc=True)
             .limit(limit)
-            .execute()
+            .execute
         )
         sessions = s_res.data or []
     except Exception as e:
@@ -1537,11 +1541,11 @@ async def get_session_stats(
 
     # total_sessions (all statuses)
     try:
-        total_res = (
+        total_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("id", count="exact")
             .eq("user_id", user_id)
-            .execute()
+            .execute
         )
         total_sessions = total_res.count if total_res.count is not None else len(total_res.data or [])
     except Exception:
@@ -1553,13 +1557,13 @@ async def get_session_stats(
     band_lookup_ok = False
     try:
         thirty_ago = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
-        band_res = (
+        band_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .gte("started_at", thirty_ago)
-            .execute()
+            .execute
         )
         band_rows = band_res.data or []
         band_lookup_ok = True
@@ -1640,14 +1644,14 @@ async def claim_renderer_affinity(
     """Claim the stable renderer on first player boot; never move it later."""
     auth_user = await get_supabase_user(authorization)
     try:
-        result = supabase_admin.rpc(
+        result = await asyncio.to_thread(supabase_admin.rpc(
             "fn_claim_session_renderer_affinity",
             {
                 "p_session_id": str(session_id),
                 "p_user_id": auth_user["id"],
                 "p_renderer_affinity": body.renderer_affinity,
             },
-        ).execute()
+        ).execute)
     except Exception as exc:
         logger.error(
             "[renderer-affinity] claim failed session=%s renderer=%s: %s",
@@ -1731,6 +1735,22 @@ def _load_full_test_parts_sync(owner_id: str, attempt_id: str) -> tuple[list[dic
     return rows, False
 
 
+# A session in one of these states never takes another answer.
+_CLOSED_SESSION_STATUSES = frozenset({"completed", "submitted", "analysis_failed"})
+
+
+def _full_test_p1_id_sync(owner_id: str, session: dict) -> str | None:
+    """Part 1 of a finished three-Part attempt, by the same rule as the list."""
+    from services.speaking_session_links import resolve_complete_full_test_p1_map
+
+    try:
+        p1_by_attempt = resolve_complete_full_test_p1_map(supabase_admin, owner_id, [session])
+    except Exception as exc:
+        logger.warning("[get_session] full_test_p1_id lookup failed: %s", exc)
+        return None
+    return p1_by_attempt.get(str(session["full_test_attempt_id"]))
+
+
 @router.get("/{session_id}", response_model=SessionDetailResponse)
 async def get_session(
     session_id: str,
@@ -1743,13 +1763,13 @@ async def get_session(
 
     # Fetch session (ownership enforced by eq user_id)
     try:
-        s_result = (
+        s_result = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("*")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] get failed: %s", e, exc_info=True)
@@ -1768,12 +1788,12 @@ async def get_session(
     # empty session so result clients never present missing data as canonical.
     question_lookup_failed = False
     try:
-        q_result = (
+        q_result = await asyncio.to_thread(
             supabase_admin.table("questions")
             .select("*")
             .eq("session_id", session_id)
             .order("order_num")
-            .execute()
+            .execute
         )
         # Đây là đường trang gọi ĐẦU TIÊN. Không lọc ở đây thì chữ đã nằm
         # trong phản hồi mạng trước khi bất kỳ bộ lọc nào khác kịp chạy — và
@@ -1787,11 +1807,11 @@ async def get_session(
     # Responses for this session
     response_lookup_failed = False
     try:
-        r_result = (
+        r_result = await asyncio.to_thread(
             supabase_admin.table("responses")
             .select("*")
             .eq("session_id", session_id)
-            .execute()
+            .execute
         )
         responses = r_result.data or []
         logger.info("[get_session] %s responses loaded for session=%s", len(responses), session_id)
@@ -1835,7 +1855,7 @@ async def get_session(
     results_sealed = False
     if session.get("sitting_id"):
         from services import mock_exam_service
-        results_sealed = mock_exam_service.is_sealed(session["sitting_id"])
+        results_sealed = await asyncio.to_thread(mock_exam_service.is_sealed, session["sitting_id"])
         if results_sealed:
             responses = []
             mock_exam_service.redact_sealed_session_rows(
@@ -1858,6 +1878,14 @@ async def get_session(
         if not full_test_parts_lookup_failed:
             full_test_parts = parts
 
+    full_test_p1_id = None
+    if (
+        session.get("mode") == "test_full"
+        and session.get("full_test_attempt_id")
+        and session.get("status") in _CLOSED_SESSION_STATUSES
+    ):
+        full_test_p1_id = await asyncio.to_thread(_full_test_p1_id_sync, owner_id, session)
+
     out = {
         **session,
         "session_id": session["id"],   # alias so frontend can use either field
@@ -1869,15 +1897,20 @@ async def get_session(
         "question_lookup_failed": question_lookup_failed,
         "response_lookup_failed": response_lookup_failed,
         "results_sealed": results_sealed,
+        "followup_enabled": (
+            bool(settings.SPEAKING_FOLLOWUP_ENABLED)
+            and speaking_followup.is_followup_eligible_session(session)
+        ),
         "full_test_parts": full_test_parts,
         "full_test_parts_lookup_failed": full_test_parts_lookup_failed,
+        "full_test_p1_id": full_test_p1_id,
         "previous_same_topic": (
             await run_in_threadpool(_previous_same_topic, session, owner_id, window)
             if _eligible_for_previous_same_topic(session)
             else None
         ),
     }
-    task = _class_task_state(session)
+    task = await asyncio.to_thread(_class_task_state, session)
     if task:
         out["class_task"] = task
     return out
@@ -1958,6 +1991,63 @@ def _previous_same_topic(session: dict, user_id: str, window=None) -> dict | Non
     }
 
 
+def _expired_class_work(session: dict, item_id: str) -> dict | None:
+    """Latest expired in-progress session for the same learner and class item
+    that still holds at least one saved answer (Mục 1290 · D-1693).
+
+    Runs inside its own ``try`` so a read error never hides ``class_task``
+    (which carries the submission lock / deadline truth).
+    """
+    user_id = session.get("user_id")
+    session_id = session.get("id")
+    if not user_id or not session_id:
+        return None
+    try:
+        now = datetime.now(timezone.utc)
+        rows = (
+            supabase_admin.table("sessions")
+            .select("id, started_at, content_purged_at, resume_expires_at")
+            .eq("user_id", user_id)
+            .eq("class_assignment_item_id", item_id)
+            .eq("status", "in_progress")
+            .neq("id", session_id)
+            .lt("resume_expires_at", now.isoformat())
+            .order("started_at", desc=True)
+            .limit(20)
+            .execute().data
+        ) or []
+        candidate_ids = [r["id"] for r in rows if r.get("id")]
+        if not candidate_ids:
+            return None
+        resp_rows = (
+            supabase_admin.table("responses")
+            .select("session_id, question_id")
+            .in_("session_id", candidate_ids)
+            .execute().data
+        ) or []
+        saved_by_session: dict[str, set[str]] = {}
+        for resp in resp_rows:
+            sid = resp.get("session_id")
+            qid = resp.get("question_id")
+            if sid and qid:
+                saved_by_session.setdefault(sid, set()).add(str(qid))
+        for row in rows:
+            sid = row.get("id")
+            saved = len(saved_by_session.get(sid, ()))
+            if saved > 0:
+                return {
+                    "session_id": sid,
+                    "started_at": row.get("started_at"),
+                    "saved": saved,
+                    "reviewable": row.get("content_purged_at") is None,
+                }
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[sessions] expired class work lookup failed session=%s: %s",
+                       session_id, exc)
+        return None
+
+
 def _class_task_state(session: dict) -> dict | None:
     """Bài giao lớp còn nhận bài nữa không — cho phiếu làm bài biết mà nói thật.
 
@@ -1990,12 +2080,16 @@ def _class_task_state(session: dict) -> dict | None:
         if not rows:
             return None
         a = rows[0]
+        expired_work = None
+        if not item.get("submitted_at") and is_resume_active(session):
+            expired_work = _expired_class_work(session, item["id"])
         return {
             "item_id":      item["id"],
             "title":        a.get("title"),
             "due_at":       a.get("due_at"),
             "submitted_at": item.get("submitted_at"),
             "accepting":    bool(is_accepting_submissions(a)),
+            "expired_work": expired_work,
         }
     except Exception as exc:  # noqa: BLE001
         logger.warning("[sessions] class task state failed session=%s: %s",
@@ -2021,13 +2115,13 @@ async def get_session_audio_urls(
 
     # Ownership check
     try:
-        s_res = (
+        s_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("id")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] audio-urls session lookup failed: %s", e, exc_info=True)
@@ -2038,11 +2132,11 @@ async def get_session_audio_urls(
 
     # Fetch responses — select only what we need (no full feedback blob)
     try:
-        r_res = (
+        r_res = await asyncio.to_thread(
             supabase_admin.table("responses")
             .select("id, question_id, audio_storage_path, audio_url")
             .eq("session_id", session_id)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] audio-urls responses lookup failed: %s", e, exc_info=True)
@@ -2774,7 +2868,7 @@ async def finalize_full_test(
 
     # Ownership check — all sessions must belong to this user
     try:
-        s_res = (
+        s_res = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select(
                 "id, mode, part, status, sitting_id, full_test_attempt_id, "
@@ -2782,7 +2876,7 @@ async def finalize_full_test(
             )
             .in_("id", all_ids)
             .eq("user_id", user_id)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] finalize-full-test sessions lookup failed: %s", e, exc_info=True)
@@ -2817,11 +2911,11 @@ async def finalize_full_test(
     # short set immediately instead of accepting it, waiting 210 seconds and
     # silently aggregating a non-canonical 9/1/5 exam.
     try:
-        q_res = (
+        q_res = await asyncio.to_thread(
             supabase_admin.table("questions")
             .select("id, session_id")
             .in_("session_id", all_ids)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] finalize-full-test questions lookup failed: %s", e, exc_info=True)
@@ -2833,11 +2927,11 @@ async def finalize_full_test(
     # write would schedule a background finalizer for an unsubmitted/expired
     # player and make the client believe the hand-in was durable.
     try:
-        submitted = (
+        submitted = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .update({"status": "submitted"})
             .in_("id", all_ids)
-            .execute()
+            .execute
         )
     except Exception as e:
         if is_active_player_expired_error(e):
@@ -2995,13 +3089,13 @@ async def complete_session(
     user_id = auth_user["id"]
 
     try:
-        s_result = (
+        s_result = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("*")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
     except Exception as e:
         logger.error("[sessions] complete lookup failed: %s", e, exc_info=True)
@@ -3028,7 +3122,7 @@ async def complete_session(
         # it a transient failure would leave the teacher seeing the homework as
         # never handed in, permanently. _record_class_submission is a no-op once
         # the item already carries a submitted_at.
-        _record_class_submission(session)
+        await asyncio.to_thread(lambda: _record_class_submission(session))
         return await _finalize_complete_session_response(session)
     if session["status"] == "completed":
         # Already completed but band is null (e.g. prior DB save failure) — fall through to recompute.
@@ -3036,7 +3130,7 @@ async def complete_session(
 
     # Compute canonical bands from responses (prefers final_band_p when available)
     try:
-        bands = _compute_session_bands(session_id)
+        bands = await asyncio.to_thread(_compute_session_bands, session_id)
     except Exception as e:
         logger.warning("[complete_session] band compute failed session=%s: %s", session_id, e)
         raise HTTPException(
@@ -3061,29 +3155,39 @@ async def complete_session(
     # một sự thật đọc được; một lệnh nộp không bao giờ thành công thì không.
     all_band_vals = [overall_band] + list(criteria_bands.values())
     if all(v is None for v in all_band_vals):
-        try:
-            saved = (
-                supabase_admin.table("responses").select("id", count="exact")
-                .eq("session_id", session_id).limit(1).execute()
-            ).count or 0
-        except Exception as exc:  # noqa: BLE001
-            # Đọc hỏng thì giữ nguyên hành vi cũ — chặt hơn là an toàn hơn.
-            logger.warning("[complete_session] đếm responses hỏng session=%s: %s",
-                           session_id, exc)
-            saved = 0
+        followup_ids: set[str] = set()
         # ĐỦ CÂU mới cho qua. Chỉ hỏi "có bài nào không" thì một client cũ hoặc
         # một lần thử lại tay gọi /complete sớm sẽ chốt cả bài 12 câu bằng đúng
         # MỘT dòng hỏng — và sổ của giáo viên ghi "đã nộp" cho một bài làm dở
-        # (codex #942).
+        # (codex #942). Câu hỏi nối tiếp (SPK-FOLLOWUP-1) không bắt buộc nên
+        # bị loại khỏi cả asked lẫn saved để bỏ qua hoặc chấm lỗi không chặn hoàn tất.
         try:
-            asked = (
-                supabase_admin.table("questions").select("id", count="exact")
-                .eq("session_id", session_id).limit(1).execute()
-            ).count or 0
+            q_rows = (await asyncio.to_thread(
+                supabase_admin.table("questions").select("id, question_type")
+                .eq("session_id", session_id).execute
+            )).data or []
+            followup_ids = {
+                str(q["id"]) for q in q_rows
+                if q.get("id") and q.get("question_type") == speaking_followup.FOLLOWUP_QUESTION_TYPE
+            }
+            asked = sum(
+                1 for q in q_rows
+                if q.get("question_type") != speaking_followup.FOLLOWUP_QUESTION_TYPE
+            )
+            r_rows = (await asyncio.to_thread(
+                supabase_admin.table("responses").select("id, question_id", count="exact")
+                .eq("session_id", session_id).execute
+            )).data or []
+            saved = sum(
+                1 for r in r_rows
+                if str(r.get("question_id") or "") not in followup_ids
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[complete_session] đếm questions hỏng session=%s: %s",
+            # Đọc hỏng thì giữ nguyên hành vi cũ — chặt hơn là an toàn hơn.
+            logger.warning("[complete_session] đếm questions/responses hỏng session=%s: %s",
                            session_id, exc)
             asked = 0
+            saved = 0
         if not saved or (asked and saved < asked):
             raise HTTPException(
                 status_code=422,
@@ -3117,30 +3221,30 @@ async def complete_session(
                 .eq("status", "in_progress")
                 .gt("resume_expires_at", datetime.now(timezone.utc).isoformat())
             )
-        result = update_query.execute()
+        result = await asyncio.to_thread(update_query.execute)
     except Exception as e:
         logger.error("[sessions] complete update failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Không thể hoàn thành session. Vui lòng thử lại.") from None
 
     if not result.data:
-        fresh_result = (
+        fresh_result = await asyncio.to_thread(
             supabase_admin.table("sessions")
             .select("*")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
-            .execute()
+            .execute
         )
         if not fresh_result.data:
             raise HTTPException(status_code=404, detail="Session không tồn tại")
         fresh = fresh_result.data[0]
         if fresh.get("status") == "completed":
-            _record_class_submission(fresh)
+            await asyncio.to_thread(lambda: _record_class_submission(fresh))
             return await _finalize_complete_session_response(fresh)
         if fresh.get("status") == "in_progress":
             require_resume_active(fresh)
         raise HTTPException(409, "Session đã thay đổi; hãy tải lại trạng thái.")
 
     completed = result.data[0]
-    _record_class_submission(completed)
+    await asyncio.to_thread(lambda: _record_class_submission(completed))
     return await _finalize_complete_session_response(completed)
