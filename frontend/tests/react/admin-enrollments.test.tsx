@@ -6,8 +6,16 @@ vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-1', role: 'admin' }),
 }));
 
+import button from '@/components/ui/button.module.css';
 import { AdminEnrollments } from '@/app/(authed-admin)/(enrollments)/admin/enrollments/admin-enrollments';
 import type { AdminOrderCounts, AdminOrderDetail, AdminOrderView } from '@/lib/admin-enrollments-model.mjs';
+
+// jsdom has no HTMLDialogElement.showModal/close (AdminV2Dialog is a native <dialog>).
+beforeEach(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 function makeOrder(overrides: Partial<AdminOrderView> = {}): AdminOrderView {
   return {
@@ -249,11 +257,11 @@ describe('AdminEnrollments', () => {
     expect(screen.getByText('Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.')).toBeTruthy();
   });
 
-  it('uses the standard admin button classes everywhere on the screen (ADMIN-ORDERS-BUTTON-CLASS-1)', async () => {
+  it('uses the v2 buttons everywhere on the screen, one kind per action (ADMIN-ORDERS-BUTTON-CLASS-1, mục 675)', async () => {
     const view = render(<AdminEnrollments />);
     const noLegacyButtonClass = () => {
       const legacy = Array.from(document.body.querySelectorAll('[class]')).filter((el) =>
-        Array.from(el.classList).some((cls) => cls.startsWith('av-button')),
+        Array.from(el.classList).some((cls) => cls.startsWith('av-button') || cls.startsWith('adm-btn')),
       );
       expect(legacy).toEqual([]);
     };
@@ -261,20 +269,18 @@ describe('AdminEnrollments', () => {
     // Empty detail pane: copy no longer points "to the left" and list buttons are styled.
     expect(await screen.findByText('Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.')).toBeTruthy();
     expect(view.container.textContent).not.toContain('bên trái');
-    expect(screen.getByRole('button', { name: 'Tìm' }).classList.contains('adm-btn-primary')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Làm mới' }).classList.contains('adm-btn-secondary')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Tìm' }).classList.contains(button.primary)).toBe(true);
+    expect(screen.getByRole('button', { name: 'Làm mới' }).classList.contains(button.secondary)).toBe(true);
     noLegacyButtonClass();
 
-    // Order detail actions: Xác nhận primary, Hỏi thêm secondary, Huỷ đơn danger, all compact.
+    // Order detail actions: Xác nhận primary, Hỏi thêm secondary, Huỷ đơn danger.
     fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
     const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận' });
-    expect(confirmBtn.classList.contains('adm-btn-primary')).toBe(true);
-    expect(confirmBtn.classList.contains('eo-compact-action')).toBe(true);
+    expect(confirmBtn.classList.contains(button.primary)).toBe(true);
     const askBtn = screen.getByRole('button', { name: 'Hỏi thêm' });
-    expect(askBtn.classList.contains('adm-btn-secondary')).toBe(true);
+    expect(askBtn.classList.contains(button.secondary)).toBe(true);
     const cancelBtn = screen.getByRole('button', { name: 'Huỷ đơn' });
-    expect(cancelBtn.classList.contains('adm-btn-danger')).toBe(true);
-    expect(cancelBtn.classList.contains('eo-compact-action')).toBe(true);
+    expect(cancelBtn.classList.contains(button.danger)).toBe(true);
     noLegacyButtonClass();
 
     // Dialogs: confirm is primary; cancel confirmation is the only danger button in its dialog.
@@ -282,16 +288,16 @@ describe('AdminEnrollments', () => {
     const cancelDialog = await screen.findByRole('dialog');
     const closeText = within(cancelDialog).getAllByRole('button', { name: 'Đóng' })
       .find((btn) => btn.textContent === 'Đóng') as HTMLElement;
-    expect(closeText.classList.contains('adm-btn-secondary')).toBe(true);
-    expect(within(cancelDialog).getByRole('button', { name: 'Xác nhận huỷ đơn' }).classList.contains('adm-btn-danger')).toBe(true);
+    expect(closeText.classList.contains(button.secondary)).toBe(true);
+    expect(within(cancelDialog).getByRole('button', { name: 'Xác nhận huỷ đơn' }).classList.contains(button.danger)).toBe(true);
     noLegacyButtonClass();
     fireEvent.click(closeText);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }));
     const confirmDialog = await screen.findByRole('dialog');
-    expect(confirmDialog.querySelectorAll('.adm-btn-primary').length).toBeGreaterThan(0);
-    expect(confirmDialog.querySelectorAll('.adm-btn-danger').length).toBe(0);
+    expect(confirmDialog.querySelectorAll(`.${button.primary}`).length).toBeGreaterThan(0);
+    expect(confirmDialog.querySelectorAll(`.${button.danger}`).length).toBe(0);
     noLegacyButtonClass();
   });
 
@@ -356,6 +362,66 @@ describe('AdminEnrollments', () => {
       await within(dialog).findByText(/Đơn đã hết hạn: cần đánh dấu cho phép mở lại đơn hết hạn\./i),
     ).toBeTruthy();
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  describe('Hỏi thêm on an order with a recorded total (item 1041)', () => {
+    const WARNING = 'Số này nhỏ hơn số đã ghi. Nhập tổng đã nhận, không nhập riêng lần chuyển mới.';
+    const openAsk = async (received: number | null) => {
+      const value = makeOrder({
+        id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'transfer_reported', tuition_vnd: 1200000, received_vnd: received,
+      });
+      detailsById[ORDER_1_ID] = makeDetail(value);
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+      const dialog = screen.getByRole('dialog');
+      const input = within(dialog).getByLabelText(/Số tiền đã nhận/i) as HTMLInputElement;
+      return { dialog, input, type: (raw: string) => fireEvent.change(input, { target: { value: raw } }) };
+    };
+
+    it('shows the recorded total, opens empty, and warns only below it', async () => {
+      const { dialog, input, type } = await openAsk(1000000);
+      expect(input.value).toBe('');
+      const recorded = within(dialog).getByText(/^Đã ghi trước đó:/);
+      expect(recorded.textContent).toMatch(/1\.000\.000/);
+      expect(input.getAttribute('aria-describedby')).toBe(recorded.id);
+      expect(within(dialog).queryByText(WARNING)).toBeNull();
+      for (const raw of ['1100000', '1000000', '1.100.000', 'abc', '']) {
+        type(raw);
+        expect(within(dialog).queryByText(WARNING)).toBeNull();
+      }
+      for (const raw of ['100000', '999.999', '0']) {
+        type(raw);
+        expect(within(dialog).getByText(WARNING)).toBeTruthy();
+      }
+    });
+
+    it('the warning does not stop the request', async () => {
+      const { dialog, type } = await openAsk(1000000);
+      api.post.mockImplementationOnce(async (path: string, body: unknown) => {
+        expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/request-info`);
+        expect(body).toEqual({ info_kind: 'underpaid', received_vnd: 100000, message: 'Bạn chuyển bù nhé.', supplement_by: null });
+        detailsById[ORDER_1_ID] = makeDetail(makeOrder({
+          id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'needs_info', info_kind: 'underpaid',
+          tuition_vnd: 1200000, received_vnd: 100000, admin_message: 'Bạn chuyển bù nhé.',
+        }));
+        return { status: 'needs_info' };
+      });
+      type('100000');
+      expect(within(dialog).getByText(WARNING)).toBeTruthy();
+      fireEvent.change(within(dialog).getByLabelText(/Lời nhắn gửi học viên/i), { target: { value: 'Bạn chuyển bù nhé.' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+      expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('nothing recorded yet: the box is as before', async () => {
+      const { dialog, input, type } = await openAsk(null);
+      type('100000');
+      expect(within(dialog).queryByText(/Đã ghi trước đó/)).toBeNull();
+      expect(within(dialog).queryByText(WARNING)).toBeNull();
+      expect(input.hasAttribute('aria-describedby')).toBe(false);
+    });
   });
 
   it('validates underpaid amount in Hỏi thêm and reloads API after request-info + cancel', async () => {
@@ -2673,6 +2739,149 @@ describe('AdminEnrollments', () => {
     expect((screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i) as HTMLInputElement).value).toBe(
       'AVER-EX9999',
     );
+  });
+
+  // D-734 / ORDER-DETAIL-NOT-IN-VIEW-1: jsdom has no layout, so the column count and the heading's place are given.
+  describe('bringing the order detail into view', () => {
+    let scrolled: { target: Element; block: unknown }[];
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    const heading = () => screen.getByRole('heading', { name: 'Chi tiết đơn' });
+    const panel = () => screen.getByRole('region', { name: 'Chi tiết đơn đăng ký' });
+    const layout = (columns: string) => {
+      document.querySelector<HTMLElement>('.eo-workspace')!.style.gridTemplateColumns = columns;
+    };
+
+    beforeEach(() => {
+      scrolled = [];
+      Element.prototype.scrollIntoView = function scrollIntoView(this: Element, options) {
+        scrolled.push({ target: this, block: (options as ScrollIntoViewOptions).block });
+      };
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    });
+
+    async function openList(columns: string) {
+      render(<AdminEnrollments />);
+      const card = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+      layout(columns);
+      return card;
+    }
+
+    it('one column: a card scrolls to the detail and focuses its heading at once; "Quay lại danh sách" returns to the card', async () => {
+      const card = await openList('358px');
+      fireEvent.click(card);
+      expect(scrolled).toEqual([{ target: panel(), block: 'start' }]);
+      expect(document.activeElement).toBe(heading());
+      await screen.findByRole('heading', { name: 'AVER-AB12CD', level: 3 });
+      expect(within(panel()).getByText('Đơn AVER-AB12CD')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Quay lại danh sách' }));
+      expect(scrolled.at(-1)!.target).toBe(card);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it('two columns: a card neither scrolls nor moves focus', async () => {
+      const card = await openList('600px 500px');
+      card.focus();
+      fireEvent.click(card);
+      await screen.findByRole('heading', { name: 'AVER-AB12CD', level: 3 });
+      expect(scrolled).toEqual([]);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it('an open action box is left alone', async () => {
+      const card = await openList('358px');
+      fireEvent.click(card);
+      fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+      const focused = document.activeElement;
+      scrolled.length = 0;
+      fireEvent.click(card);
+      expect(scrolled).toEqual([]);
+      expect(document.activeElement).toBe(focused);
+    });
+
+    it.each([
+      ['358px', /^Danh sách đơn \(/],
+      ['600px 500px', /^Chi tiết đơn$/],
+    ])('%s: when the focused card leaves the list after a refresh, focus goes to the right heading', async (columns, name) => {
+      const card = await openList(columns);
+      fireEvent.click(card);
+      await screen.findByRole('heading', { name: 'AVER-AB12CD', level: 3 });
+      card.focus();
+      detailsById[ORDER_1_ID] = { ...detailsById[ORDER_1_ID], status: 'confirmed' };
+      fireEvent.submit(screen.getByRole('button', { name: 'Tìm' }).closest('form')!);
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'AVER-AB12CD' })).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name })));
+      if (columns === '358px') {
+        // The card is gone, so the way back leads to the top of the list.
+        heading().focus();
+        fireEvent.click(screen.getByRole('button', { name: 'Quay lại danh sách' }));
+        expect(document.activeElement).toBe(screen.getByRole('heading', { name }));
+      }
+    });
+
+    describe('from a link', () => {
+      const place = (top: number) =>
+        vi.spyOn(HTMLHeadingElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 300, 24));
+
+      /** Opens the link with the counts held back; `counts` lets them finish. */
+      async function openLink() {
+        const base = api.getWith.getMockImplementation()!;
+        let counts!: (ok: boolean) => void;
+        api.getWith.mockImplementation((path: string) =>
+          path === '/admin/enrollment-orders/counts'
+            ? new Promise((resolve, reject) => {
+                counts = (ok) => (ok ? resolve({ ...countsState }) : reject(new Error('down')));
+              })
+            : base(path),
+        );
+        render(<AdminEnrollments initialOrderCode="AVER-EX9999" />);
+        await screen.findByRole('heading', { name: 'AVER-EX9999', level: 3 });
+        return counts;
+      }
+
+      it.each([true, false])('scrolls once, after the counts are in (counts ok: %s)', async (ok) => {
+        place(2500);
+        const counts = await openLink();
+        expect(scrolled).toEqual([]);
+        counts(ok);
+        await waitFor(() => expect(scrolled).toEqual([{ target: panel(), block: 'start' }]));
+        fireEvent.submit(screen.getByRole('button', { name: 'Tìm' }).closest('form')!);
+        await waitFor(() => expect(api.getWith.mock.calls.filter(([path]) => String(path).endsWith('/counts'))).toHaveLength(2));
+        counts(true);
+        await waitFor(() => expect(screen.queryByText('Đang cập nhật…')).toBeNull());
+        expect(scrolled).toHaveLength(1);
+      });
+
+      it.each(['wheel', 'touchstart', 'pointerdown', 'keydown'])('does not scroll after a %s', async (event) => {
+        place(2500);
+        const counts = await openLink();
+        window.dispatchEvent(new Event(event));
+        counts(true);
+        await waitFor(() => expect(filterButton(/Chờ chuyển khoản/).textContent).toMatch(/3/));
+        expect(scrolled).toEqual([]);
+      });
+
+      it('a restored position ("scroll" event) does not stop it; a heading already in view does', async () => {
+        place(2500);
+        const counts = await openLink();
+        window.dispatchEvent(new Event('scroll'));
+        counts(true);
+        await waitFor(() => expect(scrolled).toHaveLength(1));
+        cleanup();
+
+        scrolled.length = 0;
+        place(120);
+        const again = await openLink();
+        again(true);
+        await waitFor(() => expect(filterButton(/Chờ chuyển khoản/).textContent).toMatch(/3/));
+        expect(scrolled).toEqual([]);
+      });
+    });
   });
 
   // D-699 / ORDER-SEARCH-ALL-STATUS-1: a search looks at every order, and the detail follows it.

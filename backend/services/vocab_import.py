@@ -110,12 +110,16 @@ def parse_vocab_markdown(text: str) -> VocabParsed:
     category = _normalize_category(fm.get("category"))
 
     scalars = {k: ("" if fm.get(k) is None else str(fm.get(k))) for k in _SCALAR_FIELDS}
-    string_lists = {k: [str(x) for x in (fm.get(k) or []) if x is not None]
+    # A value that is not a list is reported by validate_vocab; iterating a plain
+    # string here would store it letter by letter.
+    def items(k):
+        return [x for x in fm[k] if x is not None] if isinstance(fm.get(k), list) else []
+
+    string_lists = {k: [str(x) for x in items(k)]
                     for k in _STRING_LIST_FIELDS}
     # Preserve items VERBATIM (dict for the rich shape, or legacy string like
     # "metro (n)") — coercing would corrupt the object form.
-    object_lists = {k: [x for x in (fm.get(k) or []) if x is not None]
-                    for k in _OBJECT_LIST_FIELDS}
+    object_lists = {k: items(k) for k in _OBJECT_LIST_FIELDS}
     lists = {**string_lists, **object_lists}
 
     md_proc = markdown.Markdown(extensions=_MD_EXTENSIONS)
@@ -149,6 +153,10 @@ def validate_vocab(p: VocabParsed) -> list[dict]:
         err("slug", "Chỉ gồm chữ thường a–z, số 0–9 và dấu gạch ngang.")
     if not p.category:
         err("category", "Bắt buộc.")
+    for k in _LIST_FIELDS:
+        value = p.raw_frontmatter.get(k)
+        if value not in (None, "") and not isinstance(value, list):
+            err(k, "Phải là danh sách trong ngoặc vuông, ví dụ [big, large].")
     return errors
 
 
@@ -165,7 +173,61 @@ def build_vocab_payload(p: VocabParsed, *, import_batch_id: Optional[str] = None
     return payload
 
 
-def upsert_vocab_card(payload: dict) -> dict:
+def _is_filled(value) -> bool:
+    if isinstance(value, (list, dict)):
+        return len(value) > 0
+    return bool(str(value or "").strip())
+
+
+def _present_fields(p: VocabParsed) -> set[str]:
+    """Fields explicitly present in raw_frontmatter (+ body_html/gloss_vi when body is non-empty)."""
+    present: set[str] = set()
+    fm = p.raw_frontmatter or {}
+    if "headword" in fm:
+        present.add("headword")
+    for k in _SCALAR_FIELDS:
+        if k in fm:
+            present.add(k)
+    for k in _LIST_FIELDS:
+        if k in fm:
+            present.add(k)
+    if str(p.body_html or "").strip():
+        present.add("body_html")
+        present.add("gloss_vi")
+    return present
+
+
+def _effective_update(payload: dict, prev: dict, present_fields: Optional[set[str]]) -> dict:
+    """The fields an UPDATE of ``prev`` really writes. The dry-run preview and the
+    commit both use it, so "Sẽ xoá" never announces a clear that does not happen."""
+    if present_fields is None:
+        update = dict(payload)
+    else:
+        keep = present_fields | {"slug", "category", "topic_id", "import_batch_id"}
+        update = {k: v for k, v in payload.items() if k in keep}
+    # Preserve an existing LESSON provenance stamp (source "L## Group X") when the
+    # incoming card doesn't carry one. Exam-list content (AWL/TOEIC/THPT) omits
+    # `source`, so the importer sets it to "" — without this, an exam-list import
+    # that collides on (category, slug) with a lesson word would WIPE the L## stamp
+    # and the dual-membership topic gate (_is_exam_only) would drop the lesson word
+    # from its topic again (the exact regression that required a manual restore).
+    prev_src = str(prev.get("source") or "").strip()
+    if "source" in update or present_fields is None:
+        if _is_lesson_source(prev_src) and not _is_lesson_source(update.get("source")):
+            update["source"] = prev_src
+    return update
+
+
+def reset_stale_audio(update: dict, prev: dict) -> None:
+    """Drop a recording whose spoken text changes, and mark the card ``pending`` so
+    the admin table and pregen_vocab_audio.py both see that audio is missing."""
+    for field in ("headword", "example"):
+        if field in update and str(update.get(field) or "") != str(prev.get(field) or ""):
+            update[f"audio_{field}"] = None
+            update["audio_status"] = "pending"
+
+
+def upsert_vocab_card(payload: dict, *, present_fields: Optional[set[str]] = None) -> dict:
     """Idempotent upsert-by-(category, slug) (read-then-write — robust vs
     on_conflict + the partial-index gotcha). Returns {slug, action}.
 
@@ -174,6 +236,10 @@ def upsert_vocab_card(payload: dict) -> dict:
     category INSERTS a new card for the new topic instead of moving the existing
     one — the word is never silently dropped from its original topic. Re-uploading
     the same word under the SAME category still updates in place (idempotent).
+
+    When ``present_fields`` is provided, the UPDATE branch omits absent keys so
+    re-importing a partial file never wipes existing fields, and clears
+    ``audio_example`` / ``audio_headword`` to NULL only when the text changes.
 
     Stamps topic_id from the card's category (resolve/create the matching vocab
     topic) so the topic spine stays in sync on every write — not just the mig-117
@@ -186,20 +252,13 @@ def upsert_vocab_card(payload: dict) -> dict:
     slug = payload["slug"]
     category = payload.get("category")
     existing = (
-        supabase_admin.table("vocab_cards").select("id, source")
+        supabase_admin.table("vocab_cards").select("id, source, headword, example")
         .eq("slug", slug).eq("category", category).limit(1).execute()
     ).data
     if existing:
-        # Preserve an existing LESSON provenance stamp (source "L## Group X") when the
-        # incoming card doesn't carry one. Exam-list content (AWL/TOEIC/THPT) omits
-        # `source`, so the importer sets it to "" — without this, an exam-list import
-        # that collides on (category, slug) with a lesson word would WIPE the L## stamp
-        # and the dual-membership topic gate (_is_exam_only) would drop the lesson word
-        # from its topic again (the exact regression that required a manual restore).
-        prev_src = str(existing[0].get("source") or "").strip()
-        if _is_lesson_source(prev_src) and not _is_lesson_source(payload.get("source")):
-            payload["source"] = prev_src
-        supabase_admin.table("vocab_cards").update(payload).eq(
+        update_payload = _effective_update(payload, existing[0], present_fields)
+        reset_stale_audio(update_payload, existing[0])
+        supabase_admin.table("vocab_cards").update(update_payload).eq(
             "slug", slug).eq("category", category).execute()
         return {"slug": slug, "action": "updated"}
     supabase_admin.table("vocab_cards").insert(payload).execute()
@@ -235,6 +294,41 @@ def import_vocab_markdown(
 _FENCE_RE = re.compile(r"^---[ \t]*$")
 
 
+_HEADER_KEY_RE = re.compile(r"^(headword|slug|category|kind|code|id|type)[ \t]*:")
+
+
+_ANY_KEY_RE = re.compile(r"^[a-z][a-z_]*[ \t]*:")
+
+
+def _first_line(chunk: list[str]) -> str:
+    """First line that carries content; blank lines and YAML comments are skipped."""
+    return next((ln for ln in chunk if ln.strip() and not ln.startswith("#")), "")
+
+
+def _looks_like_header(chunk: list[str]) -> bool:
+    return bool(_HEADER_KEY_RE.match(_first_line(chunk)))
+
+
+def swallowed_block_errors(body: str) -> list[dict]:
+    """A body that contains another block's header means that block was lost.
+
+    Three ways to get here: the block above forgot its closing ``---`` (so the next
+    block's opening fence closed it), the lost block's own opening fence is missing or
+    mistyped, or it starts with a key the splitter does not treat as a header. Shared by the vocab and quiz importers."""
+    lines = (body or "").splitlines()
+    # A header key at the start of any body line: the lost block's own opening fence may
+    # be missing or mistyped ("--", "----", a pasted dash), so do not look for a fence.
+    lost = [ln for ln in lines if _HEADER_KEY_RE.match(ln)]
+    if not lost:
+        after_fence = [_first_line(lines[i + 1:]) for i, ln in enumerate(lines) if _FENCE_RE.match(ln)]
+        lost = [ln for ln in after_fence if _ANY_KEY_RE.match(ln)]
+    return [{
+        "field": "frontmatter",
+        "message": f"Phần nội dung chứa đầu của một khối khác: \"{ln.strip()[:80]}\". "
+                   "Kiểm tra dòng '---' đóng của khối này và cú pháp của khối kế tiếp.",
+    } for ln in lost[:1]]
+
+
 def split_word_blocks(text: str) -> list[str]:
     r"""A lesson file = N word-blocks concatenated, each a standard
     ``---\n<frontmatter>\n---\n<body>`` document (the content_vocab shape). Split
@@ -258,11 +352,13 @@ def split_word_blocks(text: str) -> list[str]:
         while j < n and not _FENCE_RE.match(lines[j]):
             j += 1
         if j >= n:
-            return False                       # no closing fence
+            return _looks_like_header(lines[i + 1:])
         try:
             return isinstance(yaml.safe_load("\n".join(lines[i + 1:j])), dict)
         except yaml.YAMLError:
-            return False
+            # Broken YAML that still starts like a word header opens a block, so
+            # the per-block parser reports it instead of the previous word eating it.
+            return _looks_like_header(lines[i + 1:j])
 
     blocks: list[str] = []
     i = 0
@@ -327,7 +423,8 @@ def import_vocab_file(
         entry["slug"] = parsed.slug
         entry["_cat"] = parsed.category   # for per-(category, slug) dedup below
         entry["parsed_data"] = parsed.as_preview()
-        entry["validation_errors"] = validate_vocab(parsed)
+        entry["validation_errors"] = (
+            validate_vocab(parsed) + swallowed_block_errors(_split_frontmatter(chunk)[1]))
         entry["_parsed"] = parsed
         blocks.append(entry)
 
@@ -351,23 +448,41 @@ def import_vocab_file(
     has_errors = any(b["validation_errors"] for b in blocks)
 
     # Dry-run: look up which (category, slug) pairs already exist so the preview
-    # shows "thêm mới" vs "cập nhật". Matched per-pair (mig 122) — the same slug
-    # under a NEW category forecasts "created", not "updated".
+    # shows "thêm mới" vs "cập nhật" and which currently-filled fields will be
+    # explicitly cleared. Matched per-pair (mig 122) in ONE batched query.
+    for b in blocks:
+        b["will_clear"] = []
     if dry_run:
         checkable = [b["slug"] for b in blocks if b["slug"] and not b["validation_errors"]]
         if checkable:
+            preview_cols = ",".join(("slug", "category", "headword", "gloss_vi", "body_html") + _SCALAR_FIELDS + _LIST_FIELDS)
             ex = (supabase_admin.table("vocab_cards")
-                  .select("slug, category").in_("slug", checkable).execute())
-            existing_pairs = {(r.get("category"), r.get("slug")) for r in (ex.data or [])}
+                  .select(preview_cols).in_("slug", checkable).execute())
+            existing_by_pair = {(r.get("category"), r.get("slug")): r for r in (ex.data or [])}
             for b in blocks:
                 if b["slug"] and not b["validation_errors"]:
-                    b["db_action"] = "updated" if (b["_cat"], b["slug"]) in existing_pairs else "created"
+                    prev = existing_by_pair.get((b["_cat"], b["slug"]))
+                    if prev is not None:
+                        b["db_action"] = "updated"
+                        parsed = b["_parsed"]
+                        payload = build_vocab_payload(parsed, import_batch_id=import_batch_id)
+                        present = _present_fields(parsed)
+                        effective = _effective_update(payload, prev, present)
+                        b["will_clear"] = sorted(
+                            k for k in present
+                            if _is_filled(prev.get(k)) and not _is_filled(effective.get(k))
+                        )
+                    else:
+                        b["db_action"] = "created"
 
     committed_ids: list[str] = []
     if not dry_run and not has_errors:
         for b in blocks:
+            parsed = b["_parsed"]
             res = upsert_vocab_card(
-                build_vocab_payload(b["_parsed"], import_batch_id=import_batch_id))
+                build_vocab_payload(parsed, import_batch_id=import_batch_id),
+                present_fields=_present_fields(parsed),
+            )
             b["action"] = res["action"]
             committed_ids.append(res["slug"])
 

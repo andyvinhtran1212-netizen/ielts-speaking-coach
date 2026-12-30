@@ -62,10 +62,10 @@ def _student_write_lock(user_id) -> asyncio.Lock:
     return lock
 
 
-async def _student_write(user_id, fn, *args):
-    """Run the sync write ``fn(*args)`` in a worker thread under the student's lock."""
+async def _student_write(user_id, fn, *args, **kwargs):
+    """Run the sync write ``fn(*args, **kwargs)`` in a worker thread under the student's lock."""
     async with _student_write_lock(user_id):
-        work = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+        work = asyncio.ensure_future(asyncio.to_thread(fn, *args, **kwargs))
         try:
             return await asyncio.shield(work)
         except asyncio.CancelledError:
@@ -88,12 +88,14 @@ def _raise_for(e: Exception):
     if isinstance(e, HTTPException) and e.status_code == 503 and isinstance(e.detail, dict) \
             and e.detail.get("code") == "maintenance":
         raise e  # FR-016: the maintenance answer keeps its 503 body and Retry-After, never a 400
-    if isinstance(e, svc.AudienceUnavailableError):
+    if isinstance(e, (svc.AudienceUnavailableError, svc.SittingLookupUnavailableError)):
         raise HTTPException(503, str(e))
     if isinstance(e, svc.NotFoundError):
         raise HTTPException(404, str(e))
     if isinstance(e, (svc.WindowClosedError, svc.NotEligibleError, PermissionError)):
         raise HTTPException(403, str(e))
+    if isinstance(e, svc.WritingDraftMovedError):
+        raise HTTPException(409, e.to_detail())
     if isinstance(e, svc.SittingConflictError):
         raise HTTPException(409, str(e))
     if isinstance(e, (svc.MockExamError, HTTPException)):
@@ -116,11 +118,13 @@ class SpeakingBody(BaseModel):
 class WritingBody(BaseModel):
     task1_text: str = ""
     task2_text: str = ""
+    base_saved_at: str | None = None
 
 
 class SectionSubmitBody(BaseModel):
     task1_text: str = ""
     task2_text: str = ""
+    base_saved_at: str | None = None
 
 
 class IntegrityBody(BaseModel):
@@ -233,6 +237,20 @@ def _sitting_state_sync(sitting_id: str, user_id) -> dict:
     content = svc.get_exam_content_for_sitting(sitting)
     # Owner checked above; Task 1 chart refs become short-lived signed URLs.
     attach_signed_image_urls([content.get("writing_task1"), content.get("writing_task2")])
+    speaking_resume = None
+    if content.get("has_speaking") and not sitting.get("speaking_completed_at"):
+        try:
+            speaking_resume = svc.sitting_speaking_resume_summary(sitting_id, user_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[mock-exams] speaking_resume lookup failed sitting=%s: %s", sitting_id, exc)
+        if (speaking_resume or {}).get("already_submitted"):
+            # The summary just recorded the submitted Speaking on this sitting.
+            # Return the row as it is now, not the copy read above, or the room
+            # keeps offering Start Speaking.
+            try:
+                sitting = svc.get_sitting(sitting_id) or sitting
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[mock-exams] sitting re-read failed sitting=%s: %s", sitting_id, exc)
     return {
         "sitting": sitting,
         "exam": content,
@@ -259,6 +277,7 @@ def _sitting_state_sync(sitting_id: str, user_id) -> dict:
         # FR-014: per-section state of a back-to-back self-paced sitting
         # (null for every other sitting, and always while the flag is off).
         "self_paced": self_paced,
+        "speaking_resume": speaking_resume,
     }
 
 
@@ -318,8 +337,10 @@ async def submit_writing(
 ):
     user = await get_supabase_user(authorization)
     try:
+        kwargs = {"base_saved_at": body.base_saved_at} if "base_saved_at" in body.model_fields_set else {}
         return await _student_write(
-            user["id"], svc.submit_writing, sitting_id, user["id"], body.task1_text, body.task2_text)
+            user["id"], svc.submit_writing, sitting_id, user["id"], body.task1_text, body.task2_text,
+            **kwargs)
     except Exception as e:  # noqa: BLE001
         _raise_for(e)
 
@@ -378,8 +399,10 @@ def _submit_section_sync(sitting_id: str, user_id, section: str,
     soon as the claim returns, so a cancelled request still sees them (PC-J468).
     Same order of writes as before."""
     try:
+        kwargs = {"base_saved_at": body.base_saved_at} if "base_saved_at" in body.model_fields_set else {}
         result = svc.submit_section(
             sitting_id, user_id, section, body.task1_text, body.task2_text,
+            **kwargs,
         )
     except Exception as e:  # noqa: BLE001
         _raise_for(e)
@@ -438,18 +461,31 @@ async def get_result(
     return await asyncio.to_thread(_result_sync, sitting_id, user["id"])
 
 
-def _sitting_skills(sitting: dict, final_bands: dict):
+def _sitting_skills(
+    sitting: dict,
+    final_bands: dict,
+    *,
+    exam: dict | None = None,
+    exam_loaded: bool = False,
+):
     """svc.sitting_skills, or None when the lookup fails: the TRF then names no
     missing skill rather than guess one the student was never set."""
     try:
-        return svc.sitting_skills(sitting, final_bands)
+        return svc.sitting_skills(sitting, final_bands, exam=exam, exam_loaded=exam_loaded)
     except Exception:
         logger.warning("[mock-result] sitting_skills lookup failed sitting=%s",
                        sitting.get("id"), exc_info=True)
         return None
 
 
-def _assignment_fields(sitting: dict, sitting_skills, user_id) -> dict:
+def _assignment_fields(
+    sitting: dict,
+    sitting_skills,
+    user_id,
+    *,
+    exam: dict | None = None,
+    exam_loaded: bool = False,
+) -> dict:
     """RESULTSHEET-0065 plan 5.1 / FR-054, read-only. `is_assigned` is True when
     the exam is set for a class (`mock_exams.cohort_id`) OR THIS learner is a
     selected entry on its audience list (G09-T31: a learner added on their own
@@ -460,15 +496,15 @@ def _assignment_fields(sitting: dict, sitting_skills, user_id) -> dict:
     earns an Overall. There is no stored test kind to report, so none is
     invented."""
     try:
-        exam = svc.get_published_exam_by_id(sitting.get("mock_exam_id"))
-        if not exam or sitting_skills is None:
+        exam_row = exam if exam_loaded else svc.get_published_exam_by_id(sitting.get("mock_exam_id"))
+        if not exam_row or sitting_skills is None:
             # Without the skills this sitting ran, `assigned_skills` is null, which
             # the sheet reads as "all four": say "unknown" instead of guessing.
             assigned = None
-        elif exam.get("cohort_id"):
+        elif exam_row.get("cohort_id"):
             assigned = True
         else:
-            assigned = bool(svc._audience_row(exam.get("id") or sitting.get("mock_exam_id"), user_id))
+            assigned = bool(svc._audience_row(exam_row.get("id") or sitting.get("mock_exam_id"), user_id))
     except Exception:
         logger.warning("[mock-result] assignment lookup failed sitting=%s",
                        sitting.get("id"), exc_info=True)
@@ -501,8 +537,31 @@ def _result_sync(sitting_id: str, user_id) -> dict:
     e1, e2 = sitting.get("essay_task1_id"), sitting.get("essay_task2_id")
     delivered = essay_service.delivered_essay_ids([e1, e2])
     final_bands = review.get("final_bands") or {}
-    sitting_skills = _sitting_skills(sitting, final_bands)
-    writing_tasks = svc.writing_task_states(sitting, delivered)
+    # Mục 1214 (D-1580): read the mock_exams row ONCE and pass it down to
+    # _sitting_skills, _assignment_fields, and writing_task_states.
+    exam = None
+    exam_load_failed = False
+    try:
+        exam = svc.get_published_exam_by_id(sitting.get("mock_exam_id"))
+    except Exception:
+        exam_load_failed = True
+        logger.warning("[mock-result] exam lookup failed sitting=%s",
+                       sitting.get("id"), exc_info=True)
+    sitting_skills = _sitting_skills(sitting, final_bands, exam=exam, exam_loaded=True)
+    tasks_set = svc.writing_tasks_set(exam) if not exam_load_failed else []
+    writing_tasks_arg = tasks_set or None
+    if writing_tasks_arg is None and not exam_load_failed and (
+        sitting_skills is None or "writing" in sitting_skills
+    ):
+        logger.warning(
+            "[mock-result] writing_tasks_set empty; keeping both tasks sitting=%s exam=%s",
+            sitting.get("id"),
+            sitting.get("mock_exam_id"),
+        )
+    writing_tasks = svc.writing_task_states(
+        sitting, delivered, tasks_set=writing_tasks_arg,
+        task_types=svc.exam_writing_task_types(exam),
+    )
     if sitting_skills is not None and "writing" not in sitting_skills:
         # An exam without Writing prompts has nothing to report per task; two
         # "Bạn chưa nộp bài" cards would blame the student for an empty step.
@@ -516,9 +575,11 @@ def _result_sync(sitting_id: str, user_id) -> dict:
         # an L/R-only retake must not be told Writing/Speaking are "còn thiếu".
         "sitting_skills":       sitting_skills,
         # RESULTSHEET-0065 T22: inputs of the shared Overall rule (read-only).
-        **_assignment_fields(sitting, sitting_skills, user_id),
+        **_assignment_fields(sitting, sitting_skills, user_id, exam=exam, exam_loaded=True),
         "examiner_comment_vi":  review.get("examiner_comment_vi"),
-        "per_skill_notes":      review.get("per_skill_notes") or {},
+        # Only the notes meant for the learner; staff telemetry is stored beside them.
+        "per_skill_notes":      {k: v for k, v in (review.get("per_skill_notes") or {}).items()
+                                 if k in ("listening", "reading", "writing", "speaking")},
         "released_at":          review.get("released_at"),
         # so the TRF page can link to the detailed chữa bài / Writing feedback
         # for each skill — only reachable once release_results() has flipped

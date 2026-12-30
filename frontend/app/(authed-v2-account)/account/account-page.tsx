@@ -55,11 +55,13 @@ import {
   type MyCourse,
   type MyCourses,
 } from '@/lib/account-model.mjs';
+import { courseRenewTarget } from '@/lib/public-commerce.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './account.module.css';
 
-type Read<Path extends ApiGetPath> = { ok: true; data: ApiGetJson<Path> } | { ok: false; status: number | null };
+type Read<Path extends ApiGetPath> = { ok: true; data: ApiGetJson<Path> } | { ok: false; status: number | null; timedOut: boolean };
 type ClassRow = ReturnType<typeof classesFromClassMe>[number];
 /** `absent`: the ACCOUNTDATA-0100 routes answer 404 (not deployed). */
 type DataRights = 'absent' | 'failed' | 'none';
@@ -86,11 +88,12 @@ const HELP = liveHref({ href: '/help', today: null });
 
 async function read<Path extends ApiGetPath>(path: Path, signal?: AbortSignal, query?: URLSearchParams): Promise<Read<Path>> {
   try {
-    const data = await getBrowserJson(path, query, signal);
+    const data = await withDeadline(getBrowserJson(path, query, signal));
     return { ok: true, data };
   } catch (error) {
     const status = (error as { status?: unknown })?.status;
-    return { ok: false, status: typeof status === 'number' ? status : null };
+    const timedOut = (error as { timeout?: unknown })?.timeout === true;
+    return { ok: false, status: typeof status === 'number' ? status : null, timedOut };
   }
 }
 
@@ -102,12 +105,15 @@ async function readHistory(signal: AbortSignal): Promise<History | null> {
   return page ? { kind: 'ready', items: page.items, nextCursor: page.nextCursor, more: 'idle' } : { kind: 'error' };
 }
 
-async function readClasses(signal: AbortSignal): Promise<{ ok: boolean; classes: ClassRow[]; classesIncomplete: boolean }> {
+type ClassesRead = { ok: boolean; classes: ClassRow[]; classesIncomplete: boolean };
+/** A failed or degraded class read is not "no class": warn instead. */
+const CLASSES_UNREAD: ClassesRead = { ok: false, classes: [], classesIncomplete: true };
+
+async function readClasses(signal: AbortSignal): Promise<ClassesRead> {
   const res = await read('/api/class/me', signal, new URLSearchParams({ summary: 'true' }));
-  // A failed or degraded class read is not "no class": warn instead.
   return res.ok
     ? { ok: true, classes: classesFromClassMe(res.data), classesIncomplete: classMeIncomplete(res.data) }
-    : { ok: false, classes: [], classesIncomplete: true };
+    : CLASSES_UNREAD;
 }
 
 /**
@@ -140,7 +146,8 @@ function RetryButton({ busy, onRetry }: { busy: boolean; onRetry: (button: HTMLE
 }
 
 function renewAction(course: MyCourse) {
-  return courseRenewAction(course, (href) => liveHref({ href, today: null }));
+  const resolve = (href: string) => liveHref({ href, today: null });
+  return courseRenewAction(course, resolve, () => courseRenewTarget(course.slug, resolve));
 }
 
 function EmptyOnlineActions() {
@@ -283,6 +290,8 @@ function AccountContent({ email }: { email: string | null }) {
       // ACCOUNTDATA-0100 FR-003: read first; a pending account reaches no other route.
       const del = await read('/api/account/deletion-request', abort.signal);
       if (abort.signal.aborted) return;
+      // The server is not answering: say so now instead of waiting out every other read.
+      if (!del.ok && del.timedOut) { setPhase({ kind: 'error' }); return; }
       const deletion = del.ok ? normalizeDeletion(del.data) : null;
       if (deletion && deletion.status !== 'none') { setPhase({ kind: 'pending', deletion }); return; }
       const dataRights: DataRights = deletion ? 'none' : (!del.ok && del.status === 404 ? 'absent' : 'failed');
@@ -294,7 +303,7 @@ function AccountContent({ email }: { email: string | null }) {
       let classes: ClassRow[] = [];
       let classesIncomplete = false;
       if (!courses) {
-        const cls = await readClasses(abort.signal);
+        const cls = !res.ok && res.timedOut ? CLASSES_UNREAD : await readClasses(abort.signal);
         if (abort.signal.aborted) return;
         ({ classes, classesIncomplete } = cls);
       }
@@ -357,7 +366,7 @@ function AccountContent({ email }: { email: string | null }) {
       };
     }
     const failed = !(res.ok || res.status === 404);
-    const cls = await readClasses(signal);
+    const cls = !res.ok && res.timedOut ? CLASSES_UNREAD : await readClasses(signal);
     return () => setPhase((current) => {
       if (current.kind !== 'ready') return current;
       return {
@@ -397,7 +406,7 @@ function AccountContent({ email }: { email: string | null }) {
       <header className={styles.header}>
         <p className={styles.eyebrow}>Tài khoản</p>
         <h1 className={styles.title}>Khoá học và lượt chấm</h1>
-        <p className={styles.lead}>Khoá bạn đang có, số lượt chấm AI còn lại và lịch sử dùng lượt.</p>
+        <p className={styles.lead}>Khoá bạn đang có và lịch sử dùng lượt chấm.</p>
       </header>
 
       {phase.kind === 'loading' ? <PageState kind="loading" title="Đang tải tài khoản…" /> : null}
@@ -498,7 +507,7 @@ function AccountContent({ email }: { email: string | null }) {
             )}
           </section>
 
-          {phase.courses && phase.courses.total !== null ? (
+          {phase.courses && phase.courses.total !== null && !phase.courses.noCreditSource ? (
             <section className={styles.section} aria-labelledby="luot-cham">
               <h2 id="luot-cham" className={styles.sectionTitle}>Lượt chấm AI còn lại</h2>
               <p className={styles.total}>

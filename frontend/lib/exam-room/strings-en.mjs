@@ -30,7 +30,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
 
   // Timer (FR-018)
   timeRemaining: 'Time remaining',
-  fiveLeft: '5 minutes left',
+  fiveLeft: 'Under 5 minutes',
   timeUp: 'Time is up',
 
   // Save status (FR-013)
@@ -38,7 +38,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   /** @param {string} t */
   savedAt: (t) => `Saved at ${t}`,
   notSaved: 'Not saved. Retrying…',
-  notSavedStopped: 'Not saved',
+  saveFailed: 'Not saved.',
   retry: 'Retry',
 
   // Navigator (FR-006, FR-007)
@@ -83,7 +83,10 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   returnToTest: 'Return to test',
   waitingConnection: 'Waiting for connection',
   submitBusySaving: 'Saving your answers…',
+  submitNotSaved: 'Answers not saved yet',
+  submitSaveFailed: 'Answers not saved. Press Retry.',
   submitBusySubmitting: 'Submitting…',
+  submitOpening: 'Opening your test…',
   submitReadOnly: 'This test is open in another tab',
 
   // Connection (FR-014)
@@ -112,6 +115,7 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   otherTabOnceAudioWarning: 'Switching to this tab stops the recording in the other tab and resumes from the elapsed test time here. Any missed or remaining audio after the elapsed time cannot be replayed.',
   useThisTab: 'Use this tab',
   otherTabStuck: 'The other tab is not responding. Close it, then select Reload.',
+  tabLoadFailed: 'Could not load your saved answers. Check your connection, then select Reload.',
   reload: 'Reload',
 
   // Submission outcome (FR-034)

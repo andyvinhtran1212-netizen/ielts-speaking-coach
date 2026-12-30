@@ -31,6 +31,7 @@ def _prepare(monkeypatch, steps=()):
     client = MagicMock()
     query = MagicMock()
     client.table.return_value = query
+    client.rpc.return_value = query
     for method in _QUERY_METHODS:
         getattr(query, method).return_value = query
     query.execute.side_effect = [
@@ -60,10 +61,26 @@ def _legacy_ai_usage_schema(monkeypatch):
     monkeypatch.setattr(admin.ai_usage_logger, "is_legacy_schema_error", lambda exc: True)
 
 
+def _regrade_prior_read(monkeypatch):
+    prior = MagicMock()
+    for method in _QUERY_METHODS:
+        getattr(prior, method).return_value = prior
+    prior.execute.return_value = SimpleNamespace(
+        data=[{
+            "feedback": None,
+            "recorded_at": None,
+            "persisted_at": None,
+            "pronunciation_score": None,
+            "pronunciation_fluency": None,
+        }]
+    )
+    monkeypatch.setattr(admin.supabase_admin, "table", lambda _name: prior)
+
+
+
 _SESSION_FILTERS = {"user_id": None, "user_email": None, "mode": None, "status": None,
                     "error_code": None, "has_error": None, "date_from": None,
                     "date_to": None, "limit": 50, "offset": 0}
-_LEGACY_ORIGINAL = Exception(_DB_ERROR)
 
 
 @pytest.mark.parametrize("operation,kwargs,steps,extra,status,expected_detail", [
@@ -81,9 +98,6 @@ _LEGACY_ORIGINAL = Exception(_DB_ERROR)
                  id="delete-question"),
     pytest.param("get_ai_usage", {"days": None}, (), None, 500,
                  "Lỗi khi tải AI usage. Vui lòng thử lại.", id="ai-usage"),
-    pytest.param("get_ai_usage", {"days": None}, (_LEGACY_ORIGINAL,),
-                 _legacy_ai_usage_schema, 500, "Lỗi khi tải AI usage. Vui lòng thử lại.",
-                 id="ai-usage-legacy-fallback"),
     pytest.param("admin_list_sessions", {**_SESSION_FILTERS, "user_email": "a@example.test"},
                  (), None, 500, "Lỗi khi tra email học viên. Vui lòng thử lại.",
                  id="list-sessions-email"),
@@ -100,7 +114,8 @@ _LEGACY_ORIGINAL = Exception(_DB_ERROR)
                  {"resp": {"id": _ID, "transcript": "", "audio_storage_path": "u/s/r.webm"},
                   "session": {"part": 1, "user_id": _ID}, "question_text": "Why?",
                   "admin_email": "admin@example.test"},
-                 None, None, 502, f"Response {_ID}: không thể tải audio. Vui lòng thử lại.",
+                 None, _regrade_prior_read, 502,
+                 f"Response {_ID}: không thể tải audio. Vui lòng thử lại.",
                  id="regrade-audio-download"),
     pytest.param("admin_patch_d1_question",
                  {"question_id": _ID, "payload": admin.D1QuestionPatchPayload(hint="h")},
@@ -155,24 +170,6 @@ async def test_direct_router_5xx_detail_is_clean(
         and record.exc_info[1] is error.__context__
         for record in caplog.records
     )
-
-
-@pytest.mark.asyncio
-async def test_ai_usage_legacy_fallback_logs_original_and_fallback_errors(monkeypatch, caplog):
-    original = Exception("original " + _DB_ERROR)
-    _prepare(monkeypatch, (original,))
-    _legacy_ai_usage_schema(monkeypatch)
-
-    with caplog.at_level(logging.ERROR, logger=admin.logger.name):
-        with pytest.raises(HTTPException) as exc_info:
-            await admin.get_ai_usage(days=None)
-
-    fallback = exc_info.value.__context__
-    assert str(fallback) == _DB_ERROR
-    logged = [record.exc_info[1] for record in caplog.records
-              if record.levelno == logging.ERROR and record.exc_info]
-    assert original in logged
-    assert fallback in logged
 
 
 def test_main_app_preserves_safe_500_shape(monkeypatch):

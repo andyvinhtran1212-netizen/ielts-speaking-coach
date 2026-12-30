@@ -164,6 +164,8 @@ it('full tests: open first, then new, then done; each row says what the click do
   const go = openRow.getByRole('link', { name: 'Làm tiếp: Đề đang làm' });
   expect(go.getAttribute('href')).toContain('id=t-open');
 
+  expect(openRow.getByRole('link', { name: 'Chép chính tả: Đề đang làm' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_dictation&test_id=t-open&from=full');
+
   const doneRow = within(rowOf('Đề đã nộp'));
   expect(doneRow.getByRole('link', { name: 'Làm lại: Đề đã nộp' })).toBeTruthy();
   expect(doneRow.getAllByRole('cell').some((cell) => cell.textContent?.includes('30/40'))).toBe(true);
@@ -339,6 +341,41 @@ it('browse: ?mode= counts the whole catalogue, not only the first page', async (
   expect(within(rowOf('Bài nghe 21')).getByRole('link', { name: 'Trắc nghiệm: Bài nghe 21' }).getAttribute('href')).toBe('/listening/mcq?content_id=a21');
 });
 
+it('browse: ?mode= with a failed mode lookup in one of the reads says so and reads again', async () => {
+  let failing = true;
+  const many = Array.from({ length: 130 }, (_, i) => ({ ...CONTENT[0], id: `b${i}`, title: `Bài dài ${i}`, available_modes: ['dictation'] }));
+  replies['/api/listening/content'] = (url: URL) => {
+    const offset = Number(url.searchParams.get('offset'));
+    const failed = failing && offset === 0;
+    return {
+      items: many.slice(offset, offset + Number(url.searchParams.get('limit'))).map((row) => (failed ? { ...row, available_modes: null } : row)),
+      total: many.length, modes_lookup_failed: failed,
+    };
+  };
+  open(ListeningBrowsePage, '/listening/browse?mode=dictation');
+  await screen.findByText('Chưa lọc được theo dạng luyện.');
+  expect(screen.queryByText('Không có bài nghe nào khớp bộ lọc.')).toBeNull();
+  expect(screen.queryByText(/bài khớp/)).toBeNull();
+  failing = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }));
+  expect(await screen.findByText('130 bài khớp')).toBeTruthy();
+  expect(screen.queryByText('Chưa lọc được theo dạng luyện.')).toBeNull();
+});
+
+it('browse: a failed mode lookup leaves the list and the title search as they are when no mode is chosen', async () => {
+  replies['/api/listening/content'] = (url: URL) => {
+    const page = contentReply(url);
+    return { ...page, items: page.items.map((row) => ({ ...row, available_modes: null })), modes_lookup_failed: true };
+  };
+  open(ListeningBrowsePage, '/listening/browse?q=nghe 21');
+  await screen.findByText('Bài nghe 21');
+  expect(screen.getByText('1 bài khớp')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Xoá bộ lọc' }));
+  await screen.findByText('Bài nghe 1');
+  expect(screen.getByText('23 bài')).toBeTruthy();
+  expect(screen.queryByText('Chưa lọc được theo dạng luyện.')).toBeNull();
+});
+
 it('browse: a page past the end opens the last page', async () => {
   replies['/api/listening/content'] = contentReply;
   open(ListeningBrowsePage, '/listening/browse?page=99');
@@ -486,6 +523,8 @@ it('analytics: figures, weakest kind with its link, and review links only for su
   await screen.findByRole('heading', { name: 'Hoạt động gần đây' });
   expect(screen.getByRole('link', { name: 'Chọn mini test' }).getAttribute('href')).toBe('/listening/mini-test');
   expect(screen.getByText('2 lượt làm trong 1 ngày có luyện')).toBeTruthy();
+  // The average counts the first submission of each test, not every submission.
+  expect(screen.getByText('trong 2 đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Xem chữa bài: Mini 4' }).getAttribute('href')).toBe('/listening/review?attempt_id=r1');
   expect(screen.queryByRole('link', { name: 'Xem chữa bài: Mini 5' })).toBeNull();
   // The jump runs in an effect, which a busy machine can leave for after the heading is on the page.

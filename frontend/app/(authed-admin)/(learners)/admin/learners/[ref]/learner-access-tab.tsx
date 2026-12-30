@@ -8,11 +8,14 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
-import { Dialog, messageOf } from '@/components/admin-directory-ui';
+import { AdminV2Dialog, adminV2MessageOf } from '@/components/admin/v2';
+import { cx } from '@/components/ui/cx';
 import { ExtendAccessForm } from '@/components/admin/extend-access-form';
+import { LearnerArchiveRow, LearnerRecordBlock, type RecordDone } from '@/components/admin/learner-record-actions';
 import { LearnerAiCost } from '@/components/admin/learner-ai-cost';
 import { OnlineGrantForm } from '@/components/admin/online-grant-form';
 import { RevokeAccessForm } from '@/components/admin/revoke-access-form';
+import styles from './admin-learner-profile.module.css';
 import {
   actionableEntitlements,
   getUserAccess,
@@ -71,7 +74,7 @@ function sessionStore(): Storage | null {
   }
 }
 
-export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged }: {
+export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged, onRecordDone }: {
   /** The ref the page is on now (it changes before the new profile is read). */
   learnerRef: string;
   detail: LearnerDetailWire;
@@ -79,6 +82,8 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   reloadKey?: number;
   /** Shows the result and reloads the canonical profile. */
   onChanged: (banner: Banner | null) => Promise<void> | void;
+  /** Result of an edit or an archive of the learner profile (mục 1093). */
+  onRecordDone: RecordDone;
 }) {
   const profile = useAdminProfile();
   const account = detail.account ?? null;
@@ -197,7 +202,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
       .catch((caught) => {
         if (!live) return;
         console.warn('[learner-access] access read failed', caught);
-        setAccessError(messageOf(caught));
+        setAccessError(adminV2MessageOf(caught));
       });
     return () => { live = false; };
   }, [userId, accessTick, reloadKey]);
@@ -228,7 +233,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
       if (!current()) return;
       // The dialog stays open with the reason; the profile is reloaded in
       // case a request whose answer was lost still committed.
-      setError(sent.kind === 'role' ? roleErrorText(caught) : `Chưa gỡ được khỏi lớp: ${messageOf(caught)}`);
+      setError(sent.kind === 'role' ? roleErrorText(caught) : `Chưa gỡ được khỏi lớp: ${adminV2MessageOf(caught)}`);
       void onChanged(null);
     } finally {
       setBusy(false);
@@ -239,6 +244,9 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
 
   return (
     <div className="lp-access">
+      <LearnerRecordBlock key={`record:${ctx}`} ctx={ctx} studentId={detail.student_id ?? null}
+        archived={Boolean(detail.student_archived_at)} onDone={onRecordDone} />
+
       <section className="lp-block" aria-labelledby="lp-role">
         <h2 id="lp-role">Vai trò</h2>
         <p>Vai trò hiện tại: <strong>{account ? roleLabel(account.role) : 'Chưa có tài khoản'}</strong></p>
@@ -337,10 +345,14 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           ) : null}
         </div>
 
+        {detail.student_id && !detail.student_archived_at ? (
+          <LearnerArchiveRow key={`archive:${ctx}`} ctx={ctx} studentId={detail.student_id} userId={userId} name={name} onDone={onRecordDone} />
+        ) : null}
+
         <div className="lp-danger__row">
           <div>
             <strong>Khoá tài khoản</strong>
-            <p className="la-note">Hiện chỉ khoá được tài khoản quản trị viên và giảng viên, ở trang Người dùng.</p>
+            <p className="la-note">Hiện chỉ khoá được tài khoản quản trị viên và giảng viên, ở <a href={userId ? `/admin/users?user=${encodeURIComponent(userId)}` : '/admin/users'}>trang Người dùng</a>. Học viên nghỉ học: dùng Lưu trữ học viên và chọn khoá luôn tài khoản.</p>
           </div>
           <button type="button" className="adm-btn-secondary" disabled>Khoá tài khoản</button>
         </div>
@@ -433,15 +445,15 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
         />
       ) : null}
 
-      <Dialog
+      <AdminV2Dialog
         open={pending !== null}
         title={pending?.kind === 'role' ? 'Đổi vai trò?' : 'Gỡ khỏi lớp?'}
         onClose={close}
         busy={busy}
         actions={(
           <>
-            <button type="button" className="adm-btn-secondary" disabled={busy} onClick={close}>Huỷ</button>
-            <button type="button" className="adm-btn-primary" disabled={busy} onClick={() => void confirm()}>
+            <button type="button" className={cx('adm-btn-secondary', styles.dialogBtn)} disabled={busy} onClick={close}>Huỷ</button>
+            <button type="button" className={cx('adm-btn-primary', styles.dialogBtn, styles.dialogPrimary)} disabled={busy} onClick={() => void confirm()}>
               {pending?.kind === 'role' ? 'Đổi vai trò' : 'Gỡ khỏi lớp'}
             </button>
           </>
@@ -452,7 +464,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           {pending?.kind === 'remove' ? removeConfirmText(pending.name, pending.cohortName) : null}
         </p>
         {error ? <p className="la-warning" role="alert">{error}</p> : null}
-      </Dialog>
+      </AdminV2Dialog>
     </div>
   );
 }

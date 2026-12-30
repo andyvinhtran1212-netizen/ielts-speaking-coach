@@ -23,7 +23,7 @@ import { PageState } from '@/components/ui/page-state';
 import { Select } from '@/components/ui/select';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
-import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { assignedCardLabel, COURSES_TAB_HREF } from '@/lib/course-hub-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import {
   STATUS_LABELS,
@@ -44,6 +44,7 @@ import {
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
 import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
 import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import {
@@ -78,7 +79,7 @@ type ClassRead =
 type WorkRead =
   | { kind: 'loading' }
   | { kind: 'error' }
-  | { kind: 'ready'; owner: string; items: AssignedItem[]; links: Map<string, string>; linksDown: boolean; stale: boolean };
+  | { kind: 'ready'; owner: string; items: AssignedItem[]; totalOpen: number | null; links: Map<string, string>; linksDown: boolean; stale: boolean };
 
 /**
  * Sanitised Markdown as nodes, each table in its own scrolling, named frame.
@@ -323,7 +324,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class)');
       if (stale()) return;
       if (!ok) { fail(); return; }
-      const raw = await getBrowserJson('/api/class/me', undefined, controller.signal) as Record<string, unknown>;
+      const raw = await withDeadline(getBrowserJson('/api/class/me', undefined, controller.signal)) as Record<string, unknown>;
       if (stale()) return;
       const data = normalizeMyClassResponse(raw);
       // Only a failed class or session list keeps the old answer on screen.
@@ -359,7 +360,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (class work)');
       if (stale()) return;
       if (!ok) { fail(); return; }
-      const raw = await getBrowserJson('/api/student/assigned', undefined, controller.signal) as Record<string, unknown>;
+      const raw = await withDeadline(getBrowserJson('/api/student/assigned', undefined, controller.signal)) as Record<string, unknown>;
       if (stale()) return;
       const assigned = normalizeAssigned(raw);
       if (!assigned || assigned.degraded.has('items')) { fail(); return; }
@@ -367,7 +368,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
       setWork((was) => {
         const links = quiet && linksDown && was.kind === 'ready' && was.owner === owner
           ? { links: was.links, linksDown: was.linksDown } : { links: lessonLinks(raw.items), linksDown };
-        return { kind: 'ready', owner, items: assigned.items, stale: assigned.stale, ...links };
+        return { kind: 'ready', owner, items: assigned.items, totalOpen: assigned.totalOpen, stale: assigned.stale, ...links };
       });
     } catch {
       if (!stale()) fail();
@@ -407,7 +408,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     openingRef.current = request;
     setOpening(entry.row.itemId);
     try {
-      if (entry.action === 'self_practice') await openSelfPractice(entry.row.itemId, { router, isCurrent });
+      if (entry.action === 'self_practice') await openSelfPractice(entry.row.itemId, { accountId: owner, router, isCurrent });
       else await openClassAssignment(entry.row, { router, isCurrent });
     } catch (caught) {
       if (!isCurrent()) return;
@@ -554,7 +555,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   }
 
   const hasClass = Boolean(owned?.data.hasClass);
-  const count = ownedWork.kind === 'ready' ? openCount(ownedWork.items) : 0;
+  const count = ownedWork.kind === 'ready' ? openCount(ownedWork) : 0;
   return (
     <div className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
       <header className={styles.header}>
@@ -564,7 +565,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
         </p>
       </header>
       <nav className={styles.cards} aria-label="Lộ trình">
-        <a className={styles.card} href="/course">Các khoá và bài học</a>
+        <a className={styles.card} href={COURSES_TAB_HREF}>Các khoá và bài học</a>
         <a className={styles.card} href="/course/assigned">{assignedCardLabel(count)}</a>
         {hasClass ? <a className={styles.card} href="/course/class" aria-current="page">Buổi học và tài liệu lớp</a> : null}
       </nav>

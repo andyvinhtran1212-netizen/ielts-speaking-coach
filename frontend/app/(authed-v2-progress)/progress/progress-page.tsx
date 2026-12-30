@@ -5,7 +5,7 @@
 // - One row per skill: work done, latest result under FR-077, and a link to the
 //   history page that already exists. Only existing APIs are read (see
 //   `lib/progress-model.mjs`); each source is read on its own, so one failure
-//   marks only that row. Listening and Reading read `GET /api/student/skill-hub`.
+//   marks only that row, and "Thử lại" there reads that row again. Listening and Reading read `GET /api/student/skill-hub`.
 // - Goal band and exam date are edited here and saved through
 //   `PATCH /auth/profile`, the same place "Lần đầu vào" and Today use. When the
 //   `profile_update` kill switch answers 503 `feature_disabled`, the two fields
@@ -38,8 +38,10 @@ import {
   type SkillFacts,
 } from '@/lib/progress-model.mjs';
 import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
-import { START_BANDS, bandOptions } from '@/lib/start-flow-model.mjs';
+import { START_BANDS, bandOptions, isGoalDate, shownGoalDate } from '@/lib/start-flow-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { isWritingUnassignedProfileError } from '@/lib/writing-empty-profile.mjs';
 
 import styles from './progress.module.css';
 
@@ -47,7 +49,7 @@ type SkillId = 'speaking' | 'writing' | 'listening' | 'reading' | 'vocab' | 'gra
 type RowState =
   | { kind: 'loading' }
   | { kind: 'ready'; facts: SkillFacts }
-  | { kind: 'error'; expired: boolean };
+  | { kind: 'error'; expired: boolean; retrying?: boolean };
 
 type SkillPath =
   | '/sessions/stats'
@@ -73,16 +75,58 @@ const INITIAL_ROWS: Record<SkillId, RowState> = {
   speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, reading: { kind: 'loading' }, vocab: { kind: 'loading' }, grammar: { kind: 'loading' },
 };
 
-function SkillRow({ skill, state }: { skill: Skill; state: RowState }) {
+const apiReady = () => whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (progress)');
+
+/** Reads one skill, on first load and on retry. Never throws: a failed read is a row state. */
+async function loadSkill(skill: Skill, signal: AbortSignal, ready: Promise<boolean>): Promise<RowState> {
+  const ok = await ready;
+  if (!ok || signal.aborted) return { kind: 'error', expired: false };
+  try {
+    const query = skill.query ? new URLSearchParams(skill.query) : undefined;
+    const facts = skill.build(await withDeadline(getBrowserJson(skill.path, query, signal)));
+    return facts ? { kind: 'ready', facts } : { kind: 'error', expired: false };
+  } catch (error) {
+    // No Writing profile yet (a course buyer, a learner in no class): nothing handed in, not a failed read.
+    if (skill.id === 'writing' && isWritingUnassignedProfileError(error)) {
+      const none = writingRow({ essays: [] });
+      if (none) return { kind: 'ready', facts: none };
+    }
+    return { kind: 'error', expired: isContentExpired(error) };
+  }
+}
+
+function SkillRow({ skill, state, onRetry }: { skill: Skill; state: RowState; onRetry: (skill: Skill) => void }) {
+  const nameRef = useRef<HTMLHeadingElement>(null);
+  const canRetry = state.kind === 'error' && !state.expired;
+  const hadRetry = useRef(false);
+  // The button is gone once the row loads. Whoever was on it goes to the skill's
+  // name; a learner who has moved on to another control stays there.
+  useEffect(() => {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (hadRetry.current && !canRetry && lost) nameRef.current?.focus();
+    hadRetry.current = canRetry;
+  }, [canRetry]);
   return (
     <li className={styles.row}>
       <div className={styles.rowMain}>
-        <h3 className={styles.skill}>{skill.name}</h3>
+        <h3 ref={nameRef} tabIndex={-1} className={styles.skill}>{skill.name}</h3>
         {state.kind === 'loading' ? <p className={styles.muted}>Đang tải…</p> : null}
         {state.kind === 'error' ? (
           <p className={styles.error}>
-            {state.expired ? 'Bài này đã hết thời hạn xem.' : `Chưa tải được số liệu ${skill.name}. Tải lại trang để thử lại.`}
+            {state.expired ? 'Bài này đã hết thời hạn xem.' : `Chưa tải được số liệu ${skill.name}.`}
           </p>
+        ) : null}
+        {state.kind === 'error' && canRetry ? (
+          <Button
+            variant="secondary"
+            className={styles.retry}
+            aria-label={state.retrying ? `Đang tải số liệu ${skill.name}` : `Thử lại số liệu ${skill.name}`}
+            loading={state.retrying === true}
+            loadingLabel="Đang tải…"
+            onClick={() => onRetry(skill)}
+          >
+            Thử lại
+          </Button>
         ) : null}
         {state.kind === 'ready' ? (
           <p className={styles.facts}>
@@ -105,7 +149,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const [saved, setSaved] = useState(() => goalFromMe(me));
   const [band, setBand] = useState(saved.band);
-  const [examDate, setExamDate] = useState(saved.examDate);
+  const [examDate, setExamDate] = useState(() => shownGoalDate(saved.examDate));
   const [mode, setMode] = useState<GoalMode>('edit');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<'saved' | 'kept' | 'invalid_date' | 'reload' | 'error' | null>(null);
@@ -115,7 +159,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
   // when the browser reports validity.badInput for a partial/invalid date).
   const save = useCallback(async () => {
     if (busy) return;
-    if (dateInputRef.current?.validity?.badInput) {
+    if (dateInputRef.current?.validity?.badInput || (examDate && !isGoalDate(examDate))) {
       setNote('invalid_date');
       return;
     }
@@ -123,8 +167,8 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
     setNote(null);
     const body: { target_band?: number; exam_date?: string | null } = {};
     if (START_BANDS.includes(band)) body.target_band = Number(band);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(examDate)) body.exam_date = examDate;
-    else if (!examDate && saved.examDate) body.exam_date = null;
+    if (examDate) body.exam_date = examDate;
+    else if (saved.examDate) body.exam_date = null;
     try {
       if (Object.keys(body).length) await patchBrowserJsonAt('/auth/profile', '/auth/profile', body);
     } catch (error) {
@@ -139,7 +183,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
       const kept = !band && !!canonical.band;
       setSaved(canonical);
       setBand(canonical.band);
-      setExamDate(canonical.examDate);
+      setExamDate(shownGoalDate(canonical.examDate));
       setNote(kept ? 'kept' : 'saved');
       onGoalSaved?.(canonicalProfile);
     } catch {
@@ -150,6 +194,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
   }, [band, busy, examDate, onGoalSaved, saved.examDate]);
 
   if (mode === 'locked') {
+    const shownExamDate = shownGoalDate(saved.examDate);
     return (
       <>
         <Notice kind="info" live="status" className={styles.notice}>
@@ -157,7 +202,7 @@ function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: u
         </Notice>
         <dl className={styles.goalView}>
           <div><dt>Band muốn đạt</dt><dd aria-describedby={lockedHintId}>{saved.band || 'Chưa đặt'}</dd></div>
-          <div><dt>Ngày thi dự kiến</dt><dd>{formatVnDate(saved.examDate ? `${saved.examDate}T00:00:00+07:00` : null) ?? 'Chưa đặt'}</dd></div>
+          <div><dt>Ngày thi dự kiến</dt><dd>{formatVnDate(shownExamDate ? `${shownExamDate}T00:00:00+07:00` : null) ?? 'Chưa đặt'}</dd></div>
         </dl>
         <p id={lockedHintId} className={styles.hint}>{TARGET_BAND_HINT}</p>
       </>
@@ -236,32 +281,24 @@ function ProgressContent({ accountId }: { accountId: string }) {
   const [mockSittings, setMockSittings] = useState<unknown>(null);
   const [canonicalMe, setCanonicalMe] = useState<unknown>(null);
   const [visibleLine, setVisibleLine] = useState<string | null>(null);
+  // The current load: leaving the page or changing account aborts it, retries included.
+  const loadRef = useRef<{ signal: AbortSignal; retrying: Set<SkillId> } | null>(null);
 
   useEffect(() => {
     const abort = new AbortController();
+    loadRef.current = { signal: abort.signal, retrying: new Set() };
     setRows(INITIAL_ROWS);
     setMockSittings(null);
     setCanonicalMe(null);
     setVisibleLine(null);
+    const ready = apiReady();
+    SKILLS.forEach(async (skill) => {
+      const next = await loadSkill(skill, abort.signal, ready);
+      if (!abort.signal.aborted) setRows((prev) => ({ ...prev, [skill.id]: next }));
+    });
     (async () => {
-      const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (progress)');
-      if (abort.signal.aborted) return;
-      if (!ok) {
-        setRows(Object.fromEntries(SKILLS.map((skill) => [skill.id, { kind: 'error', expired: false }])) as Record<SkillId, RowState>);
-        return;
-      }
+      if (!(await ready) || abort.signal.aborted) return;
       await Promise.all([
-        ...SKILLS.map(async (skill) => {
-          let next: RowState;
-          try {
-            const query = skill.query ? new URLSearchParams(skill.query) : undefined;
-            const facts = skill.build(await getBrowserJson(skill.path, query, abort.signal));
-            next = facts ? { kind: 'ready', facts } : { kind: 'error', expired: false };
-          } catch (error) {
-            next = { kind: 'error', expired: isContentExpired(error) };
-          }
-          if (!abort.signal.aborted) setRows((prev) => ({ ...prev, [skill.id]: next }));
-        }),
         (async () => {
           try {
             const payload = await getBrowserJson('/api/mock-exams/my-sittings', undefined, abort.signal);
@@ -283,6 +320,16 @@ function ProgressContent({ accountId }: { accountId: string }) {
     return () => abort.abort();
   }, [accountId]);
 
+  const retry = useCallback(async (skill: Skill) => {
+    const load = loadRef.current;
+    if (!load || load.signal.aborted || load.retrying.has(skill.id)) return;
+    load.retrying.add(skill.id);
+    setRows((prev) => ({ ...prev, [skill.id]: { kind: 'error', expired: false, retrying: true } }));
+    const next = await loadSkill(skill, load.signal, apiReady());
+    load.retrying.delete(skill.id);
+    if (!load.signal.aborted) setRows((prev) => ({ ...prev, [skill.id]: next }));
+  }, []);
+
   const activeMe = learner.status === 'ready' && learner.me.id === accountId ? learner.me : null;
   const mockOverall = mockOverallLine(mockSittings, activeMe ? (canonicalMe ?? activeMe) : null);
 
@@ -298,7 +345,7 @@ function ProgressContent({ accountId }: { accountId: string }) {
       <section className={styles.section} aria-labelledby="ky-nang">
         <h2 id="ky-nang" className={styles.sectionTitle}>Theo kỹ năng</h2>
         <ul className={styles.rows}>
-          {SKILLS.map((skill) => <SkillRow key={skill.id} skill={skill} state={rows[skill.id]} />)}
+          {SKILLS.map((skill) => <SkillRow key={skill.id} skill={skill} state={rows[skill.id]} onRetry={retry} />)}
         </ul>
         {mockOverall ? (
           <div className={styles.mockOverall}>

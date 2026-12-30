@@ -22,10 +22,12 @@ import {
   filterPromptBank, promptBankDifficulties, promptBankDifficultyLabel, promptBankFacetCounts,
   promptBankFilterFromUrl, promptBankTaskCounts, promptBankTopics,
 } from '@/lib/writing-prompt-bank-model.mjs';
+import { removedPromptDrafts } from '@/lib/writing-removed-drafts';
 import { normalizeSelfPracticeEligibility } from '@/lib/writing-self-practice-model.mjs';
 
 import { FilterBar, FilterChoices, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame } from './practice-list';
 import listStyles from './practice-list.module.css';
+import { RemovedDrafts } from './removed-drafts';
 import { useListLoad } from './use-list-load';
 import { useListQuery } from './use-list-query';
 import styles from './writing-bank-v2.module.css';
@@ -44,6 +46,37 @@ async function readBank(signal: AbortSignal): Promise<Bank> {
   ]);
   const prompts = normalizeWritingContentList('prompt', bank) as BankPrompt[];
   return { enabled: (bank as { enabled?: boolean }).enabled === true, prompts, eligibility, essays };
+}
+
+/**
+ * The bank's turns. Once they are used up, `reset_at` brings them back: they are read
+ * again then, or on the next return to a tab that slept through it. A failed read keeps
+ * what is known. Only the turns are read, so an open prompt or draft stays open.
+ */
+function useTurns(bank: Bank | null): Eligibility | null {
+  const [later, setLater] = useState<{ bank: Bank; eligibility: Eligibility } | null>(null);
+  const eligibility = later && later.bank === bank ? later.eligibility : bank?.eligibility ?? null;
+  const resetAt = eligibility && eligibility.remaining <= 0 && eligibility.resetAt ? Date.parse(eligibility.resetAt) : NaN;
+  useEffect(() => {
+    if (!bank || Number.isNaN(resetAt)) return undefined;
+    const controller = new AbortController();
+    let reading = false;
+    const read = async () => {
+      if (reading || Date.now() < resetAt) return;
+      reading = true;
+      const next = await withDeadline(getBrowserJson('/api/writing/self-practice/eligibility', undefined, controller.signal))
+        .then(normalizeSelfPracticeEligibility, () => null);
+      reading = false;
+      if (next && !controller.signal.aborted) setLater({ bank, eligibility: next });
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') void read(); };
+    const wait = resetAt - Date.now();
+    // A second late, so the server's day has turned too.
+    const timer = wait > 0 ? setTimeout(() => void read(), wait + 1000) : undefined;
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [bank, resetAt]);
+  return eligibility;
 }
 
 function creditCopy(raw: unknown): string | null {
@@ -93,12 +126,16 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   const credits = useListLoad(`writing-bank-credits:${accountId}`, async (signal) => (
     creditCopy(await getBrowserJson('/api/student/skill-hub', new URLSearchParams({ skill: 'writing' }), signal))
   )).state;
+  const turns = useTurns(state.status === 'ready' ? state.data : null);
   /** This page added the entry, so closing is Back; a shared link only drops `prompt`. */
   const pushedPrompt = useRef(false);
 
   const openId = query.params.get('prompt') ?? '';
+  // Only when the prompt changes: run on a new list as well, this could land after
+  // the click that opened a prompt and forget that the page added the entry.
+  useEffect(() => { if (!openId) pushedPrompt.current = false; }, [openId]);
   useEffect(() => {
-    if (!openId) { pushedPrompt.current = false; return; }
+    if (!openId) return;
     const task_type = state.status === 'ready' ? state.data.prompts.find((p) => p.id === openId)?.task_type : undefined;
     if (task_type === undefined) return;
     void window.api.post?.('/api/analytics/events', {
@@ -124,17 +161,24 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
     else query.update({ prompt: null, page });
   };
 
+  const bankOff = state.status === 'ready' && !state.data.enabled;
   let body;
   if (state.status === 'loading') {
     body = <ListLoading title="Đang tải kho đề Writing" />;
   } else if (state.status === 'error') {
     body = <ListError title="Chưa tải được kho đề." onRetry={retry} />;
   } else if (!state.data.enabled) {
-    body = <PageState kind="empty" title="Kho đề chưa mở" body="Kho đề Writing hiện chưa được bật." />;
+    body = <PageState kind="empty" title="Kho đề chưa mở" body="Bạn vẫn làm bài được giao và xem bài đã nộp như bình thường." action={<Button href="/writing/dashboard">Về trang Writing</Button>} />;
   } else if (!state.data.prompts.length) {
-    body = <PageState kind="empty" title="Chưa có đề nào" body="Đề mới sẽ hiện ở đây khi được phát hành." />;
+    body = (
+      <>
+        <RemovedDrafts drafts={removedPromptDrafts({ ...state.data, eligibility: turns })} />
+        <PageState kind="empty" title="Chưa có đề nào" body="Đề mới sẽ hiện ở đây khi được phát hành." />
+      </>
+    );
   } else {
-    const { prompts, eligibility, essays } = state.data;
+    const { prompts, essays } = state.data;
+    const eligibility = turns;
     const taskCounts = promptBankTaskCounts(prompts);
     const topics = promptBankTopics(prompts);
     const difficulties = promptBankDifficulties(prompts);
@@ -211,6 +255,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
             <FilterSelect label="Độ khó" value={valueOf(difficulty)} options={options(difficulties, facets.difficulties)} onChange={chip('difficulty')} />
           ) : null}
         </FilterBar>
+        <RemovedDrafts drafts={removedPromptDrafts({ ...state.data, eligibility: turns })} />
         {matches.length ? (
           <div onClick={openPrompt}>
             <PagedList
@@ -257,7 +302,7 @@ export function WritingBankV2({ accountId }: { accountId: string }) {
   return (
     <PracticeListFrame
       title="Đề Writing"
-      lede="Đề Task 1 và Task 2, mỗi đề một tiêu đề ngắn tiếng Anh. Nộp để AI chấm theo bốn tiêu chí."
+      lede={`Đề Task 1 và Task 2, mỗi đề một tiêu đề ngắn tiếng Anh.${bankOff ? '' : ' Nộp để AI chấm theo bốn tiêu chí.'}`}
       parents={PARENTS}
       links={[{ label: 'Bài viết của tôi', href: `${BANK_PATH}?tab=essays` }]}
     >

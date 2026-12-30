@@ -8,7 +8,8 @@
 //   `banner` as the server returns them, never re-derived here (FR-019).
 // - Each block gets its own slice and its own `degraded` flag (FR-026): a broken
 //   part fails only its block; a source that does not exist yet is simply empty
-//   and its block is hidden.
+//   and its block is hidden. "Thử lại" in a failed block reads the page again
+//   quietly (item 696).
 // - Links go only to live routes (`liveHref`), so no block points at a 404.
 // - The only write is `POST /api/student/today/seen`, once the learner has
 //   scrolled to the last row of "Vừa có kết quả" (FR-078, Scenario 5); a failure
@@ -25,7 +26,9 @@ import '@/styles/av2/base.css';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { BlockError, BlockRetry } from '@/components/learner/block-retry';
 import { LearnerFrame } from '@/components/learner/learner-frame';
+import { resumeClassNote } from '@/components/learner/resume-class-due';
 import { usePhone } from '@/components/learner/practice-list/use-phone';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -58,10 +61,12 @@ import {
   returningNextAction,
   todayHeading,
   vnDateCopy,
+  stateUnread,
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
 import { readSnapshot, saveSnapshot } from '@/lib/learner-snapshot';
 import { noteRead, useTabRefresh } from '@/lib/use-tab-refresh';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
@@ -88,14 +93,6 @@ const ASSIGNED = liveHref({ href: '/course/assigned', today: '/my-class' });
 
 function enrollHref(code: string): string | null {
   return liveHref({ href: `/enroll/${encodeURIComponent(code)}`, today: null });
-}
-
-function BlockError({ title }: { title: string }) {
-  return (
-    <Notice kind="warning" title={title} live="none">
-      Phần này chưa tải được. Các phần khác vẫn dùng được; tải lại trang để thử lại.
-    </Notice>
-  );
 }
 
 function Section({ title, children, label }: { title: string; children: React.ReactNode; label?: string }) {
@@ -160,13 +157,13 @@ function Assigned({ today, opening, onOpen }: {
   today: Today; opening: string | null; onOpen: (row: ClassRow) => void;
 }) {
   const titles = useId();
-  if (today.degraded.has('assigned')) {
-    return <Section title="Bài được giao, hạn hôm nay và ngày mai"><BlockError title="Bài được giao" /></Section>;
-  }
-  if (!hasAssignedWork(today)) return null;
-  const rows = assignedRows(today.assigned.map(normalizeClassAssignment));
+  const assignedDegraded = today.degraded.has('assigned');
+  const mockExamsDegraded = today.degraded.has('mock_exams');
+  if (!assignedDegraded && !hasAssignedWork(today)) return null;
+  const rows = assignedDegraded ? [] : assignedRows(today.assigned.map(normalizeClassAssignment));
   return (
     <Section title="Bài được giao, hạn hôm nay và ngày mai">
+      {assignedDegraded ? <BlockError title="Bài được giao" /> : null}
       {rows.length ? (
         <ul className={styles.list}>
           {rows.map(({ row, overdue }) => {
@@ -201,7 +198,12 @@ function Assigned({ today, opening, onOpen }: {
           })}
         </ul>
       ) : null}
-      {today.mockExams.length ? (
+      {mockExamsDegraded ? (
+        <p className={styles.meta}>
+          Chưa tải được kỳ thi đang mở.{' '}
+          {TESTS ? <a className={styles.link} href={TESTS}>Bạn xem ở trang Thi thử.</a> : 'Bạn xem ở trang Thi thử.'}
+        </p>
+      ) : today.mockExams.length ? (
         <ul className={styles.list}>
           {today.mockExams.map((exam) => (
             <li key={exam.href} className={styles.row}>
@@ -209,18 +211,20 @@ function Assigned({ today, opening, onOpen }: {
                 <span className={styles.itemTitle}>{exam.title}</span>
                 {vnDateCopy(exam.closesAt) ? <span className={styles.meta}>Đóng {vnDateCopy(exam.closesAt)}</span> : null}
               </div>
-              <Button href={exam.href} variant="secondary">Mở kỳ thi</Button>
+              <Button href={exam.href} variant="secondary">
+                {exam.hasSittingInProgress ? 'Thi tiếp' : 'Mở kỳ thi'}
+              </Button>
             </li>
           ))}
         </ul>
       ) : null}
-      {today.dueLater > 0 ? (
+      {!assignedDegraded && today.dueLater > 0 ? (
         <p className={styles.meta}>
-          Còn {today.dueLater} bài hạn sau ngày mai, không tính vào việc hôm nay.
+          Còn {today.dueLater} bài hạn sau ngày mai hoặc không có hạn, không tính vào việc hôm nay.
           {ASSIGNED ? <> <a className={styles.link} href={ASSIGNED}>Xem bài được giao</a></> : null}
         </p>
       ) : null}
-      {today.overdueOld > 0 ? (
+      {!assignedDegraded && today.overdueOld > 0 ? (
         <p className={styles.meta}>
           {ASSIGNED
             ? <a className={`${styles.link} ${styles.standalone}`} href={ASSIGNED}>Bài quá hạn cũ: {today.overdueOld}</a>
@@ -247,6 +251,7 @@ function Resume({ today }: { today: Today }) {
                 {resumeKindCopy(item.kind)}
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
+              {resumeClassNote(item) ? <span className={styles.meta}>{resumeClassNote(item)}</span> : null}
             </div>
             <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>
@@ -344,6 +349,7 @@ function RepeatError({ today }: { today: Today }) {
     <Section title="Lỗi đang lặp lại">
       <p className={styles.itemTitle}>{error.label}</p>
       <p className={styles.meta}>Gặp ở {error.count} trên {error.of} bài gần đây.</p>
+      {error.practiceUnread ? <p className={styles.meta}>Chưa đọc được kết quả luyện tập gần đây, nên lỗi này có thể bạn đã sửa. Tải lại trang để thử lại.</p> : null}
       <div className={styles.actions}>
         {error.reviewHref ? <Button href={error.reviewHref} variant="secondary">Ôn 10 phút</Button> : null}
         {GRAMMAR_ERRORS ? <a className={`${styles.link} ${styles.standalone}`} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}
@@ -456,6 +462,19 @@ function EmptyDay({ today }: { today: Today }) {
 }
 
 function NoCourse({ today }: { today: Today }) {
+  if (stateUnread(today)) {
+    // The state is worked out from these reads: a failed one is not proof that
+    // a paying or class learner has no course (FR-026).
+    return (
+      <Section title="Khoá học của bạn">
+        <BlockError title="Khoá học của bạn" />
+        <div className={styles.actions}>
+          {PRACTICE ? <Button href={PRACTICE} variant="secondary">Luyện tập</Button> : null}
+          {LIBRARY ? <a className={`${styles.link} ${styles.standalone}`} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+        </div>
+      </Section>
+    );
+  }
   const lead = noCourseLead({
     courses: Boolean(COURSES),
     activate: Boolean(ACTIVATE),
@@ -567,9 +586,10 @@ export function TodayV2({ accountId }: { accountId: string }) {
 
   // `quiet` (item 615, the tab is shown again or the learner came back): what
   // is on screen stays until an answer replaces it, and stays when the read
-  // fails. `entry`: the page was opened, not only its tab.
-  const load = useCallback(async (quiet = false, entry = !quiet) => {
-    if (quiet && (loadRef.current || openingRef.current)) return;
+  // fails. `entry`: the page was opened, not only its tab. Resolves to false
+  // when this read never reached the screen.
+  const load = useCallback(async (quiet = false, entry = !quiet): Promise<boolean> => {
+    if (quiet && (loadRef.current || openingRef.current)) return false;
     noteRead(readKey);
     loadRef.current?.abort();
     const controller = new AbortController();
@@ -582,12 +602,12 @@ export function TodayV2({ accountId }: { accountId: string }) {
     if (!quiet) setPhase({ kind: 'loading' });
     try {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (today)');
-      if (stale()) return;
-      if (!ok) { fail(false); return; }
-      const raw: unknown = await getBrowserJson('/api/student/today', undefined, controller.signal);
-      if (stale()) return;
+      if (stale()) return false;
+      if (!ok) { fail(false); return true; }
+      const raw: unknown = await withDeadline(getBrowserJson('/api/student/today', undefined, controller.signal));
+      if (stale()) return false;
       const today = normalizeToday(raw);
-      if (!today) { fail(false); return; }
+      if (!today) { fail(false); return true; }
       setPhase((was) => ({ kind: 'ready', owner,
         today: quiet && was.kind === 'ready' && was.owner === owner ? mergeToday(was.today, today) : today }));
       if (entry) {
@@ -597,10 +617,12 @@ export function TodayV2({ accountId }: { accountId: string }) {
         const debt = (window as unknown as { SpeakingDebt?: { retryAll?: () => unknown } }).SpeakingDebt;
         if (debt && typeof debt.retryAll === 'function') debt.retryAll();
       }
+      return true;
     } catch (caught) {
-      if (stale()) return;
+      if (stale()) return false;
       const err = caught as { status?: number; code?: string | null };
       fail(err?.status === 409 && err?.code === 'session_not_current');
+      return true;
     } finally {
       if (loadRef.current === controller) loadRef.current = null;
     }
@@ -613,6 +635,14 @@ export function TodayV2({ accountId }: { accountId: string }) {
     void load(kept !== null, true);
   }, [accountId, load]);
   useTabRefresh(readKey, useCallback(() => void load(true), [load]));
+  // "Thử lại" in a failed block (item 696). It takes the place of a read under
+  // way, and of what that one owed (`entry`), so there is still only one.
+  const retryBlocks = useCallback(async () => {
+    if (openingRef.current) return false;
+    loadRef.current?.abort();
+    loadRef.current = null;
+    return load(true, true);
+  }, [load]);
 
   // Data drawn and acted on only by the account that loaded it.
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase : null;
@@ -716,6 +746,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
                 server, so the state can read no_course for a class learner: the block's
                 own warning shows first, never a bare "no course" (FR-026). */}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
+            <NewResults today={t} watch={watch} onSeen={markSeen} />
             {t.state === 'order_pending' ? <OrderPending today={t} /> : <NoCourse today={t} />}
           </>
         )}
@@ -726,7 +757,9 @@ export function TodayV2({ accountId }: { accountId: string }) {
   return (
     <div className={`av2-root av2-body ${av2FontClass} ${styles.page}`}>
       <LearnerFrame>
-        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>{body}</div>
+        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
+          <BlockRetry key={accountId} read={retryBlocks}>{body}</BlockRetry>
+        </div>
       </LearnerFrame>
     </div>
   );

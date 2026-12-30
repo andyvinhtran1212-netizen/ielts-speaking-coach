@@ -64,7 +64,7 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(screen.getByText('70%')).toBeTruthy();
     // Weighted completion across mini (1*2) + drill (0.5*1) = 2.5/3 = 83% (full skipped: null)
     expect(screen.getByText('83%')).toBeTruthy();
-    expect(screen.getByText(/trong 3 bài đã nộp/)).toBeTruthy();
+    expect(screen.getByText('trong 3 đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem')).toBeTruthy();
     expect(screen.getByText('Loại bài cần luyện thêm')).toBeTruthy();
     expect(screen.getByText(/Đây là loại bài có điểm trung bình thấp nhất/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Theo loại bài' })).toBeTruthy();
@@ -132,7 +132,7 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
       admitCorePlayer('listening_test', { id: 'full-1', from: 'full' }),
     );
     expect(within(firstCard).getByRole('link', { name: 'Chép chính tả' }).getAttribute('href')).toBe(
-      admitCorePlayer('listening_dictation', { test_id: 'full-1' }),
+      admitCorePlayer('listening_dictation', { test_id: 'full-1', from: 'full' }),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Đã làm' }));
@@ -204,7 +204,7 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
       admitCorePlayer('listening_test', { id: 'mini-1', from: 'mini' }),
     );
     expect(within(card1).getByRole('link', { name: 'Chép chính tả' }).getAttribute('href')).toBe(
-      admitCorePlayer('listening_dictation', { test_id: 'mini-1' }),
+      admitCorePlayer('listening_dictation', { test_id: 'mini-1', from: 'mini' }),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Đã luyện' }));
@@ -236,7 +236,7 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
       admitCorePlayer('listening_test', { id: 'dr-1' }),
     );
     expect(within(dr1).getByRole('link', { name: 'Chép chính tả' }).getAttribute('href')).toBe(
-      admitCorePlayer('listening_dictation', { test_id: 'dr-1' }),
+      admitCorePlayer('listening_dictation', { test_id: 'dr-1', from: 'drill' }),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Đã luyện' }));
