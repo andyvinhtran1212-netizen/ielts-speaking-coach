@@ -128,6 +128,12 @@ describe.each(trees)('reopened dictation report, $tree page', ({ page, saved, bo
     expect(screen.queryByRole('link', { name: sections })).toBeNull();
   });
 
+  it('keeps the list dictation was opened from in the link to the section list', async () => {
+    route.params = new URLSearchParams(`test_id=test-1&from=mini&session_id=${SESSION}`);
+    render(page);
+    expect((await screen.findByRole('link', { name: sections })).getAttribute('href')).toBe(`${PICKER}&from=mini`);
+  });
+
   it('links to the section list only when there is more than one section', async () => {
     const view = render(page);
     expect((await screen.findByRole('link', { name: sections })).getAttribute('href')).toBe(PICKER);

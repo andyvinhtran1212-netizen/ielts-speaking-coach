@@ -144,8 +144,6 @@ async def create_lesson(
     authorization: str | None = Header(default=None),
 ):
     admin = await require_admin(authorization)
-    _refuse_if_archived(_require_cohort(cohort_id))
-
     payload: dict[str, Any] = {
         "cohort_id":    cohort_id,
         "title":        body.title,
@@ -156,14 +154,19 @@ async def create_lesson(
         "is_published": body.is_published,
         "created_by":   admin["id"],
     }
-    try:
-        r = supabase_admin.table("class_lessons").insert(payload).execute()
-    except Exception as exc:
-        logger.error("[class-lessons] create lesson failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tạo buổi học. Vui lòng thử lại.") from None
-    if not r.data:
-        raise HTTPException(500, "Không tạo được buổi học")
-    return r.data[0]
+
+    def _create():
+        _refuse_if_archived(_require_cohort(cohort_id))
+        try:
+            r = supabase_admin.table("class_lessons").insert(payload).execute()
+        except Exception as exc:
+            logger.error("[class-lessons] create lesson failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tạo buổi học. Vui lòng thử lại.") from None
+        if not r.data:
+            raise HTTPException(500, "Không tạo được buổi học")
+        return r.data[0]
+
+    return await asyncio.to_thread(_create)
 
 
 @router.patch("/{cohort_id}/lessons/{lesson_id}")
@@ -178,25 +181,27 @@ async def update_lesson(
     await require_admin(authorization)
 
     updates = body.model_dump(exclude_unset=True)
-    if updates:
-        _refuse_if_archived(await asyncio.to_thread(_require_cohort, cohort_id))
     if "attachments" in updates and updates["attachments"] is not None:
         updates["attachments"] = [dict(a) for a in updates["attachments"]]
     if not updates:
         raise HTTPException(400, "Không có trường nào để cập nhật")
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
 
-    try:
-        r = (
-            supabase_admin.table("class_lessons").update(updates)
-            .eq("id", lesson_id).eq("cohort_id", cohort_id).execute()
-        )
-    except Exception as exc:
-        logger.error("[class-lessons] update lesson failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi cập nhật buổi học. Vui lòng thử lại.") from None
-    if not r.data:
-        raise HTTPException(404, "Không tìm thấy buổi học trong lớp này")
-    return r.data[0]
+    def _update():
+        _refuse_if_archived(_require_cohort(cohort_id))
+        try:
+            r = (
+                supabase_admin.table("class_lessons").update(updates)
+                .eq("id", lesson_id).eq("cohort_id", cohort_id).execute()
+            )
+        except Exception as exc:
+            logger.error("[class-lessons] update lesson failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi cập nhật buổi học. Vui lòng thử lại.") from None
+        if not r.data:
+            raise HTTPException(404, "Không tìm thấy buổi học trong lớp này")
+        return r.data[0]
+
+    return await asyncio.to_thread(_update)
 
 
 @router.delete("/{cohort_id}/lessons/{lesson_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -209,13 +214,16 @@ async def delete_lesson(
     cleared — the composite FK from mig 178 nulls only that column."""
     await require_admin(authorization)
 
-    try:
-        r = (
-            supabase_admin.table("class_lessons").delete()
-            .eq("id", lesson_id).eq("cohort_id", cohort_id).execute()
-        )
-    except Exception as exc:
-        logger.error("[class-lessons] delete lesson failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi xoá buổi học. Vui lòng thử lại.") from None
-    if not r.data:
-        raise HTTPException(404, "Không tìm thấy buổi học trong lớp này")
+    def _delete():
+        try:
+            r = (
+                supabase_admin.table("class_lessons").delete()
+                .eq("id", lesson_id).eq("cohort_id", cohort_id).execute()
+            )
+        except Exception as exc:
+            logger.error("[class-lessons] delete lesson failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi xoá buổi học. Vui lòng thử lại.") from None
+        if not r.data:
+            raise HTTPException(404, "Không tìm thấy buổi học trong lớp này")
+
+    await asyncio.to_thread(_delete)

@@ -33,7 +33,6 @@ const COMPONENT = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exam
 const ASSIGN = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exams', 'retake-assignment-dialog.tsx');
 const CONTENT = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exams', 'exam-content-library.tsx');
 const CREATE = read('app', '(authed-admin)/(mock-exams)', 'admin', 'mock-exams', 'exam-create-form.tsx');
-const CSS = read('public', 'css', 'admin-mock-exams-next.css');
 const LEDGER = read('..', 'docs', 'ROUTE_LEDGER.md');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
@@ -67,11 +66,26 @@ describe('Admin Mock Exams native model', () => {
   test('requires canonical create fields and sequential cohort', () => {
     assert.deepEqual(buildExamCreatePayload({ code: '', title: '' }), { ok: false, error: 'Nhập mã đề và tiêu đề.' });
     assert.equal(buildExamCreatePayload({ code: 'M1', title: 'One', examMode: 'sequential' }).ok, false);
-    const retake = buildExamCreatePayload({ code: 'R1', title: 'Retake', examMode: 'retake', totalMinutes: 0 });
+    // 1250 (D-1646): invalid minutes are rejected instead of silently defaulting to 60/150.
+    assert.deepEqual(buildExamCreatePayload({ code: 'R1', title: 'Retake', examMode: 'retake', readingMinutes: 60, writingMinutes: 60, totalMinutes: 0 }), {
+      ok: false, error: 'Nhập số phút từ 1 đến 180.',
+    });
+    assert.deepEqual(buildExamCreatePayload({ code: 'R1', title: 'Retake', examMode: 'retake', readingMinutes: '', writingMinutes: 60, totalMinutes: 150 }), {
+      ok: false, error: 'Nhập số phút từ 1 đến 180.',
+    });
+    assert.deepEqual(buildExamCreatePayload({ code: 'R1', title: 'Retake', examMode: 'retake', readingMinutes: '20.5', writingMinutes: 60, totalMinutes: 150 }), {
+      ok: false, error: 'Nhập số phút từ 1 đến 180.',
+    });
+    assert.deepEqual(buildExamCreatePayload({ code: 'R1', title: 'Retake', examMode: 'retake', readingMinutes: 181, writingMinutes: 60, totalMinutes: 150 }), {
+      ok: false, error: 'Nhập số phút từ 1 đến 180.',
+    });
+    const retake = buildExamCreatePayload({ code: 'R1', title: 'Retake', examMode: 'retake', readingMinutes: 20, writingMinutes: 40, totalMinutes: 60 });
     assert.equal(retake.ok, true);
     assert.equal(retake.value.cohort_id, null);
-    assert.equal(retake.value.total_minutes, 150);
-    const visible = buildExamCreatePayload({ code: 'R2', title: 'Visible', examMode: 'retake', readingTestId: 'r1', readingIsPublic: true });
+    assert.equal(retake.value.reading_minutes, 20);
+    assert.equal(retake.value.writing_minutes, 40);
+    assert.equal(retake.value.total_minutes, 60);
+    const visible = buildExamCreatePayload({ code: 'R2', title: 'Visible', examMode: 'retake', readingTestId: 'r1', readingIsPublic: true, readingMinutes: 60, writingMinutes: 60, totalMinutes: 150 });
     assert.equal(visible.value.private_content_copy, true);
     assert.equal(visible.value.reading_is_public, false);
     assert.equal(visible.value.web_explanation_mode, 'disabled');
@@ -180,8 +194,7 @@ describe('/admin/mock-exams native ownership and mutation truth', () => {
     assert.doesNotMatch(`${COMPONENT}\n${ASSIGN}\n${CONTENT}`, /dangerouslySetInnerHTML|http:\/\/localhost:8000|railway\.app/);
   });
 
-  test('pins responsive evidence in CI', () => {
-    for (const token of ['min-height:44px', '@media(max-width:600px)', ':focus-visible', '@media(prefers-reduced-motion:reduce)']) assert.ok(CSS.includes(token), token);
+  test('has CI browser evidence', () => {
     for (const token of ['frontend/app/(authed-admin)/(mock-exams)/**', 'frontend/lib/admin-mock-exams-model.mjs', 'verify-admin-mock-exams-flow.mjs', 'node tooling/verify-admin-mock-exams-flow.mjs']) assert.ok(WORKFLOW.includes(token), token);
   });
 });

@@ -917,8 +917,7 @@ describe('the submit reason while the one-tab guard decides', () => {
   function stubLocks(heldElsewhere: boolean) {
     const request = vi.fn((_name: string, opts: { ifAvailable?: boolean }, cb: (lock: unknown) => unknown) => {
       if (heldElsewhere && opts?.ifAvailable) return Promise.resolve(cb(null));
-      cb({ name: 'lock' });
-      return new Promise(() => {});
+      return Promise.resolve(cb({ name: 'lock' }));
     });
     vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
   }
