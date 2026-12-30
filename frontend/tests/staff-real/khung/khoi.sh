@@ -23,6 +23,10 @@ PSQL="${PSQL_BIN:-psql}"
 if [ -n "${VENV_BIN:-}" ]; then export PATH="${VENV_BIN}:$PATH"; fi
 if [ -n "${NODE_DIR:-}" ]; then export PATH="${NODE_DIR}:$PATH"; fi
 
+case "$W" in /?*) ;; *) echo "KHUNG_DIR phải là đường dẫn đầy đủ, dừng." >&2; exit 2;; esac
+source "$K/chan.sh" '^g[0-9]+$' "$PG_DB"
+source "$K/chan.sh" '^tpl_[a-z0-9_]+$' "$TPL"
+
 mkdir -p "$W/tep" "$PGRST_DIR"
 bash "$K/tat.sh"
 cp "$K/cua.py" "$K/san.sql" "$W/"

@@ -13,10 +13,10 @@ Khung chạy trình duyệt thật (Chromium) nối với **Next.js + FastAPI + 
 |---|---|---|---|
 | `CAY` | Có | — | Đường dẫn tới root repo `ielts-speaking-coach` |
 | `KHUNG_DIR` | Có | — | Thư mục làm việc tạm (logs, pids, `gieo.json`, `tep/`) |
-| `PG_DIR` | Khi gọi `pg.sh` | — | Thư mục dữ liệu Postgres 16 tạm |
+| `PG_DIR` | Có | — | Thư mục dữ liệu Postgres 16 tạm. `khoi.sh` và `khuon.py` xoá rồi dựng lại kho, nên dừng khi cổng đang mở không phải cụm này |
 | `PGRST_BIN` | Khi gọi `khoi.sh` | — | Đường dẫn nhị phân `postgrest` 14.1 |
 | `PG_TPL` | Không | `tpl_3112` | Tên DB template đã chạy đủ migration |
-| `PG_PORT` / `PG_DB` / `PG_USER` | Không | `5989` / `g1` / `postgres` | Kết nối Postgres tạm |
+| `PG_PORT` / `PG_DB` / `PG_USER` | Không | `5989` / `g1` / `postgres` | Kết nối Postgres tạm. `PG_DB` phải có dạng `g1`, khuôn phải có dạng `tpl_…` |
 | `API_PORT` / `NEXT_PORT` / `GATEWAY_PORT` / `CUA_PORT` / `PGRST_PORT` | Không | `8100` / `3001` / `3000` / `3300` / `3301` | Cổng nội bộ |
 | `VENV_BIN` / `PYTHON_BIN` / `NODE_BIN` / `PSQL_BIN` / `PW_CHROMIUM` | Không | từ `PATH` | Đường dẫn công cụ |
 | `VIEWPORT` | Không | `1280` | `1280` hoặc `390` |
@@ -28,6 +28,7 @@ Khung chạy trình duyệt thật (Chromium) nối với **Next.js + FastAPI + 
 ```bash
 export CAY=/path/to/repo KHUNG_DIR=/path/to/work PG_DIR=/path/to/pg PGRST_BIN=/path/to/postgrest
 bash frontend/tests/staff-real/khung/pg.sh
+python3 frontend/tests/staff-real/khung/khuon.py "$CAY" tpl_3112   # một lần, hoặc khi có migration mới
 bash frontend/tests/staff-real/khung/dung-ban.sh "$CAY"
 bash frontend/tests/staff-real/lam-moi.sh "$CAY" tpl_3112
 VIEWPORT=1280 node frontend/tests/staff-real/journey-1-reading-assign.mjs

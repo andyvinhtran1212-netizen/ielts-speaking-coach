@@ -9,6 +9,7 @@ from pathlib import Path
 _LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 _INSTALLED = False
 _ORIGINAL_CONNECT = socket.socket.connect
+_ORIGINAL_CONNECT_EX = socket.socket.connect_ex
 _BLOCKED_ATTEMPTS: list[str] = []
 
 
@@ -31,19 +32,23 @@ def _record_block(log_path: Path | None, address: object) -> None:
 
 
 def install_outbound_network_block(log_path: str | os.PathLike[str] | None = None) -> None:
-    """Block all non-loopback socket.connect calls inside the current process."""
+    """Block non-loopback connect and connect_ex calls made through Python sockets
+    (asyncio and httpx included). A native client that opens its own socket is not covered."""
     global _INSTALLED
     if _INSTALLED:
         return
     resolved_log = Path(log_path) if log_path else None
 
-    def _guarded_connect(self: socket.socket, address: object) -> object:
-        if not is_allowed_address(self, address):
-            _record_block(resolved_log, address)
-            raise RuntimeError(f"Outbound network call blocked by rehearsal net_guard: {address!r}")
-        return _ORIGINAL_CONNECT(self, address)
+    def _guard(original):
+        def _guarded(self: socket.socket, address: object) -> object:
+            if not is_allowed_address(self, address):
+                _record_block(resolved_log, address)
+                raise RuntimeError(f"Outbound network call blocked by rehearsal net_guard: {address!r}")
+            return original(self, address)
+        return _guarded
 
-    socket.socket.connect = _guarded_connect  # type: ignore[method-assign]
+    socket.socket.connect = _guard(_ORIGINAL_CONNECT)  # type: ignore[method-assign]
+    socket.socket.connect_ex = _guard(_ORIGINAL_CONNECT_EX)  # type: ignore[method-assign]
     _INSTALLED = True
 
 
