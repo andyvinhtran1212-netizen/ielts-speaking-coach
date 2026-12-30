@@ -13,7 +13,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   usePathname: () => '/writing/dashboard',
 }));
-vi.mock('next/dynamic', () => ({ default: () => function LazyHub() { return <p>the hub</p>; } }));
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => function LazyHub() { return <p>the hub</p>; } }));
 const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'u-1', email: null } }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
 vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({

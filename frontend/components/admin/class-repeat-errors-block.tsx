@@ -94,6 +94,9 @@ export function ClassRepeatErrorsBlock({
         </HeadingTag>
         <span>Từ gợi ý ngữ pháp sau bài nói, {payload.window_days} ngày gần đây</span>
       </div>
+      {payload.practice_events_unavailable ? (
+        <p role="status">Chưa đọc được kết quả luyện tập, nên danh sách có thể còn học viên đã sửa lỗi này. Tải lại trang để thử lại.</p>
+      ) : null}
       <div className="acx-repeat-errors__list">
         {payload.items.map((item) => {
           const expanded = Boolean(expandedSlugs[item.slug]);

@@ -7,13 +7,13 @@ import { useState } from 'react';
 
 import { useLearnerMe } from '@/components/learner/learner-frame';
 import { FilterBar, FilterChoices, FilterSelect, ListError, ListLoading, NoMatch, PagedList, PracticeList, PracticeListFrame } from '@/components/learner/practice-list/practice-list';
-import { useListLoad } from '@/components/learner/practice-list/use-list-load';
+import { useListLoad, type ListLoad } from '@/components/learner/practice-list/use-list-load';
 import { useListQuery, type ListQuery } from '@/components/learner/practice-list/use-list-query';
 import { Button } from '@/components/ui/button';
 import { ChoiceGroup } from '@/components/ui/choice-group';
 import { PageState } from '@/components/ui/page-state';
 import { foldText, oneOf, pageOf, readPage, searchRows } from '@/lib/practice-list-model.mjs';
-import { effectiveSpeakingPermissions, hasPermission } from '@/lib/speaking-copy.mjs';
+import { effectiveSpeakingPermissions, hasPermission, PERMISSIONS_UNREAD_COPY, permissionsUnread } from '@/lib/speaking-copy.mjs';
 
 import { OwnTopicDialog } from './own-topic-dialog';
 import { MODES, PART_OPTIONS, type PracticeMode } from './practice-choices';
@@ -33,8 +33,9 @@ async function readTopics(signal: AbortSignal): Promise<Topic[]> {
   return rows as Topic[];
 }
 
-function TopicList({ accountId, query, mode }: { accountId: string; query: ListQuery; mode: PracticeMode }) {
-  const { state, retry } = useListLoad(`speaking-topics:${accountId}`, readTopics);
+function TopicList({ accountId, query, mode, state, retry }: {
+  accountId: string; query: ListQuery; mode: PracticeMode; state: ListLoad<Topic[]>; retry: () => void;
+}) {
   const { busy, failure, start, discard } = useSpeakingStart(accountId);
   const [started, setStarted] = useState<string | null>(null);
 
@@ -132,13 +133,23 @@ function Body({ accountId }: { accountId: string }) {
   const profile = useLearnerMe();
   const query = useListQuery();
   const [ownOpen, setOwnOpen] = useState(false);
+  // Read beside the profile, not after it, and shown only once the profile has
+  // settled. A refused profile or another account unmounts this and drops the list.
+  const { state, retry } = useListLoad(`speaking-topics:${accountId}`, readTopics);
   if (profile.status === 'loading') return <ListLoading title="Đang tải chủ đề Speaking" />;
 
   // No permission list: let the learner try, the server decides.
   const permissions = effectiveSpeakingPermissions(profile.me);
   const allowed = MODES.filter((mode) => !permissions || hasPermission(permissions, mode.scope));
   if (!allowed.length) {
-    return (
+    return permissionsUnread(profile.me) ? (
+      <PageState
+        kind="error"
+        title="Chưa mở được phần luyện Speaking"
+        body={PERMISSIONS_UNREAD_COPY}
+        action={<Button onClick={() => window.location.reload()}>Tải lại trang</Button>}
+      />
+    ) : (
       <PageState
         kind="locked"
         title="Luyện Speaking theo chủ đề chưa mở cho bạn"
@@ -159,14 +170,14 @@ function Body({ accountId }: { accountId: string }) {
           legend="Cách luyện"
           value={mode}
           options={MODES.map((m) => ({ value: m.value, label: m.label, disabled: !allowed.includes(m) }))}
-          hint={allowed.length < MODES.length ? 'Gói truy cập của bạn chỉ mở một cách luyện.' : undefined}
+          hint={allowed.length < MODES.length ? (permissionsUnread(profile.me) ? PERMISSIONS_UNREAD_COPY : 'Gói truy cập của bạn chỉ mở một cách luyện.') : undefined}
           onChange={(value) => query.update({
             tab: MODES.find((m) => m.value === value)?.tab, view: null, page: readPage(query.params),
           })}
         />
         <Button variant="secondary" aria-haspopup="dialog" onClick={() => setOwnOpen(true)}>Dùng đề của bạn</Button>
       </div>
-      <TopicList accountId={accountId} query={query} mode={mode} />
+      <TopicList accountId={accountId} query={query} mode={mode} state={state} retry={retry} />
       <OwnTopicDialog
         accountId={accountId}
         open={ownOpen}

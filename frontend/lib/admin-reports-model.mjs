@@ -208,13 +208,13 @@ export function activityReport(raw, range) {
   const cohortRows = Array.isArray(s.by_cohort)
     ? s.by_cohort
       .filter((c) => c && num(c.count) != null)
-      .map((c) => [typeof c.cohort_name === 'string' && c.cohort_name.trim() ? c.cohort_name.trim() : 'Chưa vào lớp', c.count])
+      .map((c) => [typeof c.cohort_name === 'string' && c.cohort_name.trim() ? c.cohort_name.trim() : 'Lớp chưa đặt tên', c.count])
     : [];
   const cohortsOk = ok('students', 'cohorts');
   const cohorts = cohortsOk && cohortRows.length ? {
     id: 'cohorts',
     title: 'Bảng 2 · Học viên theo lớp',
-    caption: 'Số học viên đang thuộc mỗi lớp còn hoạt động.',
+    caption: 'Một học viên học hai lớp được tính ở cả hai, nên tổng có thể lớn hơn số học viên.',
     source: 'Nguồn: tổng quan quản trị (/admin/overview).',
     columns: [{ label: 'Lớp', kind: 'text' }, { label: 'Học viên', kind: 'count' }],
     rows: cohortRows,

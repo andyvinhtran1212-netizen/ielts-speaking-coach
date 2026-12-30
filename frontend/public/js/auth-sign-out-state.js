@@ -95,11 +95,13 @@ const WRITING_LOCAL_DRAFT_PREFIX = 'aver:writing-local-draft:v1:';
 export const UNSENT_GRAMMAR_PREFIX = 'av-grammar-lesson-unsent:';
 /** Writing kept on the device by the same lesson (lib/grammar-lesson-draft.mjs). */
 export const GRAMMAR_DRAFT_PREFIX = 'av-grammar-lesson-draft:';
+/** Unsent answers of an Advanced Vocabulary lesson, kept in localStorage (lib/advanced-vocab-local-draft.mjs, item 626). */
+const ADVANCED_VOCAB_DRAFT_PREFIX = 'aver:advanced-vocab-draft:v1:';
 
 /**
  * Remove every tab-scoped Writing local draft on explicit logout (H98), and
  * the unsent grammar-lesson answers with them, the writing kept in
- * localStorage included. A session that merely ends does not come through here.
+ * localStorage and the Advanced Vocabulary answers included. A session that merely ends does not come through here.
  */
 export function clearWritingLocalDrafts(storage, deviceStorage) {
   try {
@@ -112,6 +114,15 @@ export function clearWritingLocalDrafts(storage, deviceStorage) {
     keys.forEach((key) => store.removeItem(key));
   } catch (e) { /* storage unavailable: logout must proceed */ }
   clearGrammarDrafts(null, deviceStorage);
+  try {
+    const store = persistentStorage(deviceStorage);
+    const keys = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && key.startsWith(ADVANCED_VOCAB_DRAFT_PREFIX)) keys.push(key);
+    }
+    keys.forEach((key) => store.removeItem(key));
+  } catch (e) { /* storage unavailable: logout must proceed */ }
 }
 
 /**

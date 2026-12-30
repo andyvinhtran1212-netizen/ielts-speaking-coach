@@ -14,6 +14,7 @@ archive pattern.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
@@ -54,18 +55,21 @@ async def list_courses(
     can find an archived course to restore."""
     await require_admin(authorization)
 
-    q = supabase_admin.table("courses").select("*")
-    if is_active is True:
-        q = q.eq("is_active", True)
-    elif is_active is False:
-        q = q.eq("is_active", False)
+    def _load():
+        q = supabase_admin.table("courses").select("*")
+        if is_active is True:
+            q = q.eq("is_active", True)
+        elif is_active is False:
+            q = q.eq("is_active", False)
 
-    try:
-        r = q.order("sort_order").execute()
-    except Exception as exc:
-        logger.error("[admin-courses] list courses failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải danh sách khoá học. Vui lòng thử lại.") from None
-    return {"courses": r.data or []}
+        try:
+            r = q.order("sort_order").execute()
+        except Exception as exc:
+            logger.error("[admin-courses] list courses failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải danh sách khoá học. Vui lòng thử lại.") from None
+        return {"courses": r.data or []}
+
+    return await asyncio.to_thread(_load)
 
 
 @router.post("")
@@ -74,25 +78,29 @@ async def create_course(
     authorization: str | None = Header(default=None),
 ):
     admin = await require_admin(authorization)
-    try:
-        r = supabase_admin.table("courses").insert({
-            "code":        body.code,
-            "name":        body.name,
-            "description": body.description,
-            "sort_order":  body.sort_order,
-            "is_active":   True,
-            "created_by":  admin["id"],
-        }).execute()
-    except Exception as exc:
-        # `code` is UNIQUE — the collision is the likely failure and the admin
-        # can act on it, so say which one it is instead of dumping the driver error.
-        if "duplicate key" in str(exc).lower() or "unique" in str(exc).lower():
-            raise HTTPException(409, f"Mã khoá '{clip_user_value(body.code)}' đã tồn tại.")
-        logger.error("[admin-courses] create course failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tạo khoá học. Vui lòng thử lại.") from None
-    if not r.data:
-        raise HTTPException(500, "Không tạo được khoá học")
-    return r.data[0]
+
+    def _create():
+        try:
+            r = supabase_admin.table("courses").insert({
+                "code":        body.code,
+                "name":        body.name,
+                "description": body.description,
+                "sort_order":  body.sort_order,
+                "is_active":   True,
+                "created_by":  admin["id"],
+            }).execute()
+        except Exception as exc:
+            # `code` is UNIQUE — the collision is the likely failure and the admin
+            # can act on it, so say which one it is instead of dumping the driver error.
+            if "duplicate key" in str(exc).lower() or "unique" in str(exc).lower():
+                raise HTTPException(409, f"Mã khoá '{clip_user_value(body.code)}' đã tồn tại.")
+            logger.error("[admin-courses] create course failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tạo khoá học. Vui lòng thử lại.") from None
+        if not r.data:
+            raise HTTPException(500, "Không tạo được khoá học")
+        return r.data[0]
+
+    return await asyncio.to_thread(_create)
 
 
 @router.patch("/{course_id}")
@@ -110,19 +118,22 @@ async def update_course(
         raise HTTPException(400, "Không có trường nào để cập nhật")
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
 
-    try:
-        r = (
-            supabase_admin.table("courses")
-            .update(updates)
-            .eq("id", course_id)
-            .execute()
-        )
-    except Exception as exc:
-        if "duplicate key" in str(exc).lower() or "unique" in str(exc).lower():
-            raise HTTPException(409, f"Mã khoá '{clip_user_value(updates.get('code'))}' đã tồn tại.")
-        logger.error("[admin-courses] update course failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi cập nhật khoá học. Vui lòng thử lại.") from None
+    def _update():
+        try:
+            r = (
+                supabase_admin.table("courses")
+                .update(updates)
+                .eq("id", course_id)
+                .execute()
+            )
+        except Exception as exc:
+            if "duplicate key" in str(exc).lower() or "unique" in str(exc).lower():
+                raise HTTPException(409, f"Mã khoá '{clip_user_value(updates.get('code'))}' đã tồn tại.")
+            logger.error("[admin-courses] update course failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi cập nhật khoá học. Vui lòng thử lại.") from None
 
-    if not r.data:
-        raise HTTPException(404, "Không tìm thấy khoá học")
-    return r.data[0]
+        if not r.data:
+            raise HTTPException(404, "Không tìm thấy khoá học")
+        return r.data[0]
+
+    return await asyncio.to_thread(_update)

@@ -8,13 +8,16 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
+import type { TabGuardState } from '@/components/exam-room/other-tab-notice';
 import { trackExamRoomEvent } from '@/components/exam-room/track';
 import type { ExamRoomSaveStatus } from '@/components/exam-room/types';
+import { useGuardWait } from '@/components/exam-room/use-guard-wait';
 import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { countWords } from '@/lib/writing-draft-recovery.mjs';
+import { choiceLine, REOPEN_CHOICE } from '@/lib/writing-submit-conflict.mjs';
 import { clockLabel, wordCounterModel } from '@/lib/writing-exam-room-model.mjs';
 import { writingSelfCheckPrompts } from '@/lib/writing-structure-hints.mjs';
 
@@ -57,6 +60,10 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   const [busyClose, setBusyClose] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  // The frame's one-tab guard: while it is still deciding, no other tab has been found.
+  const [guardState, setGuardState] = useState<TabGuardState>('pending');
+  // The frame and its guard only start once the assignment is on screen.
+  const guardWait = useGuardWait(s.phase === 'ready' ? guardState : 'unsupported');
   const trackedShort = useRef(false);
   const trackedStructure = useRef(false);
 
@@ -130,7 +137,9 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
   };
 
   const submitBlocked = !s.canWrite || s.readOnly || s.locked || s.outcome !== 'idle' || !s.online || s.session !== 'active' || checking;
-  const blockedReason = !s.online ? 'Chờ kết nối' : !s.canWrite ? 'Bài này đang mở ở tab khác' : null;
+  const blockedReason = !s.online ? 'Chờ kết nối'
+    : guardWait !== 'none' ? (guardWait === 'long' ? 'Đang mở bài…' : null)
+      : !s.canWrite ? 'Bài này đang mở ở tab khác' : null;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape' && !timed && step.kind === 'none' && !unsaved && !s.recovery) { e.preventDefault(); void requestClose(); }
@@ -300,7 +309,21 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         {timed ? <p>Đồng hồ vẫn chạy khi bạn đóng bài.</p> : null}
       </Dialog>
       <Dialog
-        open={Boolean(s.recovery)} onClose={() => {}} dismissible={false} title="Viết tiếp bản nháp còn trên máy này?"
+        open={Boolean(s.recovery?.afterSubmit)} onClose={() => {}} dismissible={false} title={REOPEN_CHOICE.title}
+        actions={<><Button onClick={() => controller.chooseRecovery('local')}>{REOPEN_CHOICE.useLater}</Button><Button variant="secondary" onClick={() => controller.chooseRecovery('server')}>{REOPEN_CHOICE.useSubmitted}</Button></>}
+      >
+        {s.recovery && s.locked ? <p>{REOPEN_CHOICE.timeUp}</p> : null}
+        {s.recovery ? (
+          <>
+            <p>{REOPEN_CHOICE.intro}</p>
+            <p>{choiceLine(REOPEN_CHOICE.later, s.recovery.local.wordCount, clockLabel(s.recovery.local.savedAt))}</p>
+            <p>{choiceLine(REOPEN_CHOICE.submitted, s.recovery.server.wordCount, clockLabel(s.recovery.server.savedAt))}</p>
+            <p>{REOPEN_CHOICE.warning}</p>
+          </>
+        ) : null}
+      </Dialog>
+      <Dialog
+        open={Boolean(s.recovery) && !s.recovery?.afterSubmit} onClose={() => {}} dismissible={false} title="Viết tiếp bản nháp còn trên máy này?"
         actions={<><Button onClick={() => controller.chooseRecovery('local')}>Dùng bản trên máy này</Button><Button variant="secondary" onClick={() => controller.chooseRecovery('server')}>{`Dùng bản đã lưu lúc ${clockLabel(s.recovery?.server.savedAt) ?? '—'}`}</Button></>}
       >
         {s.recovery && s.locked ? <p>Đã hết giờ. Bạn chọn bản nào thì bản đó được nộp ngay.</p> : null}
@@ -346,6 +369,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         flush: () => controller.flush(),
         reloadFromServer: () => controller.reloadFromServer(),
         onWriteRightChange: (can) => controller.setWriteRight(can),
+        onGuardStateChange: setGuardState,
       }}
     />
   );

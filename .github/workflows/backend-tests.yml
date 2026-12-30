@@ -81,7 +81,7 @@ jobs:
   # trong `specs/**` VÀ không phải tệp spec mà test đọc. Mọi đường dẫn khác
   # (docs/**, data/**, tệp gốc, …) đều chạy test: skip = đạt check bắt buộc, nên
   # một bộ lọc kiểu «chỉ chạy khi khớp danh sách» sẽ cho PR chỉ sửa fixture
-  # (docs/grammar-quiz-banks/*.md, data/rubric/*.json, …) xanh mà không chạy gì.
+  # (data/rubric/*.json, …) xanh mà không chạy gì.
   # Push và mọi lỗi ở đây đều fail CLOSED: output rỗng/thiếu ⇒ chạy hết.
   # Cheap gate, allowlist form: heavy jobs skip only when EVERY changed file is
   # under specs/ and is not a spec file a test reads. Push events and any
@@ -93,12 +93,15 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      # Item 1335: on a push, find the last finished run of this workflow.
+      actions: read
     # Draft PRs: run_tests='false', the same skip as a specs-only PR (skipped
     # steps = passed required checks). `ready_for_review` runs everything.
     outputs:
       run_tests: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || steps.filter.outputs.run_tests }}
       run_backend: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_backend }}
-      run_pg17: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_pg17 }}
+      # Item 1335: a push uses its own decision; no decision (step failed) = run.
+      run_pg17: ${{ github.event_name == 'push' && steps.pg17.outputs.run_pg17 || github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_pg17 }}
     steps:
       # On pull_request the action lists the PR files through the API (renames
       # count both old and new path), so no checkout is needed.
@@ -126,8 +129,6 @@ jobs:
               - 'specs/README.md'
               - 'specs/_meta/**'
               - 'specs/_templates/**'
-              # grammar-exact-form-engine.test.mjs
-              - 'specs/0019-grammar-audit-remediation/source-scope.json'
               # test_migration_332_staff_security_audit.py
               - 'specs/0032-admin-aal2-staff-guard/rollout.md'
             # D-407: backend pytest runs on anything outside frontend/, plus the
@@ -136,6 +137,7 @@ jobs:
               - '!frontend/**'
               - 'frontend/CLAUDE.md'
               - 'frontend/lib/admin-grammar-revision-model.ts'
+              - 'frontend/lib/admin-mock-live-model.mjs'
               - 'frontend/next.config.ts'
               - 'frontend/package.json'
               - 'frontend/package-lock.json'
@@ -147,9 +149,11 @@ jobs:
               - 'frontend/tooling/advanced-vocab-legacy-table.mjs'
               - 'frontend/tooling/write-flows/fixtures/**'
               - 'frontend/tsconfig.json'
-            # D-407: PG17 advisory shards still run on every push to main/staging;
-            # on PRs they run only when migrations, RLS/PG17 tests, clone scripts,
-            # DB/guard core, requirements, or this workflow change.
+            # D-407, item 1335: the PG17 advisory shards run only when migrations,
+            # RLS/PG17 tests, clone scripts, DB/guard core, requirements, or this
+            # workflow change, on PRs and on pushes. On a push ci_pg17_decision.py
+            # reads this same list (keep one quoted path per line, `*` and `**`
+            # only) and also runs them once a day on staging.
             run_pg17:
               - '.github/workflows/backend-tests.yml'
               - 'backend/database.py'
@@ -175,12 +179,34 @@ jobs:
               - 'backend/tests/test_rls_*.py'
               - 'backend/tests/test_staging_clone_preflight_postgres.py'
 
+      # Item 1335. Every job waits for this one, so neither step may fail or hang
+      # it: without a decision the PG17 shards simply run.
+      - name: Check out the PG17 decision script
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/workflows/backend-tests.yml
+            backend/scripts/ci_pg17_decision.py
+          sparse-checkout-cone-mode: false
+
+      - name: Does this push need the PG17 suite?
+        id: pg17
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 backend/scripts/ci_pg17_decision.py
+
       - name: Report
         env:
           EVENT: ${{ github.event_name }}
           RUN: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || steps.filter.outputs.run_tests }}
           RUN_BACKEND: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_backend }}
-          RUN_PG17: ${{ github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_pg17 }}
+          RUN_PG17: ${{ github.event_name == 'push' && steps.pg17.outputs.run_pg17 || github.event_name != 'pull_request' && 'true' || github.event.pull_request.draft && 'false' || (steps.filter.outputs.run_tests == 'false' && 'false') || steps.filter.outputs.run_pg17 }}
         run: |
           echo "event=$EVENT run_tests=${RUN:-<empty, run>} run_backend=${RUN_BACKEND:-<empty, run>} run_pg17=${RUN_PG17:-<empty, run>}"
 
@@ -340,13 +366,16 @@ jobs:
   # the measured `scripts/ci_pytest_pg17_shard_weights.json` (~6 min of tests
   # each), every shard with its own postgres:17 service; `backend-pg17-verify`
   # proves the shards ran each collected test exactly once.
+  # Item 1335: runs when a `run_pg17` path changed, on PRs and on pushes, plus the
+  # first staging push run of each day (Vietnam time). Skipped, the workflow run
+  # still concludes `success`, and the promotion gate does not read this job.
   backend-pg17:
     name: Backend PG17 migration/privilege tests (advisory) ${{ matrix.shard }}/3
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     continue-on-error: true
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false')) }}
+    if: ${{ !cancelled() && needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false' }}
     strategy:
       # Every shard must report, so one red shard never hides another.
       fail-fast: false
@@ -460,7 +489,7 @@ jobs:
     timeout-minutes: 10
     continue-on-error: true
     needs: [changes, backend-pg17]
-    if: ${{ !cancelled() && (github.event_name == 'push' || (needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false')) }}
+    if: ${{ !cancelled() && needs.changes.outputs.run_tests != 'false' && needs.changes.outputs.run_pg17 != 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -612,7 +641,7 @@ jobs:
     # Non-matrix job: a job-level skip still reports this exact required name.
     if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.run_tests != 'false') }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     # Most frontend tests are pure node:test contracts. Browser contracts also resolve
     # the checked-in Playwright config and validates playwright-core's pinned

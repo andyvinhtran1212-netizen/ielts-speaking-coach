@@ -274,10 +274,12 @@ def test_kill_switch_stops_guard_guard_sync_and_both_admin_gemini_paths(monkeypa
     monkeypatch.setattr(d1_content_gen.genai, "GenerativeModel", _FakeModel)
     monkeypatch.setattr(vocab_enrichment.genai, "GenerativeModel", _FakeModel)
 
-    with pytest.raises(PaidAIQuotaRefused):
+    with pytest.raises(d1_content_gen.GeminiBatchError) as exc_d1:
         d1_content_gen._generate_single_chunk(["apple"])
-    with pytest.raises(PaidAIQuotaRefused):
+    assert isinstance(exc_d1.value.__cause__, PaidAIQuotaRefused)
+    with pytest.raises(vocab_enrichment.VocabEnrichmentError) as exc_ve:
         vocab_enrichment._enrich_single_chunk(["apple"])
+    assert isinstance(exc_ve.value.__cause__, PaidAIQuotaRefused)
     assert calls == []
 
 
@@ -375,7 +377,8 @@ def test_switch_on_enforce_still_refuses_an_unpriced_model(monkeypatch):
     assert err.value.reason == "config_invalid" and err.value.scope == "google"
 
 
-def test_admin_d1_batch_answers_the_kill_switch_as_paused(monkeypatch):
+def test_admin_d1_batch_answers_the_kill_switch_as_paused(monkeypatch, caplog):
+    from fastapi import HTTPException
     from routers import exercises
 
     async def _admin(_authorization):
@@ -384,9 +387,11 @@ def test_admin_d1_batch_answers_the_kill_switch_as_paused(monkeypatch):
     monkeypatch.setattr(exercises, "require_admin", _admin)
     monkeypatch.setenv("AI_KILL_SWITCH", "on")
     body = exercises.AdminGenerateBatchRequest(words=["apple"], count=1)
-    with pytest.raises(PaidAIQuotaRefused) as err:
-        asyncio.run(exercises.admin_generate_d1_batch(body, authorization="Bearer x"))
-    assert err.value.status_code == 503 and err.value.detail["reason"] == "paused"
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(HTTPException) as err:
+            asyncio.run(exercises.admin_generate_d1_batch(body, authorization="Bearer x"))
+    assert err.value.status_code == 502
+    assert "AI is paused (AI_KILL_SWITCH)" in caplog.text
 
 
 def test_admin_vocab_backfill_stops_quietly_on_the_kill_switch(monkeypatch, caplog):
@@ -397,4 +402,4 @@ def test_admin_vocab_backfill_stops_quietly_on_the_kill_switch(monkeypatch, capl
                         lambda *_a: [{"id": "v1", "headword": "apple"}])
     with caplog.at_level(logging.WARNING):
         vocab._backfill_run("job", 10)
-    assert "AI_KILL_SWITCH is on" in caplog.text
+    assert "AI is paused (AI_KILL_SWITCH)" in caplog.text

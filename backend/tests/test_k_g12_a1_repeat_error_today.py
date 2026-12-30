@@ -23,7 +23,8 @@ from services import kp_evidence  # noqa: E402
 from services import student_today as st  # noqa: E402
 
 
-NOW = datetime(2026, 12, 7, 3, 0, 0, tzinfo=timezone.utc)
+# The API tests read the real clock, so the 30-day window needs fresh rows.
+NOW = datetime.now(timezone.utc)
 
 
 def _iso(dt: datetime) -> str:
@@ -150,6 +151,7 @@ def _seed_articles(monkeypatch) -> None:
         monkeypatch.setattr(svc, "articles_by_slug", articles)
         monkeypatch.setattr(svc, "get_article_by_slug", articles.get)
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: ([], None, []))
 
 

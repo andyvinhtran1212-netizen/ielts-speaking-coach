@@ -17,6 +17,8 @@ class TodayResumeItem(BaseModel):
     progress: Optional[dict[str, int]] = None
     href: str
     expires_at: Optional[str] = None
+    class_due_at: Optional[str] = None
+    class_closed: Optional[bool] = None
 
 
 class TodayGoal(BaseModel):
@@ -31,6 +33,7 @@ class TodayNewResult(BaseModel):
     returned_at: str
     key: str
     href: str
+    seen: bool = False
 
 
 class TodaySeenCursor(BaseModel):
@@ -44,6 +47,8 @@ class TodayRepeatError(BaseModel):
     of: int
     review_href: Optional[str] = None
     total_errors: int
+    # True when recent practice could not be read, so corrected errors may still be listed.
+    practice_events_unavailable: bool = False
 
 
 class TodayReturningLast(BaseModel):
@@ -109,7 +114,7 @@ class StudentTodayResponse(BaseModel):
     trial_today_left: Optional[int] = None
     open_surveys: list[dict[str, Any]] = Field(default_factory=list)
     mock_exams: list[dict[str, Any]] = Field(default_factory=list)
-    degraded: list[Literal["assigned", "resume", "goal", "new_results", "access", "course_state", "returning"]] = Field(default_factory=list)
+    degraded: list[Literal["assigned", "resume", "goal", "new_results", "access", "course_state", "returning", "mock_exams"]] = Field(default_factory=list)
 
 
 class TodaySeenRequest(BaseModel):

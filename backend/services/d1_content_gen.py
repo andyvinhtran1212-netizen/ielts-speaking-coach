@@ -25,6 +25,7 @@ import google.generativeai as genai
 from config import settings
 from services.d1_quality import validate_d1_quality
 from services import ai_usage_logger
+from services.rate_limit import PaidAIQuotaRefused, enforce_ai_kill_switch
 
 logger = logging.getLogger(__name__)
 
@@ -156,11 +157,13 @@ def _generate_single_chunk(
         + "\n".join(f"- {w}" for w in words)
     )
 
-    chosen_model = model_name or _DEFAULT_MODEL
-    # 1098 · D-1429: admin D1 generation must respect AI_KILL_SWITCH before calling Gemini.
-    from services.rate_limit import enforce_ai_kill_switch
+    # Our own error, so the chunks already paid for are still returned and saved.
+    try:
+        enforce_ai_kill_switch("d1_content_generation")
+    except PaidAIQuotaRefused as e:
+        raise GeminiBatchError("AI is paused (AI_KILL_SWITCH)") from e
 
-    enforce_ai_kill_switch("d1_content_generation")
+    chosen_model = model_name or _DEFAULT_MODEL
     try:
         model = genai.GenerativeModel(
             model_name=chosen_model,

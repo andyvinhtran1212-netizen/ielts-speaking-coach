@@ -20,6 +20,8 @@ export type BandValue = number | string | null;
 
 export interface WritingTask {
   task?: string | null;
+  /** "Task 1", "Task 2", or "Task 1A"/"Task 1B" for two tasks of one type. */
+  label?: string | null;
   state?: string | null;
   essay_id?: string | null;
   word_count?: number | null;
@@ -115,6 +117,9 @@ function bandPercent(value: BandValue | undefined) {
 }
 
 function taskLabel(task: WritingTask) {
+  // The server names each task by its prompt type: a custom exam may set two
+  // Task 1s, or a single Task 2 in the first slot.
+  if (task.label) return task.label;
   const key = textOf(task.task);
   return TASK_LABELS[key] || key;
 }
@@ -260,7 +265,9 @@ export function lrGapText(skill: LrSkill) {
     detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu chấm điểm.`;
   } else if (skill.state === 'no_band') {
     why = 'Không quy đổi band';
-    detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu. Bảng quy đổi chỉ áp dụng cho đề đủ 40 câu chấm điểm.`;
+    detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu. ${skill.max === 40
+      ? 'Kỳ thi này báo điểm thô, không quy đổi ra band.'
+      : 'Bảng quy đổi chỉ áp dụng cho đề đủ 40 câu chấm điểm.'}`;
   } else if (skill.state === 'no_attempt') {
     why = 'Không nhận được bài làm';
     detail = `Hệ thống không nhận được bài ${label} của bạn.`;
@@ -497,7 +504,9 @@ export function ResultContent({ data, sittingId, sittings = null, v2 = false }: 
           ) : null}
           {weakest ? (
             <p className="trf-next-hints__weakest" data-testid="mock-weakest-skill">
-              Kỹ năng thấp nhất: {weakest.label} ({weakest.bandText}) ·{' '}
+              {weakest.allTied
+                ? null
+                : `${weakest.tiedCount > 1 ? 'Một trong các kỹ năng' : 'Kỹ năng'} thấp nhất: ${weakest.label} (${weakest.bandText}) · `}
               <a className="trf-next-hints__link" href={weakest.href}>
                 Luyện {weakest.label} →
               </a>

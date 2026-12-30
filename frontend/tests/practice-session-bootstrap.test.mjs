@@ -148,6 +148,73 @@ describe('native Speaking session bootstrap contract', () => {
     );
   });
 
+  // SPEAKING-ROOM-REENTRY-1: the claim answers 404 for a finished session too.
+  function closedApi({ session }) {
+    const calls = [];
+    const answer = (value) => { if (value instanceof Error) throw value; return value; };
+    const status = (code) => Object.assign(new Error('Session không tồn tại'), { status: code });
+    return {
+      calls,
+      get: async () => { throw new Error('unused'); },
+      post: async () => { throw new Error('unused'); },
+      postWith: async (url) => { calls.push('POST ' + url); throw status(404); },
+      getWith: async (url, _headers, opts) => {
+        calls.push('GET ' + url);
+        assert.equal(opts?.noRedirect, true);
+        return answer(session);
+      },
+    };
+  }
+  const rejection = (api) => loadPracticeBootstrap({ api, sessionId: 's 1' }).then(
+    () => assert.fail('must reject'),
+    (error) => { assert.ok(error instanceof PracticeBootstrapError); return error; },
+  );
+
+  test('a finished session leads to the page that shows its answers, without a write', async () => {
+    for (const status of ['completed', 'submitted', 'analysis_failed']) {
+      for (const [session, destination] of [
+        [{ mode: 'test_part', part: 1 }, '/result?id=s%201'],
+        [{ mode: 'practice', part: 2 }, '/result?id=s%201'],
+        [{ mode: 'test_full', part: 3, sitting_id: 'sit 1', full_test_p1_id: 'p 1' }, '/mock-exam?sitting=sit%201'],
+        [{ mode: 'test_full', part: 3, full_test_p1_id: 'p 1' }, '/speaking/full-test/result?p1=p%201'],
+        [{ mode: 'test_full', part: 3, full_test_p1_id: null }, '/result?id=s%201'],
+        [{ mode: 'test_full', part: 3 }, '/result?id=s%201'],
+      ]) {
+        const api = closedApi({ session: { id: 's 1', status, ...session } });
+        const error = await rejection(api);
+        assert.equal(error.code, 'session_closed');
+        assert.equal(error.destination, destination);
+        // The session names Part 1 itself, however old it is: no list is read.
+        assert.deepEqual(api.calls, ['POST /sessions/s%201/renderer-affinity', 'GET /sessions/s%201']);
+      }
+    }
+  });
+
+  test('a refused claim that is not a finished session says what happened', async () => {
+    const failed = (status) => Object.assign(new Error('internal detail'), { status });
+    for (const [session, code, message] of [
+      [failed(404), 'session_not_found', 'Không tìm thấy bài nói này.'],
+      [failed(401), 'auth_required', ''],
+      [failed(503), 'session_open_failed', 'Không mở được bài nói này. Hãy tải lại trang.'],
+      [failed(null), 'session_open_failed', 'Không mở được bài nói này. Hãy tải lại trang.'],
+      [{ id: 's 1', status: 'in_progress' }, 'session_open_failed', 'Không mở được bài nói này. Hãy tải lại trang.'],
+    ]) {
+      const api = closedApi({ session });
+      const error = await rejection(api);
+      assert.equal(error.code, code);
+      assert.equal(error.message, message);
+      assert.equal(error.destination, null);
+      assert.equal(api.calls.length, 2);
+    }
+  });
+
+  test('an expired session keeps its own message and is not read again', async () => {
+    const expired = Object.assign(new Error('Phiên làm bài đã hết thời gian tiếp tục.'), { status: 410 });
+    const api = fakeApi({ failAt: 'affinity', error: expired });
+    await assert.rejects(loadPracticeBootstrap({ api, sessionId: 's1' }), (error) => error.message === expired.message);
+    assert.equal(api.calls.length, 1);
+  });
+
   test('uses explicit 401 status and preserves auth correlation at every request stage', async () => {
     for (const [stage, expectedPosts] of [
       ['affinity', 1],

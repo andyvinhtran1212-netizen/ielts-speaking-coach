@@ -1,7 +1,10 @@
 import type { Metadata } from 'next';
+import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
+import { buildLegacyMockRedirectTarget } from '@/lib/mock-exam-detail-model.mjs';
 import { AdminMockLive } from './admin-mock-live';
 
 export const metadata: Metadata = {
@@ -15,6 +18,10 @@ async function AdminMockLiveBody({ searchParams }: {
   const params = await searchParams;
   const examId = typeof params.exam_id === 'string' ? params.exam_id : '';
   const embed = params.embed === '1';
+  if (isAdminFrameV2() && !embed) {
+    const target = buildLegacyMockRedirectTarget('mock-live', params);
+    if (target) redirect(target);
+  }
   return (
     <aver-admin-chrome active="mock-tests" subsection="live" embed={embed ? '' : undefined}>
       <AdminAccessGate>

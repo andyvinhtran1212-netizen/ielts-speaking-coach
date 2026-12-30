@@ -12,8 +12,9 @@ own:
 
 Sources (all read at request time, nothing cached):
 
-* ``exams_today`` (admin) — published ``mock_exams`` whose ``open_from`` falls
-  on today in Vietnam time.
+* ``exams_today`` (admin) — published ``mock_exams`` that start or open today in
+  Vietnam time: ``starts_at`` for a live exam scheduled with the
+  ``mock_exam_audiences`` flag on, ``open_from`` for the rest.
 * ``writing_review`` — live Writing essays a person still has to look at:
   AI-graded (``graded``) or AI-failed (``failed``, also ``ai_failed``). Age is
   from when the current AI grade was written (``writing_feedback_current``;
@@ -28,19 +29,31 @@ Sources (all read at request time, nothing cached):
 * ``regrade_new`` — ``essay_regrade_requests`` still ``pending``, against
   ``regrade_hours``; a teacher counts those on the same essays.
 * ``feedback_open`` (admin) — ``user_feedback`` still ``new``, against
-  ``feedback_unanswered_hours``.
+  ``feedback_unanswered_hours``; excludes only ``type = 'rating'`` rows that
+  ``error_log_grouping.feedback_reason`` classifies as not low-star (> 2 stars
+  or missing both ratings). Reports, flags, unknown/empty types still count.
 * ``incident_groups_open`` (admin; item 397, D-430) — incident-inbox groups of
   the ``errors`` and ``grading`` sources whose status is open (``new`` or
   ``in_review``), by the inbox's own rule (``incident_inbox.effective_status``,
   so a closed group with a record past its watermark counts again). Feedback
   groups are left out: ``feedback_open`` is their row. Overdue: any group the
-  inbox marks overdue (``incident_unclaimed_hours``). If either source failed
-  or was cut at the scan limit the row is ``error``, never a short count.
+  inbox marks overdue (``incident_unclaimed_hours``). A failed source is still
+  ``error``. ``truncated`` alone is no longer an error (the inbox reads open
+  ``error_logs`` rows past the newest window); ``open_truncated`` returns the
+  counted number with ``at_least=True``, unless the count is 0, which is
+  ``error`` so the page never claims "no incidents".
 * ``speaking_mock_pending`` (item 417) — mock-exam sittings waiting for a
   Speaking band, by ``speaking_mock_queue.pending_items`` (the one rule the
   grading queue uses), in the caller's classes, test accounts hidden when
   asked. Count, oldest submission and overdue (``speaking_mock_hours``) only:
   no names, no bands, no link.
+* ``enrollments_reported`` (admin; item 624, D-740) — ``enrollment_orders``
+  with ``status='transfer_reported'`` (ADMINIA-0074 FR-012; expired
+  late-reported, ``needs_info``, ``awaiting_transfer``, ``confirmed`` and
+  ``cancelled`` are excluded). Age is from ``transfer_reported_at`` against
+  ``order_confirm_hours``; test accounts are NOT hidden so the count matches
+  the ``/admin/enrollments`` tab. Missing table → ``unavailable``; any other
+  failed read → ``error``, never 0.
 * ``care_due_today`` (admin count; item 417) — open care notes (not done,
   not removed) due on or before today in Vietnam time
   (``learner_care_notes.open_due_by``); overdue when one was due before
@@ -49,8 +62,8 @@ Sources (all read at request time, nothing cached):
   ``learner_care_notes`` table (mig 442 not applied) makes the row
   ``unavailable``; any other failed read makes it ``error``, never 0.
 * Not shipped yet, so ``unavailable``: ``course_tests_awaiting_release``
-  (GOI-11 E) and the G04 rows ``enrollments_reported``,
-  ``entitlements_expiring``, ``classes_unmetered``.
+  (GOI-11 E) and the G04 rows ``entitlements_expiring``,
+  ``classes_unmetered``.
 
 Blocks: ``classes_week`` (lessons in the next 7 Vietnam days),
 ``attention_learners`` (``learner_attention.compute``, the directory's rule,
@@ -74,9 +87,12 @@ from typing import Any, Callable, Optional
 from database import supabase_admin
 from services import admin_learner_directory as directory
 from services import (
+    error_log_grouping,
     incident_inbox,
     learner_attention,
     learner_care_notes,
+    mock_exam_modes,
+    runtime_flags,
     speaking_mock_queue,
     test_data_visibility,
 )
@@ -94,7 +110,7 @@ _REVIEW_STATUSES = ("graded", "failed")
 ADMIN_ONLY_QUEUES = ("exams_today", "enrollments_reported", "incident_groups_open",
                      "feedback_open", "classes_unmetered")
 # Rows whose source ships with a later package.
-UNAVAILABLE = ("course_tests_awaiting_release", "enrollments_reported", "entitlements_expiring",
+UNAVAILABLE = ("course_tests_awaiting_release", "entitlements_expiring",
                "classes_unmetered")
 # Rows a teacher gets as ``unavailable`` while an admin gets the count (the
 # key stays in the teacher body). Care notes are admin only (Q16 b).
@@ -119,11 +135,14 @@ def _chunks(ids: list[str]):
 
 
 def _queue(count: int, oldest: Optional[datetime], limit_hours: Optional[int], now: datetime,
-           *, overdue: Optional[bool] = None) -> dict[str, Any]:
+           *, overdue: Optional[bool] = None, at_least: bool = False) -> dict[str, Any]:
     if overdue is None:
         overdue = bool(count and oldest is not None and limit_hours is not None
                        and now - oldest >= timedelta(hours=limit_hours))
-    return {"count": count, "oldest_at": oldest, "overdue": overdue, "error": False, "unavailable": False}
+    row = {"count": count, "oldest_at": oldest, "overdue": overdue, "error": False, "unavailable": False}
+    if at_least:
+        row["at_least"] = True
+    return row
 
 
 def _failed_queue(**extra: Any) -> dict[str, Any]:
@@ -337,21 +356,44 @@ def q_regrade_new(ctx: _Ctx) -> dict[str, Any]:
     return _queue(len(rows), min(times) if times else None, ctx.limit("regrade_hours"), ctx.now)
 
 
+def _counts_as_open_feedback(row: dict[str, Any]) -> bool:
+    """Exclude only ``type == "rating"`` rows without a low-star reason."""
+    if row.get("type") == "rating" and error_log_grouping.feedback_reason(row) is None:
+        return False
+    return True
+
+
 def q_feedback_open(ctx: _Ctx) -> dict[str, Any]:
     rows = directory._paged(lambda: supabase_admin.table("user_feedback")
-                            .select("id, created_at").eq("status", "new").order("id"))
-    times = [t for t in (_parse(r.get("created_at")) for r in rows) if t is not None]
-    return _queue(len(rows), min(times) if times else None, ctx.limit("feedback_unanswered_hours"), ctx.now)
+                            .select("id, created_at, type, rating_de, rating_audio")
+                            .eq("status", "new").order("id"))
+    counted = [r for r in rows if _counts_as_open_feedback(r)]
+    times = [t for t in (_parse(r.get("created_at")) for r in counted) if t is not None]
+    return _queue(len(counted), min(times) if times else None, ctx.limit("feedback_unanswered_hours"), ctx.now)
+
+
+def q_enrollments_reported(ctx: _Ctx) -> dict[str, Any]:
+    """Count enrollment orders in ``transfer_reported`` (item 624, D-740)."""
+    try:
+        rows = directory._paged(lambda: supabase_admin.table("enrollment_orders")
+                                .select("id, transfer_reported_at")
+                                .eq("status", "transfer_reported").order("id"))
+    except Exception as exc:
+        if not _is_missing_table(exc):
+            raise
+        logger.warning("staff_attention: enrollments_reported table missing (%s)", type(exc).__name__)
+        return _unavailable_queue()
+    times = [t for t in (_parse(r.get("transfer_reported_at")) for r in rows) if t is not None]
+    return _queue(len(rows), min(times) if times else None, ctx.limit("order_confirm_hours"), ctx.now)
 
 
 def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:
     snap = incident_inbox.snapshot(INCIDENT_SOURCES)
-    if snap.sources_failed or snap.truncated:
-        # A failed or cut source would make the count short: say "error", not a number.
-        logger.warning("staff_attention: incident_groups_open incomplete (failed=%s truncated=%s)",
-                       snap.sources_failed, snap.truncated)
+    if snap.sources_failed:
+        logger.warning("staff_attention: incident_groups_open incomplete (failed=%s)", snap.sources_failed)
         ctx.failed.append("incident_groups_open")
         return _failed_queue()
+    at_least = bool(snap.open_truncated)
     stored = incident_inbox.stored_states(list(snap.groups)) if snap.groups else {}
     count, oldest, overdue = 0, None, False
     for key, group in snap.groups.items():
@@ -365,7 +407,12 @@ def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:
             oldest = start
         if incident_inbox.is_overdue(group, state, status, reopened, ctx.thresholds, ctx.now):
             overdue = True
-    return _queue(count, oldest, None, ctx.now, overdue=overdue)
+    if at_least and count == 0:
+        logger.warning("staff_attention: incident_groups_open open_truncated with 0 open groups (%s)",
+                       snap.open_truncated)
+        ctx.failed.append("incident_groups_open")
+        return _failed_queue()
+    return _queue(count, oldest, None, ctx.now, overdue=overdue, at_least=at_least)
 
 
 def vn_today(now: datetime) -> date:
@@ -410,14 +457,33 @@ def q_care_due_today(ctx: _Ctx) -> dict[str, Any]:
     return _queue(len(rows), oldest, None, ctx.now, overdue=bool(days) and days[0] < today.isoformat())
 
 
+def _exam_opens_at(exam: dict) -> Optional[datetime]:
+    """A live exam starts at ``starts_at``; a self-paced one, and a live one
+    from before migration 445, opens at ``open_from``. A mode change can leave
+    the other column filled."""
+    if exam.get("starts_at") and not mock_exam_modes.is_self_paced(exam.get("exam_mode")):
+        return _parse(exam["starts_at"])
+    return _parse(exam.get("open_from"))
+
+
 def q_exams_today(ctx: _Ctx) -> dict[str, Any]:
     start = datetime.combine(vn_today(ctx.now), datetime.min.time(), tzinfo=VN)
     end = start + timedelta(days=1)
-    rows = directory._paged(lambda: supabase_admin.table("mock_exams")
-                            .select("id, open_from").eq("status", "published")
-                            .gte("open_from", start.isoformat()).lt("open_from", end.isoformat()).order("id"))
-    times = [t for t in (_parse(r.get("open_from")) for r in rows) if t is not None]
-    return _queue(len(rows), min(times) if times else None, None, ctx.now, overdue=False)
+    # Strict: ``starts_at`` exists only after migration 445, which this flag
+    # stands for, and an unreadable flag must fail the row, not hide an exam.
+    scheduled = runtime_flags.is_enabled_strict("mock_exam_audiences", default=False)
+    columns = "id, open_from, starts_at, exam_mode" if scheduled else "id, open_from"
+
+    def due_today(column: str) -> list[dict]:
+        return directory._paged(lambda: supabase_admin.table("mock_exams")
+                                .select(columns).eq("status", "published")
+                                .gte(column, start.isoformat()).lt(column, end.isoformat()).order("id"))
+
+    exams = {r["id"]: r for r in due_today("open_from")}
+    if scheduled:
+        exams.update((r["id"], r) for r in due_today("starts_at"))
+    times = [t for t in map(_exam_opens_at, exams.values()) if t is not None and start <= t < end]
+    return _queue(len(times), min(times) if times else None, None, ctx.now, overdue=False)
 
 
 # ── Class assignments ─────────────────────────────────────────────────────
@@ -490,11 +556,29 @@ def _past_due_work(ctx: _Ctx) -> dict[str, list[dict]]:
             sorted(students), ctx.now, ctx.cohort_ids,
             timings=ctx.timings, metric_prefix="due_cw",
         ) if students else {}
+        # Mục 920 · D-1192: bỏ mục chưa nộp của học viên chưa có tài khoản.
+        pending_sids = sorted({
+            sid
+            for sid, rows in work.items()
+            for row in rows
+            if not row["handed_in"]
+            and row["assignment_id"] in assignments
+            and row.get("due_at") is not None
+            and row["due_at"] < ctx.now
+        })
+        unactivated: set[str] = set()
+        for chunk in _chunks(pending_sids):
+            for st in directory._paged(lambda c=chunk: supabase_admin.table("students")
+                                       .select("id, user_id").in_("id", c).order("id")):
+                if st.get("id") and not st.get("user_id"):
+                    unactivated.add(str(st["id"]))
         out: dict[str, list[dict]] = {}
-        for rows in work.values():
+        for sid, rows in work.items():
             for row in rows:
                 due = row.get("due_at")
                 if row["assignment_id"] in assignments and due is not None and due < ctx.now:
+                    if not row["handed_in"] and sid in unactivated:
+                        continue
                     out.setdefault(row["assignment_id"], []).append(row)
         return out
     return ctx.memo("past_due_work", read)
@@ -762,6 +846,7 @@ _QUEUES: dict[str, Callable[[_Ctx], dict[str, Any]]] = {
     "writing_review": q_writing_review,
     "assignments_overdue": q_assignments_overdue,
     "regrade_new": q_regrade_new,
+    "enrollments_reported": q_enrollments_reported,
     "feedback_open": q_feedback_open,
     "incident_groups_open": q_incident_groups_open,
     "speaking_mock_pending": q_speaking_mock_pending,

@@ -101,6 +101,10 @@ class _Query:
         self._negate_next = False
         return self
 
+    def or_(self, _expr):
+        # The service re-checks these columns in Python; a superset is enough here.
+        return self
+
     def limit(self, n):
         self.limit_n = n
         return self
@@ -117,18 +121,30 @@ class _Query:
         self.order_by = (field, desc)
         return self
 
+    @staticmethod
+    def _resolve_field(row, field):
+        if "->" not in field:
+            return row.get(field)
+        parts = field.replace("->>", "->").split("->")
+        cur = row.get(parts[0])
+        for key in parts[1:]:
+            if not isinstance(cur, dict):
+                return None
+            cur = cur.get(key)
+        return cur
+
     def _matches(self, row):
         for field, op, value, negate in self.filters:
+            left = self._resolve_field(row, field)
             if op == "is_":
-                is_null = row.get(field) is None
-                ok = is_null if value == "null" else (row.get(field) == value)
+                is_null = left is None
+                ok = is_null if value == "null" else (left == value)
             elif op == "gte":
-                left = row.get(field)
                 ok = left is not None and datetime.fromisoformat(
                     str(left).replace("Z", "+00:00"),
                 ) >= datetime.fromisoformat(str(value).replace("Z", "+00:00"))
             else:
-                ok = row.get(field) == value
+                ok = left == value
             if negate:
                 ok = not ok
             if not ok:
@@ -390,6 +406,23 @@ def _now_iso_for_test():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _seed_answers(fake, skill, test_id, count=2):
+    """Give a paper invented questions, each with an answer."""
+    parent = str(uuid4())
+    if skill == "reading":
+        fake.seed("reading_passages", {
+            "id": parent, "test_id": str(test_id), "library": "l3_test", "passage_order": 1})
+        for q_num in range(1, count + 1):
+            fake.seed("reading_questions", {
+                "id": str(uuid4()), "passage_id": parent, "q_num": q_num, "question_type": "short_answer",
+                "prompt": f"Fake question {q_num}", "payload": {}, "answer": {"answer": f"fake{q_num}"}})
+    else:
+        fake.seed("listening_content", {"id": parent, "test_id": str(test_id), "section_num": 1})
+        fake.seed("listening_exercises", {"id": str(uuid4()), "content_id": parent, "payload": {
+            "questions": [{"q_num": n, "prompt": f"Fake {n}"} for n in range(1, count + 1)],
+            "answers": [{"q_num": n, "answer": f"fake{n}"} for n in range(1, count + 1)]}})
+
+
 def _seed_exam(fake, *, cohort_id=None, open_from=None, open_until=None,
                speaking=False, is_open=True, listening=True, reading=True):
     exam = {
@@ -412,6 +445,7 @@ def _seed_exam(fake, *, cohort_id=None, open_from=None, open_until=None,
             "full_audio_storage_path": f"mock/{exam['listening_test_id']}.mp3",
             "full_audio_duration_seconds": 1800,
         })
+        _seed_answers(fake, "listening", exam["listening_test_id"])
     if reading:
         exam["reading_test_id"] = str(uuid4())
         fake.seed("reading_tests", {
@@ -420,6 +454,7 @@ def _seed_exam(fake, *, cohort_id=None, open_from=None, open_until=None,
             "test_type": "full",
             "total_questions": 40,
         })
+        _seed_answers(fake, "reading", exam["reading_test_id"])
     fake.seed("mock_exams", exam)
     return exam
 
@@ -529,6 +564,7 @@ def test_publish_refuses_listening_without_playable_audio(fake_db, svc):
         "full_audio_storage_path": None,
         "full_audio_duration_seconds": None,
     })
+    _seed_answers(fake_db, "listening", listening_id)
 
     with pytest.raises(ValueError, match="audio phát được"):
         svc.admin_update_exam(exam_id, {"status": "published"})
@@ -562,7 +598,8 @@ def test_publish_refuses_an_unpublished_reading_paper(fake_db, svc):
     ("listening_tests", "listening_test_id"),
     ("reading_tests", "reading_test_id"),
 ])
-def test_publish_refuses_a_non_full_lrw_paper(fake_db, svc, table, column):
+def test_publish_accepts_a_short_lrw_paper(fake_db, svc, table, column):
+    """MOCK-CUSTOM-COMBO-1: an exam is any combination the teacher picks."""
     exam_id = str(uuid4())
     paper_id = str(uuid4())
     fake_db.seed("mock_exams", {
@@ -579,8 +616,27 @@ def test_publish_refuses_a_non_full_lrw_paper(fake_db, svc, table, column):
             "full_audio_duration_seconds": 600,
         })
     fake_db.seed(table, paper)
+    _seed_answers(fake_db, table.split("_")[0], paper_id)
 
-    with pytest.raises(ValueError, match="phải là đề full test"):
+    svc.admin_update_exam(exam_id, {"status": "published"})
+    assert fake_db.rows("mock_exams")[0]["status"] == "published"
+
+
+@pytest.mark.parametrize("test_type", ["practice", "drill"])
+def test_publish_still_refuses_a_self_study_listening_set(fake_db, svc, test_type):
+    exam_id = str(uuid4())
+    paper_id = str(uuid4())
+    fake_db.seed("mock_exams", {
+        "id": exam_id, "code": "DRAFT-DRILL", "title": "Draft",
+        "status": "draft", "active_section": "not_started",
+        "listening_test_id": paper_id, "reading_minutes": 60, "writing_minutes": 60,
+    })
+    fake_db.seed("listening_tests", {
+        "id": paper_id, "status": "published", "test_type": test_type,
+        "full_audio_storage_path": "mock/drill.mp3", "full_audio_duration_seconds": 60,
+    })
+
+    with pytest.raises(ValueError, match="Listening là bài luyện tập"):
         svc.admin_update_exam(exam_id, {"status": "published"})
     assert fake_db.rows("mock_exams")[0]["status"] == "draft"
 
@@ -683,7 +739,29 @@ def test_mixed_mode_and_content_patch_validates_before_mode_rpc(fake_db, svc):
     assert (fresh.get("exam_mode") or "sequential") == "sequential"
 
 
-def test_publish_rejects_a_writing_prompt_in_the_wrong_slot(fake_db, svc):
+@pytest.mark.parametrize("slots", [
+    {"writing_task1_prompt_id": "task2"},                                             # one Task 2 only
+    {"writing_task1_prompt_id": "task1_academic", "writing_task2_prompt_id": "task1_general"},  # two Task 1s
+    {"writing_task1_prompt_id": "task2", "writing_task2_prompt_id": "task1_academic"},
+])
+def test_publish_accepts_any_task_type_in_either_writing_slot(fake_db, svc, slots):
+    exam_id = str(uuid4())
+    prompts = {column: str(uuid4()) for column in slots}
+    fake_db.seed("mock_exams", {
+        "id": exam_id, "code": "DRAFT-COMBO", "title": "Draft",
+        "status": "draft", "active_section": "not_started",
+        "reading_minutes": 60, "writing_minutes": 60, **prompts,
+    })
+    for column, task_type in slots.items():
+        fake_db.seed("writing_prompts", {
+            "id": prompts[column], "task_type": task_type, "prompt_text": "Invented prompt.",
+        })
+
+    svc.admin_update_exam(exam_id, {"status": "published"})
+    assert fake_db.rows("mock_exams")[0]["status"] == "published"
+
+
+def test_publish_rejects_a_writing_prompt_of_an_unknown_type(fake_db, svc):
     exam_id = str(uuid4())
     prompt_id = str(uuid4())
     fake_db.seed("mock_exams", {
@@ -693,10 +771,10 @@ def test_publish_rejects_a_writing_prompt_in_the_wrong_slot(fake_db, svc):
         "reading_minutes": 60, "writing_minutes": 60,
     })
     fake_db.seed("writing_prompts", {
-        "id": prompt_id, "task_type": "task2", "prompt_text": "Discuss.",
+        "id": prompt_id, "task_type": "diagram", "prompt_text": "Discuss.",
     })
 
-    with pytest.raises(ValueError, match="Task 1 đang trỏ nhầm loại đề"):
+    with pytest.raises(ValueError, match="không phải đề Task 1 hoặc Task 2"):
         svc.admin_update_exam(exam_id, {"status": "published"})
     assert fake_db.rows("mock_exams")[0]["status"] == "draft"
 
@@ -1229,7 +1307,7 @@ def test_available_reading_tests_includes_already_reserved(fake_db, svc):
     exam["reading_test_id"] = "R-1"  # already used by MOCK-TEST-A
 
     ids = {t["id"] for t in svc.admin_available_reading_tests()}
-    assert ids == {"R-1"}  # reused-but-published in, mini + draft out
+    assert ids == {"R-1", "R-2"}  # published papers of either size in, draft out
 
 
 # ── terminal reconciliation (order-independent) ───────────────────────
@@ -1448,6 +1526,7 @@ def test_attach_attempt_rejects_wrong_test(fake_db, svc):
     fake_db.seed("reading_tests", {
         "id": "the-real-test", "status": "published", "test_type": "full",
     })
+    _seed_answers(fake_db, "reading", "the-real-test")
     u = uuid4()
     s = svc.create_sitting(u, "MOCK-TEST-A")
     svc.advance_section(exam["id"], str(uuid4()))
@@ -2018,8 +2097,10 @@ def test_save_final_bands_band_errors_and_conflict_keep_precedence(fake_db, svc,
                             retest_flags={"speaking": True})
     assert not isinstance(exc.value, wf.SkillNotInSittingError)
     rv["status"] = "released"
-    with pytest.raises(wf.ConflictError):
+    with pytest.raises(wf.ConflictError) as conflict:
         wf.save_final_bands(rv["id"], admin, _LRW_BANDS, retest_flags={"speaking": True})
+    assert "Kết quả đã công bố nên không đổi được nữa." in str(conflict.value)
+    assert "thu hồi" not in str(conflict.value).lower()
 
 
 def _post_final_bands(review_id, admin, body):
@@ -2184,7 +2265,13 @@ def _stamp_attempt_score(fake, section, aid, *, score, total, band):
             row["band_estimate"] = band
 
 
-def test_roster_lists_students_with_per_skill_snapshot(fake_db, svc, wf):
+def _full_length_papers(monkeypatch, svc):
+    """The seeded papers hold a few questions; their attempts carry a raw/40 band."""
+    for name in ("_listening_total_questions", "_reading_total_questions"):
+        monkeypatch.setattr(svc, name, lambda _tid, **_kw: 40)
+
+
+def test_roster_lists_students_with_per_skill_snapshot(fake_db, svc, wf, monkeypatch):
     """P1 (2026-07-12): the review console shows a class grid — one row per
     sitting with a per-skill preliminary snapshot (L/R correct/total, Writing
     word counts, Speaking session count) + claim status. Two sittings share the
@@ -2211,6 +2298,7 @@ def test_roster_lists_students_with_per_skill_snapshot(fake_db, svc, wf):
     _do_speaking(svc, fake_db, s1["id"], u1, n=2)
     _do_speaking(svc, fake_db, s2["id"], u2, n=1)
 
+    _full_length_papers(monkeypatch, svc)
     rows = wf.roster(exam["id"])
     assert [r["student_name"] for r in rows] == ["An", "Bình"]   # sorted by name
     an = rows[0]
@@ -2252,6 +2340,34 @@ def test_roster_retest_flags_never_gate_grading(fake_db, svc, wf, monkeypatch):
     assert rv["retest_flags"] == {"listening": True, "writing": False}
     sit = next(s for s in fake_db.rows("mock_exam_sittings") if s["id"] == "sit-1")
     assert sit["needs_retest"] is False, "the picker must not gate grading"
+
+
+def test_roster_retest_flags_released_conflict_has_no_recall_copy(fake_db, svc, wf, monkeypatch):
+    """Mục 845 / D-1071: both released guards (pre-read and concurrent UPDATE
+    miss) raise ConflictError without telling staff to recall the result."""
+    _seed_retest_fixture(fake_db)
+    monkeypatch.setattr(wf, "_required_skills", lambda _sid: ("listening", "reading", "writing"))
+    rv = next(r for r in fake_db.rows("mock_exam_reviews") if r["id"] == "rv-1")
+    rv["status"] = "released"
+    with pytest.raises(wf.ConflictError) as pre_read:
+        wf.set_retest_flags_for_sitting("sit-1", "admin-1", {"listening": True})
+    assert "Kết quả đã công bố nên không đổi được nữa." in str(pre_read.value)
+    assert "thu hồi" not in str(pre_read.value).lower()
+
+    # Simulate a concurrent release landing between get_review_for_sitting and UPDATE.
+    rv["status"] = "claimed"
+    real_get = wf.get_review_for_sitting
+
+    def release_before_update(sitting_id):
+        snap = dict(real_get(sitting_id))
+        rv["status"] = "released"
+        return snap
+
+    monkeypatch.setattr(wf, "get_review_for_sitting", release_before_update)
+    with pytest.raises(wf.ConflictError) as race:
+        wf.set_retest_flags_for_sitting("sit-1", "admin-1", {"listening": True})
+    assert "Kết quả đã công bố nên không đổi được nữa." in str(race.value)
+    assert "thu hồi" not in str(race.value).lower()
 
 
 def test_roster_retest_flags_unticking_clears(fake_db, svc, wf, monkeypatch):
@@ -2506,6 +2622,7 @@ def test_unconvertible_ignores_a_missing_attempt_rather_than_blanking_it(fake_db
 
 
 def _seed_releasable(fake_db, sid, rid, admin, status="reviewed", claimed_by=None):
+    fake_db.seed("mock_exams", {"id": "ex-1", "exam_mode": "sequential"})
     fake_db.seed("mock_exam_sittings", {"id": sid, "mock_exam_id": "ex-1",
                                         "status": "submitted", "user_id": "u-" + sid,
                                         "sealed": True, "needs_retest": False})
@@ -2560,6 +2677,10 @@ def test_bulk_release_never_relaxes_the_writing_gate(fake_db, svc, wf, monkeypat
 def test_bulk_release_skips_an_already_published_sitting(fake_db, svc, wf, monkeypatch):
     admin = "admin-1"
     _seed_releasable(fake_db, "sit-1", "rv-1", admin, status="released")
+    # Fully published: a sitting still locked is a half-finished release (874).
+    next(r for r in fake_db.rows("mock_exam_sittings") if r["id"] == "sit-1").update(
+        status="released", sealed=False,
+    )
     monkeypatch.setattr(wf, "_writing_pending_tasks", lambda _sid: [])
     out = wf.bulk_release_sittings(["sit-1"], admin)
     assert out["released"] == []
@@ -3046,7 +3167,7 @@ def test_claim_mock_writing_grading_rejects_skipped(
     out = svc.claim_mock_writing_grading(["e1"], **options)
 
     assert out["queued"] == []
-    assert set(out) == {"queued", "short", "skipped"}
+    assert set(out) == {"queued", "short", "skipped", "failed"}
     assert out["short"] + out["skipped"] == ["e1"]
     assert fake_db.rows("writing_essays")[0] == before
     grading_scheduler.assert_not_called()
@@ -3105,7 +3226,7 @@ def test_claim_mock_writing_grading_swallows_claim_error(fake_db, svc, monkeypat
     monkeypatch.setattr(essay_service, "claim_pending_for_grading", boom)
     monkeypatch.setattr(essay_service, "default_grading_model", lambda level: "m")
     out = svc.claim_mock_writing_grading(["e1"])
-    assert out == {"queued": [], "short": [], "skipped": []}       # no raise
+    assert out == {"queued": [], "short": [], "skipped": [], "failed": ["e1"]}       # no raise
 
 
 def test_skip_mock_writing_grading_marks_skipped(fake_db, svc):
@@ -3509,7 +3630,9 @@ def test_release_allowed_when_short_essay_is_skipped(fake_db, svc, wf):
 # tests pre-date that rule and were written against the open-ended contract, so
 # they carry a real window now. The rule itself is pinned separately by
 # test_retake_assign_requires_a_closing_bound.
-_WINDOW = {"open_from": None, "open_until": "2026-12-31T23:59:00Z"}
+# Relative on purpose: a fixed date turned these tests red the day it passed.
+_WINDOW = {"open_from": None,
+           "open_until": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()}
 
 
 def test_retake_assign_scopes_skills_and_is_idempotent(fake_db):
@@ -3787,6 +3910,28 @@ def test_late_entrant_during_the_pause_stays_in_the_waiting_room(fake_db, svc):
     assert late["listening_submitted_at"] is not None, (
         "a sitting created during the pause must be born with the collected "
         "section already in — otherwise the runner opens it")
+
+
+@pytest.mark.parametrize("join_at,missed", [("reading", ["listening"]),
+                                            ("writing", ["listening", "reading"])])
+def test_joining_after_a_section_is_over_still_reaches_the_review_queue(fake_db, svc, join_at, missed):
+    """A learner who first opens the exam after Listening (or Reading) was
+    collected does the rest, and the paper must still reach the reviewer. A
+    missed section is never swept again, so it has to be stamped at the door."""
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    for section in ("listening", "reading", "writing"):
+        svc.advance_section(exam["id"], "admin-1")        # → section
+        if section == join_at:
+            late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+            assert [s for s in ("listening", "reading", "writing")
+                    if late.get(f"{s}_submitted_at")] == missed
+        svc.collect_section(exam["id"], "admin-1")
+    svc.advance_section(exam["id"], "admin-1")            # → done
+
+    assert svc.get_sitting(late["id"])["status"] == "all_submitted"
+    assert [r for r in fake_db.tables["mock_exam_reviews"]
+            if str(r["sitting_id"]) == str(late["id"])]
 
 
 def test_advancing_ends_the_pause(fake_db, svc):
@@ -4573,7 +4718,7 @@ def test_admin_can_unstick_a_speaking_pending_sitting(fake_db, svc, wf):
                               "sitting_id": str(s["id"]), "status": "submitted"})
     fake_db.seed("responses", {"id": str(uuid4()), "session_id": sess})
 
-    out = svc.admin_record_speaking(s["id"], "admin-1")
+    out = svc.admin_record_speaking(s["id"], "admin-1", allow_partial=True)
 
     assert out["status"] == "all_submitted"
     assert svc.get_sitting(s["id"])["speaking_session_ids"] == [sess]
@@ -4615,7 +4760,7 @@ def test_admin_unstick_is_idempotent(fake_db, svc):
     fake_db.seed("sessions", {"id": sess, "user_id": str(u),
                               "sitting_id": str(s["id"]), "status": "submitted"})
     fake_db.seed("responses", {"id": str(uuid4()), "session_id": sess})
-    svc.admin_record_speaking(s["id"], "admin-1")
+    svc.admin_record_speaking(s["id"], "admin-1", allow_partial=True)
     svc.admin_record_speaking(s["id"], "admin-1")       # must not raise
     assert svc.get_sitting(s["id"])["speaking_session_ids"] == [sess]
 
@@ -4648,8 +4793,10 @@ def test_reassign_updates_a_sitting_that_has_not_started(fake_db, svc):
     SILENTLY IGNORED: they sat the old skills on the old window."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4669,8 +4816,10 @@ def test_reassign_will_not_rewrite_a_sitting_mid_exam(fake_db, svc):
     Report it as locked rather than doing either thing silently."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4691,8 +4840,10 @@ def test_reassign_reports_a_failed_refresh_separately(fake_db, svc, monkeypatch)
     applied while the open sitting kept its old skills and window."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4718,8 +4869,10 @@ def test_reassign_loses_the_race_when_the_student_starts_mid_write(fake_db, svc,
     database would be flaky theatre."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4746,8 +4899,10 @@ def test_start_section_rolls_back_when_reassigned_mid_start(fake_db, svc, monkey
     Staged by dropping the skill between start_section's read and its write."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["listening", "writing"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4797,8 +4952,10 @@ def test_unassign_voids_the_sitting_the_student_already_opened(fake_db, svc):
     """
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["writing"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4836,8 +4993,10 @@ def test_unassign_reports_when_revocation_failed(fake_db, svc, monkeypatch):
     eligibility gates), so the UI shows access revoked when it is not."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["writing"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4883,8 +5042,10 @@ def test_unassign_catches_a_sitting_opened_mid_request(fake_db, svc, monkeypatch
     second pass to find."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
-    fake_db.table("mock_exams").update({"exam_mode": "retake"}).eq(
-        "id", exam["id"]).execute()
+    fake_db.table("mock_exams").update({
+        "exam_mode": "retake",
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     a.assign(exam["id"], [{"user_id": u, "skills": ["writing"], **_WINDOW}],
              created_by=str(uuid4()))
@@ -4946,6 +5107,9 @@ def test_unassign_leaves_a_finished_sitting_alone(fake_db, svc):
     something that really happened and must not be rewritten by an un-assign."""
     from services import mock_exam_assignment_service as a
     exam = _seed_exam(fake_db)
+    fake_db.table("mock_exams").update({
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     sid = str(uuid4())
     fake_db.seed("mock_exam_sittings", {
@@ -5075,6 +5239,8 @@ def test_retake_review_detail_blankable_is_subset_of_assigned_skills(
     from unittest.mock import AsyncMock
     from routers import admin_mock_reviews
 
+    if band is not None:
+        _full_length_papers(monkeypatch, svc)
     user_id, review_id = uuid4(), uuid4()
     _seed_retake(fake_db, user_id, skills)
     sitting = svc.create_sitting(user_id, "MOCK-TEST-A")
@@ -5205,11 +5371,23 @@ def test_retake_reaper_batches_orphan_check_and_counts_only_collected(fake_db, s
     })
 
     real_table = fake_db.table
-    attempt_lookups = []
+    orphan_lookups = []
+    void_sweep_lookups = []
     def counted_table(name):
+        query = real_table(name)
         if name == "reading_test_attempts":
-            attempt_lookups.append(name)
-        return real_table(name)
+            real_is = query.is_
+            def tracked_is(field, value):
+                if field == "sitting_id" and value == "null":
+                    # Distinguish the orphan check (sitting_id IS NULL) from the
+                    # 1129 void-attempt sweep (sitting_id IS NOT NULL).
+                    if query._negate_next:
+                        void_sweep_lookups.append(name)
+                    else:
+                        orphan_lookups.append(name)
+                return real_is(field, value)
+            query.is_ = tracked_is
+        return query
     fake_db.table = counted_table
     try:
         out = svc.reap_expired_retake_sittings(grace_seconds=0)
@@ -5217,7 +5395,8 @@ def test_retake_reaper_batches_orphan_check_and_counts_only_collected(fake_db, s
         fake_db.table = real_table
 
     assert out["collected"] == 1
-    assert len(attempt_lookups) == 1
+    assert len(orphan_lookups) == 1
+    assert len(void_sweep_lookups) == 1
     assert svc.get_sitting(orphan_sitting["id"]).get("reading_submitted_at") is None
     assert svc.get_sitting(blank_sitting["id"])["reading_submitted_at"] is not None
 
@@ -5450,6 +5629,7 @@ def test_writing_blank_leaves_the_overall_blank_and_saves(fake_db, svc, wf, monk
 # protect.
 
 def _seed_release(fake_db, admin, final_bands):
+    fake_db.seed("mock_exams", {"id": "ex-1", "exam_mode": "sequential"})
     fake_db.seed("mock_exam_sittings", {"id": "sit-r", "mock_exam_id": "ex-1",
                                         "status": "submitted", "user_id": "u-r",
                                         "sealed": True, "needs_retest": False})
@@ -5623,6 +5803,8 @@ def test_bulk_save_bands_skips_unclaimed_and_released_rows(fake_db, svc, wf):
     reasons = {s["sitting_id"]: s["reason"] for s in out["skipped"]}
     assert "Chưa nhận" in reasons["sit-q"]
     assert "Đã công bố" in reasons["sit-r"]
+    assert "thu hồi" not in reasons["sit-r"].lower()
+    assert "kết quả không đổi được nữa." in reasons["sit-r"]
 
 
 def test_bulk_save_bands_will_not_band_another_admins_review(fake_db, svc, wf):
@@ -6037,7 +6219,10 @@ def test_the_servable_skills_of_the_batch_still_go_through(fake_db, svc):
     """A retake exam that HAS the paper assigns exactly as before — the guard
     must not become a reason students stop being assigned."""
     from services import mock_exam_assignment_service as a
-    exam = _retake_exam(fake_db, svc)                      # listening + reading + writing
+    exam = _retake_exam(fake_db, svc)                      # listening + reading + writing prompt
+    fake_db.table("mock_exams").update({
+        "writing_task1_prompt_id": str(uuid4()),
+    }).eq("id", exam["id"]).execute()
     u = str(uuid4())
     res = a.assign(exam["id"], [{
         "user_id": u, "skills": ["listening", "writing"], **_WINDOW,
@@ -6046,17 +6231,29 @@ def test_the_servable_skills_of_the_batch_still_go_through(fake_db, svc):
     assert fake_db.rows("mock_exam_assignments")[0]["skills"] == ["listening", "writing"]
 
 
-def test_writing_needs_no_prompt_to_be_assignable(fake_db, svc):
-    """Same rule as _configured_sections: Writing is always part of an exam even
-    with no prompts — the panel is native textareas and the runner renders
-    '(Không có đề Task N)'. Treating a promptless Writing as unassignable would
-    break the ordinary retake, which is mostly Writing."""
+def test_promptless_retake_refuses_new_writing_but_keeps_servable(fake_db, svc):
+    """D-1654 (1261): a new Writing assignment on a promptless retake exam is
+    refused with UnservableSkillError, while servable_skills() keeps 'writing'
+    so learners assigned before the guard can still open the section."""
     from services import mock_exam_assignment_service as a
     exam = _retake_exam(fake_db, svc, listening=False, reading=False)
-    u = str(uuid4())
-    assert a.assign(exam["id"], [{
-        "user_id": u, "skills": ["writing"], **_WINDOW,
-    }], created_by=str(uuid4()))["assigned"] == [u]
+    u_new = str(uuid4())
+    with pytest.raises(a.UnservableSkillError, match="Writing"):
+        a.assign(exam["id"], [{
+            "user_id": u_new, "skills": ["writing"], **_WINDOW,
+        }], created_by=str(uuid4()))
+    assert fake_db.rows("mock_exam_assignments") == []
+    assert "writing" in a.servable_skills(exam)
+
+    u_old = str(uuid4())
+    fake_db.seed("mock_exam_assignments", {
+        "id": str(uuid4()), "exam_id": exam["id"], "user_id": u_old,
+        "skills": ["writing"], "open_from": None,
+        "open_until": _WINDOW["open_until"],
+    })
+    sit = svc.create_sitting(u_old, "MOCK-TEST-A")
+    svc.start_section(sit["id"], u_old, "writing")
+    assert svc.get_sitting(sit["id"])["writing_started_at"] is not None
 
 
 def test_a_student_cannot_start_a_section_the_exam_cannot_render(fake_db, svc):
@@ -6132,6 +6329,7 @@ def test_the_live_board_survives_a_listening_test_with_no_question_count(fake_db
     """The regression guard. `listening_tests` has no total_questions in prod,
     and asking for one is an EXCEPTION, not an empty result."""
     exam = _seed_exam(fake_db)
+    fake_db.rows("listening_exercises").clear()
     svc.create_sitting(uuid4(), "MOCK-TEST-A")
     strict = _StrictSchema(fake_db, {"listening_tests": {"total_questions"}})
 
@@ -6153,6 +6351,7 @@ def test_the_listening_total_comes_from_the_graders_own_answer_key(fake_db, svc,
     can never disagree with the graded total — and a 20-question mini-test is
     not reported as 40."""
     exam = _seed_exam(fake_db)
+    fake_db.rows("listening_exercises").clear()
     tid = exam["listening_test_id"]
     svc.create_sitting(uuid4(), "MOCK-TEST-A")  # pre-existing sitting, before paper revision
     fake_db.seed("listening_content", {"id": "sec-1", "test_id": tid})
@@ -6214,6 +6413,7 @@ def test_the_pacing_page_reads_the_same_source(fake_db, svc):
     silently fell through to the graded length (0 while the student is still
     working) instead of failing loudly. Same bug, quieter symptom."""
     exam = _seed_exam(fake_db)
+    fake_db.rows("listening_exercises").clear()
     tid = exam["listening_test_id"]
     fake_db.seed("listening_content", {"id": "sec-1", "test_id": tid})
     fake_db.seed("listening_exercises", {"id": "ex-1", "content_id": "sec-1", "payload": {
@@ -7070,3 +7270,74 @@ def test_admin_get_review_speaking_machine_bands(
 
     authorize.assert_awaited_once_with("Bearer qa")
     assert detail["speaking_machine_bands"] == expected
+
+
+def test_nobody_is_seated_once_the_last_section_is_collected(fake_db, svc):
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    for section in ("listening", "reading", "writing"):
+        svc.advance_section(exam["id"], "admin-1")
+        svc.collect_section(exam["id"], "admin-1")
+    with pytest.raises(svc.WindowClosedError):
+        svc.create_sitting(uuid4(), "MOCK-TEST-A")
+
+
+def test_advance_racing_the_insert_still_stamps_the_finished_section(fake_db, svc, monkeypatch):
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    svc.advance_section(exam["id"], "admin-1")
+    real = svc._assert_window_open
+    def slow(e):
+        monkeypatch.setattr(svc, "_assert_window_open", real)
+        svc.collect_section(exam["id"], "admin-1"); svc.advance_section(exam["id"], "admin-1")
+        return real(e)
+    monkeypatch.setattr(svc, "_assert_window_open", slow)
+    late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    assert late.get("listening_submitted_at")
+
+
+def test_a_sitting_born_while_the_room_moves_on_owes_nothing_from_before(fake_db, svc, monkeypatch):
+    """The room can also move on between the first read of the exam and the
+    insert. The new row then missed the sweep of the section that just ended."""
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    svc.advance_section(exam["id"], "admin-1")            # → listening
+    stale = {**svc.get_published_exam("MOCK-TEST-A")}
+    svc.collect_section(exam["id"], "admin-1")
+    svc.advance_section(exam["id"], "admin-1")            # → reading
+
+    monkeypatch.setattr(svc, "get_published_exam", lambda _code: stale)
+    late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+
+    assert late["listening_submitted_at"] is not None
+    assert late.get("reading_submitted_at") is None
+
+
+def test_a_late_sitting_is_stamped_only_for_sections_the_exam_has(fake_db, svc):
+    exam = _seed_exam(fake_db, listening=False)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    svc.advance_section(exam["id"], "admin-1")            # → reading
+    svc.collect_section(exam["id"], "admin-1")
+    svc.advance_section(exam["id"], "admin-1")            # → writing
+
+    late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+
+    assert late["reading_submitted_at"] is not None
+    assert late.get("listening_submitted_at") is None
+    assert late.get("writing_submitted_at") is None
+
+
+def test_seated_as_the_last_section_is_collected_still_reaches_the_review_queue(fake_db, svc, monkeypatch):
+    exam = _seed_exam(fake_db)
+    svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    for section in ("listening", "reading", "writing"):
+        svc.advance_section(exam["id"], "admin-1")
+        if section != "writing":
+            svc.collect_section(exam["id"], "admin-1")
+    stale = {**svc.get_published_exam("MOCK-TEST-A")}
+    svc.collect_section(exam["id"], "admin-1")
+    monkeypatch.setattr(svc, "get_published_exam", lambda _code: stale)
+    late = svc.create_sitting(uuid4(), "MOCK-TEST-A")
+    assert late["writing_submitted_at"]
+    svc.reconcile_stalled_sittings(exam["id"])
+    assert svc.get_sitting(late["id"])["status"] == "all_submitted"
