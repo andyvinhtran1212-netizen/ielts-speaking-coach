@@ -451,17 +451,29 @@ describe('ORDER-UNDERPAID-NO-ACCOUNT-1 (item 1041): where to send the missing pa
     expect(block()).toBeTruthy();
   });
 
-  it('once the supplement is sent, "đừng chuyển lại" goes with the button it names', async () => {
+  it('once the supplement is sent, the page stops asking for money and says not to transfer again', async () => {
     current = underpaid();
     replies[`${ORDER_PATH}/supplement`] = { order: current };
     await mount();
     fireEvent.change(screen.getByLabelText('Bạn đã bổ sung gì?'), { target: { value: 'Đã chuyển thêm' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Tôi đã bổ sung' })); });
     await settle();
-    expect(block()).toBeTruthy();
-    expect(screen.queryByText(ONCE)).toBeNull();
+    expect(screen.getByText(/Bạn đã báo bổ sung, đang chờ admin đối chiếu\. Đừng chuyển lại phần này/)).toBeTruthy();
+    expect(block()).toBeNull();
+    expect(screen.queryByText(/Chuyển thêm phần còn thiếu/)).toBeNull();
+    expect(screen.queryByText('0123 4567 89')).toBeNull();
   });
 
+  it('the server moves a supplemented order to transfer_reported: the waiting screen, no account, no amount', async () => {
+    current = underpaid();
+    replies[`${ORDER_PATH}/supplement`] = { order: { ...current, status: 'transfer_reported', transfer_reported_at: '2026-12-30T15:00:00Z' } };
+    await mount();
+    fireEvent.change(screen.getByLabelText('Bạn đã bổ sung gì?'), { target: { value: 'Đã chuyển thêm' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Tôi đã bổ sung' })); });
+    await settle();
+    expect(screen.getByText('Đã ghi nhận, đang chờ xác nhận')).toBeTruthy();
+    expect(block()).toBeNull();
+  });
   it('no account from the server: says to ask first, and not "Bạn chưa cần chuyển"', async () => {
     current = underpaid({ transfer: null });
     await mount();
