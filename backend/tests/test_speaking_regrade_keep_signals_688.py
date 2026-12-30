@@ -335,6 +335,27 @@ def test_grammar_recs_insert_failure_keeps_old_rows_and_still_updates_response(m
     assert [r["id"] for r in db.tables["grammar_recommendations"]] == ["old-rec-1"]
 
 
+def test_old_recs_read_failure_keeps_only_the_old_set_and_still_updates_response(monkeypatch):
+    old_ts = "2026-10-01T00:00:00+00:00"
+    db = _FakeDB(
+        responses=[_resp(recorded_at=old_ts, feedback=_old_feedback(off_topic_verdict=None))],
+        grammar_recommendations=[
+            {"id": "old-rec-1", "response_id": "r1", "recommended_slug": "old-slug", "created_at": old_ts},
+        ],
+    )
+    db.fail_ops.add(("grammar_recommendations", "select"))
+    _patch_regrade(
+        monkeypatch, db,
+        {"band_fc": 6.0, "band_lr": 6.0, "band_gra": 6.0, "overall_band": 6.0,
+         "grammar_recommendations": [_sample_rec("new-slug")]},
+    )
+
+    out = asyncio.run(admin_sessions._run_regrade_response(db.tables["responses"][0], _session("practice"), "Q?", "a@b.c"))
+    assert out["overall_band"] == 6.0
+    assert db.tables["responses"][0]["overall_band"] == 6.0
+    assert [r["id"] for r in db.tables["grammar_recommendations"]] == ["old-rec-1"]
+
+
 def test_empty_new_recs_still_deletes_old_practice_recs_after_update(monkeypatch):
     db = _FakeDB(
         responses=[_resp(recorded_at="2026-10-01T00:00:00+00:00", feedback=_old_feedback())],
