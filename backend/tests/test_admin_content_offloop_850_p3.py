@@ -581,3 +581,66 @@ async def test_importing_the_same_word_file_twice_updates_instead_of_failing(mon
 
     results = await asyncio.gather(_go(), _go())
     assert sorted(r["action"] for r in results) == ["created", "updated"]
+
+
+@pytest.mark.asyncio
+async def test_overlapping_question_edits_keep_the_new_cue_card(monkeypatch):
+    """A Part 2 conversion and a text-only edit of the same question overlap.
+    The second one must read what the first one saved, not the old Part 1 row."""
+    import routers.admin.topics as topics
+
+    row = {"id": "q1", "topic_id": "t1", "part": 1, "question_text": "Old?",
+           "cue_card_bullets": None, "cue_card_reflection": None}
+    first_read, second_started = threading.Event(), threading.Event()
+    reads: list[int] = []
+
+    class _Q:
+        def __init__(self):
+            self.payload = None
+
+        def select(self, *_a, **_k):
+            return self
+
+        def update(self, payload):
+            self.payload = payload
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        def limit(self, *_a):
+            return self
+
+        def execute(self):
+            if self.payload is not None:
+                row.update(self.payload)
+                return SimpleNamespace(data=[dict(row)])
+            snapshot = dict(row)
+            reads.append(1)
+            if len(reads) == 1:
+                first_read.set()
+                assert second_started.wait(10)
+                time.sleep(0.2)          # room for an unserialised second read
+            else:
+                time.sleep(0.4)          # an unserialised second write lands last
+            return SimpleNamespace(data=[snapshot])
+
+    async def _admin(_auth=None):
+        return {"id": "a", "role": "admin"}
+
+    monkeypatch.setattr(topics, "require_admin", _admin)
+    monkeypatch.setattr(topics, "_touch_topic", lambda _t: None)
+    monkeypatch.setattr(topics, "supabase_admin", SimpleNamespace(table=lambda _n: _Q()))
+
+    convert = asyncio.create_task(topics.update_topic_question(
+        "t1", "q1", topics.UpdateTopicQuestionRequest(part=2, cue_card_bullets=["where", "why"]),
+        authorization="Bearer t"))
+    assert await asyncio.to_thread(first_read.wait, 10)
+    edit = asyncio.create_task(topics.update_topic_question(
+        "t1", "q1", topics.UpdateTopicQuestionRequest(question_text="New?"), authorization="Bearer t"))
+    await asyncio.sleep(0.05)
+    second_started.set()
+    await asyncio.wait_for(asyncio.gather(convert, edit), 15)
+
+    assert row["part"] == 2 and row["question_text"] == "New?"
+    assert row["cue_card_bullets"] == ["where", "why"]
