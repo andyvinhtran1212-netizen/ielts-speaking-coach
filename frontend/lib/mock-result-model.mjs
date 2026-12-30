@@ -84,11 +84,13 @@ export function onlyBandedSkill(finalBands, assignedSkills = null) {
  * - When `assignedSkills` is an array (non-null), restricts candidates to skills
  *   listed in `assignedSkills`. When null/undefined, considers all banded skills.
  * - Requires at least 2 eligible banded skills; returns `null` otherwise.
- * - Breaks ties deterministically in L-R-W-S order.
+ * - Breaks ties deterministically in L-R-W-S order. `tiedCount` is how many
+ *   eligible skills share the lowest band (1 = no tie) and `allTied` says that
+ *   every eligible skill does, so the copy never calls one of them the lowest.
  *
  * @param {Record<string, unknown> | null | undefined} finalBands
  * @param {readonly string[] | null | undefined} [assignedSkills]
- * @returns {{ skill: string, label: string, band: number, bandText: string, href: string } | null}
+ * @returns {{ skill: string, label: string, band: number, bandText: string, href: string, tiedCount: number, allTied: boolean } | null}
  */
 export function weakestSkill(finalBands, assignedSkills = null) {
   const candidates = bandedSkills(finalBands, assignedSkills);
@@ -98,6 +100,7 @@ export function weakestSkill(finalBands, assignedSkills = null) {
   for (let i = 1; i < candidates.length; i += 1) {
     if (candidates[i].band < best.band) best = candidates[i];
   }
+  const tiedCount = candidates.filter((candidate) => candidate.band === best.band).length;
 
   return {
     skill: best.skill,
@@ -105,6 +108,8 @@ export function weakestSkill(finalBands, assignedSkills = null) {
     band: best.band,
     bandText: best.band.toFixed(1),
     href: SKILL_HUB_HREFS[best.skill],
+    tiedCount,
+    allTied: tiedCount === candidates.length,
   };
 }
 

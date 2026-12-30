@@ -39,6 +39,8 @@ cron run (FR-011, PC-J102). The response does not wait for it or depend on it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
 import json
 import logging
 import uuid
@@ -243,6 +245,29 @@ def removes_staff_privilege(before_role: Optional[str], after_role: Optional[str
 
 
 # ── Per-target serialization ─────────────────────────────────────────────────
+
+def finish_once_started(route):
+    """Run ``route`` to its end even if the request is cancelled.
+
+    Its writes run in worker threads, which cannot be interrupted. Without this
+    a cancelled request leaves ``target_lock`` while its write is still going,
+    so the opposite change of the same account could overtake it, and the ban
+    or audit step after that write would never run.
+    """
+    @functools.wraps(route)
+    async def _run(*args, **kwargs):
+        work = asyncio.ensure_future(route(*args, **kwargs))
+        try:
+            return await asyncio.shield(work)
+        except asyncio.CancelledError:
+            while not work.done():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait({work})
+            if not work.cancelled() and work.exception() is not None:
+                logger.error("[staff_security] cancelled request ended with: %r", work.exception())
+            raise
+    return _run
+
 
 @asynccontextmanager
 async def target_lock(engine: Any, user_id: str) -> AsyncIterator[None]:

@@ -30,7 +30,7 @@ import type { SessionAction, SpeakingFeedback, SpeakingSessionDetail, SpeakingSe
 
 const PAGE_LIMIT = 50;
 const MODE: Record<string, string> = { practice: 'Luyện tập', test_part: 'Thi từng Part', test_full: 'Full Test' };
-const STATUS: Record<string, string> = { in_progress: 'Đang làm', completed: 'Hoàn tất', grading_failed: 'Chấm lỗi' };
+const STATUS: Record<string, string> = { in_progress: 'Đang làm', completed: 'Hoàn tất', grading_failed: 'Chấm lỗi', analysis_failed: 'Chưa chốt được điểm' };
 const ERROR: Record<string, string> = { stt_failed: 'STT lỗi', grading_failed: 'Chấm lỗi', save_failed: 'Lưu lỗi', pdf_failed: 'PDF lỗi' };
 
 function formatTime(value: string | null) {
@@ -59,7 +59,7 @@ function statusLabel(row: Pick<SpeakingSessionRow, 'status' | 'resumeActive'>) {
 function statusTone(row: Pick<SpeakingSessionRow, 'status' | 'resumeActive'>) {
   if (isAbandonedSession(row)) return 'is-archived';
   if (row.status === 'in_progress') return 'is-soon';
-  return row.status === 'completed' ? 'is-active' : row.status === 'grading_failed' ? 'is-warning' : 'is-archived';
+  return row.status === 'completed' ? 'is-active' : row.status === 'grading_failed' || row.status === 'analysis_failed' ? 'is-warning' : 'is-archived';
 }
 
 function statusTitle(row: Pick<SpeakingSessionRow, 'status' | 'resumeActive' | 'resumeExpiresAt'>) {
@@ -343,7 +343,7 @@ export function AdminSpeakingSessions() {
     <header className="ass-header"><div><p className="acd-eyebrow">Speaking · Kiểm định chất lượng</p><h1>{viewState.isClassView ? 'Bài Speaking của lớp' : 'Sessions & grading'}</h1><p>{viewState.isClassView ? 'Nghe lại bằng chứng và khôi phục điểm cho phiên được mở từ lớp.' : 'Tìm phiên luyện nói, nghe lại bằng chứng và khôi phục điểm từ dữ liệu máy chủ.'}</p></div>{viewState.isClassView ? <div className="ass-header__actions"><a className="adm-btn-secondary" href="/admin/speaking/sessions">Mở không gian chung</a><a className="adm-btn-secondary" href={backHref}>{backLabel}</a></div> : <a className="adm-btn-secondary" href={backHref}>{backLabel}</a>}</header>
     {!viewState.isClassView && <section className="ass-filters" aria-label="Bộ lọc session"><Field label="Email chính xác / User ID"><input value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') apply(); }} placeholder="hv@example.com" /></Field>
       <Field label="Mode"><select value={draft.mode} onChange={(event) => setDraft({ ...draft, mode: event.target.value })}><option value="">Tất cả</option><option value="practice">Luyện tập</option><option value="test_part">Thi từng Part</option><option value="test_full">Full Test</option></select></Field>
-      <Field label="Trạng thái"><select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })}><option value="">Tất cả</option><option value="in_progress">Đang làm</option><option value="completed">Hoàn tất</option><option value="grading_failed">Chấm lỗi</option></select><small className="ass-muted">Bộ lọc “Đang làm” vẫn gồm cả phiên bỏ dở.</small></Field>
+      <Field label="Trạng thái"><select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })}><option value="">Tất cả</option><option value="in_progress">Đang làm</option><option value="completed">Hoàn tất</option><option value="grading_failed">Chấm lỗi</option><option value="analysis_failed">Chưa chốt được điểm</option></select><small className="ass-muted">Bộ lọc “Đang làm” vẫn gồm cả phiên bỏ dở.</small></Field>
       <Field label="Lỗi"><select value={draft.error} onChange={(event) => setDraft({ ...draft, error: event.target.value })}><option value="">Tất cả</option><option value="has_error">Có lỗi</option><option value="stt_failed">STT lỗi</option><option value="grading_failed">Chấm lỗi</option><option value="save_failed">Lưu lỗi</option><option value="pdf_failed">PDF lỗi</option></select></Field>
       <Field label="Từ ngày"><input type="date" value={draft.dateFrom} onChange={(event) => setDraft({ ...draft, dateFrom: event.target.value })} /></Field><Field label="Đến ngày"><input type="date" value={draft.dateTo} onChange={(event) => setDraft({ ...draft, dateTo: event.target.value })} /></Field>
       <div className="ass-filter-actions"><button className="adm-btn-primary" type="button" onClick={apply}>Áp dụng</button><button className="adm-btn-secondary" type="button" onClick={reset}>Đặt lại</button></div>

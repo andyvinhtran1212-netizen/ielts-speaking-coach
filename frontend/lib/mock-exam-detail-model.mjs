@@ -19,6 +19,18 @@ export const DETAIL_TABS = Object.freeze([
 ]);
 
 const TAB_IDS = new Set(DETAIL_TABS.map((t) => t.id));
+
+/**
+ * Item 840 adds the routes behind Phân tích, Nhật ký, "Trả kết quả…", "Cộng giờ…" and
+ * "Sửa điểm sau khi trả…". Until it is merged those calls answer 404, so the page hides
+ * them and keeps the bulk release of the Chấm tab. Item 840 turns this to `true`.
+ */
+export const EXAM_DETAIL_ROUTES_READY = false;
+const TABS_NEEDING_ROUTES = new Set(['phan-tich', 'nhat-ky']);
+
+export function detailTabs(routesReady) {
+  return routesReady ? DETAIL_TABS : DETAIL_TABS.filter((t) => !TABS_NEEDING_ROUTES.has(t.id));
+}
 const TIMED_SECTIONS = new Set(['listening', 'reading', 'writing']);
 
 export const SECTION_LABELS = Object.freeze({
