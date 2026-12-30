@@ -335,7 +335,8 @@ def _list_users_sync(admin: dict) -> list[dict]:
     from services.study_day import vn_day_start_utc
 
     today_start = vn_day_start_utc().isoformat()
-    today_counts: dict[str, int] | None = {}
+    sessions_today_lookup_failed = False
+    today_counts: dict[str, int] = {}
     try:
         session_rows = fetch_keyset_all(
             lambda: supabase_admin.table("sessions")
@@ -347,11 +348,12 @@ def _list_users_sync(admin: dict) -> list[dict]:
             uid = s["user_id"]
             today_counts[uid] = today_counts.get(uid, 0) + 1
     except Exception as exc:
+        sessions_today_lookup_failed = True
         logger.warning("list_users: sessions_today lookup failed: %s", exc)
-        today_counts = None
 
     for u in users:
-        u["sessions_today"] = None if today_counts is None else today_counts.get(u["id"], 0)
+        u["sessions_today"] = None if sessions_today_lookup_failed else today_counts.get(u["id"], 0)
+        u["sessions_today_lookup_failed"] = sessions_today_lookup_failed
 
     # Class labels per user from the canonical active membership roster. Keep
     # cohort_name as the compatibility primary label; cohort_names is complete.
