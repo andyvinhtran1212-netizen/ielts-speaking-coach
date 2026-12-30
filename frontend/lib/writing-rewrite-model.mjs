@@ -27,7 +27,8 @@ export function quotaLine(paragraph, view) {
 /**
  * Why a new version cannot be sent, one sentence per scope. A used-up turn
  * limit says more than the call ceiling of the same scope, so it wins. The
- * paragraph limit never reopens, so it carries no hour.
+ * paragraph limit never reopens, so it carries no hour; when both are used up,
+ * the day's sentence speaks of the other paragraphs, which do reopen.
  * @param {Paragraph} paragraph @param {RewriteView} view @returns {string[]}
  */
 export function limitLines(paragraph, view) {
@@ -38,10 +39,14 @@ export function limitLines(paragraph, view) {
   } else if (hit.has('paragraph_calls_limit_reached')) {
     lines.push('Đoạn này tạm dừng nhận bản mới vì đã thử nhiều lần không thành công');
   }
+  const others = lines.length > 0;
   if (hit.has('daily_limit_reached')) {
-    lines.push(`Đã hết ${view.daily_limit}/${view.daily_limit} lượt hôm nay. Mở lại lúc 00:00`);
+    const used = `${view.daily_limit}/${view.daily_limit} lượt hôm nay`;
+    lines.push(others ? `Các đoạn khác cũng đã hết ${used}, mở lại lúc 00:00` : `Đã hết ${used}. Mở lại lúc 00:00`);
   } else if (hit.has('daily_calls_limit_reached')) {
-    lines.push('Hôm nay hệ thống đã thử nhiều lần. Mở lại lúc 00:00');
+    lines.push(others
+      ? 'Các đoạn khác cũng tạm dừng vì hôm nay hệ thống đã thử nhiều lần, mở lại lúc 00:00'
+      : 'Hôm nay hệ thống đã thử nhiều lần. Mở lại lúc 00:00');
   }
   return lines;
 }

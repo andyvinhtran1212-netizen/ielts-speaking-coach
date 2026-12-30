@@ -207,7 +207,8 @@ describe('trước khi nộp', () => {
     [['daily_limit_reached'], ['Đã hết 5/5 lượt hôm nay. Mở lại lúc 00:00']],
     [['paragraph_calls_limit_reached'], ['Đoạn này tạm dừng nhận bản mới vì đã thử nhiều lần không thành công']],
     [['daily_calls_limit_reached'], ['Hôm nay hệ thống đã thử nhiều lần. Mở lại lúc 00:00']],
-    [['paragraph_limit_reached', 'daily_limit_reached'], ['Đoạn này đã dùng hết 3/3 lượt viết lại', 'Đã hết 5/5 lượt hôm nay. Mở lại lúc 00:00']],
+    [['paragraph_limit_reached', 'daily_limit_reached'], ['Đoạn này đã dùng hết 3/3 lượt viết lại', 'Các đoạn khác cũng đã hết 5/5 lượt hôm nay, mở lại lúc 00:00']],
+    [['paragraph_limit_reached', 'daily_calls_limit_reached'], ['Đoạn này đã dùng hết 3/3 lượt viết lại', 'Các đoạn khác cũng tạm dừng vì hôm nay hệ thống đã thử nhiều lần, mở lại lúc 00:00']],
   ])('hết lượt %j', async (reasons, lines) => {
     server.blocked[2] = reasons;
     await mount();
@@ -381,6 +382,8 @@ describe('lỗi và mất trả lời', () => {
     await send(GOOD);
     await send();
     expect(screen.getByText('Chưa đối chiếu được bản này.')).toBeTruthy();
+    expect(screen.getByText(/Chữ bạn viết vẫn còn, bạn có thể nộp lại\./)).toBeTruthy();
+    expect(screen.getByText('Còn 3/3 lượt cho đoạn này, 5/5 lượt hôm nay')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Nộp bản viết lại' })).toBeTruthy();
     await send();
     expect(server.posts).toHaveLength(3);

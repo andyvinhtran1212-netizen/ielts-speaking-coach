@@ -402,5 +402,5 @@ function Note({ note }: { note: SendNote | undefined }) {
       </Notice>
     );
   }
-  return <Notice kind="error" title="Chưa đối chiếu được bản này.">{note.message ?? 'Chữ bạn viết vẫn còn. Bạn bấm nộp lại nhé.'}</Notice>;
+  return <Notice kind="error" title="Chưa đối chiếu được bản này.">{note.message ?? 'Chữ bạn viết vẫn còn, bạn có thể nộp lại.'}</Notice>;
 }

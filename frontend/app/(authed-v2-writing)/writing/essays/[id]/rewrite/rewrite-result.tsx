@@ -48,7 +48,7 @@ export function LimitNotice({ lines }: { lines: string[] }) {
   if (!lines.length) return null;
   return (
     <Notice live="none">
-      {lines.map((line, index) => <span key={line}>{index ? '. ' : ''}<strong>{line}</strong></span>)}
+      {lines.map((line, index) => <span key={line}>{index ? ' ' : ''}<strong>{line}</strong>{lines.length > 1 ? '.' : ''}</span>)}
     </Notice>
   );
 }
