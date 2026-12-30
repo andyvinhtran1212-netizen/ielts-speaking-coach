@@ -123,7 +123,7 @@ describe('/progress', () => {
     expect(screen.getByText('Gần nhất: Đúng 7 trên 10 câu')).toBeTruthy();
     expect(screen.getByText('4 bài đã làm')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Band 7.5')).toBeTruthy();
-    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Đúng 18 trên 20 câu')).toBeTruthy();
     expect(screen.getByText('4 lượt luyện')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Đúng 8 trên 10 câu')).toBeTruthy();
@@ -155,7 +155,7 @@ describe('/progress', () => {
     try {
       await mount();
       expect(screen.getByText('Chưa luyện lượt nào')).toBeTruthy();
-      expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+      expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     } finally {
       DATA['/api/quiz/progress?skill_area=grammar'] = saved;
     }
@@ -164,18 +164,97 @@ describe('/progress', () => {
     state.expired = new Set(['/api/quiz/progress?skill_area=grammar']);
     await mount();
     expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
-    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     expect(document.body.textContent).not.toContain('content_expired');
+  });
+
+  it('Vocabulary without a Quick Check session says so, and Grammar keeps its own words', async () => {
+    const saved = DATA['/api/quiz/progress?skill_area=vocab'];
+    DATA['/api/quiz/progress?skill_area=vocab'] = { banks: [], recent_sessions: [], totals: { sessions: 0 } };
+    try {
+      await mount();
+      expect(screen.getByText('Chưa có phiên Quick Check nào')).toBeTruthy();
+      expect(screen.getByText('4 lượt luyện')).toBeTruthy();
+    } finally {
+      DATA['/api/quiz/progress?skill_area=vocab'] = saved;
+    }
   });
 
   it('one failing source marks only its own row', async () => {
     state.failing = new Set(['/api/writing/my-essays', '/api/quiz/progress?skill_area=grammar']);
     await mount();
-    expect(screen.getByText('Chưa tải được số liệu Writing. Tải lại trang để thử lại.')).toBeTruthy();
-    expect(screen.getByText('Chưa tải được số liệu Grammar. Tải lại trang để thử lại.')).toBeTruthy();
-    expect(screen.getByText('9 lượt luyện')).toBeTruthy();
+    expect(screen.getByText('Chưa tải được số liệu Writing.')).toBeTruthy();
+    expect(screen.getByText('Chưa tải được số liệu Grammar.')).toBeTruthy();
+    expect(screen.getByText('9 phiên Quick Check')).toBeTruthy();
     expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
     expect(screen.getByText('5 bài đã làm')).toBeTruthy();
+  });
+
+  describe('an account with no Writing profile (item 1083)', () => {
+    // What `writing_student.py` answers a course buyer, or a learner placed in no class.
+    const NO_PROFILE = 'Bạn chưa được xếp lớp, Writing sẽ mở khi giáo viên giao bài';
+    const WRITING = '/api/writing/my-essays';
+    const refuse = (path: string, error: unknown) => getWith.mockImplementation(async (asked: string) => {
+      if (asked.split('?')[0] === path) throw error;
+      return getWithImpl(asked);
+    });
+    const http = (status: number, message: string, over: object = {}) => Object.assign(new Error(message), { status, ...over });
+    const settle = () => act(async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    const retry = () => screen.queryByRole('button', { name: 'Thử lại số liệu Writing' });
+
+    it('reads as nothing handed in, not as a failed read', async () => {
+      refuse(WRITING, http(403, NO_PROFILE));
+      await mount();
+      expect(screen.getByText('Chưa nộp bài nào')).toBeTruthy();
+      expect(screen.queryByText(/Chưa tải được/)).toBeNull();
+      expect(retry()).toBeNull();
+      expect(screen.getByRole('link', { name: 'Xem bài Writing' })).toBeTruthy();
+      expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
+    });
+
+    it.each([
+      ['an archived profile', http(403, 'Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giáo viên.', { code: 'student_archived' })],
+      ['the same sentence under another code', http(403, NO_PROFILE, { code: 'writing_permission_required' })],
+      ['another 403', http(403, 'Không có quyền')],
+      ['a 500', http(500, NO_PROFILE)],
+      ['a lost connection', new TypeError('Failed to fetch')],
+    ])('%s stays an error with a retry', async (_name, error) => {
+      refuse(WRITING, error);
+      await mount();
+      expect(screen.getByText('Chưa tải được số liệu Writing.')).toBeTruthy();
+      expect(retry()).toBeTruthy();
+      expect(screen.queryByText('Chưa nộp bài nào')).toBeNull();
+    });
+
+    it('410 content_expired keeps its own sentence', async () => {
+      state.expired = new Set([WRITING]);
+      await mount();
+      expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
+      expect(screen.queryByText('Chưa nộp bài nào')).toBeNull();
+    });
+
+    it('a retry that gets this answer loads the row and moves focus to the skill name', async () => {
+      refuse(WRITING, http(500, 'HTTP 500'));
+      await mount();
+      refuse(WRITING, http(403, NO_PROFILE));
+      const button = retry()!;
+      button.focus();
+      fireEvent.click(button);
+      await settle();
+      expect(screen.getByText('Chưa nộp bài nào')).toBeTruthy();
+      expect(retry()).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Writing' }));
+    });
+
+    it.each([
+      ['Speaking', '/sessions/stats'],
+      ['Từ vựng', '/api/quiz/progress'],
+      ['Reading', '/api/student/skill-hub'],
+    ])('the same answer on %s is still a failed read', async (name, path) => {
+      refuse(path, http(403, NO_PROFILE));
+      await mount();
+      expect(screen.getByText(`Chưa tải được số liệu ${name}.`)).toBeTruthy();
+    });
   });
 
   it('Listening prints Band only when history has a band, and degrades cleanly on partial/empty skill-hub reads', async () => {
@@ -184,7 +263,7 @@ describe('/progress', () => {
     DATA['/api/student/skill-hub?skill=listening'] = { skill: 'listening', catalog: [], history: [], degraded: ['catalog'] };
     try {
       await mount();
-      expect(screen.getByText('Chưa tải được số liệu Listening. Tải lại trang để thử lại.')).toBeTruthy();
+      expect(screen.getByText('Chưa tải được số liệu Listening.')).toBeTruthy();
       expect(screen.queryByText(/Chưa làm bài nào/)).toBeNull();
     } finally {
       DATA['/api/student/skill-hub?skill=listening'] = saved;
@@ -352,6 +431,37 @@ describe('/progress', () => {
     expect(screen.queryByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeNull();
   });
 
+  // Item 1154: "30/12/26" is the year 0026 to a date box, and a valid value.
+  it.each(['0026-12-30', '2005-06-01'])('typed %s: nothing is sent, not even the band; a full year saves', async (typed) => {
+    await mount();
+    const input = screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement;
+    fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '7.0' } });
+    fireEvent.change(input, { target: { value: typed } });
+    expect(screen.queryByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([]);
+    expect(screen.getByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeTruthy();
+    expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+    fireEvent.change(input, { target: { value: '2027-12-30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ target_band: 7, exam_date: '2027-12-30' }]);
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+  });
+
+  it.each(['0026-12-30', '2005-06-01'])('saved %s: the box is empty; saving a new band keeps the band and clears the date', async (saved) => {
+    state.profile.exam_date = saved;
+    state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: saved } } as any;
+    await mount();
+    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('');
+    fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '7.0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ target_band: 7, exam_date: null }]);
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+  });
+
   it('saved but the reload failed: says it saved, never "Chưa lưu được"', async () => {
     state.profileFails = true;
     await mount();
@@ -397,6 +507,15 @@ describe('/progress', () => {
       'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.',
     );
     expect(screen.getByText('6.5').getAttribute('aria-describedby')).toBe(hint.id);
+  });
+
+  it('read-only view of a saved year 0026 says no date is set (item 1154)', async () => {
+    state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: '0026-12-30' } } as any;
+    state.patchError = Object.assign(new Error('HTTP 503'), { status: 503, detail: { error_code: 'feature_disabled', flag: 'profile_update' } });
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByText('Ngày thi dự kiến').nextElementSibling?.textContent).toBe('Chưa đặt');
   });
 
   it('another save failure keeps the form with a retry message', async () => {
@@ -489,5 +608,143 @@ describe('/progress', () => {
       if (saved === undefined) delete DATA['/api/mock-exams/my-sittings'];
       else DATA['/api/mock-exams/my-sittings'] = saved;
     }
+  });
+
+  // PROGRESS-ROW-RETRY-1 (mục 695): each failed row is read again on its own.
+  describe('"Thử lại" on a failed row', () => {
+    const LISTENING = '/api/student/skill-hub?skill=listening';
+    const settle = () => act(async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    const button = () => screen.getByRole('button', { name: 'Thử lại số liệu Listening' });
+    /** Holds the next Listening read until the returned function is called. */
+    const holdListening = () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      getWith.mockImplementation(async (path: string) => {
+        if (path !== LISTENING) return getWithImpl(path);
+        urls.push(path);
+        await gate;
+        return DATA[LISTENING];
+      });
+      return async () => { release(); await settle(); };
+    };
+
+    beforeEach(() => { state.failing = new Set([LISTENING]); });
+
+    it('reads only that skill once more and leaves the other rows alone', async () => {
+      await mount();
+      expect(screen.getByText('Chưa tải được số liệu Listening.')).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: /^Thử lại số liệu/ })).toHaveLength(1);
+      state.failing.clear();
+      urls.length = 0;
+      button().focus();
+      fireEvent.click(button());
+      await settle();
+      expect(urls).toEqual([LISTENING]);
+      expect(screen.getByText('5 bài đã làm')).toBeTruthy();
+      for (const text of ['12 buổi đã chấm', '2 bài đã nộp', '4 bài đã làm', '9 phiên Quick Check', '4 lượt luyện']) {
+        expect(screen.getByText(text)).toBeTruthy();
+      }
+      expect(screen.queryByText('Chưa tải được số liệu Listening.')).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Listening' }));
+    });
+
+    it('keeps the button, and the focus on it, when the second read fails too', async () => {
+      await mount();
+      button().focus();
+      fireEvent.click(button());
+      await settle();
+      expect(screen.getByText('Chưa tải được số liệu Listening.')).toBeTruthy();
+      expect(document.activeElement).toBe(button());
+      expect(button().getAttribute('aria-busy')).toBeNull();
+    });
+
+    it('stays in place while loading, and two clicks send one request', async () => {
+      await mount();
+      const release = holdListening();
+      urls.length = 0;
+      const el = button();
+      act(() => { el.click(); el.click(); });
+      expect(screen.getByRole('button', { name: 'Đang tải số liệu Listening' })).toBe(el);
+      expect(el.getAttribute('aria-busy')).toBe('true');
+      fireEvent.click(el);
+      await release();
+      expect(urls).toEqual([LISTENING]);
+      expect(screen.getByText('5 bài đã làm')).toBeTruthy();
+    });
+
+    it('does not take the focus from a learner who has moved on', async () => {
+      await mount();
+      const release = holdListening();
+      button().focus();
+      fireEvent.click(button());
+      const band = screen.getByLabelText('Band muốn đạt');
+      band.focus();
+      await release();
+      expect(screen.getByText('5 bài đã làm')).toBeTruthy();
+      expect(document.activeElement).toBe(band);
+    });
+
+    it('a row whose content has expired has no button', async () => {
+      state.failing.clear();
+      state.expired = new Set([LISTENING]);
+      await mount();
+      expect(screen.getByText('Bài này đã hết thời hạn xem.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Thử lại số liệu/ })).toBeNull();
+    });
+
+    it('a retry finds window.api that only became ready after the first load gave up', async () => {
+      vi.useFakeTimers();
+      try {
+        const api = (window as any).api;
+        delete (window as any).api;
+        render(<ProgressPage />);
+        await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+        expect(screen.getAllByRole('button', { name: /^Thử lại số liệu/ })).toHaveLength(6);
+        state.failing.clear();
+        fireEvent.click(button());
+        await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+        (window as any).api = api;
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+        expect(screen.getByText('5 bài đã làm')).toBeTruthy();
+        expect(urls).toEqual([LISTENING]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a read that never answers fails after 15 seconds, on first load and on retry', async () => {
+      vi.useFakeTimers();
+      try {
+        state.failing.clear();
+        getWith.mockImplementation(((path: string) => (path === LISTENING ? new Promise(() => {}) : getWithImpl(path))) as typeof getWithImpl);
+        render(<ProgressPage />);
+        await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+        expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
+        fireEvent.click(button());
+        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+        expect(screen.getByRole('button', { name: 'Đang tải số liệu Listening' })).toBeTruthy();
+        await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+        expect(button().getAttribute('aria-busy')).toBeNull();
+        getWith.mockImplementation(getWithImpl);
+        fireEvent.click(button());
+        await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+        expect(screen.getByText('5 bài đã làm')).toBeTruthy();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('drops a late reply after the account changes', async () => {
+      const view = render(<ProgressPage />);
+      await settle();
+      const release = holdListening();
+      fireEvent.click(button());
+      getWith.mockImplementation(getWithImpl);
+      state.auth = { status: 'signed-in', user: { id: 'B', email: 'b@x.test' } };
+      view.rerender(<ProgressPage />);
+      await release();
+      expect(screen.getByText('Chưa tải được số liệu Listening.')).toBeTruthy();
+      expect(screen.queryByText('5 bài đã làm')).toBeNull();
+    });
   });
 });

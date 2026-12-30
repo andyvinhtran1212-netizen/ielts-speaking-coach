@@ -18,7 +18,15 @@
     `mark_delivered` và `bulk_mark_delivered` truyền id từ `require_admin` (hôm
     nay hai route bỏ giá trị trả về đó).
 - Không gọi từ `essay_service.deliver_reviewed_essay` (thi thử) và từ
-  `fn_deliver_writing_essay_instant` (mig 384, bài `ai_instant`).
+  `fn_deliver_writing_essay_instant` (mig 384, bài `ai_instant`). Theo sửa đổi
+  FR-002/FR-006 ngày 30/12/2026, bài thi thử có dấu chấm mù hợp lệ (kỳ đã công
+  bố và bài đã trả) do lượt đối soát ghi sau khi trả bài thành cặp riêng đánh
+  dấu chấm mù: `teacher_*` là điểm lúc giáo viên lưu lần đầu (trước khi thấy
+  điểm máy), điểm máy là ảnh chụp mới nhất có trước lúc đó; sửa điểm/chấm lại
+  sau đó vẫn tính cặp và đếm riêng `"đã đổi sau khi thấy điểm máy"`. Số liệu
+  cặp mù và cặp thường tách riêng; người đọc thẳng cơ sở dữ liệu hay nhật ký
+  thì mã không chặn được. Bài thi thử không có dấu chấm mù vẫn bỏ qua. Số cặp
+  mù vẫn là 0 tới khi cờ chấm mù bật trên web thật (cần dòng duyệt riêng).
 - Script mới `backend/scripts/writing_score_pairs_reconcile.py` và file cron
   `backend/railway.score-pairs-reconcile.json` (chép khuôn
   `backend/railway.staff-security-sweep.json`).

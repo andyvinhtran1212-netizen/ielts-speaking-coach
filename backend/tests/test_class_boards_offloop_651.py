@@ -224,7 +224,8 @@ async def test_concurrent_tally_backfill_writes_once_and_both_responses_show_sub
         patch.object(mod, "_course_writing_count", return_value=(1, True)),
         patch.object(mod, "bank_has_mcq", return_value=False),
         patch.object(mod, "course_bank_is_multisection", return_value=False),
-        patch.object(mod, "course_required_sections", return_value=["writing"]),
+        # Đề đã nạp lại, không còn phần viết: ca duy nhất bảng còn tự thu bài (1170).
+        patch.object(mod, "course_required_sections", return_value=[]),
         patch.object(mod, "course_section_attempt_no", return_value=1),
         patch.object(mod, "course_hand_in_score", return_value=80),
         patch.object(mod, "mark_item_submitted", side_effect=racing_mark),
@@ -245,6 +246,35 @@ async def test_concurrent_tally_backfill_writes_once_and_both_responses_show_sub
         assert st["artifact_kind"] == "course_writing"
         assert st["artifact_id"] == "w-1"
         assert res["counts"]["submitted"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sections", [
+    pytest.param({"return_value": ["writing"]}, id="chi-phan-viet"),
+    pytest.param({"return_value": ["quiz", "writing"]}, id="chup-nhieu-phan-de-nay-mot-phan"),
+    pytest.param({"side_effect": RuntimeError("read failed")}, id="khong-doc-duoc-cac-phan"),
+])
+async def test_tally_leaves_a_writing_hand_in_to_the_reconciler(sections):
+    """1170: bài chưa thu thì để lượt đối chiếu quyết. Mở bảng tổng kết không được thu bài."""
+    tables, _ = _base_tables(skill="course", with_writing_backfill=True)
+    db = _RaceDB(tables)
+    with (
+        patch.object(mod, "require_admin", new=AsyncMock(return_value={"id": "admin-1"})),
+        patch.object(mod, "supabase_admin", db),
+        patch.object(mod, "reconcile_ledger_from_sessions", return_value=None),
+        patch.object(mod, "reconcile_test_attempts", return_value=None),
+        patch.object(mod, "reconcile_course_items", return_value=None),
+        patch.object(mod, "left_memberships_for_cohort", return_value={}),
+        patch.object(mod, "_course_writing_count", return_value=(1, True)),
+        patch.object(mod, "bank_has_mcq", return_value=False),
+        patch.object(mod, "course_bank_is_multisection", return_value=False),
+        patch.object(mod, "course_required_sections", **sections),
+        patch.object(mod, "course_section_attempt_no", return_value=1),
+    ):
+        res = await mod.assignment_tally("c-1", "a-1", "Bearer x")
+
+    assert db.submitted_writes == 0
+    assert res["counts"]["submitted"] == 0
 
 
 @pytest.mark.asyncio

@@ -230,9 +230,15 @@ def test_error_contracts_across_all_call_sites(monkeypatch, caplog, broken_table
     _wire_flashcards(monkeypatch, db)
 
     with caplog.at_level(logging.WARNING):
-        assert asyncio.run(fc.get_due_count(authorization="Bearer tok")) == {"count": 0}
-        assert asyncio.run(fc.get_stack("auto:due", authorization="Bearer tok"))["card_count"] == 0
-        assert asyncio.run(fc.get_stats(authorization="Bearer tok"))["due_now"] == 0
+        with pytest.raises(fc.HTTPException) as due_exc:
+            asyncio.run(fc.get_due_count(authorization="Bearer tok"))
+        assert due_exc.value.status_code == 503
+        due_stack = asyncio.run(fc.get_stack("auto:due", authorization="Bearer tok"))
+        assert due_stack["card_count"] is None
+        assert due_stack["count_failed"] is True
+        stats = asyncio.run(fc.get_stats(authorization="Bearer tok"))
+        assert stats["due_now"] is None
+        assert "due_now" in stats["failures"]
         if broken_table == "flashcard_reviews":
             home_vocab = sha._build_vocabulary(db, U1)
         else:
@@ -242,7 +248,8 @@ def test_error_contracts_across_all_call_sites(monkeypatch, caplog, broken_table
             monkeypatch.setattr(sha, "count_due_vocab", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("user_vocabulary unavailable")))
             home_vocab = sha._build_vocabulary(db, U1)
             db.broken.add("user_vocabulary")
-        assert home_vocab["flashcards_due"] == 0
+        assert home_vocab["flashcards_due"] is None
+        assert "flashcards_due" in home_vocab["unavailable"]
         assert home_vocab["primary_cta"] == "Xem từ vựng"
 
     assert any("due" in rec.getMessage() and "failed" in rec.getMessage() for rec in caplog.records)

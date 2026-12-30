@@ -27,9 +27,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from supabase import create_client
 
 from config import settings
-from database import supabase_admin
+from database import supabase_admin, user_client_options
 from routers.auth import get_supabase_user
 from services.feature_flags import is_flashcard_enabled
+from services.learner_write_lock import learner_write_lock
 from services.errors import clip_user_value
 from services.pg_search import (
     ilike_eq_any_filter,
@@ -39,6 +40,8 @@ from services.pg_search import (
 )
 from services.rate_limit import enforce_flashcard_rate_limit
 from services.flashcard_due import (
+    _DUE_REVIEW_PAGE,
+    _VOCAB_ID_CHUNK,
     count_due_vocab as _service_count_due_vocab,
     fetch_all_due_reviews as _fetch_all_due_reviews,
     fetch_eligible_due_vocab as _fetch_eligible_due_vocab,
@@ -103,7 +106,7 @@ def _user_sb(token: str):
     routers/exercises._user_sb — service-role MUST NOT be used on
     user-facing flashcard routes.
     """
-    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY)
+    client = create_client(settings.SUPABASE_URL, settings.SUPABASE_ANON_KEY, options=user_client_options())
     client.postgrest.auth(token)
     return client
 
@@ -258,9 +261,16 @@ def _apply_filter(builder, filter_config: dict):
     return builder
 
 
+_COUNT_ERROR_DETAIL = "Chưa đọc được số này. Tải lại trang để thử lại."
+
+
 def _count_user_vocab(sb, *, source_type: str | None = None,
-                      not_archived_only: bool = True) -> int:
-    """One-shot count helper used by the auto-stack list endpoint."""
+                      not_archived_only: bool = True) -> int | None:
+    """One-shot count helper used by the auto-stack list endpoint.
+
+    Returns ``None`` on a database read error so callers never disguise a
+    failure as an empty stack (mục 849 · D-1079).
+    """
     try:
         builder = _apply_flashcard_eligible_vocab(
             sb.table("user_vocabulary").select("id", count="exact")
@@ -271,62 +281,93 @@ def _count_user_vocab(sb, *, source_type: str | None = None,
         return int(res.count or 0)
     except Exception as e:
         logger.warning("[flashcards] vocab count failed: %s", e)
-        return 0
+        return None
 
 
-def _count_struggling_vocab(sb) -> int:
+def _count_struggling_vocab(sb) -> int | None:
     """
     Count of vocab the user has lapsed on at least once during flashcard
-    study.  This is what the redefined `auto:needs_review` stack counts —
-    NOT the count of `source_type='needs_review'` rows (those are AI
-    grammar verdicts, surfaced through the My Vocab triage flow instead).
-
-    Implementation: SELECT vocabulary_id FROM flashcard_reviews WHERE
-    lapse_count > 0, then dedupe against user_vocabulary so rows that are
-    archived, skipped, or still under triage (`source_type='needs_review'`)
-    don't appear in the queue length.  Both queries rely on the RLS
-    policies bound to the JWT-scoped `sb` client for ownership — same
-    pattern as the sibling `_count_user_vocab` helper above.
+    study.  Returns ``None`` on a database read error (mục 849 · D-1079).
     """
     try:
-        struggling = (
-            sb.table("flashcard_reviews")
-            .select("vocabulary_id")
-            .gt("lapse_count", 0)
-            .execute()
-        ).data or []
+        struggling: list[dict] = []
+        offset = 0
+        while True:
+            page = (
+                sb.table("flashcard_reviews")
+                .select("vocabulary_id")
+                .gt("lapse_count", 0)
+                .order("id", desc=False)
+                .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                .execute()
+            ).data or []
+            struggling.extend(page)
+            if len(page) < _DUE_REVIEW_PAGE:
+                break
+            offset += len(page)
     except Exception as e:
         logger.warning("[flashcards] struggling-review count failed: %s", e)
-        return 0
+        return None
 
-    vocab_ids = list({r.get("vocabulary_id") for r in struggling if r.get("vocabulary_id")})
+    vocab_ids = _ordered_due_vocab_ids(struggling)
     if not vocab_ids:
         return 0
 
     try:
-        rows = (
-            sb.table("user_vocabulary")
-            .select("id")
-            .in_("id", vocab_ids)
-            .eq("is_archived", False)
-            .eq("is_skipped", False)
-            .eq("is_pending", False)  # Sprint 10.4
-            .neq("source_type", "needs_review")
-            .execute()
-        ).data or []
+        rows: list[dict] = []
+        for start in range(0, len(vocab_ids), _VOCAB_ID_CHUNK):
+            chunk = vocab_ids[start : start + _VOCAB_ID_CHUNK]
+            page = (
+                sb.table("user_vocabulary")
+                .select("id")
+                .in_("id", chunk)
+                .eq("is_archived", False)
+                .eq("is_skipped", False)
+                .eq("is_pending", False)  # Sprint 10.4
+                .neq("source_type", "needs_review")
+                .execute()
+            ).data or []
+            rows.extend(page)
     except Exception as e:
         logger.warning("[flashcards] struggling-vocab resolve failed: %s", e)
-        return 0
+        return None
     return len(rows)
 
 
-def _count_due_vocab(sb, user_id: str) -> int:
-    """Shared sync count of eligible flashcards due in the current VN study day."""
+def _count_due_vocab(sb, user_id: str) -> int | None:
+    """Shared sync count of eligible flashcards due in the current VN study day.
+
+    Returns ``None`` on a database read error (mục 849 · D-1079).
+    """
     try:
         return _service_count_due_vocab(sb, user_id)
     except Exception as e:
         logger.warning("[flashcards] due-vocab count failed: %s", e)
-        return 0
+        return None
+class FlashcardStackItem(BaseModel):
+    id: str
+    name: str
+    type: str
+    card_count: int | None
+    count_failed: bool = False
+    filter_config: dict | None = None
+    created_at: str | None = None
+
+
+class FlashcardStackListResponse(BaseModel):
+    stacks: list[FlashcardStackItem]
+
+
+class FlashcardDueCountResponse(BaseModel):
+    count: int
+
+
+class FlashcardStatsResponse(BaseModel):
+    total_vocab: int | None
+    total_reviewed: int | None
+    due_now: int | None
+    manual_stacks: int | None
+    failures: list[str] = Field(default_factory=list)
 
 
 def _fetch_due_vocab_cards(sb, user_id: str) -> list[dict]:
@@ -533,7 +574,7 @@ def _review_upsert_payload(user_id: str, vocabulary_id: str, srs_state: dict) ->
 # ── Stack management endpoints (Step 3) ──────────────────────────────────────
 
 
-@user_router.get("/stacks")
+@user_router.get("/stacks", response_model=FlashcardStackListResponse)
 async def list_stacks(authorization: str | None = Header(default=None)):
     """
     Return the user's 3 virtual auto-stacks (with dynamic card counts) plus
@@ -549,6 +590,75 @@ async def list_stacks(authorization: str | None = Header(default=None)):
     )
 
 
+_STACK_COUNT_PAGE_SIZE = 1000
+_STACK_COUNT_MAX_PAGES = 50
+_STACK_COUNT_ID_CHUNK = 200
+
+
+def _count_eligible_manual_stack_cards(sb, stack_ids: list[str]) -> dict[str, int] | None:
+    """Count eligible cards across manual stacks without per-stack N+1 queries.
+
+    Uses the caller's RLS-scoped ``sb`` client and ``_apply_flashcard_eligible_vocab``
+    so archived, skipped, pending, and ``needs_review`` rows never inflate counts.
+    Returns ``None`` on any read failure, malformed response, or truncation cap so
+    callers report ``card_count=None, count_failed=True`` instead of silent ``0``.
+    """
+    if not stack_ids:
+        return {}
+    counts: dict[str, int] = {sid: 0 for sid in stack_ids}
+    seen_ids: set[str] = set()
+    try:
+        for idx in range(0, len(stack_ids), _STACK_COUNT_ID_CHUNK):
+            chunk = stack_ids[idx:idx + _STACK_COUNT_ID_CHUNK]
+            start = 0
+            completed = False
+            for _ in range(_STACK_COUNT_MAX_PAGES):
+                query = (
+                    _apply_flashcard_eligible_vocab(
+                        sb.table("flashcard_cards")
+                        .select("id, stack_id, user_vocabulary!inner(id)")
+                        .in_("stack_id", chunk),
+                        prefix="user_vocabulary.",
+                    )
+                    .order("id")
+                )
+                has_range = callable(getattr(query, "range", None))
+                if has_range:
+                    query = query.range(start, start + _STACK_COUNT_PAGE_SIZE - 1)
+                res = query.execute()
+                raw_rows = getattr(res, "data", None)
+                if not isinstance(raw_rows, list):
+                    logger.warning("[flashcards] grouped card count returned non-list data")
+                    return None
+                for card in raw_rows:
+                    if not isinstance(card, dict):
+                        logger.warning("[flashcards] grouped card count returned malformed row")
+                        return None
+                    cid = card.get("id")
+                    if cid is not None:
+                        cid_str = str(cid)
+                        if cid_str in seen_ids:
+                            continue
+                        seen_ids.add(cid_str)
+                    sid = card.get("stack_id")
+                    if sid in counts:
+                        counts[sid] += 1
+                if not has_range or len(raw_rows) < _STACK_COUNT_PAGE_SIZE:
+                    completed = True
+                    break
+                start += _STACK_COUNT_PAGE_SIZE
+            if not completed:
+                logger.warning(
+                    "[flashcards] grouped card count hit max_pages=%d; failing closed",
+                    _STACK_COUNT_MAX_PAGES,
+                )
+                return None
+    except Exception as e:
+        logger.warning("[flashcards] grouped manual stack card count failed: %s", e)
+        return None
+    return counts
+
+
 def _list_stacks_sync(user_id: str, token: str):
     _require_flashcards_enabled(user_id)
     sb = _user_sb(token)
@@ -560,33 +670,37 @@ def _list_stacks_sync(user_id: str, token: str):
     # study — i.e. SRS struggle, where re-study is the right intervention.
     due_count = _count_due_vocab(sb, user_id)
     all_count = _count_user_vocab(sb)
-    recent_count = min(_RECENT_LIMIT, all_count)
+    recent_count = min(_RECENT_LIMIT, all_count) if all_count is not None else None
     needs_review_count = _count_struggling_vocab(sb)
 
     auto_stacks = [
         {
-            "id":         "auto:due",
-            "name":       _AUTO_STACK_NAMES["auto:due"],
-            "type":       "auto",
-            "card_count": due_count,
+            "id":           "auto:due",
+            "name":         _AUTO_STACK_NAMES["auto:due"],
+            "type":         "auto",
+            "card_count":   due_count,
+            "count_failed": due_count is None,
         },
         {
-            "id":         "auto:all_vocab",
-            "name":       _AUTO_STACK_NAMES["auto:all_vocab"],
-            "type":       "auto",
-            "card_count": all_count,
+            "id":           "auto:all_vocab",
+            "name":         _AUTO_STACK_NAMES["auto:all_vocab"],
+            "type":         "auto",
+            "card_count":   all_count,
+            "count_failed": all_count is None,
         },
         {
-            "id":         "auto:recent",
-            "name":       _AUTO_STACK_NAMES["auto:recent"],
-            "type":       "auto",
-            "card_count": recent_count,
+            "id":           "auto:recent",
+            "name":         _AUTO_STACK_NAMES["auto:recent"],
+            "type":         "auto",
+            "card_count":   recent_count,
+            "count_failed": recent_count is None,
         },
         {
-            "id":         "auto:needs_review",
-            "name":       _AUTO_STACK_NAMES["auto:needs_review"],
-            "type":       "auto",
-            "card_count": needs_review_count,
+            "id":           "auto:needs_review",
+            "name":         _AUTO_STACK_NAMES["auto:needs_review"],
+            "type":         "auto",
+            "card_count":   needs_review_count,
+            "count_failed": needs_review_count is None,
         },
     ]
 
@@ -602,32 +716,25 @@ def _list_stacks_sync(user_id: str, token: str):
         logger.error("[flashcards] list_stacks select failed: %s", e)
         raise HTTPException(500, "Could not load stacks.")
 
+    stack_ids = [row["id"] for row in rows]
+    counts_by_stack = _count_eligible_manual_stack_cards(sb, stack_ids)
+
     manual_stacks: list[dict] = []
     for row in rows:
-        # Per-stack card_count via flashcard_cards count.  N+1 looks scary at
-        # first glance but a typical user has well under 20 manual stacks
-        # and each count is a cheap index lookup.  If this becomes hot we
-        # can switch to a single grouped RPC.
-        try:
-            cnt = (
-                _apply_flashcard_eligible_vocab(
-                    sb.table("flashcard_cards")
-                    .select("id, user_vocabulary!inner(id)", count="exact")
-                    .eq("stack_id", row["id"]),
-                    prefix="user_vocabulary.",
-                )
-                .limit(1)
-                .execute()
-            ).count or 0
-        except Exception as e:
-            logger.warning("[flashcards] card count failed stack=%s: %s", row["id"], e)
-            cnt = 0
+        sid = row["id"]
+        if counts_by_stack is None or sid not in counts_by_stack:
+            cnt = None
+            count_failed = True
+        else:
+            cnt = counts_by_stack[sid]
+            count_failed = False
         manual_stacks.append({
-            "id":         row["id"],
-            "name":       row["name"],
-            "type":       row.get("type") or "manual",
-            "card_count": int(cnt),
-            "created_at": row.get("created_at"),
+            "id":           sid,
+            "name":         row["name"],
+            "type":         row.get("type") or "manual",
+            "card_count":   cnt,
+            "count_failed": count_failed,
+            "created_at":   row.get("created_at"),
         })
 
     return {"stacks": auto_stacks + manual_stacks}
@@ -659,7 +766,7 @@ def _list_vocab_topics_sync(user_id: str, token: str):
     _require_flashcards_enabled(user_id)
     sb = _user_sb(token)
 
-    topics: list[str] = []
+    topics: list[str] | None = []
     try:
         # PostgREST has no DISTINCT; pull the column and de-dupe in Python.
         # Safe — total cardinality is small (one row per session topic per user).
@@ -679,8 +786,9 @@ def _list_vocab_topics_sync(user_id: str, token: str):
         topics.sort()
     except Exception as e:
         logger.warning("[flashcards] list_vocab_topics topics failed: %s", e)
+        topics = None
 
-    has_uncategorized = False
+    has_uncategorized: bool | None = False
     try:
         # limit=1 + count="exact" = "is there at least one row?" without
         # materialising the whole set.  Same trick used by /due/count.
@@ -695,6 +803,7 @@ def _list_vocab_topics_sync(user_id: str, token: str):
         has_uncategorized = int(nul.count or 0) > 0
     except Exception as e:
         logger.warning("[flashcards] list_vocab_topics null-probe failed: %s", e)
+        has_uncategorized = None
 
     return {"topics": topics, "has_uncategorized": has_uncategorized}
 
@@ -830,7 +939,7 @@ def _create_stack_sync(user_id: str, token: str, body: CreateStackRequest):
     }
 
 
-@user_router.get("/stacks/{stack_id}")
+@user_router.get("/stacks/{stack_id}", response_model=FlashcardStackItem)
 async def get_stack(
     stack_id: str,
     authorization: str | None = Header(default=None),
@@ -859,16 +968,18 @@ def _get_stack_sync(user_id: str, token: str, stack_id: str):
         elif stack_id == "auto:all_vocab":
             count = _count_user_vocab(sb)
         elif stack_id == "auto:recent":
-            count = min(_RECENT_LIMIT, _count_user_vocab(sb))
+            all_cnt = _count_user_vocab(sb)
+            count = min(_RECENT_LIMIT, all_cnt) if all_cnt is not None else None
         elif stack_id == "auto:needs_review":
             count = _count_struggling_vocab(sb)
         else:
             raise HTTPException(404, "Stack not found.")
         return {
-            "id":         stack_id,
-            "name":       _AUTO_STACK_NAMES[stack_id],
-            "type":       "auto",
-            "card_count": count,
+            "id":           stack_id,
+            "name":         _AUTO_STACK_NAMES[stack_id],
+            "type":         "auto",
+            "card_count":   count,
+            "count_failed": count is None,
         }
 
     # Persisted stack — RLS hides other users' rows so an empty result == 404.
@@ -887,8 +998,9 @@ def _get_stack_sync(user_id: str, token: str, stack_id: str):
     if not res.data:
         raise HTTPException(404, "Stack not found.")
     row = res.data[0]
+    count_failed = False
     try:
-        cnt = (
+        cnt: int | None = int((
             _apply_flashcard_eligible_vocab(
                 sb.table("flashcard_cards")
                 .select("id, user_vocabulary!inner(id)", count="exact")
@@ -897,15 +1009,18 @@ def _get_stack_sync(user_id: str, token: str, stack_id: str):
             )
             .limit(1)
             .execute()
-        ).count or 0
-    except Exception:
-        cnt = 0
+        ).count or 0)
+    except Exception as e:
+        logger.warning("[flashcards] get_stack count failed id=%s: %s", stack_id, e)
+        cnt = None
+        count_failed = True
     return {
         "id":            row["id"],
         "name":          row["name"],
         "type":          row.get("type") or "manual",
         "filter_config": row.get("filter_config"),
-        "card_count":    int(cnt),
+        "card_count":    cnt,
+        "count_failed":  count_failed,
         "created_at":    row.get("created_at"),
     }
 
@@ -969,21 +1084,27 @@ def _fetch_reviews_by_vocab(sb, vocab_ids: list[str]) -> dict[str, dict]:
     Bulk-fetch flashcard_reviews for a set of vocabulary ids and return as
     a {vocab_id: review_row} map.  RLS scopes to the caller's rows so this
     can never leak another user's SRS state.
+
+    Chunks by ``_VOCAB_ID_CHUNK`` to stay under PostgREST URL limits and
+    raises on DB errors instead of swallowing them (mục 836 đợt 2).
     """
-    if not vocab_ids:
+    deduped = list(dict.fromkeys(vid for vid in vocab_ids if vid))
+    if not deduped:
         return {}
-    try:
+    out: dict[str, dict] = {}
+    for start in range(0, len(deduped), _VOCAB_ID_CHUNK):
+        chunk = deduped[start : start + _VOCAB_ID_CHUNK]
         res = (
             sb.table("flashcard_reviews")
             .select("vocabulary_id, interval_days, ease_factor, review_count, "
                     "lapse_count, last_reviewed_at, next_review_at")
-            .in_("vocabulary_id", vocab_ids)
+            .in_("vocabulary_id", chunk)
             .execute()
         )
-    except Exception as e:
-        logger.warning("[flashcards] reviews bulk-fetch failed: %s", e)
-        return {}
-    return {row["vocabulary_id"]: row for row in (res.data or []) if row.get("vocabulary_id")}
+        for row in (res.data or []):
+            if row.get("vocabulary_id"):
+                out[row["vocabulary_id"]] = row
+    return out
 
 
 @user_router.get("/stacks/{stack_id}/cards")
@@ -1018,7 +1139,7 @@ def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
     try:
         if stack_id.startswith("auto:"):
             if not _is_auto_stack_id(stack_id):
-                raise HTTPException(404, "Stack not found.")
+                raise HTTPException(404, "Bộ thẻ này không tồn tại.")
 
             if stack_id == "auto:due":
                 vocab_rows = _fetch_due_vocab_cards(sb, user_id)
@@ -1033,32 +1154,44 @@ def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
                 # `_VOCAB_FIELDS` doesn't include the SRS columns, so we
                 # fetch reviews separately and merge below in the same
                 # `_fetch_reviews_by_vocab` step the manual-stack path uses.
-                review_rows = (
-                    sb.table("flashcard_reviews")
-                    .select("vocabulary_id, lapse_count, ease_factor")
-                    .gt("lapse_count", 0)
-                    .order("lapse_count", desc=True)
-                    .order("ease_factor", desc=False)
-                    .execute()
-                ).data or []
-                vocab_ids = [r["vocabulary_id"] for r in review_rows
-                             if r.get("vocabulary_id")]
+                review_rows: list[dict] = []
+                offset = 0
+                while True:
+                    page = (
+                        sb.table("flashcard_reviews")
+                        .select("vocabulary_id, lapse_count, ease_factor")
+                        .gt("lapse_count", 0)
+                        .order("lapse_count", desc=True)
+                        .order("ease_factor", desc=False)
+                        .order("id", desc=False)
+                        .range(offset, offset + _DUE_REVIEW_PAGE - 1)
+                        .execute()
+                    ).data or []
+                    review_rows.extend(page)
+                    if len(page) < _DUE_REVIEW_PAGE:
+                        break
+                    offset += len(page)
+                vocab_ids = _ordered_due_vocab_ids(review_rows)
                 if not vocab_ids:
                     vocab_rows = []
                 else:
-                    fetched = (
-                        _apply_flashcard_eligible_vocab(
-                            sb.table("user_vocabulary").select(_VOCAB_FIELDS)
-                            .in_("id", vocab_ids)
-                        )
-                        .execute()
-                    ).data or []
+                    fetched: list[dict] = []
+                    for start in range(0, len(vocab_ids), _VOCAB_ID_CHUNK):
+                        chunk = vocab_ids[start : start + _VOCAB_ID_CHUNK]
+                        page = (
+                            _apply_flashcard_eligible_vocab(
+                                sb.table("user_vocabulary").select(_VOCAB_FIELDS)
+                                .in_("id", chunk)
+                            )
+                            .execute()
+                        ).data or []
+                        fetched.extend(page)
                     # Preserve the lapse-priority ordering by re-keying.
                     by_id = {v["id"]: v for v in fetched if v.get("id")}
                     vocab_rows = [by_id[vid] for vid in vocab_ids if vid in by_id]
             else:
                 if stack_id not in ("auto:all_vocab", "auto:recent"):
-                    raise HTTPException(404, "Stack not found.")
+                    raise HTTPException(404, "Bộ thẻ này không tồn tại.")
                 builder = _apply_flashcard_eligible_vocab(
                     sb.table("user_vocabulary").select(_VOCAB_FIELDS)
                 )
@@ -1079,7 +1212,7 @@ def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
                 .execute()
             )
             if not stack.data:
-                raise HTTPException(404, "Stack not found.")
+                raise HTTPException(404, "Bộ thẻ này không tồn tại.")
             cards = (
                 _apply_flashcard_eligible_vocab(
                     sb.table("flashcard_cards")
@@ -1097,7 +1230,11 @@ def _list_cards_in_stack_sync(user_id: str, token: str, stack_id: str):
         logger.error("[flashcards] list_cards_in_stack failed stack=%s: %s", stack_id, e)
         raise HTTPException(500, "Could not load cards.")
 
-    review_map = _fetch_reviews_by_vocab(sb, [r["id"] for r in vocab_rows if r.get("id")])
+    try:
+        review_map = _fetch_reviews_by_vocab(sb, [r["id"] for r in vocab_rows if r.get("id")])
+    except Exception as e:
+        logger.error("[flashcards] list_cards_in_stack reviews fetch failed stack=%s: %s", stack_id, e)
+        raise HTTPException(500, "Could not load cards.")
     return {
         "stack_id": stack_id,
         "cards":    _with_audio(
@@ -1312,7 +1449,7 @@ def _get_due_cards_sync(user_id: str, token: str, limit: int):
     return {"cards": _with_audio(cards)}
 
 
-@user_router.get("/due/count")
+@user_router.get("/due/count", response_model=FlashcardDueCountResponse)
 async def get_due_count(authorization: str | None = Header(default=None)):
     """
     Lightweight counter for the dashboard "X thẻ đến hạn" badge — separate
@@ -1329,7 +1466,10 @@ async def get_due_count(authorization: str | None = Header(default=None)):
 def _get_due_count_sync(user_id: str, token: str):
     _require_flashcards_enabled(user_id)
     sb = _user_sb(token)
-    return {"count": _count_due_vocab(sb, user_id)}
+    count = _count_due_vocab(sb, user_id)
+    if count is None:
+        raise HTTPException(503, _COUNT_ERROR_DETAIL)
+    return {"count": count}
 
 
 def _load_review_receipt(sb, user_id: str, client_review_id: str) -> dict | None:
@@ -1405,14 +1545,57 @@ def _submit_review_sync(
     _require_flashcards_enabled(user_id)
     sb = _user_sb(token)
 
-    # A persisted key is a replay, so it must bypass the daily cap (otherwise a
-    # lost ACK on review #500 could never be recovered). A reused key with
-    # different input is rejected before any SRS work.
+    # Serialize per-user review writes on the same user_id key used by D1 attempts
+    # (Mục 1144 · D-1480); kp_evidence stays outside the lock.
     client_review_id = str(body.client_review_id) if body.client_review_id else str(uuid.uuid4())
+    with learner_write_lock(str(user_id)):
+        rpc_res, headword = _submit_review_locked(
+            sb, user_id, vocab_id, body, client_review_id,
+        )
+
+    # ── Phase 1: a self-rating is a direct recall signal on the word's vocab KP
+    # (source=srs_review, +1 good/easy, -1 again/hard). Best-effort — the helper
+    # swallows all errors (no-op until migrations 128/129 land, and skips words
+    # with no matching vocab_card KP), so it never affects the review response.
+    persisted = (rpc_res.data or [None])[0] if isinstance(rpc_res.data, list) else rpc_res.data
+    if not isinstance(persisted, dict):
+        logger.error("[flashcards] review RPC returned no receipt vocab=%s", vocab_id)
+        raise HTTPException(500, "Could not confirm saved review.")
+
+    replayed = persisted.get("replayed")
+    if not isinstance(replayed, bool):
+        logger.error("[flashcards] review RPC returned invalid replay flag vocab=%s", vocab_id)
+        raise HTTPException(500, "Could not confirm saved review.")
+
+    if not replayed:
+        kp_evidence.record_srs_review(
+            user_id, headword, body.rating,
+            context={"vocabulary_id": vocab_id})
+
+    # Prefer the authoritative persisted row (server-incremented review_count)
+    # for the response; fall back to the Python state if the RPC returned nothing.
+    return {
+        "vocab_id":       vocab_id,
+        "status":         "success",
+        "replayed":       replayed,
+        "next_review_at": persisted.get("next_review_at"),
+        "interval_days":  persisted.get("interval_days"),
+        "ease_factor":    persisted.get("ease_factor"),
+        "review_count":   persisted.get("review_count"),
+    }
+
+
+def _submit_review_locked(
+    sb,
+    user_id: str,
+    vocab_id: str,
+    body: ReviewRequest,
+    client_review_id: str,
+):
     existing_receipt = _load_review_receipt(sb, user_id, client_review_id) if body.client_review_id else None
     if existing_receipt:
         if _review_receipt_conflicts(existing_receipt, vocab_id, body.rating):
-            raise HTTPException(409, "client_review_id is already bound to different input.")
+            raise HTTPException(409, "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp.")
     else:
         try:
             enforce_flashcard_rate_limit(
@@ -1429,7 +1612,7 @@ def _submit_review_sync(
             if not existing_receipt:
                 raise
             if _review_receipt_conflicts(existing_receipt, vocab_id, body.rating):
-                raise HTTPException(409, "client_review_id is already bound to different input.")
+                raise HTTPException(409, "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp.")
 
     # Confirm the vocab belongs to the caller before writing review state.
     try:
@@ -1445,7 +1628,7 @@ def _submit_review_sync(
         logger.error("[flashcards] review vocab check failed: %s", e)
         raise HTTPException(500, "Could not record review.")
     if not v_check.data:
-        raise HTTPException(404, "Vocabulary entry not found.")
+        raise HTTPException(404, "Từ này không còn trong sổ từ của bạn.")
 
     # Existing review row, or defaults on first review.
     try:
@@ -1508,43 +1691,14 @@ def _submit_review_sync(
         }).execute()
     except Exception as e:
         if _is_review_idempotency_conflict(e):
-            raise HTTPException(409, "client_review_id is already bound to different input.")
+            raise HTTPException(409, "Thẻ này đã được lưu với mức đánh giá khác. Tải lại trang để ôn tiếp.")
         logger.error("[flashcards] review RPC failed: %s", e)
         raise HTTPException(500, "Could not save review.")
 
-    # ── Phase 1: a self-rating is a direct recall signal on the word's vocab KP
-    # (source=srs_review, +1 good/easy, -1 again/hard). Best-effort — the helper
-    # swallows all errors (no-op until migrations 128/129 land, and skips words
-    # with no matching vocab_card KP), so it never affects the review response.
-    persisted = (rpc_res.data or [None])[0] if isinstance(rpc_res.data, list) else rpc_res.data
-    if not isinstance(persisted, dict):
-        logger.error("[flashcards] review RPC returned no receipt vocab=%s", vocab_id)
-        raise HTTPException(500, "Could not confirm saved review.")
-
-    replayed = persisted.get("replayed")
-    if not isinstance(replayed, bool):
-        logger.error("[flashcards] review RPC returned invalid replay flag vocab=%s", vocab_id)
-        raise HTTPException(500, "Could not confirm saved review.")
-
-    if not replayed:
-        kp_evidence.record_srs_review(
-            user_id, (v_check.data[0] or {}).get("headword"), body.rating,
-            context={"vocabulary_id": vocab_id})
-
-    # Prefer the authoritative persisted row (server-incremented review_count)
-    # for the response; fall back to the Python state if the RPC returned nothing.
-    return {
-        "vocab_id":       vocab_id,
-        "status":         "success",
-        "replayed":       replayed,
-        "next_review_at": persisted.get("next_review_at"),
-        "interval_days":  persisted.get("interval_days"),
-        "ease_factor":    persisted.get("ease_factor"),
-        "review_count":   persisted.get("review_count"),
-    }
+    return rpc_res, (v_check.data[0] or {}).get("headword")
 
 
-@user_router.get("/stats")
+@user_router.get("/stats", response_model=FlashcardStatsResponse)
 async def get_stats(authorization: str | None = Header(default=None)):
     """
     Summary stats for the flashcards landing page.  Cheap counts only —
@@ -1562,7 +1716,7 @@ def _get_stats_sync(user_id: str, token: str):
     _require_flashcards_enabled(user_id)
     sb = _user_sb(token)
 
-    def _count(table: str, **filters) -> int:
+    def _count(table: str, **filters) -> int | None:
         try:
             b = sb.table(table).select("id", count="exact")
             for k, v in filters.items():
@@ -1575,11 +1729,25 @@ def _get_stats_sync(user_id: str, token: str):
             return int((b.limit(1).execute()).count or 0)
         except Exception as e:
             logger.warning("[flashcards] stats %s count failed: %s", table, e)
-            return 0
+            return None
 
+    total_vocab = _count("user_vocabulary", is_archived=False)
+    total_reviewed = _count("flashcard_reviews")
+    due_now = _count_due_vocab(sb, user_id)
+    manual_stacks = _count("flashcard_stacks")
+    failures = [
+        name for name, value in (
+            ("total_vocab", total_vocab),
+            ("total_reviewed", total_reviewed),
+            ("due_now", due_now),
+            ("manual_stacks", manual_stacks),
+        )
+        if value is None
+    ]
     return {
-        "total_vocab":     _count("user_vocabulary", is_archived=False),
-        "total_reviewed":  _count("flashcard_reviews"),
-        "due_now":         _count_due_vocab(sb, user_id),
-        "manual_stacks":   _count("flashcard_stacks"),
+        "total_vocab":     total_vocab,
+        "total_reviewed":  total_reviewed,
+        "due_now":         due_now,
+        "manual_stacks":   manual_stacks,
+        "failures":        failures,
     }

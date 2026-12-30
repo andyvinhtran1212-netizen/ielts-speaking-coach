@@ -9,7 +9,6 @@ GET /sessions/{session_id}/export/pdf
 
 import asyncio
 import logging
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -17,10 +16,22 @@ from fastapi.responses import StreamingResponse
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from services.pdf_generator import generate_session_pdf
+from services.study_day import vn_today
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["export"])
+
+
+def _lookup_owned_session_sync(session_id: str, user_id: str):
+    return (
+        supabase_admin.table("sessions")
+        .select("id, started_at, sitting_id")
+        .eq("id", session_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
 
 
 @router.get("/sessions/{session_id}/export/pdf")
@@ -38,16 +49,9 @@ async def export_session_pdf(
     auth_user = await get_supabase_user(authorization)
     user_id   = auth_user["id"]
 
-    # ── Ownership check ────────────────────────────────────────────────────────
+    # ── Ownership check (off event loop) ──────────────────────────────────────
     try:
-        s_res = (
-            supabase_admin.table("sessions")
-            .select("id, started_at, sitting_id")
-            .eq("id", session_id)
-            .eq("user_id", user_id)
-            .limit(1)
-            .execute()
-        )
+        s_res = await asyncio.to_thread(_lookup_owned_session_sync, session_id, user_id)
     except Exception as exc:
         logger.error("[export] session lookup failed session=%s: %s", session_id, exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi kiểm tra session. Vui lòng thử lại.") from None
@@ -72,7 +76,7 @@ async def export_session_pdf(
         raise HTTPException(500, "Không thể tạo PDF. Vui lòng thử lại.") from None
 
     # ── Filename ───────────────────────────────────────────────────────────────
-    date_tag = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    date_tag = vn_today().isoformat()
     filename = f"IELTS_Report_{date_tag}.pdf"
 
     return StreamingResponse(

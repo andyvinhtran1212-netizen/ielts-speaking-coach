@@ -380,6 +380,11 @@ async def _content_window_closed(student: dict) -> bool:
     return retention_policy.window_closed(window)
 
 
+def _sitting_ref(value: Any) -> Optional[str]:
+    """The sitting id as text; ``None`` for an essay outside a mock exam."""
+    return str(value or "").strip() or None
+
+
 def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
     try:
         result = (
@@ -388,7 +393,7 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
                 "is_flagged, flag_reasons, sitting_id, hide_subbands, "
-                "self_practice_committed"
+                "grading_skipped_at, self_practice_committed"
             )
             .eq("student_id", student_id)
             .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -403,7 +408,8 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
                     .select(
                         "id, task_type, prompt_text, status, "
                         "created_at, delivered_at, student_first_viewed_at, "
-                        "is_flagged, flag_reasons, sitting_id, hide_subbands"
+                        "is_flagged, flag_reasons, sitting_id, hide_subbands, "
+                        "grading_skipped_at"
                     )
                     .eq("student_id", student_id)
                     .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -515,6 +521,12 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
             # True: a mock-exam essay not released yet, or its release could not
             # be confirmed. Tells it apart from a band that failed to load.
             "result_sealed":      is_row_sealed,
+            # The mock sitting, only once its results are public: the learner
+            # opens the mock result sheet from it.
+            "mock_sitting_id":    None if is_row_sealed else _sitting_ref(e.get("sitting_id")),
+            # The admin decided not to grade this essay. False while sealed: the
+            # learner must not learn of that decision before the release.
+            "grading_skipped":    bool(e.get("grading_skipped_at")) and not is_row_sealed,
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
             "has_new_feedback":   (
                 False
@@ -582,15 +594,19 @@ class MyEssayDetailOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     essay: dict = Field(description=(
-        "The essay row. Besides its columns it carries two read-only keys: "
+        "The essay row. Besides its columns it carries three read-only keys: "
         "'review_mode' ('ai_instant' = the AI grade is released at once, "
         "'teacher_review' = a teacher releases it; null = the setting is empty, "
-        "the class/admin flow; the key is absent when it could not be read) and "
+        "the class/admin flow; the key is absent when it could not be read), "
         "'credit_source' ('online' or 'class': where the grading credit came "
-        "from; null when unknown or the essay holds no credit)."
+        "from; null when unknown or the essay holds no credit) and "
+        "'mock_sitting_id' (the mock exam sitting the essay was written in; "
+        "null for any other essay)."
     ))
     feedback: Optional[MyEssayFeedbackOut]
     instructor_note: Optional[str]
+    feedback_unavailable: bool = False
+    instructor_note_unavailable: bool = False
 
 
 def _is_ai_source(source) -> bool:
@@ -689,7 +705,8 @@ def _essay_review_meta(essay_id: str, student_id: str) -> tuple[Any, Optional[st
     return review_mode, credits.fetch_writing_credit_source(essay_id)
 
 
-def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optional[str], dict]:
+def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optional[str], dict, dict]:
+    """Return (essay, feedback, instructor_note, retry_meta, unavailable flags)."""
     try:
         essay_result = (
             supabase_admin.table("writing_essays")
@@ -749,6 +766,7 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
             db=supabase_admin,
         ):
             raise HTTPException(status_code=409, detail="Kết quả thi thử chưa công bố.")
+    essay["mock_sitting_id"] = _sitting_ref(sitting_id)
 
     # R2b — opening a delivered essay clears its "Mới" badge. Idempotent
     # (only stamps when still NULL, via the .is_ guard) + best-effort (a
@@ -764,6 +782,8 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
 
     feedback = None
     instructor_note = None
+    feedback_unavailable = False
+    instructor_note_unavailable = False
     if essay.get("status") == "delivered":
         try:
             fb_result = (
@@ -796,6 +816,7 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
             # detail — return the essay with feedback=None so the UI
             # can render the body and a "feedback temporarily
             # unavailable" affordance.
+            feedback_unavailable = True
             logger.warning(
                 "[writing-student] feedback fetch failed essay=%s: %s",
                 essay_id, e,
@@ -821,6 +842,7 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
                     note_result.data[0].get("instructor_note") or None
                 )
         except Exception as e:
+            instructor_note_unavailable = True
             logger.warning(
                 "[writing-student] note fetch failed essay=%s: %s",
                 essay_id, e,
@@ -841,7 +863,11 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
     )
     essay.update(retry_meta)
     attach_signed_image_urls([essay])   # ownership checked by the SELECT above
-    return essay, feedback, instructor_note, retry_meta
+    unavailable = {
+        "feedback_unavailable":        feedback_unavailable,
+        "instructor_note_unavailable": instructor_note_unavailable,
+    }
+    return essay, feedback, instructor_note, retry_meta, unavailable
 
 
 @router.get("/my-essays/{essay_id}", response_model=MyEssayDetailOut)
@@ -864,7 +890,7 @@ async def get_my_essay(
     """
     if await _content_window_closed(student):
         raise HTTPException(status_code=410, detail=_CONTENT_EXPIRED)
-    essay, feedback, instructor_note, retry_meta = await asyncio.to_thread(
+    essay, feedback, instructor_note, retry_meta, unavailable = await asyncio.to_thread(
         _get_my_essay_sync, essay_id, student,
     )
     if (
@@ -881,6 +907,7 @@ async def get_my_essay(
         "essay":           essay,
         "feedback":        feedback,
         "instructor_note": instructor_note,
+        **unavailable,
     }
 
 
@@ -1805,7 +1832,10 @@ def _resolve_active_assignment(student_id: str, assignment_id: str) -> dict:
     return _effective_writing_renderer(r.data[0])
 
 
-def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> list[dict]:
+def _list_my_assignments_sync(
+    student_id: str, status_filter: Optional[str],
+) -> tuple[list[dict], bool]:
+    """Return (annotated assignments, whether the drafts read failed)."""
     q = (
         supabase_admin.table("writing_assignments")
         .select(
@@ -1834,6 +1864,7 @@ def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> 
 
     # Batch draft lookup keyed by assignment_id — saves N round-trips.
     drafts_by_assignment: dict[str, dict] = {}
+    drafts_unavailable = False
     if assignments:
         try:
             d = (
@@ -1848,6 +1879,7 @@ def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> 
                     drafts_by_assignment[aid] = row
         except Exception as exc:
             # Non-fatal: drafts annotation is a UX hint, not load-bearing.
+            drafts_unavailable = True
             logger.warning(
                 "[writing-student] drafts batch failed student=%s: %s",
                 student_id, exc,
@@ -1873,13 +1905,14 @@ def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> 
         d = drafts_by_assignment.get(a["id"])
         annotated.append({
             **a,
-            "has_draft":         d is not None,
-            "draft_word_count":  (d or {}).get("word_count", 0),
-            "draft_updated_at":  (d or {}).get("updated_at"),
+            "has_draft":            None if drafts_unavailable else (d is not None),
+            "draft_word_count":     None if drafts_unavailable else (d or {}).get("word_count", 0),
+            "draft_updated_at":     None if drafts_unavailable else (d or {}).get("updated_at"),
+            "drafts_unavailable": drafts_unavailable,
             **_class_archive_fields(a, cohort_rows.get(str(a.get("cohort_id") or ""))),
         })
     attach_signed_image_urls([a.get("writing_prompts") for a in annotated])
-    return annotated
+    return annotated, drafts_unavailable
 
 
 @router.get("/my-assignments")
@@ -1897,10 +1930,13 @@ async def list_my_assignments(
     `writing_drafts`, which the UI uses to surface "📝 Bản nháp: 250
     từ" without N+1 fetches.
     """
-    annotated = await asyncio.to_thread(_list_my_assignments_sync, student["id"], status_filter)
+    annotated, drafts_unavailable = await asyncio.to_thread(
+        _list_my_assignments_sync, student["id"], status_filter,
+    )
     return {
         "student": _dashboard_student(student),
         "assignments": annotated,
+        "drafts_unavailable": drafts_unavailable,
     }
 
 
@@ -3742,7 +3778,9 @@ async def create_or_resume_writing_self_practice_session(
 ):
     response.headers["Cache-Control"] = "private, no-store"
     auth_user = await get_supabase_user(authorization)
-    await ablock_new_work()
+    await ablock_new_work_unless_resuming(
+        lambda: writing_self_practice.has_active_session_for_prompt_sync(auth_user, str(body.prompt_id))
+    )
     return await writing_self_practice.create_or_resume_session(auth_user, str(body.prompt_id))
 
 

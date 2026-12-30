@@ -19,6 +19,14 @@ from services import student_today as st
 NOW = datetime(2026, 11, 23, 3, 0, tzinfo=timezone.utc)  # 10:00 in Vietnam
 
 
+@pytest.fixture(autouse=True)
+def _no_retention_flag_read(monkeypatch):
+    """The flag lives in the database; a test that needs it on patches it again."""
+    from services import retention_policy
+
+    monkeypatch.setattr(retention_policy, "enabled", lambda: False)
+
+
 def _iso(dt):
     return dt.isoformat()
 
@@ -154,6 +162,7 @@ def _run_today(db, monkeypatch, *, assigned=(False, [], False), assigned_error=N
     # degraded, D-337 HOLD), so these tests pin it to "read fine, no lesson"
     # instead of letting it reach the real client.
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     return asyncio.run(st.get_today_concurrent(lambda: db, "u-1", name="Minh Anh", now=NOW))
 
 
@@ -534,6 +543,48 @@ def test_three_results_same_instant_show_two_then_one_then_zero():
     assert cursors[2] is None
 
 
+@pytest.mark.parametrize("flag, ended_days_ago, membership, shown", [
+    (True, 46, [], False),       # the result page answers 410 from here on
+    (True, 44, [], True),        # still inside the 45 days
+    (True, 46, ["c-1"], True),   # still in a class: nothing is hidden
+    (False, 46, [], True),
+    (None, 46, [], True),        # the window cannot be read
+])
+def test_new_results_follow_the_content_window(monkeypatch, flag, ended_days_ago, membership, shown):
+    from services import entitlements as ent
+    from services import retention_policy
+
+    def enabled():
+        if flag is None:
+            raise RuntimeError("flags down")
+        return flag
+
+    ended = NOW - timedelta(days=ended_days_ago)
+    course = ent.AccessItem(
+        entitlement_id="e-1", product_id="p-1", course_id="c-w6", kind="online", source="enrollment_order",
+        status="expired", starts_at=ended - timedelta(days=90), expires_at=ended, review_mode=None,
+    )
+    monkeypatch.setattr(retention_policy, "enabled", enabled)
+    monkeypatch.setattr(retention_policy, "after_expiry_days", lambda: 45)
+    monkeypatch.setattr(ent, "list_access", lambda _uid: [course])
+    monkeypatch.setattr(ent, "fetch_membership_course_ids", lambda _uid: membership)
+    db = _DB(_results_tables(essays=[_essay("e1", NOW - timedelta(hours=1))]))
+    out = st.build_new_results(db, "u-1", NOW)
+    assert [r["key"] for r in out["new_results"]] == (["writing:e1"] if shown else [])
+    assert (out["new_results_cursor"] is not None) is shown
+
+
+def test_no_new_result_never_asks_for_the_content_window(monkeypatch):
+    from services import retention_policy
+
+    asked = []
+    monkeypatch.setattr(retention_policy, "content_window",
+                        lambda *a, **k: asked.append(a) or retention_policy.DEFAULT_WINDOW)
+    out = st.build_new_results(_DB(_results_tables()), "u-1", NOW)
+    assert out == {"new_results": [], "new_results_cursor": None}
+    assert asked == []
+
+
 def test_oldest_two_first_newest_drawn_first_and_cursor_is_newer_of_two():
     db = _DB(_results_tables(
         essays=[_essay("e-old", NOW - timedelta(hours=5))],
@@ -854,6 +905,7 @@ def test_get_route_returns_completed_course_when_course_done(monkeypatch, api):
         None,
         {"course_code": "W1", "course_name": "Khoá Writing nền tảng", "lesson_count": 12, "href": "/course?course=W1"},
     ))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -885,6 +937,7 @@ def test_get_route_reports_has_class(monkeypatch, api, has_class, access, expect
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (has_class, [], False))
     monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: (access, None, []))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -907,6 +960,7 @@ def test_course_state_failure_is_degraded_on_http_route(monkeypatch, api):
         raise RuntimeError("lesson read failed")
 
     monkeypatch.setattr(st, "_course_state_for", _boom)
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -1074,7 +1128,7 @@ def test_today_gate_uses_the_learner_v2_rule_and_denies_on_lookup_error(monkeypa
     monkeypatch.setattr(feature_flags, "_per_user_flag", lambda *_a: True)
     # Opted in, but the runtime-flag read fails: is_enabled answers its on_error.
     monkeypatch.setattr(runtime_flags, "is_enabled",
-                        lambda key, default=False, on_error=False: on_error)
+                        lambda key, default=False, on_error=False, **_kw: on_error)
     monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: _NoDB())
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 404, res.text
@@ -1090,7 +1144,7 @@ def test_class_learner_who_bought_online_sees_class_work_on_today_v2(monkeypatch
     feature_flags.clear_buyer_cache()
     monkeypatch.setattr(student_home, "is_learner_v2_enabled", feature_flags.is_learner_v2_enabled)
     monkeypatch.setattr(runtime_flags, "is_enabled",
-                        lambda key, default=False, on_error=False: key == "learner_v2")
+                        lambda key, default=False, on_error=False, **_kw: key == "learner_v2")
     monkeypatch.setattr(feature_flags, "_per_user_flag", lambda *_a: False)
     monkeypatch.setattr(entitlements, "has_ever_had_online_course", lambda uid: uid == "u-1")
     db = _DB(_results_tables())
@@ -1099,6 +1153,7 @@ def test_class_learner_who_bought_online_sees_class_work_on_today_v2(monkeypatch
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [class_row], False))
     monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: ([_ONLINE_LIVE], None, []))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     try:
         res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     finally:
@@ -1253,6 +1308,7 @@ def _wire_g04(monkeypatch, *, items=(), balance=None, courses=None, order_rows=(
     monkeypatch.setattr(runtime_flags, "is_enabled_strict", _strict_flag)
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (False, [], False))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     return calls
 
 
@@ -1679,6 +1735,7 @@ def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
         calls = _wire_g04(monkeypatch, items=items_new_and_old, courses=courses_map)
         monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (has_class, [], False))
         monkeypatch.setattr(st, "_course_state_for", lambda _uid: (next_card, None))
+        monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
         db = _DB(
             {
                 "users": [{"id": "u-1"}],
@@ -1739,6 +1796,7 @@ def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
     _wire_g04(monkeypatch, items=[])
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [], False))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_mock_exams_for", lambda _uid, _sb=None: [])
     db_class_only = _DB({"users": [{"id": "u-1"}]}, fail=("course_lesson_progress",))
     out_class_only = asyncio.run(st.get_today_concurrent(lambda: db_class_only, "u-1", name="Minh", now=NOW))
     assert out_class_only["state"] == "learning" and out_class_only["degraded"] == ["returning"]

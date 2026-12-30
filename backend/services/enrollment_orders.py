@@ -150,16 +150,38 @@ _MEMO_CODE_RE = re.compile(
     r"(?<![A-Z0-9])" + re.escape(ORDER_CODE_PREFIX.rstrip("-")) + r"-?([" + re.escape(ALPHABET) + r"]{"
     + str(ORDER_CODE_LEN) + r"})(?![A-Z0-9])"
 )
+# Loose-separator fallback (space, dot, or underscore after "AVER").
+# Kept strictly separate from _MEMO_CODE_RE so a memo like
+# "HOC PHI AVER THANKS AVER-7K2QXM" uses the tight/hyphenated match and ignores
+# the loose phrase.
+_MEMO_CODE_LOOSE_RE = re.compile(
+    r"(?<![A-Z0-9])" + re.escape(ORDER_CODE_PREFIX.rstrip("-")) + r"[\s._]+([" + re.escape(ALPHABET) + r"]{"
+    + str(ORDER_CODE_LEN) + r"})(?![A-Z0-9])"
+)
 
 
 def extract_order_code(content: Optional[str]) -> Optional[str]:
     """``AVER-7K2QXM`` when the memo holds exactly one distinct order code,
-    else None (no code, or two different codes: never guess)."""
+    else None (no code, or two different codes in the same tier: never guess).
+
+    Matches tight/hyphenated forms (``AVER7K2QXM``, ``AVER-7K2QXM``) first; if
+    any match exists in that tier, loose-separator forms are ignored. Only when
+    no tight/hyphenated match is found does it fall back to space/dot/underscore
+    separators (e.g. ``AVER 7K2QXM``, ``AVER.7K2QXM``, ``AVER_7K2QXM``).
+
+    IMPORTANT: A loose-separator match is ONLY a hint — ordinary phrases such
+    as ``"HOC PHI AVER THANKS"`` can also match. Callers MUST verify that a
+    real order with the returned code exists in the database before trusting it."""
     if not content or not isinstance(content, str):
         return None
-    found = {normalize_order_code(ORDER_CODE_PREFIX + m.group(1)) for m in _MEMO_CODE_RE.finditer(content.upper())}
-    found.discard(None)
-    return found.pop() if len(found) == 1 else None
+    upper = content.upper()
+    tight = {normalize_order_code(ORDER_CODE_PREFIX + m.group(1)) for m in _MEMO_CODE_RE.finditer(upper)}
+    tight.discard(None)
+    if tight:
+        return tight.pop() if len(tight) == 1 else None
+    loose = {normalize_order_code(ORDER_CODE_PREFIX + m.group(1)) for m in _MEMO_CODE_LOOSE_RE.finditer(upper)}
+    loose.discard(None)
+    return loose.pop() if len(loose) == 1 else None
 
 
 # ── RPC ──────────────────────────────────────────────────────────────────────
@@ -349,12 +371,13 @@ def fetch_products(product_ids: Iterable[str]) -> dict[str, dict]:
     return {str(r["id"]): r for r in (res.data or [])}
 
 
-def fetch_entitlement_expiries(entitlement_ids: Iterable[str]) -> dict[str, Optional[str]]:
+def fetch_entitlement_windows(entitlement_ids: Iterable[str]) -> dict[str, tuple[Optional[str], Optional[str]]]:
+    """Map entitlement_id -> ``(starts_at, expires_at)`` in one batched read."""
     ids = sorted({str(i) for i in entitlement_ids if i})
     if not ids:
         return {}
-    res = supabase_admin.table("entitlements").select("id, expires_at").in_("id", ids).execute()
-    return {str(r["id"]): r.get("expires_at") for r in (res.data or [])}
+    res = supabase_admin.table("entitlements").select("id, starts_at, expires_at").in_("id", ids).execute()
+    return {str(r["id"]): (r.get("starts_at"), r.get("expires_at")) for r in (res.data or [])}
 
 
 def fetch_order_by_request_key(user_id: str, request_key: str) -> Optional[dict]:
@@ -450,7 +473,7 @@ def build_transfer(order: dict, cfg: EnrollmentConfig) -> Optional[dict]:
 
 
 def order_view(order: dict, *, product: Optional[dict], cfg: EnrollmentConfig,
-               entitlement_expires_at=None) -> dict:
+               entitlement_expires_at=None, entitlement_starts_at=None) -> dict:
     """The ``Order`` object of plan 5.9 from an ``enrollment_orders`` row."""
     status = order.get("status")
     tuition = int(order.get("tuition_vnd") or 0)
@@ -492,6 +515,7 @@ def order_view(order: dict, *, product: Optional[dict], cfg: EnrollmentConfig,
         "cancel_reason": cancel_reason,
         "cancel_note": cancel_note,
         "cancelled_at": iso(order.get("cancelled_at")),
+        "entitlement_starts_at": iso(entitlement_starts_at) if confirmed else None,
         "entitlement_expires_at": iso(entitlement_expires_at) if confirmed else None,
         # Credits added at confirmation (the RPC grants exactly ai_credits);
         # carried credits are read at /api/me/courses.
@@ -504,11 +528,16 @@ def order_views(orders: list[dict], cfg: Optional[EnrollmentConfig] = None) -> l
     """Order objects for many rows with two batched reads."""
     cfg = cfg or enrollment_config()
     products = fetch_products(o.get("product_id") for o in orders)
-    expiries = fetch_entitlement_expiries(o.get("entitlement_id") for o in orders
-                                          if o.get("status") == "confirmed")
+    windows = fetch_entitlement_windows(o.get("entitlement_id") for o in orders
+                                        if o.get("status") == "confirmed")
     return [
-        order_view(o, product=products.get(str(o.get("product_id"))), cfg=cfg,
-                   entitlement_expires_at=expiries.get(str(o.get("entitlement_id"))))
+        order_view(
+            o,
+            product=products.get(str(o.get("product_id"))),
+            cfg=cfg,
+            entitlement_starts_at=(windows.get(str(o.get("entitlement_id"))) or (None, None))[0],
+            entitlement_expires_at=(windows.get(str(o.get("entitlement_id"))) or (None, None))[1],
+        )
         for o in orders
     ]
 
