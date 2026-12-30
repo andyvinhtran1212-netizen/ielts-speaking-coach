@@ -6181,6 +6181,10 @@ export interface paths {
         /**
          * List Instructor Metrics
          * @description Per-instructor oversight metrics. Admin-only (direct aggregate).
+         *
+         *     Mục 857 · D-1091: batched across all instructors with chunked IN filters
+         *     and full pagination (no N+1 per instructor, no 1,000-row truncation),
+         *     matching instructor_owned_essay_ids 2-branch derivation verbatim.
          */
         get: operations["list_instructor_metrics_admin_instructors_get"];
         put?: never;
@@ -11197,9 +11201,8 @@ export interface paths {
         /**
          * Admin List Dictation Reports
          * @description Admin: list dictation sessions (newest first), filter theo external test
-         *     id và/hoặc học viên (user_query ilike email/tên). Mỗi item kèm danh tính
-         *     học viên (audit 2026-07-17: list từng trả user_id trần — admin không biết
-         *     "học viên nào"). Returns {items, total, limit, offset}.
+         *     id và/hoặc học viên (user_query accent-insensitive email/tên). Mỗi item kèm
+         *     danh tính học viên (audit 2026-07-17). Returns {items, total, limit, offset}.
          */
         get: operations["admin_list_dictation_reports_admin_listening_dictation_reports_get"];
         put?: never;
@@ -20910,6 +20913,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -23132,6 +23137,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -23173,6 +23180,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
         };

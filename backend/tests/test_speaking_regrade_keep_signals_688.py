@@ -141,7 +141,7 @@ def _sample_rec(slug="past-simple", issue="Past tense error"):
 def _old_feedback(**over):
     fb = {
         "band_fc": 5.5, "band_lr": 5.5, "band_gra": 5.5, "overall_band": 5.5,
-        "off_topic_verdict": {"off_topic": True, "reason": "did not answer prompt"},
+        "off_topic_verdict": {"is_on_topic": False, "reasoning": "did not answer prompt"},
         "off_topic_penalty_applied": True,
         "length_warning": True,
         "audio_duration_seconds": 18.4,
@@ -188,7 +188,7 @@ def _session(mode="practice"):
     return {"id": "s1", "user_id": "u1", "part": 1, "mode": mode}
 
 
-def test_preserves_signals_drops_off_topic_and_strips_vocab_evidence_while_replacing_recs_in_order(monkeypatch):
+def test_preserves_signals_applies_off_topic_cap_and_strips_vocab_evidence_while_replacing_recs_in_order(monkeypatch):
     old_ts = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
     db = _FakeDB(
         responses=[_resp(recorded_at=old_ts, feedback=_old_feedback())],
@@ -205,7 +205,8 @@ def test_preserves_signals_drops_off_topic_and_strips_vocab_evidence_while_repla
     _patch_regrade(monkeypatch, db, new_grading)
 
     out = asyncio.run(admin_sessions._run_regrade_response(db.tables["responses"][0], _session("practice"), "Q?", "a@b.c"))
-    assert out["overall_band"] == 6.0
+    # Mục 753 (D-929 / D-918): practice off-topic caps overall at 5.0 while keeping FC.
+    assert out["overall_band"] == 5.0
 
     saved_fb = json.loads(db.tables["responses"][0]["feedback"])
     assert saved_fb["length_warning"] is True
@@ -214,9 +215,9 @@ def test_preserves_signals_drops_off_topic_and_strips_vocab_evidence_while_repla
     assert saved_fb["grammar_check"] == {"errors": [{"span": "I go yesterday"}]}
     assert saved_fb["pronunciation"] == {"accuracy": 82}
     assert saved_fb["vocab_recommendations"] == [{"word": "commute"}]
-    # Bản 1.1 condition 1: off_topic_verdict MUST NOT be preserved.
-    assert "off_topic_verdict" not in saved_fb
-    assert "off_topic_penalty_applied" not in saved_fb
+    assert saved_fb["off_topic_verdict"] == {"is_on_topic": False, "reasoning": "did not answer prompt"}
+    assert saved_fb["off_topic_penalty_applied"] is True
+    assert saved_fb["band_fc"] == 6.0
     assert "vocabulary_evidence" not in saved_fb
     assert saved_fb["model_used"] == "new-model"
     assert saved_fb["prompt_version"] == "v2"
@@ -279,7 +280,7 @@ def test_prior_read_failure_returns_503_with_zero_ai_calls(monkeypatch):
 def test_responses_update_failure_rolls_back_inserted_recs_and_keeps_old_recs(monkeypatch):
     old_ts = (datetime.now(timezone.utc) - timedelta(days=50)).isoformat()
     db = _FakeDB(
-        responses=[_resp(recorded_at=old_ts, feedback=_old_feedback())],
+        responses=[_resp(recorded_at=old_ts, feedback=_old_feedback(off_topic_verdict=None))],
         grammar_recommendations=[
             {"id": "old-rec-1", "response_id": "r1", "recommended_slug": "old-slug", "created_at": old_ts},
         ],
@@ -317,7 +318,7 @@ def test_rollback_delete_failure_logs_and_reraises_original_error(monkeypatch, c
 def test_grammar_recs_insert_failure_keeps_old_rows_and_still_updates_response(monkeypatch):
     old_ts = "2026-10-01T00:00:00+00:00"
     db = _FakeDB(
-        responses=[_resp(recorded_at=old_ts, feedback=_old_feedback())],
+        responses=[_resp(recorded_at=old_ts, feedback=_old_feedback(off_topic_verdict=None))],
         grammar_recommendations=[
             {"id": "old-rec-1", "response_id": "r1", "recommended_slug": "old-slug", "created_at": old_ts},
         ],
