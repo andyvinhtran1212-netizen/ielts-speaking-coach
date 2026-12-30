@@ -931,7 +931,7 @@ async def create_followup_question(
     def _load_session():
         return (
             supabase_admin.table("sessions")
-            .select("id, user_id, part, mode, status, sitting_id, class_assignment_item_id, last_activity_at, created_at, expires_at")
+            .select("id, user_id, part, mode, status, sitting_id, class_assignment_item_id, resume_expires_at")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)

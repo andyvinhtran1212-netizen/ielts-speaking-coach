@@ -568,3 +568,38 @@ def test_get_session_exposes_followup_enabled_only_when_flag_on_and_eligible(mon
     monkeypatch.setattr(sessions_router, "supabase_admin", _FakeDB(store_p1))
     p1 = asyncio.run(sessions_router.get_session("sess-1", MagicMock(), authorization="Bearer tok"))
     assert p1["followup_enabled"] is False
+
+
+def test_followup_reads_the_columns_the_resume_check_needs(monkeypatch):
+    """The session read must name real columns: ``sessions`` has no
+    ``last_activity_at`` or ``expires_at`` (Postgres answers 42703), and
+    ``require_resume_active`` needs ``resume_expires_at``."""
+    async def _fake_user(_auth):
+        return {"id": "user-1", "email": "qa@example.com"}
+
+    seen: list[str] = []
+
+    class _RecordingTable(_FakeTable):
+        def select(self, columns="*", **kwargs):
+            if self._name == "sessions":
+                seen.append(columns)
+            return super().select(columns, **kwargs)
+
+    class _RecordingDB(_FakeDB):
+        def table(self, name: str):
+            return _RecordingTable(self.store, name)
+
+    monkeypatch.setattr(questions_router, "get_supabase_user", _fake_user)
+    monkeypatch.setattr(questions_router.settings, "SPEAKING_FOLLOWUP_ENABLED", True)
+    monkeypatch.setattr(questions_router, "supabase_admin", _RecordingDB(_base_store(_eligible_session())))
+    monkeypatch.setattr(
+        speaking_followup, "generate_followup_question",
+        AsyncMock(return_value="Why do you think that happens?"),
+    )
+
+    result = asyncio.run(questions_router.create_followup_question("sess-1", authorization="Bearer tok"))
+
+    assert result["created"] is True
+    columns = {c.strip() for c in seen[0].split(",")}
+    assert "resume_expires_at" in columns
+    assert not columns & {"last_activity_at", "expires_at"}
