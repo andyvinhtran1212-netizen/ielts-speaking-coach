@@ -314,7 +314,8 @@ export function MockExamDetail({
   const [examError, setExamError] = useState('');
   const [examLoading, setExamLoading] = useState(true);
   const [tab, setTab] = useState<DetailTabId>('cham');
-  const tabInitializedRef = useRef(false);
+  // False until the first tab is chosen; the page keeps loading so Chấm never mounts by accident.
+  const [tabReady, setTabReady] = useState(false);
   const tabPinnedRef = useRef(false);
 
   const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
@@ -527,15 +528,15 @@ export function MockExamDetail({
   }, [loadExam, loadRuntimeFlags]);
 
   useEffect(() => {
-    if (!exam || !flagsReady || tabInitializedRef.current) return;
-    tabInitializedRef.current = true;
+    if (!exam || !flagsReady || tabReady) return;
+    setTabReady(true);
     const initial = pickTab(initialTab, exam.state, audiencesFlagEnabled);
     tabPinnedRef.current = Boolean(initialTab && detailTabs(routesReady && audiencesFlagEnabled, audiencesFlagEnabled).some((t) => t.id === initialTab));
     setTab(initial);
-  }, [exam, flagsReady, initialTab, audiencesFlagEnabled, routesReady, pickTab]);
+  }, [exam, flagsReady, tabReady, initialTab, audiencesFlagEnabled, routesReady, pickTab]);
 
   useEffect(() => {
-    if (!exam || !flagsReady || !tabInitializedRef.current) return;
+    if (!exam || !tabReady) return;
     if (tab === 'theo-doi') void loadLive();
     if (tab === 'thi-sinh' && audiencesFlagEnabled) void loadAudience();
     if (tab === 'nhat-ky' && flagRoutesReady) void loadEvents();
@@ -543,7 +544,7 @@ export function MockExamDetail({
     if (tab === 'tra-ket-qua') {
       void loadRosterSummary();
     }
-  }, [exam, flagsReady, tab, audiencesFlagEnabled, flagRoutesReady, loadLive, loadAudience, loadEvents, loadAnalysis, loadRosterSummary]);
+  }, [exam, tabReady, tab, audiencesFlagEnabled, flagRoutesReady, loadLive, loadAudience, loadEvents, loadAnalysis, loadRosterSummary]);
 
   useEffect(() => {
     if (!exam || tab !== 'theo-doi' || !autoRefresh) return;
@@ -981,7 +982,7 @@ export function MockExamDetail({
   const speakingShown = snapshot?.students.some((student) => student.speaking.required) || false;
   const ended = Boolean(snapshot && snapshot.exam.activeSection === 'done' && !snapshot.exam.isOpen);
 
-  if (examLoading || !flagsReady) {
+  if (examLoading || !flagsReady || (exam && !tabReady)) {
     return (
       <AdminV2Page className={styles.page}>
         <PageState kind="loading" title="Đang tải kỳ thi…" />
