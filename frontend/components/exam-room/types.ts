@@ -103,7 +103,7 @@ export interface ExamRoomTabGuardOptions {
   /** Told whenever this tab may or may not save or submit. */
   onWriteRightChange?(canWrite: boolean): void;
   /** Told the guard state itself, so a host can tell "still deciding" from "another tab holds it". */
-  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported'): void;
+  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'load-failed' | 'unsupported'): void;
 }
 
 export interface ExamRoomShellProps {

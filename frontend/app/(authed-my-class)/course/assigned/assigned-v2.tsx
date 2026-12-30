@@ -397,7 +397,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     onToggle: () => setFoldOpenFor((current) => (current === accountId ? null : accountId)),
   };
 
-  const count = useMemo(() => (owned && !owned.degraded.has('items') ? openCount(owned.items) : 0), [owned]);
+  const count = useMemo(() => (owned && !owned.degraded.has('items') ? openCount(owned) : 0), [owned]);
 
   let body: React.ReactNode;
   if (phase.kind === 'error' || owned?.degraded.has('items') || (owned?.stale && !owned.items.length)) {
