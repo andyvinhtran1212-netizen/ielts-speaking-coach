@@ -655,7 +655,7 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
  * `transfer.amount` and the server's QR always carry the full tuition, so
  * neither is used here.
  */
-function ShortfallTransfer({ order, missing, sent }: { order: EnrollOrder; missing: number; sent: boolean }) {
+function ShortfallTransfer({ order, missing }: { order: EnrollOrder; missing: number }) {
   const titleId = useId();
   const t = order.transfer;
   if (!t) {
@@ -666,7 +666,7 @@ function ShortfallTransfer({ order, missing, sent }: { order: EnrollOrder; missi
       <h3 id={titleId} className={styles.subTitle}>Chuyển phần còn thiếu theo thông tin này</h3>
       <TransferRows transfer={t} amount={missing} amountLabel="Số tiền còn thiếu" />
       <p className={styles.rule}>Ghi đúng nội dung chuyển khoản: {t.memo}.</p>
-      {sent ? null : <p>Đã chuyển phần này rồi thì đừng chuyển lại, bấm &ldquo;Tôi đã bổ sung&rdquo; bên dưới.</p>}
+      <p>Đã chuyển phần này rồi thì đừng chuyển lại, bấm &ldquo;Tôi đã bổ sung&rdquo; bên dưới.</p>
     </section>
   );
 }
@@ -692,8 +692,14 @@ function NeedsInfo({ order, email, busy, onSupplement }: {
     body = (
       <>
         <p>Đã nhận {vnd(short.received)}, đơn cần {vnd(short.tuition)}, còn thiếu <strong>{vnd(short.missing)}</strong>.</p>
-        <p>Chuyển thêm phần còn thiếu với cùng nội dung {order.code}{until ? ` trước ${until}` : ''}; khoá mở khi đủ.</p>
-        <ShortfallTransfer order={order} missing={short.missing} sent={sent} />
+        {sent ? (
+          <p>Bạn đã báo bổ sung, đang chờ admin đối chiếu. Đừng chuyển lại phần này; khoá mở khi đủ.</p>
+        ) : (
+          <>
+            <p>Chuyển thêm phần còn thiếu với cùng nội dung {order.code}{until ? ` trước ${until}` : ''}; khoá mở khi đủ.</p>
+            <ShortfallTransfer order={order} missing={short.missing} />
+          </>
+        )}
       </>
     );
   } else if (order.infoKind === 'not_found') {
