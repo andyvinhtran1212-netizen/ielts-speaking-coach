@@ -97,6 +97,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/flashcards.py", "_submit_review_locked", "str(ve)"): (1, "update_srs ValueError: constant text naming the rating domain"),
     ("routers/instructor.py", "claim_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/instructor.py", "deliver_review", "str(e)"): (1, UUID_LOOKUP),
+    ("routers/admin_reading.py", "_commit_l3_parsed", "exc.detail"): (1, "re-raises HTTPException raised inside _commit_l3_parsed with constant draft notice appended"),
     ("routers/instructor.py", "release_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/listening/student_fulltest.py", "_change_listening_package_status", "str(exc)"): (1, "PackageValidationError from set_package_status: constants"),
     ("routers/listening/dictation.py", "_class_drill_dictation_config", "str(exc)"): (2, "validate_class_item_for_test: ItemNotFoundError, TaskMismatchError and DeadlinePassedError messages are constants"),
@@ -243,6 +244,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("services/topic_service.py", "create_topic", "skill_area"): (1, VALIDATED + " (in VALID_SKILL_AREAS; the refusing branch clips)"),
     ("services/topic_service.py", "delete_topic", "n_cards; n_banks"): (1, SERVER_NUMBER),
     ("services/writing_self_practice.py", "submit_session", "limit"): (1, SERVER_NUMBER),
+    ("services/writing_prompt_guard.py", "check_prompt_edit_in_use", "total"): (1, SERVER_NUMBER),
 }
 
 def _is_count(node: ast.AST) -> bool:

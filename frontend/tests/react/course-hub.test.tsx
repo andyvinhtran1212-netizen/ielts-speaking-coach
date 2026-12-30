@@ -722,7 +722,13 @@ const lessonReads = () => getWith.mock.calls.filter(([path]) => String(path).end
 function hold(body: unknown) {
   let answer: () => void = () => {};
   const gate = new Promise<void>((resolve) => { answer = resolve; });
-  getWith.mockImplementationOnce(async () => {
+  const reads = getWith.getMockImplementation()!;
+  let held = false;
+  // Only the page read is held: the lessons request can still be on its way out
+  // when the test gets here, and it must not take this answer.
+  getWith.mockImplementation(async (path: string) => {
+    if (held || path !== '/api/student/course') return reads(path);
+    held = true;
     await gate;
     if (body instanceof Error) throw body;
     return body;

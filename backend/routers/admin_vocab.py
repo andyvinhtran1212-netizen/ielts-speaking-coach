@@ -37,7 +37,7 @@ from services.content_import_service import decode_utf8_upload
 from services.public_cache_invalidation import invalidate_vocabulary_cache
 from services.vocab_content import vocab_service
 from services.topic_service import run_content_write
-from services.vocab_import import import_vocab_file
+from services.vocab_import import import_vocab_file, reset_stale_audio
 
 logger = logging.getLogger(__name__)
 
@@ -244,11 +244,7 @@ async def update_vocab(
             )
             if not prev_res.data:
                 raise HTTPException(404, "Không tìm thấy từ vựng.")
-            prev_row = prev_res.data[0]
-            if "example" in patch and str(patch.get("example") or "") != str(prev_row.get("example") or ""):
-                patch["audio_example"] = None
-            if "headword" in patch and str(patch.get("headword") or "") != str(prev_row.get("headword") or ""):
-                patch["audio_headword"] = None
+            reset_stale_audio(patch, prev_res.data[0])
         # Keep topic_id in sync when the category changes (the topic spine relies on
         # topic_id; a category edit must re-point the card to the matching topic).
         if "category" in patch:

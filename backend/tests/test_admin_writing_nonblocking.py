@@ -396,13 +396,28 @@ _T2_CREATE = {"task_type": "task2", "title": "Climate",
 _NEW_IMAGE = {"prompt_image_url": "prompts/new.png", "prompt_image_public_id": "prompts/new.png"}
 
 
+class _NoRows:
+    def select(self, *_a, **_kw): return self
+    def eq(self, *_a, **_kw): return self
+    def in_(self, *_a, **_kw): return self
+    def order(self, *_a, **_kw): return self
+    def range(self, *_a, **_kw): return self
+    def execute(self): return SimpleNamespace(data=[])
+
+
 class _PromptStore:
-    """writing_prompts double: select returns ``current``, insert/update ``written``."""
+    """writing_prompts double: select returns ``current``, insert/update ``written``.
+
+    The in-use guard also reads the two tables of learner work: nobody is
+    writing with this prompt, so both are empty.
+    """
 
     def __init__(self, current, written, on_write):
         self.current, self.written, self.on_write = current, written, on_write
 
     def table(self, name):
+        if name in ("writing_assignments", "writing_self_practice_sessions"):
+            return _NoRows()
         assert name == "writing_prompts"
         store = self
 
@@ -652,6 +667,8 @@ class _AnalysisRowStore:
         self.row, self.updates = row, []
 
     def table(self, name):
+        if name in ("writing_assignments", "writing_self_practice_sessions"):
+            return _NoRows()
         assert name == "writing_prompts"
         store = self
 
