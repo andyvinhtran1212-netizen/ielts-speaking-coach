@@ -47,6 +47,7 @@ from services.class_assignment_service import (
     validate_class_item_for_test,
 )
 from services import cambridge_access_gate
+from services.mock_paper_policy import inspect_policy
 from services import content_read_monitor
 from services.pg_search import ilike_or_filter
 from services.dictation_trends import classify_trends
@@ -1407,10 +1408,22 @@ def _dictation_practice_context(session_id: str, user_id: str) -> dict:
                                      (attempt or {}).get("class_assignment_item_id")) if item}
     for class_item in class_items:
         _validate_class_dictation_section(user_id, class_item, test_id, section_num)
-    for class_item in class_items or {None}:
-        _published_test_for_dictation(test_id, user_id, class_item)
-
     practice = _dictation_practice_attempt(session, attempt)
+    opens_for_others = True
+    for class_item in class_items or {None}:
+        try:
+            _published_test_for_dictation(test_id, user_id, class_item)
+        except HTTPException as exc:
+            if practice is None or class_items or exc.status_code >= 500:
+                raise
+            # Unlike ``…/practice`` this answer carries the paper's audio, so a paper
+            # that a draft or running exam still uses stays closed here.
+            if inspect_policy(supabase_admin, "listening", test_id).get("protected_references") != []:
+                raise
+            # Same rule as ``…/practice``: a finished own attempt outlives a withdrawn paper.
+            _dictation_test_for_owned_attempt(attempt, user_id, allow_completed=True)
+            opens_for_others = False
+
     audio = (
         supabase_admin.table("listening_tests")
         .select("id,assembled_audio_storage_path,full_audio_storage_path,full_audio_duration_seconds")
@@ -1424,7 +1437,7 @@ def _dictation_practice_context(session_id: str, user_id: str) -> dict:
     section_count = None
     if not class_items:
         section_count = sum(1 for section in _dictation_boot_sections(test_id, [])
-                            if section["sentences"]) if has_audio else 0
+                            if section["sentences"]) if has_audio and opens_for_others else 0
     return {
         "session_id": session["id"],
         "attempt": practice,
