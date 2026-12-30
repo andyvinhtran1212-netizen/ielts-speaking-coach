@@ -662,7 +662,8 @@ export function CourseBehavior() {
         $('cx-done')!.hidden = false;
         const accuracy = res.graded ? Math.round((res.right / res.graded) * 100) : 0;
         const sessionName = runner.mode === 'retake'
-          ? `Revision · lần ${runner.retakeNo}` : `Chặng ${runner.stage + 1}`;
+          ? `Revision · lần ${runner.retakeNo}`
+          : res.stageUnknown ? 'Chặng gần nhất' : `Chặng ${runner.stage + 1}`;
         // Không có danh sách trục mà vẫn thiếu câu đúng: mở lại trên máy khác,
         // câu sai không gắn trục, hoặc chưa nhận đủ kết quả chấm. Chỉ nói số câu
         // sai khi số ấy đã chốt.

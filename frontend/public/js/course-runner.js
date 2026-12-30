@@ -1265,6 +1265,9 @@ export function createRunner({
         // Màn cuối khôi phục mà máy chủ cũng không có điểm: `right` là số 0
         // của mảng rỗng, trang không được in ra.
         scoreUnknown: resumedFinal && !restored && !marks.length,
+        // Điểm máy chủ trả là của phiên mở sau cùng, không kèm số chặng. Vừa lấp
+        // một chặng ở giữa thì đó không phải chặng cuối: đừng gắn số chặng cho nó.
+        stageUnknown: mode === 'run' && !!restored && !marks.length && this.stageCount > 1,
         // Còn câu chưa nhận kết quả chấm: `graded - right` không phải số câu sai.
         ungraded: marks.filter((m) => m === 'answered').length,
         retryable: !persisted && !!sessionId && !expiryPending,

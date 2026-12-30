@@ -204,9 +204,29 @@ it('filling a skipped stage then moving on shows the score the server holds, not
 
   state.resume = { stage: 2, completed: ['s-2', 'sess-1'], last_stage: { right: 10, graded: 10 } };
   fireEvent.click(await find('#cx-more'));
-  await waitFor(() => expect(text()).toContain('Chặng 2 đã hoàn thành'));
+  // The stored score is the filled stage's; stage 2 had 9 of 10, so it is not named.
+  await waitFor(() => expect(text()).toContain('Chặng gần nhất đã hoàn thành'));
+  expect(text()).not.toContain('Chặng 2');
   expect(done().querySelector('.cx-done__score')?.textContent).toBe('10/ 10');
   expect(text()).toContain('đúng toàn bộ');
+});
+
+it('reopened with several stages done: the stored score is not given a stage number', async () => {
+  server({ count: 18, resume: { stage: 2, completed: ['s-2', 's-1'], last_stage: { right: 10, graded: 10 } } });
+  open();
+  await finished();
+  expect(text()).toContain('Chặng gần nhất đã hoàn thành');
+  expect(text()).not.toContain('Chặng 2');
+  expect(done().querySelector('.cx-done__score')?.textContent).toBe('10/ 10');
+});
+
+it('the last stage finished here keeps its number', async () => {
+  server({ count: 18, resume: { stage: 1, completed: ['s-1'], last_stage: { right: 10, graded: 10 } } });
+  open();
+  await answerAll([0, 0, 0, 0, 1, 1, 1, 1]);
+  await finished();
+  expect(text()).toContain('Chặng 2 đã hoàn thành');
+  expect(done().querySelector('.cx-done__score')?.textContent).toBe('4/ 8');
 });
 
 it('filling a skipped stage with no stored score shows the verdict only', async () => {
