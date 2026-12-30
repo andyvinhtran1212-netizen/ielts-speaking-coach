@@ -27,8 +27,12 @@ const TAB_IDS = new Set(DETAIL_TABS.map((t) => t.id));
 export const EXAM_DETAIL_ROUTES_READY = true;
 const TABS_NEEDING_ROUTES = new Set(['phan-tich', 'nhat-ky']);
 
-export function detailTabs(routesReady) {
-  return routesReady ? DETAIL_TABS : DETAIL_TABS.filter((t) => !TABS_NEEDING_ROUTES.has(t.id));
+export function detailTabs(routesReady, showAudience = true) {
+  return DETAIL_TABS.filter((t) => {
+    if (!routesReady && TABS_NEEDING_ROUTES.has(t.id)) return false;
+    if (!showAudience && t.id === 'thi-sinh') return false;
+    return true;
+  });
 }
 const TIMED_SECTIONS = new Set(['listening', 'reading', 'writing']);
 

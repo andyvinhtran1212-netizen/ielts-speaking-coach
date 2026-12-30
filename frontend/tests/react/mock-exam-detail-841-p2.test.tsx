@@ -53,8 +53,10 @@ const ANALYSIS_FIXTURE = {
   pacing: [], vs_previous: null, writing_criteria_median: null, sources_failed: [],
 };
 
+const AUDIENCES_ON = { key: 'mock_exam_audiences', enabled: true };
+
 /** Answers only routes the backend has; anything else is a 404, as on the server. */
-function backendGet(url: string, flags: { key: string; enabled: boolean }[] = []) {
+function backendGet(url: string, flags: { key: string; enabled: boolean }[] = [AUDIENCES_ON]) {
   if (url === '/admin/mock-exams') return Promise.resolve(EXAM_FIXTURE);
   if (url === '/admin/mock-exams/ex-1/roster') return Promise.resolve(ROSTER_FIXTURE);
   if (url === '/admin/mock-exams/ex-1/analysis') return Promise.resolve(ANALYSIS_FIXTURE);
@@ -93,7 +95,7 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
   });
 
   it('reuses AdminMockReviews with hideBulkRelease inside cham tab', async () => {
-    getMock.mockResolvedValue(EXAM_FIXTURE);
+    getMock.mockImplementation((url: string) => (url === '/admin/runtime-flags' ? Promise.resolve({ flags: [AUDIENCES_ON] }) : Promise.resolve(EXAM_FIXTURE)));
     render(<MockExamDetail examId="ex-1" initialTab="cham" initialSittingId="s-1" />);
     const reused = await screen.findByTestId('reused-admin-mock-reviews');
     expect(reused.getAttribute('data-exam-id')).toBe('ex-1');
@@ -160,7 +162,7 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
   });
 
   it('shows the partial option only when mock_partial_release is on', async () => {
-    getMock.mockImplementation((url: string) => backendGet(url, [{ key: 'mock_partial_release', enabled: true }]));
+    getMock.mockImplementation((url: string) => backendGet(url, [AUDIENCES_ON, { key: 'mock_partial_release', enabled: true }]));
     render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);
     await openRelease();
     expect(await screen.findByLabelText(/Trả cho người còn thiếu kỹ năng/)).toBeTruthy();
@@ -363,7 +365,7 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
           speaking_machine_bands: null,
         });
       }
-      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [] });
+      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [AUDIENCES_ON] });
       return Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }));
     });
     postMock.mockImplementation(async () => { stuck = false; return {}; });
@@ -398,7 +400,7 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
           speaking_machine_bands: null,
         });
       }
-      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [] });
+      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [AUDIENCES_ON] });
       return Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }));
     });
     postMock.mockResolvedValue({});
@@ -421,7 +423,7 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
           ],
         });
       }
-      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [] });
+      if (url === '/admin/runtime-flags') return Promise.resolve({ flags: [AUDIENCES_ON] });
       return Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }));
     });
     postMock.mockResolvedValue({ released: 1, partial: 0, skipped: 0, skipped_items: [], replayed: false });
@@ -433,7 +435,9 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
 
   it('wraps loading, error, and main views with av2-root via AdminV2Page (841 P2 UI)', async () => {
     let resolveExams!: (value: unknown) => void;
-    getMock.mockImplementation(() => new Promise((resolve) => { resolveExams = resolve; }));
+    getMock.mockImplementation((url: string) => (url === '/admin/runtime-flags'
+      ? Promise.resolve({ flags: [AUDIENCES_ON] })
+      : new Promise((resolve) => { resolveExams = resolve; })));
     const { container } = render(<MockExamDetail examId="ex-1" initialTab="de" />);
     expect(container.querySelector('main.av2-root')).toBeTruthy();
 
@@ -462,7 +466,7 @@ describe('MockExamDetail Nhánh 2 (841 P2)', () => {
           },
         });
       }
-      return backendGet(url, [{ key: 'mock_partial_release', enabled: true }]);
+      return backendGet(url, [AUDIENCES_ON, { key: 'mock_partial_release', enabled: true }]);
     });
 
     const { unmount } = render(<MockExamDetail examId="ex-1" initialTab="tra-ket-qua" />);

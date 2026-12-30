@@ -20,6 +20,7 @@ import {
 } from '@/lib/admin-mock-live-model.mjs';
 import { normalizeReviewDetail } from '@/lib/admin-mock-reviews-model.mjs';
 import { mockSittingStatusLabel } from '@/lib/admin-mock-tests-model.mjs';
+import { withDeadline } from '@/lib/request-with-timeout.mjs';
 import {
   activeSelfPacedSection,
   canAddExtraTime,
@@ -280,6 +281,7 @@ export function MockExamDetail({
   initialSittingId = '',
   initialReviewId = '',
   routesReady = true,
+  flagTimeoutMs = 8_000,
 }: {
   examId: string;
   initialTab?: string;
@@ -287,17 +289,33 @@ export function MockExamDetail({
   initialReviewId?: string;
   /** False while the server lacks item 840's routes: see `EXAM_DETAIL_ROUTES_READY`. */
   routesReady?: boolean;
+  /** Deadline for the single `/admin/runtime-flags` read (item 1384). */
+  flagTimeoutMs?: number;
 }) {
-  const tabs = detailTabs(routesReady);
-  const pickTab = useCallback((requested: string | undefined, state: string | null | undefined): DetailTabId => {
+  const [audiencesFlagEnabled, setAudiencesFlagEnabled] = useState(false);
+  const [partialReleaseEnabled, setPartialReleaseEnabled] = useState(false);
+  const [flagsReady, setFlagsReady] = useState(false);
+  const [flagsLoading, setFlagsLoading] = useState(false);
+  const [flagsError, setFlagsError] = useState('');
+  const flagsRequestRef = useRef(0);
+
+  // Split per D-1841 (item 1384):
+  // - Score editing depends only on the route constant (works when flag is off).
+  // - Analysis, events, extra time, bulk release at Trả kết quả, and Thí sinh depend on the flag.
+  const canEditScore = routesReady;
+  const flagRoutesReady = routesReady && audiencesFlagEnabled;
+
+  const tabs = detailTabs(flagRoutesReady, audiencesFlagEnabled);
+  const pickTab = useCallback((requested: string | undefined, state: string | null | undefined, audEnabled: boolean): DetailTabId => {
     const picked = resolveDetailTab(requested, state);
-    return detailTabs(routesReady).some((t) => t.id === picked) ? picked : 'cham';
+    return detailTabs(routesReady && audEnabled, audEnabled).some((t) => t.id === picked) ? picked : 'cham';
   }, [routesReady]);
   const [exam, setExam] = useState<OrgExam | null>(null);
   const [examError, setExamError] = useState('');
   const [examLoading, setExamLoading] = useState(true);
-  const [tab, setTab] = useState<DetailTabId>(() => pickTab(initialTab, null));
-  const tabPinnedRef = useRef(Boolean(initialTab && tabs.some((t) => t.id === initialTab)));
+  const [tab, setTab] = useState<DetailTabId>('cham');
+  const tabInitializedRef = useRef(false);
+  const tabPinnedRef = useRef(false);
 
   const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
   const [liveLoading, setLiveLoading] = useState(false);
@@ -324,7 +342,6 @@ export function MockExamDetail({
   const [rosterMalformed, setRosterMalformed] = useState(0);
   const [rosterError, setRosterError] = useState('');
   const [rosterLoading, setRosterLoading] = useState(false);
-  const [partialReleaseEnabled, setPartialReleaseEnabled] = useState(false);
 
   // Nhánh 2: Trả kết quả dialog state (request key created on open, rotated only on 409 running/stopped)
   const [releaseOpen, setReleaseOpen] = useState(false);
@@ -380,15 +397,12 @@ export function MockExamDetail({
         return;
       }
       setExam(found);
-      if (!tabPinnedRef.current) {
-        setTab(pickTab(initialTab, found.state));
-      }
     } catch (caught) {
       setExamError(messageOf(caught));
     } finally {
       setExamLoading(false);
     }
-  }, [examId, initialTab]);
+  }, [examId]);
 
   const loadLive = useCallback(async (silent = false): Promise<LiveSnapshot | null> => {
     const req = ++liveRequestRef.current;
@@ -480,34 +494,56 @@ export function MockExamDetail({
     }
   }, [examId]);
 
-  const loadPartialReleaseFlag = useCallback(async () => {
+  const loadRuntimeFlags = useCallback(async () => {
+    const req = ++flagsRequestRef.current;
+    setFlagsLoading(true);
     try {
-      const raw = await window.api.get<{ flags?: { key?: string; enabled?: boolean }[] }>('/admin/runtime-flags');
-      const flag = Array.isArray(raw?.flags)
-        ? raw.flags.find((item) => item?.key === 'mock_partial_release')
-        : null;
-      setPartialReleaseEnabled(flag?.enabled === true);
+      const raw = await withDeadline(
+        window.api.get<{ flags?: { key?: string; enabled?: boolean }[] }>('/admin/runtime-flags'),
+        { timeoutMs: flagTimeoutMs, message: 'Quá hạn đọc cấu hình kỳ thi.' },
+      );
+      if (req !== flagsRequestRef.current) return;
+      const list = Array.isArray(raw?.flags) ? raw.flags : [];
+      const partial = list.find((item) => item?.key === 'mock_partial_release');
+      const audiences = list.find((item) => item?.key === 'mock_exam_audiences');
+      setPartialReleaseEnabled(partial?.enabled === true);
+      setAudiencesFlagEnabled(audiences?.enabled === true);
+      setFlagsError('');
     } catch {
-      // Fail closed: keep partial release option hidden when flag state is unknown.
-      setPartialReleaseEnabled(false);
+      if (req !== flagsRequestRef.current) return;
+      // Preserve previously read values on a failed retry; initial state defaults to off.
+      setFlagsError('Chưa đọc được cấu hình kỳ thi, một số thẻ đang ẩn.');
+    } finally {
+      if (req === flagsRequestRef.current) {
+        setFlagsLoading(false);
+        setFlagsReady(true);
+      }
     }
-  }, []);
+  }, [flagTimeoutMs]);
 
   useEffect(() => {
     void loadExam();
-  }, [loadExam]);
+    void loadRuntimeFlags();
+  }, [loadExam, loadRuntimeFlags]);
 
   useEffect(() => {
-    if (!exam) return;
+    if (!exam || !flagsReady || tabInitializedRef.current) return;
+    tabInitializedRef.current = true;
+    const initial = pickTab(initialTab, exam.state, audiencesFlagEnabled);
+    tabPinnedRef.current = Boolean(initialTab && detailTabs(routesReady && audiencesFlagEnabled, audiencesFlagEnabled).some((t) => t.id === initialTab));
+    setTab(initial);
+  }, [exam, flagsReady, initialTab, audiencesFlagEnabled, routesReady, pickTab]);
+
+  useEffect(() => {
+    if (!exam || !flagsReady || !tabInitializedRef.current) return;
     if (tab === 'theo-doi') void loadLive();
-    if (tab === 'thi-sinh') void loadAudience();
-    if (tab === 'nhat-ky') void loadEvents();
-    if (tab === 'phan-tich') void loadAnalysis();
+    if (tab === 'thi-sinh' && audiencesFlagEnabled) void loadAudience();
+    if (tab === 'nhat-ky' && flagRoutesReady) void loadEvents();
+    if (tab === 'phan-tich' && flagRoutesReady) void loadAnalysis();
     if (tab === 'tra-ket-qua') {
       void loadRosterSummary();
-      void loadPartialReleaseFlag();
     }
-  }, [exam, tab, loadLive, loadAudience, loadEvents, loadAnalysis, loadRosterSummary, loadPartialReleaseFlag]);
+  }, [exam, flagsReady, tab, audiencesFlagEnabled, flagRoutesReady, loadLive, loadAudience, loadEvents, loadAnalysis, loadRosterSummary]);
 
   useEffect(() => {
     if (!exam || tab !== 'theo-doi' || !autoRefresh) return;
@@ -526,7 +562,7 @@ export function MockExamDetail({
   }, [snapshot, staleError]);
 
   const selectTab = (next: string) => {
-    const resolved = pickTab(next, exam?.state);
+    const resolved = pickTab(next, exam?.state, audiencesFlagEnabled);
     tabPinnedRef.current = true;
     setTab(resolved);
     setNotice(null);
@@ -945,7 +981,7 @@ export function MockExamDetail({
   const speakingShown = snapshot?.students.some((student) => student.speaking.required) || false;
   const ended = Boolean(snapshot && snapshot.exam.activeSection === 'done' && !snapshot.exam.isOpen);
 
-  if (examLoading) {
+  if (examLoading || !flagsReady) {
     return (
       <AdminV2Page className={styles.page}>
         <PageState kind="loading" title="Đang tải kỳ thi…" />
@@ -987,6 +1023,14 @@ export function MockExamDetail({
         )}
       </header>
 
+      {flagsError && (
+        <Notice kind="warning">
+          {flagsError}{' '}
+          <Button size="sm" variant="secondary" disabled={flagsLoading} onClick={() => void loadRuntimeFlags()}>
+            Thử lại
+          </Button>
+        </Notice>
+      )}
       {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
 
       <Tabs items={tabs} active={tab} label="Các phần của kỳ thi" onChange={selectTab}>
@@ -1330,7 +1374,7 @@ export function MockExamDetail({
                                   <Button size="sm" variant="secondary" href={`/admin/mock-pacing?sitting=${encodeURIComponent(student.sittingId)}`}>
                                     Nhịp làm bài
                                   </Button>
-                                  {routesReady && allowExtra && activeSec && (
+                                  {flagRoutesReady && allowExtra && activeSec && (
                                     <Button
                                       size="sm"
                                       variant="secondary"
@@ -1387,7 +1431,8 @@ export function MockExamDetail({
               embedded
               sittingId={initialSittingId || ''}
               reviewId={initialReviewId || ''}
-              hideBulkRelease={routesReady}
+              hideBulkRelease={flagRoutesReady}
+              canEditScoreAfterRelease={canEditScore}
               onUnsavedChange={setMarkingUnsaved}
             />
           </section>
@@ -1422,8 +1467,8 @@ export function MockExamDetail({
                 <Button variant="secondary" onClick={() => void loadRosterSummary()} disabled={rosterLoading}>
                   Tải lại
                 </Button>
-                {!routesReady && <Button onClick={() => selectTab('cham')}>Trả kết quả ở thẻ Chấm</Button>}
-                {routesReady && <Button
+                {!flagRoutesReady && <Button onClick={() => selectTab('cham')}>Trả kết quả ở thẻ Chấm</Button>}
+                {flagRoutesReady && <Button
                   disabled={markingUnsaved || rosterLoading || Boolean(rosterError) || Boolean(busyKey) || (readyCandidates.length === 0 && !(partialReleaseEnabled && waitingCandidates.length > 0))}
                   onClick={openReleaseDialog}
                 >
@@ -1431,7 +1476,7 @@ export function MockExamDetail({
                 </Button>}
               </div>
             </div>
-            {routesReady && markingUnsaved && (
+            {flagRoutesReady && markingUnsaved && (
               <Notice kind="warning">
                 Thẻ Chấm còn thay đổi chưa lưu. Lưu hoặc huỷ thay đổi trước khi trả kết quả.
               </Notice>
@@ -1495,7 +1540,7 @@ export function MockExamDetail({
                               <Button size="sm" variant="secondary" target="_blank" rel="noreferrer" href={`/admin/mock-reviews/report?review_id=${encodeURIComponent(row.reviewId)}&mock_exam_id=${encodeURIComponent(exam.id)}`}>
                                 Xem phiếu điểm
                               </Button>
-                              {routesReady && <Button
+                              {canEditScore && <Button
                                 size="sm"
                                 variant="secondary"
                                 disabled={Boolean(busyKey)}
