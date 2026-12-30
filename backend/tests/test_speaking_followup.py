@@ -568,3 +568,107 @@ def test_get_session_exposes_followup_enabled_only_when_flag_on_and_eligible(mon
     monkeypatch.setattr(sessions_router, "supabase_admin", _FakeDB(store_p1))
     p1 = asyncio.run(sessions_router.get_session("sess-1", MagicMock(), authorization="Bearer tok"))
     assert p1["followup_enabled"] is False
+
+
+def test_followup_reads_the_columns_the_resume_check_needs(monkeypatch):
+    """The session read must name real columns: ``sessions`` has no
+    ``last_activity_at`` or ``expires_at`` (Postgres answers 42703), and
+    ``require_resume_active`` needs ``resume_expires_at``."""
+    async def _fake_user(_auth):
+        return {"id": "user-1", "email": "qa@example.com"}
+
+    seen: list[str] = []
+
+    class _RecordingTable(_FakeTable):
+        def select(self, columns="*", **kwargs):
+            if self._name == "sessions":
+                seen.append(columns)
+            return super().select(columns, **kwargs)
+
+    class _RecordingDB(_FakeDB):
+        def table(self, name: str):
+            return _RecordingTable(self.store, name)
+
+    monkeypatch.setattr(questions_router, "get_supabase_user", _fake_user)
+    monkeypatch.setattr(questions_router.settings, "SPEAKING_FOLLOWUP_ENABLED", True)
+    monkeypatch.setattr(questions_router, "supabase_admin", _RecordingDB(_base_store(_eligible_session())))
+    monkeypatch.setattr(
+        speaking_followup, "generate_followup_question",
+        AsyncMock(return_value="Why do you think that happens?"),
+    )
+
+    result = asyncio.run(questions_router.create_followup_question("sess-1", authorization="Bearer tok"))
+
+    assert result["created"] is True
+    columns = {c.strip() for c in seen[0].split(",")}
+    assert "resume_expires_at" in columns
+    assert not columns & {"last_activity_at", "expires_at"}
+
+
+class _ProjectingTable(_FakeTable):
+    """Returns only the selected columns, as PostgREST does."""
+
+    _columns = "*"
+
+    def select(self, columns="*", **_kwargs):
+        self._columns = columns
+        return super().select(columns)
+
+    def execute(self):
+        res = super().execute()
+        if self._op == "select" and self._columns != "*":
+            keep = [c.strip() for c in self._columns.split(",")]
+            res.data = [{c: row.get(c) for c in keep} for row in res.data]
+        return res
+
+
+class _ProjectingDB(_FakeDB):
+    def table(self, name: str):
+        return _ProjectingTable(self.store, name, on_insert=self._on_insert)
+
+
+@pytest.mark.parametrize("expiry,status", [("2099-01-01T00:00:00+00:00", None), ("2020-01-01T00:00:00+00:00", 410), (None, 410)])
+def test_followup_uses_the_real_resume_deadline(monkeypatch, expiry, status):
+    """The real lifecycle guard runs on exactly the columns the route selects."""
+    guard = questions_router.require_resume_active
+    _patch_auth_and_resume(monkeypatch)
+    monkeypatch.setattr(questions_router, "require_resume_active", guard)
+    monkeypatch.setattr(questions_router.settings, "SPEAKING_FOLLOWUP_ENABLED", True)
+    db = _ProjectingDB(_base_store(_eligible_session(resume_expires_at=expiry)))
+    monkeypatch.setattr(questions_router, "supabase_admin", db)
+    gen_mock = AsyncMock(return_value="How might employers adapt to that change?")
+    monkeypatch.setattr(speaking_followup, "generate_followup_question", gen_mock)
+
+    call = questions_router.create_followup_question("sess-1", authorization="Bearer tok")
+    if status is None:
+        assert asyncio.run(call)["created"] is True
+        return
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(call)
+    assert exc.value.status_code == status
+    assert gen_mock.await_count == 0
+
+
+@pytest.mark.parametrize("mode", ["practice", "test_full"])
+def test_flag_off_session_without_followup_keeps_its_band_and_a_failed_read_saves_nothing(monkeypatch, mode):
+    """Flag off: same band as before; if the question-type read fails, the
+    session is not finalized with a guessed band, and a retry succeeds."""
+    _patch_auth_and_resume(monkeypatch)
+    monkeypatch.setattr(sessions_router, "bind_owned_attempt", lambda _s: None)
+    monkeypatch.setattr(sessions_router.settings, "SPEAKING_FOLLOWUP_ENABLED", False)
+    db = _FakeDB(_base_store(_eligible_session(mode=mode)))
+    monkeypatch.setattr(sessions_router, "supabase_admin", db)
+
+    def _down(*_a):
+        raise RuntimeError("questions read failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(speaking_followup, "load_followup_question_ids", _down)
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(sessions_router.complete_session("sess-1", authorization="Bearer tok"))
+    assert exc.value.status_code == 422
+    assert db.store["sessions"][0]["status"] == "in_progress"
+    assert db.store["sessions"][0].get("overall_band") is None
+
+    result = asyncio.run(sessions_router.complete_session("sess-1", authorization="Bearer tok"))
+    assert result["status"] == "completed" and result["overall_band"] == 7.0

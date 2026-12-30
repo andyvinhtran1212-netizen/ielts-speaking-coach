@@ -34,7 +34,7 @@ function safeLocalStorage(): Storage | null {
 }
 
 export function hasListeningTabNotice(state: ListeningTabState, refused: boolean): boolean {
-  return state === 'read-only' || state === 'stuck' || (state === 'writer' && refused);
+  return state === 'read-only' || state === 'stuck' || state === 'load-failed' || (state === 'writer' && refused);
 }
 
 export function useListeningTabGuard({
@@ -95,7 +95,7 @@ export function useListeningTabGuard({
       onChange: (next) => {
         setState(next.state);
         setRefused(next.refused);
-        if (next.state === 'read-only' || next.state === 'stuck') {
+        if (next.state === 'read-only' || next.state === 'stuck' || next.state === 'load-failed' || next.state === 'pending') {
           loseRef.current?.();
         }
       },
@@ -128,6 +128,7 @@ export function useListeningTabGuard({
         }
       };
       if (wasActive && controller.canPersist() && beforeStopRef.current) {
+        controller.leaving();
         void Promise.resolve(beforeStopRef.current()).catch(() => {}).finally(finishStop);
         return;
       }
@@ -206,7 +207,7 @@ export function ListeningTabNotice({
         {onceAudio ? ` ${EXAM_ROOM_STRINGS_EN.otherTabOnceAudioWarning}` : ''}
       </Notice>
     );
-  } else if (state === 'stuck') {
+  } else if (state === 'stuck' || state === 'load-failed') {
     body = (
       <Notice
         kind="warning"
@@ -217,7 +218,7 @@ export function ListeningTabNotice({
           </Button>
         )}
       >
-        {EXAM_ROOM_STRINGS_EN.otherTabStuck}
+        {state === 'stuck' ? EXAM_ROOM_STRINGS_EN.otherTabStuck : EXAM_ROOM_STRINGS_EN.tabLoadFailed}
       </Notice>
     );
   } else if (state === 'writer' && refused) {

@@ -270,7 +270,7 @@ def test_list_published_listening_tests_counts_over_1000_user_attempts(monkeypat
     monkeypatch.setattr(listening_router, "supabase_admin", fake_db)
     monkeypatch.setattr(listening_router, "_hidden_listening_ids", lambda _user: (set(), set()))
     monkeypatch.setattr(listening_router.cambridge_access_gate, "hidden_cambridge_ids", lambda *_a, **_kw: set())
-    monkeypatch.setattr(listening_router, "_select_reviewable_latest_attempt_ids", lambda *_a, **_kw: {})
+    monkeypatch.setattr(listening_router, "select_reviewable_attempt_ids", lambda *_a, **_kw: set())
     monkeypatch.setattr(listening_router.test_data_visibility, "hide_for", lambda *_a, **_kw: False)
 
     out = asyncio.run(

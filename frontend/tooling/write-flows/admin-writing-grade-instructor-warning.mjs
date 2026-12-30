@@ -43,7 +43,7 @@ export default {
   steps: [
     { expectVisible: '#gr-save' },
     { expectVisible: '#instructor-context-warning, .av-toast' },
-    { expectText: ['#instructor-context-warning, .av-toast', 'chưa có review row'] },
+    { expectText: ['#instructor-context-warning, .av-toast', process.env.WF_LEGACY ? 'chưa có review row' : 'chưa có lượt chấm'] },
     { click: '#gr-stars .gr-star' },
     { click: '#gr-save' },
     { waitForWrites: [`/admin/writing/essays/${ESSAY}/grade-rating`, 1] },

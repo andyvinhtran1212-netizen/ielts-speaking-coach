@@ -37,7 +37,7 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from config import settings
@@ -110,6 +110,31 @@ class NotEligibleError(MockExamError):
 
 class SittingConflictError(MockExamError):
     """State-machine transition not allowed from the current status."""
+
+
+class WritingDraftMovedError(SittingConflictError):
+    """Another device saved a newer Writing draft before this write landed."""
+
+    def __init__(self, writing_submission: dict | None):
+        super().__init__(
+            "Có bản nháp Writing mới hơn từ thiết bị khác — hãy tải lại trước khi lưu."
+        )
+        ws = writing_submission if isinstance(writing_submission, dict) else {}
+        task1 = ws.get("task1") if isinstance(ws.get("task1"), dict) else None
+        task2 = ws.get("task2") if isinstance(ws.get("task2"), dict) else None
+        self.saved_at = task1.get("submitted_at") if task1 else None
+        self.writing_submission = {"task1": task1, "task2": task2}
+
+    def to_detail(self) -> dict:
+        return {
+            "code": "writing_draft_moved",
+            "message": str(self),
+            "saved_at": self.saved_at,
+            "writing_submission": self.writing_submission,
+        }
+
+
+_UNSET = object()
 
 
 class DuplicateExamCodeError(MockExamError):
@@ -219,6 +244,9 @@ def list_open_exams_context(user_id: str) -> dict:
     # actually in the middle of.
     live = live_sitting_for_user(user_id)
     out = []
+    # Kỳ học viên có tên trong danh sách nhưng lúc này chưa vào được, hoặc đã
+    # đóng: trang Thi thử báo trước giờ thi, màn vào thi không dùng.
+    named_not_open: list[dict] = []
     mine_exam_id = str(live["mock_exam_id"]) if live else None
     my_cohort_ids: set[str] | None = None
     for e in (resp.data or []):
@@ -239,8 +267,10 @@ def list_open_exams_context(user_id: str) -> dict:
                     continue
                 if is_retake(e):
                     if not _audience_window_open(aud_row):
+                        named_not_open.append(e)
                         continue
                 elif not e.get("is_open") or (e.get("active_section") or "not_started") == "done":
+                    named_not_open.append(e)
                     continue
         elif is_retake(e):
             if eid not in assignments_by_exam and not is_mine:
@@ -276,6 +306,7 @@ def list_open_exams_context(user_id: str) -> dict:
         "audience_enabled": audience_enabled,
         "audience_exams": audience_exams,
         "audience_by_exam": audience_by_exam,
+        "named_not_open": named_not_open,
     }
 
 
@@ -420,6 +451,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
     assigned = sitting.get("assigned_skills")
     available = set(assigned) if assigned is not None else {*_LRW_ORDER, "speaking"}
     out: dict = {
+        "exam_title": exam.get("title"),
         "listening_test_id": exam.get("listening_test_id") if "listening" in available else None,
         "reading_test_code": None,
         "writing_task1": None,
@@ -1674,7 +1706,7 @@ def _word_count(text: str) -> int:
 
 def submit_writing(
     sitting_id: str, user_id: str, task1_text: str, task2_text: str,
-    *, finalize: bool = False,
+    *, finalize: bool = False, base_saved_at: Any = _UNSET,
 ) -> dict:
     """Store the two essay texts on the sitting (P1 native writing capture).
 
@@ -1754,12 +1786,48 @@ def submit_writing(
         # The student would then submit one essay and have a stale draft graded
         # (Codex review, PR #835).
         update[_SUBMITTED_COL["writing"]] = now
-    resp = supabase_admin.table("mock_exam_sittings").update(update).eq(
+    q = supabase_admin.table("mock_exam_sittings").update(update).eq(
         "id", str(sitting_id),
     ).in_("status", list(_LIVE_STATUSES)).is_("writing_submitted_at", "null").is_(
         "writing_not_applicable_at", "null",
-    ).execute()
+    )
+    if base_saved_at is not _UNSET:
+        if base_saved_at is None:
+            q = q.is_("writing_submission", "null")
+        else:
+            q = q.eq("writing_submission->task1->>submitted_at", str(base_saved_at))
+    resp = q.execute()
     if not resp.data:
+        if base_saved_at is not _UNSET:
+            current = get_sitting(sitting_id)
+            if (
+                not current
+                or current.get("status") not in _LIVE_STATUSES
+                or current.get("writing_submitted_at")
+                or current.get("writing_not_applicable_at")
+            ):
+                raise SittingConflictError(
+                    "Phần Writing vừa được thu — bản nháp gửi sau không được ghi đè."
+                )
+            current_exam = get_published_exam_by_id(current["mock_exam_id"]) or {}
+            if (
+                not finalize
+                and not is_retake(current_exam)
+                and current_exam.get("collected_section") == "writing"
+            ):
+                raise SittingConflictError(
+                    "Phần Writing đã được thu bài — không nhận thêm bản nháp."
+                )
+            saved = current.get("writing_submission")
+            saved_at = (
+                ((saved or {}).get("task1") or {}).get("submitted_at")
+                if isinstance(saved, dict)
+                else None
+            )
+            if (base_saved_at is None and saved is not None) or (
+                base_saved_at is not None and saved_at != str(base_saved_at)
+            ):
+                raise WritingDraftMovedError(saved)
         raise SittingConflictError(
             "Phần Writing vừa được thu — bản nháp gửi sau không được ghi đè."
         )
@@ -2596,6 +2664,7 @@ def start_section(sitting_id: str, user_id: str, section: str) -> dict:
 def submit_section(
     sitting_id: str, user_id: str, section: str,
     task1_text: str = "", task2_text: str = "",
+    *, base_saved_at: Any = _UNSET,
 ) -> dict:
     """Collect ONE section for this sitting — the sequential-model equivalent
     of the old all-at-once `submit_lrw`.
@@ -2699,9 +2768,15 @@ def submit_section(
         # empty essay is a valid, if weak, submission — not an error).
         # finalize=True so the payload and the submitted stamp land together;
         # see submit_writing for the race that two statements left open.
-        sitting = submit_writing(
-            sitting_id, user_id, task1_text, task2_text, finalize=True,
-        )
+        if base_saved_at is _UNSET:
+            sitting = submit_writing(
+                sitting_id, user_id, task1_text, task2_text, finalize=True,
+            )
+        else:
+            sitting = submit_writing(
+                sitting_id, user_id, task1_text, task2_text, finalize=True,
+                base_saved_at=base_saved_at,
+            )
         _promote_writing_essays(sitting_id)
     else:
         _assert_prior_section_submitted(sitting, section)

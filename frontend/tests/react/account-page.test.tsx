@@ -153,10 +153,23 @@ describe('/account', () => {
     if (shown === null) {
       expect(block).toBeNull();
       expect(document.body.textContent).not.toMatch(/\b0 lượt/);
+      // Item 1196: nothing else on the page promises the number either.
+      expect(document.body.textContent).not.toMatch(/lượt chấm AI còn lại/i);
     } else {
       expect(block?.textContent).toContain(`còn lại${shown}`);
     }
     expect(screen.getByRole('region', { name: 'Lịch sử lượt' })).toBeTruthy();
+  });
+
+  it('item 1196: the opening sentence reads the same while loading and once loaded', async () => {
+    const lead = 'Khoá bạn đang có và lịch sử dùng lượt chấm.';
+    state.courses = coursesPayload({ items: [membership], credits: zero });
+    state.credits = [{ balance: 0, items: [], next_cursor: null }];
+    render(<AccountPage />);
+    expect(screen.getByText('Đang tải tài khoản…')).toBeTruthy();
+    expect(screen.getByText(lead)).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Lịch sử lượt' })).toBeTruthy();
+    expect(screen.getByText(lead)).toBeTruthy();
   });
 
   it('a class course says "Mã do admin cấp" and never offers "Đăng ký lại", even with can_renew', async () => {

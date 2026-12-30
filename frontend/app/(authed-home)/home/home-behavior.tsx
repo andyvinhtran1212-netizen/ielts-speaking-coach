@@ -390,7 +390,9 @@ function renderError(msg: string, onRetry?: () => void) {
 }
 
 function restoreStatLoading() {
-  document.querySelectorAll('.value-num, .js-val').forEach((el) => {
+  // Not the class count: it has its own request. Marked as loading here, it would be
+  // overwritten with "0" when home-summary answers after /api/class/me.
+  document.querySelectorAll('.value-num, .js-val:not(#class-strip-todo)').forEach((el) => {
     el.classList.add('is-loading');
     el.textContent = '…';
     el.setAttribute('aria-hidden', 'true');

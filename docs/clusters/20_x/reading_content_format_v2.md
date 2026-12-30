@@ -478,7 +478,7 @@ Recommendation for the content-production agent: keep the closing `---` followed
 | `passage_count` | optional | int | Default `3`. 1–3. Must equal `len(passages)`. |
 | `total_questions` | optional | int | Default `40`. 1–40. Must equal the sum of `len(passages[i].questions)`. |
 | `band_target` | optional | number | 1.0–9.0. Informational only. |
-| `published` | optional | bool | Default `false`. |
+| `published` | optional | bool | Default `false`. **Re-import note (Mục 1251 · D-1647):** setting `published: false` on a single-file re-import no longer reverts an already-`published` L3 test back to `draft`. |
 | `passages` | ✅ | object[] | 1–3 entries — see §6.3. |
 
 ### 6.3 Per-passage block (inside `passages:`)
@@ -547,11 +547,12 @@ The `|` keeps newlines. Indent every body line by **the same amount of spaces** 
 
 ### 6.6 L3 import side-effects (idempotent re-import)
 
-When committed with `?dry_run=false`:
-1. `reading_tests` row is upserted by `test_id`.
+When committed with `?dry_run=false` (API query parameter `audience=exam_only|library`, defaulting to `exam_only` with a warning when omitted for new/draft tests — **Mục 1251 · D-1647**):
+1. `reading_tests` row is upserted by `test_id`. New rows and re-imported `draft` rows are always written closed first (`status='draft'`, `is_public=false`, `exam_only=true`). Already-`published` rows keep their existing `status`, `is_public`, and `exam_only` unchanged regardless of `published` or `audience` (so `published: false` in a single-file re-import never pulls a live test back to `draft`). To switch visibility on an existing published test, use the admin `"Ẩn khỏi web"` / `"Mở công khai"` controls.
 2. **Passage reconciliation (Sprint 20.9 D1):** the importer enumerates every `reading_passages` row currently attached to the test (`test_id` FK, `library='l3_test'`) and **deletes any whose `slug` is missing from the new payload**. Their `reading_questions` go with them via `ON DELETE CASCADE`. The slugs that were deleted are returned in `response.removed_passage_slugs` for operator visibility.
 3. Each `reading_passages` row in the incoming payload is upserted by `slug` (with `test_id` FK + `library='l3_test'` stamped).
 4. For each passage, `reading_questions` are **deleted then re-inserted** (delete-by-`passage_id`, then insert). The question set for each incoming passage is fully replaced.
+5. **Finalize last (Mục 698 · D-822 & Mục 1251 · D-1647):** only after all passages and questions succeed is `status` finalized (`draft` → target status). If `audience=library` and the test finalized to `published`, `is_public=true, exam_only=false` is applied as the final step; if opening fails, the test stays closed and the response warns `"đã lưu, chưa mở"`. Responses read back canonical `status`, `is_public`, and `exam_only` from the database.
 
 Together, steps 2–4 make "fully overwrites" accurate: an L3 file with a removed or renamed passage leaves no orphan rows after re-upload. (Before Sprint 20.9 / Codex audit P1-1, only steps 1, 3, and 4 ran; an operator removing a passage would silently leave stale passage + question rows attached to the test.)
 

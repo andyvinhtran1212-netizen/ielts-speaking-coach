@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 import weakref
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import lru_cache
 from datetime import datetime, timezone
 
@@ -654,6 +654,22 @@ def _grading_quota_lock(user_id: str):
                 del _grading_quota_locks[user_id]
 
 
+async def _to_thread_until_done(fn):
+    """``asyncio.to_thread`` for a write whose result decides what happens next.
+    A thread cannot be interrupted, so a cancelled request waits for the write
+    to end before its own clean-up runs."""
+    work = asyncio.ensure_future(asyncio.to_thread(fn))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        while not work.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait({work})
+        if not work.cancelled():
+            work.exception()   # retrieve it: no "exception never retrieved"
+        raise
+
+
 def _check_and_count_grading(user_id: str) -> None:
     """Trần chấm trong ngày rồi ghi lượt này, tuần tự theo user trong một luồng."""
     with _grading_quota_lock(str(user_id)):
@@ -684,6 +700,7 @@ async def grade_response_endpoint(
     # after the save (fn_credit_settle_attempt, migration 503).
     credit_hold: credits.CreditHold | None = None
     credit_release_reason = "request_failed"
+    grade_saved = False   # True once a grade is stored: from then on the attempt settles ``graded``
     try:
         # ── STEP 1: Auth + session + question ownership ───────────────────────
         auth_user = await get_supabase_user(authorization)
@@ -1302,7 +1319,10 @@ async def grade_response_endpoint(
             "transcript_model":            transcript_model,
             "transcript_reliability":      reliability["reliability_label"],
             "transcript_reliability_score": reliability["reliability_score"],
-            "transcript_logprobs":         json.dumps(stt_segments, ensure_ascii=False) if stt_segments else None,
+            "transcript_logprobs":         json.dumps(
+                # Numbers only: the words live in `transcript`, which retention scrubs.
+                [{k: v for k, v in seg.items() if k != "text"} for seg in stt_segments]
+            ) if stt_segments else None,
             "assessment_confidence":       reliability["reliability_label"],
             "score_confidence":            score_confidence,
             "duration_seconds":            round(duration_sec, 2) if duration_sec else None,
@@ -1420,13 +1440,15 @@ async def grade_response_endpoint(
         # Extracted to a module-level helper so the exact branch semantics are
         # unit-testable (P0-2). Same upsert + retry mechanism as before.
         def _persist() -> tuple[str, bool]:
+            nonlocal grade_saved
             response_id, partial = _persist_response_with_fallback(
                 db_row, _CORE_COLUMNS, _upsert_response,
                 session_id=session_id, question_id=question_id,
             )
+            grade_saved = bool(grading)
             return response_id, partial
 
-        response_id, partial = await asyncio.to_thread(_persist)
+        response_id, partial = await _to_thread_until_done(_persist)
 
         # Đường lùi core-row BỎ mọi cột ngoài `_CORE_COLUMNS`, kể cả hai lệnh
         # xoá `final_*` vừa đặt ở nhánh chấm hỏng. Ghi âm lại một câu từng chấm
@@ -1619,8 +1641,12 @@ async def grade_response_endpoint(
         # (STT failure, grader stub, 422 duration, save failure, replay at
         # save, anything unexpected) settles its attempt as failed. The hold
         # is released once no answer it covers can still be saved. Never
-        # raises; no-op without a hold.
-        await _settle_speaking_attempt(credit_hold, "failed", credit_release_reason)
+        # raises; no-op without a hold. A request that stops after its grade was
+        # saved settles ``graded``: the learner has the result.
+        if grade_saved:
+            await _settle_speaking_attempt(credit_hold, "graded")
+        else:
+            await _settle_speaking_attempt(credit_hold, "failed", credit_release_reason)
 
 
 # ── Credits (COURSEACCESS-0055 plan 5.6, G04-T07) ─────────────────────────────

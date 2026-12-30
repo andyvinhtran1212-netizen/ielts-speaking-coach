@@ -128,7 +128,7 @@ const SITTING_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
  * malformed id, a sitting not in the roster, one without a review yet, or an
  * unreadable roster only shows a notice. Without it the page is unchanged.
  */
-export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = '', hideBulkRelease = false }: { examId: string; embedded: boolean; sittingId?: string; reviewId?: string; hideBulkRelease?: boolean }) {
+export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = '', hideBulkRelease = false, onUnsavedChange }: { examId: string; embedded: boolean; sittingId?: string; reviewId?: string; hideBulkRelease?: boolean; onUnsavedChange?: (unsaved: boolean) => void }) {
   const profile = useAdminProfile();
   const [rows, setRows] = useState<RosterRow[]>([]);
   const [writingLabels, setWritingLabels] = useState<Record<string, string> | null>(null);
@@ -439,9 +439,9 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
       const canonical = await loadRoster(); await loadSummary();
       if (!canonical) { setNotice({ kind: 'error', message: 'Máy chủ có thể đã ghi đợt xử lý nhưng chưa đọc lại được trạng thái chuẩn. Không bấm lại; tải lại để đối chiếu.' }); return; }
       const expected = kind === 'claim' ? ['claimed', 'edited', 'reviewed', 'released'] : kind === 'bands' ? ['reviewed', 'released'] : ['released'];
-      const confirmed = ack.successes.filter((id) => canonical.some((row) => row.sittingId === id && expected.includes(row.reviewStatus || '')));
+      const confirmed = ack.successes.filter((id) => canonical.some((row) => row.sittingId === id && expected.includes(row.reviewStatus || '') && !(kind === 'release' && row.releaseIncomplete)));
       const covered = new Set([...ack.successes, ...ack.skipped.map((skip) => skip.sittingId)]);
-      const reconciliationSkips = ack.successes.filter((id) => !confirmed.includes(id)).map((id) => ({ sittingId: id, reason: 'Xác nhận bước đầu thành công nhưng dữ liệu đọc lại chưa xác nhận.' }));
+      const reconciliationSkips = ack.successes.filter((id) => !confirmed.includes(id)).map((id) => ({ sittingId: id, reason: kind === 'release' && canonical.some((row) => row.sittingId === id && row.releaseIncomplete) ? RELEASE_INCOMPLETE : 'Xác nhận bước đầu thành công nhưng dữ liệu đọc lại chưa xác nhận.' }));
       const missingSkips = ids.filter((id) => !covered.has(id)).map((id) => ({ sittingId: id, reason: 'Máy chủ không trả kết quả cho lượt thi này.' }));
       const allSkips = [...ack.skipped, ...reconciliationSkips, ...missingSkips];
       setSkips(allSkips);
@@ -824,6 +824,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
     return Object.keys({ ...initSpeaking, ...speakingDraft }).some((key) => (speakingDraft[key] || '') !== (initSpeaking[key] || ''));
   }, [detail, bandSkills, bandDraft, flagDraft, comment, speakingDraft]);
   const releaseBlockedByDraft = hasUnsavedChanges || readbackFailed || unsavedAfterError;
+  useEffect(() => { onUnsavedChange?.(releaseBlockedByDraft); }, [onUnsavedChange, releaseBlockedByDraft]);
   const reviewCounts = useMemo(() => ({
     queued: rows.filter((row) => row.reviewStatus === 'queued').length,
     working: rows.filter((row) => ['claimed', 'edited'].includes(row.reviewStatus || '')).length,
