@@ -209,8 +209,18 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
     mutationLock.current = true; setBusy(true); setTopicFormError(null);
     const account = profile.id;
     try {
-      const body = { title, part: topicDraft.part, category: topicDraft.category.trim() };
+      const fullBody = { title, part: topicDraft.part, category: topicDraft.category.trim() };
       const editing = topicEditor !== 'new' && topicEditor;
+      let body: Record<string, unknown> = fullBody;
+      if (editing) {
+        const patch: Record<string, unknown> = {};
+        if (title !== editing.title.trim()) patch.title = title;
+        if (topicDraft.part !== editing.part) patch.part = topicDraft.part;
+        // Backend topics.py ignores null for category; clearing must send "".
+        if (fullBody.category !== (editing.category || '').trim()) patch.category = fullBody.category;
+        if (!Object.keys(patch).length) { setTopicEditor(null); setTopicFormError(null); return; }
+        body = patch;
+      }
       const raw = editing
         ? await window.api.patch<unknown>(`/admin/topics/${encodeURIComponent(editing.id)}`, body)
         : await window.api.post<unknown>('/admin/topics', body);
@@ -218,10 +228,14 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
       if (!acknowledged) throw new Error('Máy chủ không xác nhận đúng topic vừa lưu.');
       const canonical = await readTopics();
       const saved = canonical.rows.find((row) => row.id === acknowledged.id);
-      if (!saved || saved.title !== title || saved.part !== topicDraft.part || saved.category !== body.category) throw new Error('Đọc lại không khớp topic vừa lưu.');
+      const topicMismatch = !saved
+        || ('title' in body && saved.title !== title)
+        || ('part' in body && saved.part !== topicDraft.part)
+        || ('category' in body && saved.category !== fullBody.category);
+      if (topicMismatch) throw new Error('Đọc lại không khớp topic vừa lưu.');
       // A title change changes the spoken lead-in. Refresh canonical readiness
       // even when the selected topic ID (and therefore its effect) stays the same.
-      const refreshSelectedQuestions = Boolean(editing && selectedId === saved.id);
+      const refreshSelectedQuestions = Boolean(editing && selectedId === saved.id && 'title' in body);
       const questionRequestId = refreshSelectedQuestions ? ++questionSequence.current : null;
       const canonicalQuestions = refreshSelectedQuestions ? await readQuestions(saved.id) : null;
       if (profileRef.current !== account) return;
@@ -248,22 +262,30 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
     const bullets = questionForm.part === 2 ? questionForm.bullets.split('\n').map((line) => line.trim()).filter(Boolean) : [];
     const reflection = questionForm.part === 2 ? questionForm.reflection.trim() : '';
     const questionType = questionForm.questionType.trim();
-    const body: {
-      part: 1 | 2 | 3;
-      question_text?: string;
-      question_type: string;
-      order_num: number;
-      cue_card_bullets: string[] | null;
-      cue_card_reflection: string | null;
-    } = {
+    const fullBody = {
       part: questionForm.part,
+      question_text: text,
       question_type: questionType,
       order_num: orderNum,
       cue_card_bullets: bullets.length ? bullets : null,
       cue_card_reflection: reflection || null,
     };
-    if (!editing || editing.text !== text) body.question_text = text;
-    const invalidatesAudio = Boolean(editing && (editing.text !== text || editing.part !== questionForm.part));
+    let body: Record<string, unknown> = fullBody;
+    if (editing) {
+      const patch: Record<string, unknown> = {};
+      if (questionForm.part !== editing.part) patch.part = questionForm.part;
+      if (text !== editing.text) patch.question_text = text;
+      // Backend ignores null for question_type; clearing sends "".
+      if (questionType !== (editing.questionType || '').trim()) patch.question_type = questionType;
+      if (orderNum !== editing.orderNum) patch.order_num = orderNum;
+      const prevBullets = editing.cueCardBullets || [];
+      const bulletsChanged = bullets.length !== prevBullets.length || bullets.some((b, i) => b !== prevBullets[i]);
+      if (bulletsChanged) patch.cue_card_bullets = bullets.length ? bullets : null;
+      if (reflection !== (editing.cueCardReflection || '').trim()) patch.cue_card_reflection = reflection || null;
+      if (!Object.keys(patch).length) { setQuestionEditor(null); setQuestionFormError(null); return; }
+      body = patch;
+    }
+    const invalidatesAudio = Boolean(editing && ('question_text' in body || 'part' in body));
     mutationLock.current = true; setBusy(true); setQuestionFormError(null);
     const account = profile.id;
     try {
@@ -275,17 +297,17 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
       const canonical = await readQuestions(selectedTopic.id);
       const saved = canonical.rows.find((row) => row.id === acknowledged.id);
       const expectedOrder = orderNum === 0 && !editing ? saved?.orderNum : orderNum;
-      if (!saved
-        || saved.text !== text
-        || saved.part !== questionForm.part
-        || saved.questionType !== questionType
-        || saved.orderNum !== expectedOrder
-        || saved.cueCardReflection !== reflection
-        || saved.cueCardBullets.length !== bullets.length
-        || saved.cueCardBullets.some((bullet, index) => bullet !== bullets[index])
+      const qMismatch = !saved
+        || ('question_text' in body && saved.text !== text)
+        || ('part' in body && saved.part !== questionForm.part)
+        || ('question_type' in body && saved.questionType !== questionType)
+        || ('order_num' in body && saved.orderNum !== expectedOrder)
+        || ('cue_card_reflection' in body && saved.cueCardReflection !== reflection)
+        || ('cue_card_bullets' in body && (saved.cueCardBullets.length !== bullets.length || saved.cueCardBullets.some((bullet, index) => bullet !== bullets[index])))
         || (!editing && orderNum === 0 && saved.orderNum <= 0)
         || (editing && !invalidatesAudio && saved.audioReady !== editing.audioReady)
-        || (invalidatesAudio && saved.audioReady)) {
+        || (invalidatesAudio && saved.audioReady);
+      if (qMismatch) {
         throw new Error('Đọc lại không khớp câu hỏi vừa lưu.');
       }
       const topicsCanonical = await readTopics();

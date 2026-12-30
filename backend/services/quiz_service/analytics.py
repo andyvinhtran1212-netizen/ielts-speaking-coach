@@ -1205,26 +1205,38 @@ def student_mistakes(user_id: str, skill_area: str | None = None) -> dict:
         else:
             slot["wrong_times"] += 1
 
-    # Resolve the questions themselves, one read per bank.
+    # Mục 857 · D-1091: batch-read quiz_questions in small bank chunks (20) with
+    # only the qids belonging to those banks (100/chunk) so URLs stay short and
+    # cross-product bloat is avoided, with full pagination and exact (bank_id, qid)
+    # filtering.
+    from services.supabase_paging import fetch_all
+
     questions: dict[tuple[str, str], dict] = {}
-    for bank_id in {k[0] for k in by_q}:
-        qids = [k[1] for k in by_q if k[0] == bank_id]
-        # Chunked: an in_() list goes into the QUERY STRING, so a few hundred qids
-        # would build a URL long enough for PostgREST/the proxy to reject.
-        for i in range(0, len(qids), 100):
+    wanted_pairs = set(by_q.keys())
+    all_bank_ids = sorted({k[0] for k in wanted_pairs})
+    for bi in range(0, len(all_bank_ids), 20):
+        b_chunk = all_bank_ids[bi:bi + 20]
+        b_set = set(b_chunk)
+        chunk_qids = sorted({q for b, q in wanted_pairs if b in b_set})
+        for qi in range(0, len(chunk_qids), 100):
+            q_chunk = chunk_qids[qi:qi + 100]
             try:
-                rows = (
-                    supabase_admin.table("quiz_questions")
-                    .select("bank_id, qid, item_key, prompt, hint, input, type, skill, "
-                            "options, segments, answer, accept, explain, "
-                            "grammar_article_slug")
-                    .eq("bank_id", bank_id).in_("qid", qids[i:i + 100]).execute()
-                ).data or []
+                rows = fetch_all(
+                    lambda b=b_chunk, q=q_chunk: (
+                        supabase_admin.table("quiz_questions")
+                        .select("bank_id, qid, item_key, prompt, hint, input, type, skill, "
+                                "options, segments, answer, accept, explain, "
+                                "grammar_article_slug")
+                        .in_("bank_id", b).in_("qid", q)
+                        .order("bank_id").order("qid")
+                    )
+                )
             except Exception as exc:  # noqa: BLE001
                 logger.error("[quiz] student mistakes questions failed: %s", exc, exc_info=True)
                 raise HTTPException(500, "Lỗi truy vấn câu hỏi. Vui lòng thử lại.") from None
-            _attach_article_urls(rows)
-            for r in rows:
+            matched = [r for r in rows if (r.get("bank_id"), r.get("qid")) in wanted_pairs]
+            _attach_article_urls(matched)
+            for r in matched:
                 questions[(r["bank_id"], r["qid"])] = r
 
     # Mastery state per word, so a word already fixed reads as fixed.

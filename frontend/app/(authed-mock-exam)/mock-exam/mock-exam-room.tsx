@@ -81,8 +81,8 @@ export interface MockExamRoomProps {
    * lost the right to anyone, so the room says it is opening rather than "another
    * tab". Omitted: treated as settled (a read-only tab shows the other-tab notice).
    */
-  guardState?: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported';
-  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported'): void;
+  guardState?: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'load-failed' | 'unsupported';
+  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'load-failed' | 'unsupported'): void;
   reloadFromServer(): Promise<unknown>;
   starting: Section | null;
   startError: string | null;

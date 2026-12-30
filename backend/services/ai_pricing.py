@@ -169,6 +169,9 @@ TOKEN_RATES: tuple[TokenRate, ...] = (
 UNIT_RATES: tuple[UnitRate, ...] = (
     UnitRate("openai", "whisper-1", date(2023, 3, 1), None,
              "audio_second", 0.006 / 60.0),
+    # https://developers.openai.com/api/docs/pricing and
+    # https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create/
+    # (checked 2026-12-21): $0.0045 / audio minute.
     UnitRate("openai", "gpt-transcribe", date(2026, 1, 1), None,
              "audio_second", 0.0045 / 60.0),
     UnitRate("openai", "tts-1", date(2023, 11, 6), None,

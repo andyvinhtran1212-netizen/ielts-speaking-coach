@@ -126,16 +126,16 @@ class _TableQuery:
         if expression == "is_self_practice.is.false,self_practice_committed.is.true":
             self.filters.append(("self_practice_committed", "ne", False))
             return self
-        if expression.startswith(("programme_id.eq.blackeye", "test_id.is.null,")):
+        if expression.startswith(("programme_id.eq.blackeye", "test_id.is.null,", "assignment_id.is.null,")):
             self.blackeye_filters = getattr(self, "blackeye_filters", []) + [expression]
             return self
         match = re.fullmatch(
-            r"created_at\.gt\.(.*),and\(created_at\.eq\.(.*),id\.gt\.(.*)\)",
+            r"(created_at|started_at)\.gt\.(.*),and\(\1\.eq\.(.*),id\.gt\.(.*)\)",
             expression,
         )
-        if not match or match.group(1) != match.group(2):
+        if not match or match.group(2) != match.group(3):
             raise AssertionError(f"unsupported fake cursor expression: {expression}")
-        self.cursor_after = (match.group(1), match.group(3))
+        self.cursor_after = (match.group(1), match.group(2), match.group(4))
         return self
 
     def is_(self, field, value):
@@ -180,12 +180,21 @@ class _TableQuery:
         rows = self.fake.tables.get(self.table_name, [])
         from blackeye_query_double import matches_blackeye_filter
         for expression in getattr(self, "blackeye_filters", []):
-            rows = [r for r in rows if matches_blackeye_filter(r, expression)]
+            if expression.startswith("assignment_id.is.null,assignment_id.not.in.(") and expression.endswith(")"):
+                excluded = {
+                    tok.strip()
+                    for tok in expression[len("assignment_id.is.null,assignment_id.not.in.("):-1].split(",")
+                    if tok.strip()
+                }
+                rows = [r for r in rows if r.get("assignment_id") is None or str(r.get("assignment_id")) not in excluded]
+            else:
+                rows = [r for r in rows if matches_blackeye_filter(r, expression)]
         matched = [r for r in rows if self._matches(r)]
         if self.cursor_after:
+            cursor_col, cursor_ts, cursor_id = self.cursor_after
             matched = [
                 row for row in matched
-                if (str(row.get("created_at") or ""), str(row.get("id") or "")) > self.cursor_after
+                if (str(row.get(cursor_col) or ""), str(row.get("id") or "")) > (cursor_ts, cursor_id)
             ]
         for field, desc in reversed(self.order_fields):
             matched.sort(key=lambda row: str(row.get(field) or ""), reverse=desc)
@@ -193,12 +202,12 @@ class _TableQuery:
         count = len(matched) if self._count_mode else None
         if self.limit_n is not None:
             matched = matched[: self.limit_n]
-        if self.fake.response_cap is not None:
-            matched = matched[: self.fake.response_cap]
-        self.fake.executions.append((self.table_name, self._head, len(matched)))
         if hasattr(self, "page_range"):
             start, end = self.page_range
             matched = matched[start:end + 1]
+        if self.fake.response_cap is not None:
+            matched = matched[: self.fake.response_cap]
+        self.fake.executions.append((self.table_name, self._head, len(matched)))
         data = [] if self._head else matched
         return _Resp(data, count)
 
@@ -913,7 +922,7 @@ def test_blackeye_lookup_failure_is_partial_and_never_reads_attempts(client, fak
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["partial_failures"] == ["listening_recent", "listening_total"]
+    assert body["partial_failures"] == ["listening_recent", "listening_total", "study_sources"]
     assert body["skills"]["speaking"]["sessions_total"] == 1
     assert body["skills"]["speaking"]["avg_band_7d"] == 7.0
     assert body["skills"]["writing"]["essays_total"] == 1
@@ -926,7 +935,7 @@ def test_blackeye_lookup_failure_is_partial_and_never_reads_attempts(client, fak
     for sentinel in ("private-attempt", "private-learner", "private@example.invalid",
                      "ordinary-attempt", "ordinary-learner"):
         assert sentinel not in response.text
-    for block in ("listening_recent", "listening_total"):
+    for block in ("listening_recent", "listening_total", "study_sources"):
         assert any(f"block={block}" in record.getMessage() for record in caplog.records
                    if record.levelno == logging.ERROR)
 
@@ -982,3 +991,455 @@ def test_get_admin_overview_runs_db_reads_off_event_loop(fake_db):
     assert len(set(read_thread_ids)) == 1
     body = json.loads(response.body)
     assert "errors_undismissed" in body["partial_failures"]
+
+
+class TestOverviewWindowPagination655:
+    def test_1311_speaking_sessions_counted_completely_past_1000_cap(self, client, fake_db):
+        # 1,004 older sessions (8..29d ago) + 307 recent sessions (<=6d ago) across 35 users
+        now = datetime.now(timezone.utc)
+        rows = []
+        for i in range(1004):
+            ts = (now - timedelta(days=29) + timedelta(minutes=i * 25)).isoformat()
+            rows.append({
+                "id": f"old-{i:04d}",
+                "user_id": f"u-{i % 35:02d}",
+                "overall_band": 6.0,
+                "status": "completed",
+                "started_at": ts,
+                "completed_at": ts,
+            })
+        for i in range(307):
+            ts = (now - timedelta(days=6) + timedelta(minutes=i * 25)).isoformat()
+            rows.append({
+                "id": f"new-{i:04d}",
+                "user_id": f"u-{i % 35:02d}",
+                "overall_band": 7.0,
+                "status": "completed",
+                "started_at": ts,
+                "completed_at": ts,
+            })
+        fake_db.tables["sessions"] = rows
+        fake_db.response_cap = 1000
+
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+        assert body["skills"]["speaking"]["sessions_7d"] == 307
+        assert body["skills"]["speaking"]["avg_band_7d"] == 7.0
+        assert body["students"]["active_7d"] == 35
+        assert body["students"]["active_30d"] == 35
+        assert body["recent_activity"][0]["link"] == "/result?session_id=new-0306"
+
+    def test_tied_timestamps_at_page_boundary_neither_drop_nor_duplicate(self, client, fake_db):
+        now = datetime.now(timezone.utc)
+        same_ts = (now - timedelta(hours=2)).isoformat()
+        fake_db.tables["sessions"] = [
+            {
+                "id": f"tie-{i:04d}",
+                "user_id": f"tu-{i:04d}",
+                "overall_band": 7.0,
+                "status": "completed",
+                "started_at": same_ts,
+                "completed_at": same_ts,
+            }
+            for i in range(1005)
+        ]
+        fake_db.response_cap = 1000
+
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+        assert body["skills"]["speaking"]["sessions_7d"] == 1005
+        assert body["students"]["active_7d"] == 1005
+
+    def test_under_1000_rows_reads_single_page_only(self, client, fake_db):
+        fake_db.tables["sessions"] = [
+            {
+                "id": f"s-{i:03d}",
+                "user_id": "u-1",
+                "overall_band": 6.5,
+                "status": "completed",
+                "started_at": _iso(-1),
+                "completed_at": _iso(-1),
+            }
+            for i in range(5)
+        ]
+        fake_db.response_cap = 1000
+
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+        # 1 paginated window read + 1 total exact count
+        sess_execs = [e for e in fake_db.executions if e[0] == "sessions"]
+        assert len(sess_execs) == 2
+
+    def test_second_page_failure_discards_partial_rows_and_records_block(self, client, fake_db):
+        from routers import admin_overview
+
+        now = datetime.now(timezone.utc)
+        fake_db.tables["sessions"] = [
+            {
+                "id": f"s-{i:04d}",
+                "user_id": f"u-{i:04d}",
+                "overall_band": 7.0,
+                "status": "completed",
+                "started_at": (now - timedelta(days=1) + timedelta(seconds=i)).isoformat(),
+                "completed_at": (now - timedelta(days=1) + timedelta(seconds=i)).isoformat(),
+            }
+            for i in range(1005)
+        ]
+        fake_db.response_cap = 1000
+        orig_table = fake_db.table
+        calls = {"n": 0}
+
+        def _fail_second_page(name):
+            q = orig_table(name)
+            if name == "sessions":
+                orig_exec = q.execute
+
+                def _exec():
+                    if not getattr(q, "_head", False):
+                        calls["n"] += 1
+                        if calls["n"] == 2:
+                            raise RuntimeError("page 2 boom")
+                    return orig_exec()
+
+                q.execute = _exec
+            return q
+
+        with patch.object(admin_overview.supabase_admin, "table", side_effect=_fail_second_page):
+            body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+
+        assert calls["n"] == 2
+        assert "sessions_recent" in body["partial_failures"]
+        assert body["skills"]["speaking"]["sessions_7d"] == 0
+        assert body["skills"]["speaking"]["avg_band_7d"] is None
+        assert body["students"]["active_7d"] == 0
+
+    def test_listening_blackeye_hidden_ids_fetched_once_across_multiple_pages(self, client, fake_db):
+        from routers import admin_overview
+
+        now = datetime.now(timezone.utc)
+        fake_db.tables["listening_tests"] = [
+            {"id": "be-1", "programme_id": "blackeye-v5-upper-listening", "metadata": {}},
+        ]
+        fake_db.tables["listening_test_attempts"] = [
+            {
+                "id": f"la-{i:04d}",
+                "user_id": "lu-1",
+                "test_id": "plain",
+                "status": "submitted",
+                "score": 1,
+                "grading_details": [{"q_num": 1}],
+                "created_at": (now - timedelta(days=2) + timedelta(seconds=i)).isoformat(),
+                "submitted_at": (now - timedelta(days=2) + timedelta(seconds=i)).isoformat(),
+            }
+            for i in range(1005)
+        ]
+        fake_db.response_cap = 1000
+        with patch.object(
+            admin_overview.blackeye,
+            "hidden_test_ids",
+            wraps=admin_overview.blackeye.hidden_test_ids,
+        ) as spy:
+            body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+
+        assert spy.call_count == 1
+        assert body["partial_failures"] == []
+        assert body["skills"]["listening"]["attempts_7d"] == 1005
+
+    def test_real_postgrest_query_preserves_both_filter_and_cursor_or_params(self):
+        from postgrest import SyncPostgrestClient
+        from routers import admin_overview
+        from services.writing_self_practice import apply_committed_essay_filter
+
+        pg = SyncPostgrestClient("https://example.supabase.co/rest/v1")
+        q_listening = admin_overview._apply_hidden_tests(
+            pg.from_("listening_test_attempts").select("id,test_id,created_at"),
+            ["be-1"],
+        ).or_("created_at.gt.2026-12-01T00:00:00+00:00,and(created_at.eq.2026-12-01T00:00:00+00:00,id.gt.x1)")
+        listening_ors = [v for k, v in q_listening.request.params.multi_items() if k == "or"]
+        assert len(listening_ors) == 2
+        assert any("test_id.not.in.(be-1)" in expr for expr in listening_ors)
+        assert any("and(created_at.eq." in expr for expr in listening_ors)
+
+        q_writing = apply_committed_essay_filter(
+            pg.from_("writing_essays").select("id,created_at")
+        ).or_("created_at.gt.2026-12-01T00:00:00+00:00,and(created_at.eq.2026-12-01T00:00:00+00:00,id.gt.w1)")
+        writing_ors = [v for k, v in q_writing.request.params.multi_items() if k == "or"]
+        assert len(writing_ors) == 2
+        assert any("self_practice_committed" in expr for expr in writing_ors)
+        assert any("and(created_at.eq." in expr for expr in writing_ors)
+
+
+class TestAccessCodesPagination655:
+    def test_1200_access_codes_counted_past_1000_cap(self, client, fake_db):
+        rows = []
+        for i in range(1200):
+            code_type = "mass" if i < 600 else ("direct" if i < 1000 else "staff")
+            revoked = i % 10 == 0
+            rows.append({
+                "id": f"ac-{i:04d}",
+                "code_type": code_type,
+                "is_active": True,
+                "is_revoked": revoked,
+            })
+        fake_db.tables["access_codes"] = rows
+        fake_db.response_cap = 1000
+
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+        # 10% revoked across each slice -> active = 540 + 360 + 180 = 1080
+        assert body["access_codes"]["active"] == 1080
+        assert body["access_codes"]["by_type"] == {"mass": 540, "direct": 360, "staff": 180}
+
+    def test_access_codes_cap_hit_records_partial_failure(self, client, fake_db):
+        from routers import admin_overview
+
+        fake_cap = [
+            {"id": f"ac-{i:05d}", "code_type": "mass", "is_active": True, "is_revoked": False}
+            for i in range(20_000)
+        ]
+        with patch.object(admin_overview.supabase_paging, "fetch_all", return_value=fake_cap):
+            body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+
+        assert "access_codes" in body["partial_failures"]
+        assert body["access_codes"]["active"] == 0
+        assert body["access_codes"]["by_type"] == {"mass": 0, "direct": 0, "staff": 0}
+
+
+class TestPartialFailuresContract655:
+    """Behavioral replacement for the regex scraper in admin-overview-next-behavior.test.mjs."""
+
+    EXPECTED_BLOCKS = (
+        "access_codes",
+        "activity_emails",
+        "cohorts",
+        "dictation_recent",
+        "dictation_total",
+        "errors_24h",
+        "errors_7d",
+        "errors_undismissed",
+        "essays_pending",
+        "essays_recent",
+        "essays_total",
+        "grammar_recent",
+        "listening_content_count",
+        "listening_recent",
+        "listening_total",
+        "reading_recent",
+        "reading_total",
+        "sessions_recent",
+        "sessions_total",
+        "students",
+        "study_sources",
+        "vocab_learning",
+        "vocab_total",
+    )
+
+    @pytest.mark.parametrize(
+        "table,expected",
+        [
+            ("students", {"students"}),
+            ("cohorts", {"cohorts"}),
+            ("sessions", {"sessions_recent", "sessions_total"}),
+            ("writing_essays", {"essays_recent", "essays_total", "essays_pending"}),
+            ("listening_test_attempts", {"listening_recent", "listening_total"}),
+            ("reading_test_attempts", {"reading_recent", "reading_total"}),
+            ("dictation_sessions", {"dictation_recent", "dictation_total"}),
+            ("listening_content", {"listening_content_count"}),
+            ("user_vocabulary", {"vocab_total", "vocab_learning", "study_sources"}),
+            ("flashcard_reviews", {"vocab_learning"}),
+            ("grammar_recommendations", {"grammar_recent"}),
+            ("error_logs", {"errors_undismissed", "errors_24h", "errors_7d"}),
+            ("access_codes", {"access_codes"}),
+            ("users", {"activity_emails"}),
+            ("quiz_sessions", {"study_sources"}),
+        ],
+    )
+    def test_each_failed_table_reports_exact_partial_failure_blocks(
+        self, client, fake_db, table, expected
+    ):
+        now = datetime.now(timezone.utc)
+        if table == "users":
+            fake_db.tables["sessions"] = [
+                {
+                    "id": "sess-1",
+                    "user_id": "u-activity-1",
+                    "overall_band": 7.0,
+                    "started_at": (now - timedelta(hours=2)).isoformat(),
+                    "completed_at": (now - timedelta(hours=1)).isoformat(),
+                    "status": "completed",
+                }
+            ]
+        fake_db.failing[table] = RuntimeError(f"boom:{table}")
+        res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+        assert res.status_code == 200
+        reported = set(res.json()["partial_failures"])
+        assert reported == expected
+
+    def test_union_of_table_failures_matches_known_contract_blocks(self, client, fake_db):
+        now = datetime.now(timezone.utc)
+        observed: set[str] = set()
+        tables = (
+            "students",
+            "cohorts",
+            "sessions",
+            "writing_essays",
+            "listening_test_attempts",
+            "reading_test_attempts",
+            "dictation_sessions",
+            "listening_content",
+            "user_vocabulary",
+            "flashcard_reviews",
+            "grammar_recommendations",
+            "error_logs",
+            "access_codes",
+            "users",
+            "quiz_sessions",
+        )
+        for table in tables:
+            fake_db.failing.clear()
+            fake_db.tables.clear()
+            if table == "users":
+                fake_db.tables["sessions"] = [
+                    {
+                        "id": "sess-1",
+                        "user_id": "u-activity-1",
+                        "overall_band": 7.0,
+                        "started_at": (now - timedelta(hours=2)).isoformat(),
+                        "completed_at": (now - timedelta(hours=1)).isoformat(),
+                        "status": "completed",
+                    }
+                ]
+            fake_db.failing[table] = RuntimeError(f"boom:{table}")
+            res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+            assert res.status_code == 200
+            observed.update(res.json()["partial_failures"])
+        assert sorted(observed) == list(self.EXPECTED_BLOCKS)
+
+
+class TestStudySources783:
+    """Mục 783 · D-977: active learner counts include non-exam study sources."""
+
+    def test_exercise_only_learners_count(self, client, fake_db):
+        iso = lambda d: (datetime.now(timezone.utc) - timedelta(days=d)).isoformat()
+        fake_db.tables["students"] = [{"id": "s1", "user_id": "u-item", "cohort_id": None}]
+        fake_db.tables["quiz_sessions"] = [
+            {"id": "q1", "user_id": "u-quiz", "started_at": iso(2)},
+            {"id": "q2", "user_id": "u-quiz20", "started_at": iso(20)},
+            {"id": "q3", "user_id": "u-old", "started_at": iso(40)},
+        ]
+        fake_db.tables["flashcard_review_log"] = [
+            {"id": "f1", "user_id": "u-card", "reviewed_at": iso(1)},
+            {"id": "f2", "user_id": "u-quiz", "reviewed_at": iso(1)},
+        ]
+        fake_db.tables["course_lesson_progress"] = [
+            {"lesson_id": "l1", "user_id": "u-lesson", "opened_at": iso(3)},
+        ]
+        fake_db.tables["class_assignment_items"] = [
+            {"id": "i1", "student_id": "s1", "assignment_id": "a-normal", "submitted_at": iso(3)},
+        ]
+        res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["students"]["active_7d"] == 4
+        assert data["students"]["active_30d"] == 5
+        assert "study_sources" not in data["partial_failures"]
+
+    def test_blackeye_class_assignment_items_excluded(self, client, fake_db):
+        iso = lambda d: (datetime.now(timezone.utc) - timedelta(days=d)).isoformat()
+        fake_db.tables["students"] = [
+            {"id": "s-be", "user_id": "u-blackeye", "cohort_id": None},
+            {"id": "s-ok", "user_id": "u-normal", "cohort_id": None},
+        ]
+        fake_db.tables["class_assignments"] = [
+            {"id": "a-be", "skill": "listening", "content_id": "t-1", "content_config": {"programme_id": "blackeye-v5-upper-listening"}},
+            {"id": "a-ok", "skill": "listening", "content_id": "t-2", "content_config": {}},
+        ]
+        fake_db.tables["class_assignment_items"] = [
+            {"id": "i-be", "student_id": "s-be", "assignment_id": "a-be", "submitted_at": iso(1)},
+            {"id": "i-ok", "student_id": "s-ok", "assignment_id": "a-ok", "submitted_at": iso(1)},
+        ]
+        res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["students"]["active_7d"] == 1
+        assert data["students"]["active_30d"] == 1
+        assert "study_sources" not in data["partial_failures"]
+
+    def test_blackeye_exclusion_lookup_failure_reports_study_sources(self, client, fake_db, monkeypatch):
+        from routers import admin_overview
+
+        def _boom(*_args, **_kwargs):
+            raise RuntimeError("blackeye list unavailable")
+
+        monkeypatch.setattr(admin_overview.blackeye, "exclude_assignments", _boom)
+        res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert "study_sources" in data["partial_failures"]
+
+    def test_course_lesson_progress_tiebreaks_same_opened_at_by_user_id(self, client, fake_db, monkeypatch):
+        from types import SimpleNamespace
+        from routers import admin_overview
+
+        same_ts = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        all_rows = [
+            {"lesson_id": "l-1", "user_id": f"u-{i:04d}", "opened_at": same_ts}
+            for i in range(5)
+        ]
+
+        class _CompositeQuery:
+            def __init__(self, rows):
+                self._rows = list(rows)
+                self._orders = []
+                self._limit = 1000
+                self._cursor = None
+
+            def select(self, *_a, **_kw):
+                return self
+
+            def gte(self, col, val):
+                self._rows = [r for r in self._rows if r[col] >= val]
+                return self
+
+            def lte(self, col, val):
+                self._rows = [r for r in self._rows if r[col] <= val]
+                return self
+
+            def or_(self, expr):
+                m = re.fullmatch(
+                    r"opened_at\.gt\.([^,]+),and\(opened_at\.eq\.([^,]+),lesson_id\.gt\.([^,]+)\),and\(opened_at\.eq\.([^,]+),lesson_id\.eq\.([^,]+),user_id\.gt\.([^)]+)\)",
+                    expr,
+                )
+                assert m and m.group(1) == m.group(2) == m.group(4) and m.group(3) == m.group(5), expr
+                self._cursor = (m.group(1), m.group(3), m.group(6))
+                return self
+
+            def order(self, col):
+                self._orders.append(col)
+                return self
+
+            def limit(self, n):
+                self._limit = n
+                return self
+
+            def execute(self):
+                rows = self._rows
+                if self._cursor is not None:
+                    ct, ck, cu = self._cursor
+                    rows = [r for r in rows if (r["opened_at"], r["lesson_id"], r["user_id"]) > (ct, ck, cu)]
+                rows = sorted(rows, key=lambda r: tuple(r[c] for c in self._orders))
+                return SimpleNamespace(data=rows[:self._limit])
+
+        orig_table = fake_db.table
+        monkeypatch.setattr(admin_overview, "_READING_ATTEMPT_PAGE", 2)
+        monkeypatch.setattr(
+            fake_db,
+            "table",
+            lambda name: _CompositeQuery(all_rows) if name == "course_lesson_progress" else orig_table(name),
+        )
+        res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["students"]["active_7d"] == 5
+        assert data["students"]["active_30d"] == 5
+        assert "study_sources" not in data["partial_failures"]
