@@ -341,3 +341,28 @@ def test_transient_role_lookup_failure_uses_short_retry_cooldown():
         background=False, writer=rows.append, role_lookup=flaky_lookup,
     ) is True
     assert len(rows) == 1
+
+
+@pytest.mark.parametrize("opens", [10, 41])
+def test_failed_role_read_is_not_repeated_during_the_backoff(opens):
+    calls: list[str] = []
+    base = 1_700_000_000.0
+
+    def failing_lookup(uid: str) -> str:
+        calls.append(uid)
+        raise RuntimeError("db down")
+
+    def open_item(i: int, at: float) -> None:
+        mon.note_open("u-down", "reading_test", f"t-{i}", now=at, background=False,
+                      writer=lambda _p: None, role_lookup=failing_lookup)
+
+    for i in range(opens):
+        open_item(i, base)
+    assert len(calls) == 1
+    for i in range(100):  # same item again and again, and new items
+        open_item(0, base + i)
+        open_item(opens + i, base + i)
+    assert len(calls) == 1
+
+    open_item(0, base + mon.ROLE_LOOKUP_RETRY_SECONDS + 1)
+    assert len(calls) == 2

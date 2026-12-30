@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { EXAM_DETAIL_ROUTES_READY } from '@/lib/mock-exam-detail-model.mjs';
 import { MockExamDetail } from './mock-exam-detail';
 
 export const metadata: Metadata = {
@@ -32,6 +33,7 @@ export default async function MockExamDetailPage({
           initialTab={tab}
           initialSittingId={sittingId}
           initialReviewId={reviewId}
+          routesReady={EXAM_DETAIL_ROUTES_READY}
         />
       </AdminAccessGate>
     </aver-admin-chrome>

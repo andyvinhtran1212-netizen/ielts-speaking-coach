@@ -144,21 +144,24 @@ def _safe_time_window(
     failures: list[str],
     *,
     key_col: str = "id",
+    tie_col: str | None = None,
     optional: bool = False,
 ) -> list[dict]:
-    """Read a complete frozen time window with a stable ``(time_col, key_col)`` keyset.
+    """Read a complete frozen time window with a stable ``(time_col, key_col[, tie_col])`` keyset.
 
     ``optional`` sources whose table is not migrated yet read as empty, not as a failure.
 
     A bare PostgREST select is capped at roughly 1,000 rows. Offset paging is
     not safe on hot tables because concurrent inserts can shift later pages,
-    so freeze the upper bound and advance by ``(time_col, id)``. Any page
-    failure discards the partial slice rather than returning a plausible-but-
-    incomplete aggregate.
+    so freeze the upper bound and advance by ``(time_col, key_col)`` (and
+    ``tie_col`` when the primary key is composite, e.g. ``(lesson_id, user_id)``).
+    Any page failure discards the partial slice rather than returning a
+    plausible-but-incomplete aggregate.
     """
     rows: list[dict] = []
     cursor_time: str | None = None
     cursor_id: str | None = None
+    cursor_tie: str | None = None
     try:
         while True:
             query = (
@@ -167,18 +170,21 @@ def _safe_time_window(
                 .lte(time_col, snapshot_to)
             )
             if cursor_time is not None and cursor_id is not None:
-                query = query.or_(
-                    f"{time_col}.gt.{cursor_time},"
-                    f"and({time_col}.eq.{cursor_time},{key_col}.gt.{cursor_id})"
-                )
-            batch = (
-                query.order(time_col)
-                .order(key_col)
-                .limit(_READING_ATTEMPT_PAGE)
-                .execute()
-                .data
-                or []
-            )
+                if tie_col is not None and cursor_tie is not None:
+                    query = query.or_(
+                        f"{time_col}.gt.{cursor_time},"
+                        f"and({time_col}.eq.{cursor_time},{key_col}.gt.{cursor_id}),"
+                        f"and({time_col}.eq.{cursor_time},{key_col}.eq.{cursor_id},{tie_col}.gt.{cursor_tie})"
+                    )
+                else:
+                    query = query.or_(
+                        f"{time_col}.gt.{cursor_time},"
+                        f"and({time_col}.eq.{cursor_time},{key_col}.gt.{cursor_id})"
+                    )
+            query = query.order(time_col).order(key_col)
+            if tie_col is not None:
+                query = query.order(tie_col)
+            batch = query.limit(_READING_ATTEMPT_PAGE).execute().data or []
             if not batch:
                 return rows
             rows.extend(batch)
@@ -186,12 +192,17 @@ def _safe_time_window(
                 return rows
             next_time = batch[-1].get(time_col)
             next_id = batch[-1].get(key_col)
-            if not next_time or not next_id or (
-                next_time == cursor_time and str(next_id) == cursor_id
-            ):
+            next_tie = batch[-1].get(tie_col) if tie_col is not None else None
+            stalled = (
+                next_time == cursor_time
+                and str(next_id) == cursor_id
+                and (tie_col is None or str(next_tie) == cursor_tie)
+            )
+            if not next_time or not next_id or (tie_col is not None and not next_tie) or stalled:
                 raise ValueError("pagination cursor did not advance")
             cursor_time = next_time
             cursor_id = str(next_id)
+            cursor_tie = str(next_tie) if tie_col is not None else None
     except Exception as exc:
         if optional and study_day.is_missing_relation_error(exc):
             return []
@@ -643,7 +654,9 @@ def _build_admin_overview() -> JSONResponse:
         rows = _safe_time_window(
             _build_study_query,
             ts_col, iso_30d, snapshot_to, "study_sources", partial_failures,
-            key_col=key_col, optional=table in optional_tables,
+            key_col=key_col,
+            tie_col="user_id" if table == "course_lesson_progress" else None,
+            optional=table in optional_tables,
         )
         for row in rows:
             uid = row.get(owner_col)

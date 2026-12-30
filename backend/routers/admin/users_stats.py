@@ -187,6 +187,7 @@ def _suspended_role_change_refusal(exc: Exception) -> HTTPException | None:
 
 @router.patch("/users/{user_id}/role", response_model=UserRoleChangeOut,
               responses=staff_guard.STEP_UP_RESPONSES)
+@staff_security.finish_once_started
 async def admin_set_user_role(
     user_id: str,
     payload: UserRolePayload,

@@ -92,7 +92,7 @@ describe('activation-code writes keep their method, path and body', () => {
   });
 
   it.each([
-    ['refill', 'CODE-free', /Cấp mã mới/, 'Cấp mã mới', 'Đã cấp mã mới.', ['POST', '/admin/access-codes/free/refill', {}]],
+    ['refill', 'CODE-free', /Cấp mã mới/, 'Cấp mã mới', 'Đã cấp mã mới.', ['POST', '/admin/access-codes/free/refill', { client_request_id: expect.any(String) }]],
     ['revoke an unused code', 'CODE-free', /Thu hồi mã/, 'Thu hồi', 'Đã thu hồi mã.', ['DELETE', '/admin/access-codes/free']],
   ])('%s asks first, then writes once and reloads', async (_name, codeName, item, confirm, done, expected) => {
     render(<AdminActivationCodes />);

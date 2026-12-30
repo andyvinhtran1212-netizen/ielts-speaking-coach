@@ -70,7 +70,7 @@ export async function loadTimedStartQuestion() {
           )}
         >
           {promptTitle ? <p><strong>{promptTitle}</strong></p> : null}
-          <p>Bạn có {minutes} phút để viết. Đồng hồ chạy ngay khi bạn bắt đầu và không dừng khi bạn đóng bài. Hết giờ, bài tự nộp.</p>
+          <p>Bạn có {minutes} phút để viết. Đồng hồ chạy ngay khi bạn bắt đầu và không dừng khi bạn đóng bài. Hết giờ, bài tự nộp nếu bạn vẫn đang mở trang. Nếu đã đóng, bạn hãy mở lại bài để nộp.</p>
         </Dialog>
       </LegacyRoomRoot>,
     );

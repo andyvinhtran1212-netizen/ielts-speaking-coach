@@ -8,7 +8,7 @@ vi.mock('next/font/google', () => ({
   Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/tests' }));
-vi.mock('next/dynamic', () => ({ default: () => () => <p>v2 page</p> }));
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => () => <p>v2 page</p> }));
 vi.mock('@/components/learner/learner-frame', () => ({
   LearnerFrame: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
 }));
@@ -88,6 +88,34 @@ it('each assigned exam says its state in words and only open or released ones ha
   ]);
   ['Đang mở', 'Sắp diễn ra', 'Đã thi, chờ kết quả', 'Đã có kết quả', 'Đã đóng, bạn chưa thi']
     .forEach((label, i) => expect(within(rows[i]).getByText(label)).toBeTruthy());
+});
+
+it('a retake exam is labelled beside its name, an ordinary one is not', async () => {
+  serve(body({ assigned_exams: [
+    exam({ is_retake: true, skills: ['writing'] }),
+    exam({ exam_id: 'e2', title: 'Kỳ hai' }),
+  ] }));
+  render(<TestsHubV2 />);
+  const rows = within(await region('Mock test được giao')).getAllByRole('listitem');
+  expect(within(rows[0]).getByText('Bài thi lại').parentElement?.textContent).toBe('Thi thử tháng 12 Bài thi lại');
+  expect(within(rows[0]).getByText('Gồm: Writing')).toBeTruthy();
+  expect(within(rows[1]).queryByText('Bài thi lại')).toBeNull();
+});
+
+it('says how long results take only while waiting, and only with a number from the server', async () => {
+  const wait = /Thường có kết quả/;
+  serve(body({ assigned_exams: [
+    exam({ state: 'submitted', result_wait_days: 3 }),
+    exam({ exam_id: 'e2', title: 'Kỳ hai', state: 'submitted', result_wait_days: null }),
+    exam({ exam_id: 'e3', title: 'Kỳ ba', state: 'submitted' }),
+    exam({ exam_id: 'e4', title: 'Kỳ bốn', state: 'open', result_wait_days: 3 }),
+    exam({ exam_id: 'e5', title: 'Kỳ năm', state: 'released', result_wait_days: 3 }),
+  ] }));
+  render(<TestsHubV2 />);
+  const rows = within(await region('Mock test được giao')).getAllByRole('listitem');
+  expect(rows.map((row) => within(row).queryByText(wait)?.textContent ?? null)).toEqual([
+    'Thường có kết quả sau khoảng 3 ngày kể từ ngày thi.', null, null, null, null,
+  ]);
 });
 
 it('a started sitting comes first, reopens on a phone, and holds back the other exams', async () => {

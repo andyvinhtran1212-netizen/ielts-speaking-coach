@@ -8,7 +8,7 @@ Subject: Đơn {order_code} cần bạn bổ sung · {product_title}
 Hạn bổ sung: {supplement_by}
 
 {todo_sentence}
-{admin_message_block}
+{shortfall_transfer_block}{admin_message_block}
 {order_link_line}
 {ask_line}
 

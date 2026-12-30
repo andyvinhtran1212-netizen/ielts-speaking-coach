@@ -23,7 +23,7 @@ import { mockSittingStatusLabel } from '@/lib/admin-mock-tests-model.mjs';
 import {
   activeSelfPacedSection,
   canAddExtraTime,
-  DETAIL_TABS,
+  detailTabs,
   formatClock,
   formatVnDateTime,
   formatVnTime,
@@ -279,17 +279,25 @@ export function MockExamDetail({
   initialTab,
   initialSittingId = '',
   initialReviewId = '',
+  routesReady = true,
 }: {
   examId: string;
   initialTab?: string;
   initialSittingId?: string;
   initialReviewId?: string;
+  /** False while the server lacks item 840's routes: see `EXAM_DETAIL_ROUTES_READY`. */
+  routesReady?: boolean;
 }) {
+  const tabs = detailTabs(routesReady);
+  const pickTab = useCallback((requested: string | undefined, state: string | null | undefined): DetailTabId => {
+    const picked = resolveDetailTab(requested, state);
+    return detailTabs(routesReady).some((t) => t.id === picked) ? picked : 'cham';
+  }, [routesReady]);
   const [exam, setExam] = useState<OrgExam | null>(null);
   const [examError, setExamError] = useState('');
   const [examLoading, setExamLoading] = useState(true);
-  const [tab, setTab] = useState<DetailTabId>(() => resolveDetailTab(initialTab, null));
-  const tabPinnedRef = useRef(Boolean(initialTab && DETAIL_TABS.some((t) => t.id === initialTab)));
+  const [tab, setTab] = useState<DetailTabId>(() => pickTab(initialTab, null));
+  const tabPinnedRef = useRef(Boolean(initialTab && tabs.some((t) => t.id === initialTab)));
 
   const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
   const [liveLoading, setLiveLoading] = useState(false);
@@ -339,6 +347,9 @@ export function MockExamDetail({
   const [scoreError, setScoreError] = useState('');
   const [scoreConflict, setScoreConflict] = useState(false);
 
+  // Unsaved marking stays mounted (hidden) while the examiner looks at another tab.
+  const [markingUnsaved, setMarkingUnsaved] = useState(false);
+
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [busyKey, setBusyKey] = useState('');
   const busyRef = useRef(false);
@@ -370,7 +381,7 @@ export function MockExamDetail({
       }
       setExam(found);
       if (!tabPinnedRef.current) {
-        setTab(resolveDetailTab(initialTab, found.state));
+        setTab(pickTab(initialTab, found.state));
       }
     } catch (caught) {
       setExamError(messageOf(caught));
@@ -515,7 +526,7 @@ export function MockExamDetail({
   }, [snapshot, staleError]);
 
   const selectTab = (next: string) => {
-    const resolved = resolveDetailTab(next, exam?.state);
+    const resolved = pickTab(next, exam?.state);
     tabPinnedRef.current = true;
     setTab(resolved);
     setNotice(null);
@@ -730,7 +741,12 @@ export function MockExamDetail({
         const parts = [`đã trả đủ cho ${outcome.released} thí sinh`];
         if (outcome.partial) parts.push(`trả một phần cho ${outcome.partial}`);
         if (outcome.skipped) parts.push(`chưa trả cho ${outcome.skipped}`);
-        if (stillIncomplete) {
+        if (!freshRows) {
+          setNotice({
+            kind: 'warning',
+            text: `Máy chủ báo ${parts.join(', ')}, nhưng chưa đọc lại được danh sách để xác nhận học viên đã xem được. Bấm "Tải lại" để đối chiếu, đừng trả lại lần nữa.`,
+          });
+        } else if (stillIncomplete) {
           setNotice({
             kind: 'warning',
             text: `Trả kết quả: ${parts.join(', ')}. ${RELEASE_INCOMPLETE_COPY}`,
@@ -973,7 +989,7 @@ export function MockExamDetail({
 
       {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
 
-      <Tabs items={DETAIL_TABS} active={tab} label="Các phần của kỳ thi" onChange={selectTab}>
+      <Tabs items={tabs} active={tab} label="Các phần của kỳ thi" onChange={selectTab}>
         {tab === 'de' && (
           <section className={styles.card}>
             <h2>Đề thi</h2>
@@ -1314,7 +1330,7 @@ export function MockExamDetail({
                                   <Button size="sm" variant="secondary" href={`/admin/mock-pacing?sitting=${encodeURIComponent(student.sittingId)}`}>
                                     Nhịp làm bài
                                   </Button>
-                                  {allowExtra && activeSec && (
+                                  {routesReady && allowExtra && activeSec && (
                                     <Button
                                       size="sm"
                                       variant="secondary"
@@ -1364,14 +1380,15 @@ export function MockExamDetail({
           </section>
         )}
 
-        {tab === 'cham' && (
-          <section className={styles.card}>
+        {(tab === 'cham' || markingUnsaved) && (
+          <section className={styles.card} hidden={tab !== 'cham'}>
             <AdminMockReviews
               examId={exam.id}
               embedded
               sittingId={initialSittingId || ''}
               reviewId={initialReviewId || ''}
-              hideBulkRelease
+              hideBulkRelease={routesReady}
+              onUnsavedChange={setMarkingUnsaved}
             />
           </section>
         )}
@@ -1405,12 +1422,13 @@ export function MockExamDetail({
                 <Button variant="secondary" onClick={() => void loadRosterSummary()} disabled={rosterLoading}>
                   Tải lại
                 </Button>
-                <Button
+                {!routesReady && <Button onClick={() => selectTab('cham')}>Trả kết quả ở thẻ Chấm</Button>}
+                {routesReady && <Button
                   disabled={rosterLoading || Boolean(rosterError) || Boolean(busyKey) || (readyCandidates.length === 0 && !(partialReleaseEnabled && waitingCandidates.length > 0))}
                   onClick={openReleaseDialog}
                 >
                   Trả kết quả…
-                </Button>
+                </Button>}
               </div>
             </div>
             {rosterLoading && <PageState kind="loading" title="Đang tải danh sách thí sinh…" />}
@@ -1472,14 +1490,14 @@ export function MockExamDetail({
                               <Button size="sm" variant="secondary" target="_blank" rel="noreferrer" href={`/admin/mock-reviews/report?review_id=${encodeURIComponent(row.reviewId)}&mock_exam_id=${encodeURIComponent(exam.id)}`}>
                                 Xem phiếu điểm
                               </Button>
-                              <Button
+                              {routesReady && <Button
                                 size="sm"
                                 variant="secondary"
                                 disabled={Boolean(busyKey)}
                                 onClick={() => openScoreEditDialog(row)}
                               >
                                 Sửa điểm sau khi trả…
-                              </Button>
+                              </Button>}
                               </div>
                             </td>
                           </tr>
