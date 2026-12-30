@@ -710,6 +710,47 @@ def test_http_status_codes_split_groups():
     assert grouping.normalize_message("took 250 ms") == "took ? ms"
 
 
+def test_react_error_codes_split_and_args_merge():
+    """Mục 1399: React #418 and #310 split with codes kept; differing ?args[]= merge."""
+    r418_a = err(
+        1,
+        "Minified React error #418; visit https://react.dev/errors/418?args[]=HTML&args[]=text for the full message",
+        source="frontend",
+        url="/dashboard",
+    )
+    r418_b = err(
+        2,
+        "Minified React error #418; visit https://react.dev/errors/418?args[]=text&args[]=SVG for the full message",
+        source="frontend",
+        url="/dashboard",
+    )
+    r310 = err(
+        3,
+        "Minified React error #310; visit https://react.dev/errors/310 for the full message",
+        source="frontend",
+        url="/dashboard",
+    )
+    groups = grouping.group_errors([r418_a, r418_b, r310])
+    assert len(groups) == 2
+    by_count = sorted(groups.values(), key=lambda g: g.count)
+    assert by_count[0].count == 1
+    assert "#310" in by_count[0].title
+    assert "react.dev/errors/310" in by_count[0].technical["message"]
+    assert by_count[1].count == 2
+    assert "#418" in by_count[1].title
+    assert "react.dev/errors/418" in by_count[1].technical["message"]
+    assert "args[]=" not in by_count[1].technical["message"]
+
+    # Non-React messages keep existing masking and query tails unchanged.
+    assert grouping.normalize_message("error #12") == "error #?"
+    assert grouping.normalize_message("status 500") == "status 500"
+    assert grouping.normalize_message("Request 123 failed") == "Request ? failed"
+    assert grouping.normalize_message("https://example.com/errors/418?args[]=HTML") == \
+        "https://example.com/errors/??args[]=HTML"
+    assert grouping.normalize_message("https://react.dev/errors/418?other=123") == \
+        "https://react.dev/errors/418?other=?"
+
+
 def test_closing_a_group_with_no_record_time_is_refused_before_writing(client, db):
     db.tables["incident_groups"] = [{"source": "errors", "fingerprint": "c" * 40, "status": "in_review",
                                      "resolved_at": None, "last_seen_at": None}]
