@@ -6181,6 +6181,10 @@ export interface paths {
         /**
          * List Instructor Metrics
          * @description Per-instructor oversight metrics. Admin-only (direct aggregate).
+         *
+         *     Mục 857 · D-1091: batched across all instructors with chunked IN filters
+         *     and full pagination (no N+1 per instructor, no 1,000-row truncation),
+         *     matching instructor_owned_essay_ids 2-branch derivation verbatim.
          */
         get: operations["list_instructor_metrics_admin_instructors_get"];
         put?: never;
@@ -11197,9 +11201,8 @@ export interface paths {
         /**
          * Admin List Dictation Reports
          * @description Admin: list dictation sessions (newest first), filter theo external test
-         *     id và/hoặc học viên (user_query ilike email/tên). Mỗi item kèm danh tính
-         *     học viên (audit 2026-07-17: list từng trả user_id trần — admin không biết
-         *     "học viên nào"). Returns {items, total, limit, offset}.
+         *     id và/hoặc học viên (user_query accent-insensitive email/tên). Mỗi item kèm
+         *     danh tính học viên (audit 2026-07-17). Returns {items, total, limit, offset}.
          */
         get: operations["admin_list_dictation_reports_admin_listening_dictation_reports_get"];
         put?: never;
@@ -12635,6 +12638,23 @@ export interface paths {
          * @description Xét đạt/chưa đạt bài tập buổi sau một lượt (10 chặng hoặc 1 kiểm tra lại).
          */
         post: operations["course_verdict_api_quiz_course_verdict_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quiz/sessions/{session_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Quiz Answer */
+        post: operations["check_quiz_answer_api_quiz_sessions__session_id__check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -20910,6 +20930,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -23132,6 +23154,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
             /** Session Id */
@@ -23173,6 +23197,8 @@ export interface components {
             strengths: components["schemas"]["StrengthResponse"][];
             /** Insufficient Evidence */
             insufficient_evidence: components["schemas"]["InsufficientEvidenceResponse"][];
+            /** Hidden Review Count */
+            hidden_review_count?: number | null;
             /** Productive Note */
             productive_note: string;
         };
@@ -26008,6 +26034,57 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /**
+         * QuizCheckBody
+         * @description Single-question self-study server check request (SERVERCHECK-0108 FR-001).
+         */
+        QuizCheckBody: {
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Qid */
+            qid: string;
+            /** Answer Given */
+            answer_given: string;
+            /** Response Time Ms */
+            response_time_ms?: (number) | null;
+            /** Attempt No */
+            attempt_no?: (number) | null;
+            /**
+             * Review
+             * @default false
+             */
+            review: boolean;
+        };
+        /**
+         * QuizCheckResponse
+         * @description Single-question verdict and key returned only after persistence (or valid review read).
+         */
+        QuizCheckResponse: {
+            /** Client Id */
+            client_id: string;
+            /** Qid */
+            qid: string;
+            /** Is Correct */
+            is_correct: boolean;
+            /** Corrected */
+            corrected?: string | null;
+            /** Answer */
+            answer?: number | boolean | null;
+            /** Accept */
+            accept?: string[] | null;
+            /** Explain */
+            explain?: string | null;
+            /** Why Wrong */
+            why_wrong?: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+        };
         /** QuizSessionEndResponse */
         QuizSessionEndResponse: {
             /**
@@ -27346,6 +27423,8 @@ export interface components {
              * @default false
              */
             full_test_parts_lookup_failed: boolean;
+            /** Full Test P1 Id */
+            full_test_p1_id?: string | null;
             class_task?: components["schemas"]["SessionClassTask"] | null;
             previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
             /**
@@ -28877,6 +28956,11 @@ export interface components {
             self_practice_available: boolean;
             /** Lesson Id */
             lesson_id?: string | null;
+            /**
+             * Dictation Left
+             * @default false
+             */
+            dictation_left: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -28886,6 +28970,8 @@ export interface components {
             has_class: boolean;
             /** Items */
             items?: components["schemas"]["StudentAssignedItem"][];
+            /** Assigned Total Open */
+            assigned_total_open?: number | null;
             /** Repractice */
             repractice?: components["schemas"]["AssignedRepractice"][];
             /**
@@ -28985,6 +29071,18 @@ export interface components {
             why_wrong?: unknown;
             /** Hint */
             hint?: unknown;
+            /** Answer Word Count */
+            answer_word_count?: number | null;
+            /**
+             * Text Match Eligible
+             * @default false
+             */
+            text_match_eligible: boolean;
+            /**
+             * Accepts Vietnamese
+             * @default false
+             */
+            accepts_vietnamese: boolean;
         };
         /** StudentSkillHubResponse */
         StudentSkillHubResponse: {
@@ -50719,6 +50817,7 @@ export interface operations {
         parameters: {
             query?: {
                 dry_run?: boolean;
+                audience?: ("exam_only" | "library") | null;
             };
             header?: {
                 authorization?: string | null;
@@ -50758,6 +50857,7 @@ export interface operations {
                 dry_run?: boolean;
                 published?: boolean;
                 mini?: boolean;
+                audience?: ("exam_only" | "library") | null;
             };
             header?: {
                 authorization?: string | null;
@@ -52696,6 +52796,7 @@ export interface operations {
         parameters: {
             query?: {
                 class_item?: string | null;
+                quiz_contract?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -53242,6 +53343,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_quiz_answer_api_quiz_sessions__session_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuizCheckBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuizCheckResponse"];
                 };
             };
             /** @description Validation Error */

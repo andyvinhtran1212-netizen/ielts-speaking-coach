@@ -16,6 +16,7 @@ Covers all required G4 invariants (850.md + G-1 + G-2):
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import sys
 import threading
@@ -25,6 +26,20 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_gc_pause():
+    """A full (gen 2) collection can pause the loop ~0.4 s late in a long run. It is
+    not sync I/O, so keep the collector out of the /health timing."""
+    was_enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -385,7 +400,7 @@ def test_e_slow_ai_and_db_do_not_block_health_or_hold_session_lock(monkeypatch):
     monkeypatch.setattr(admin, "require_admin", _fake_admin)
     monkeypatch.setattr(admin, "_claude_grade", slow_fake_grade)
     monkeypatch.setattr(admin, "log_fallback_events", lambda **_k: None)
-    monkeypatch.setattr(admin, "_reattach_pronunciation_for_regrade", lambda *_a: None)
+    monkeypatch.setattr(admin, "_reattach_pronunciation_for_regrade", lambda *_a, **_k: None)
     monkeypatch.setattr(admin, "sync_class_item_score", lambda *_a: True)
 
     async def _run():

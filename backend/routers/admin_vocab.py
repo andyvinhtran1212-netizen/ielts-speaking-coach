@@ -33,6 +33,7 @@ from pydantic import BaseModel
 
 from database import supabase_admin
 from routers.admin import require_admin
+from services.content_import_service import decode_utf8_upload
 from services.public_cache_invalidation import invalidate_vocabulary_cache
 from services.vocab_content import vocab_service
 from services.topic_service import run_content_write
@@ -148,7 +149,7 @@ async def import_vocab_word(
     when the file holds exactly one word)."""
     await require_admin(authorization)
 
-    text = (await file.read()).decode("utf-8", errors="replace")
+    text = decode_utf8_upload(await file.read())
     # Category-runtime (Slice-A): no whitelist — the importer normalizes the
     # frontmatter category to a slug and accepts any topic; a new category
     # auto-surfaces via DISTINCT-from-DB after the reload() below.

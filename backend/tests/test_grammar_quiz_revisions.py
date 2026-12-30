@@ -89,7 +89,11 @@ async def test_actual_cutover_learner_list_is_current_but_owned_legacy_url_still
     from models.grammar_quiz_revisions import StudentQuizQuestion
     allowed=set(StudentQuizQuestion.model_fields)
     assert {k for q in questions for k in q}-allowed <= {'bank_id','created_at','pairs'}
-    assert legacy['bank']['id']==str(pg.old) and legacy['questions']==[
+    # Step A of SERVERCHECK-0108 adds three computed fields that are not stored columns.
+    derived={'answer_word_count','text_match_eligible','accepts_vietnamese'}
+    assert all(derived <= set(q) for q in legacy['questions'])
+    assert legacy['bank']['id']==str(pg.old) and [
+        {k:v for k,v in q.items() if k not in derived} for q in legacy['questions']]==[
         {k:v for k,v in q.items() if k in allowed} for q in questions]
     assert all({'answer','accept','explain'} <= set(q) for q in legacy['questions'])
     assert legacy['grammar']['content_state']=='legacy' and legacy['grammar']['can_continue_legacy'] is True
