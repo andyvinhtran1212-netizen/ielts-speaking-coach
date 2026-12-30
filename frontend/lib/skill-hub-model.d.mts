@@ -5,7 +5,10 @@ export type SkillHubCredits = {
   skillTotal?: number | null;
   metering: 'metered' | 'not_metered' | 'unknown';
 };
-export type SkillHubResume = { kind: string; title: string; state: string; href: string; updatedAt: string | null };
+export type SkillHubResume = {
+  kind: string; title: string; state: string; href: string; updatedAt: string | null;
+  classDueAt: string | null; classClosed: boolean | null;
+};
 export type SkillHubStarterSession = { mode: 'practice'; part: 1 | 2 | 3; topic: string };
 export type SkillHubStarter = {
   title: string; meta: string | null; usesCredit: boolean; href: string; sessionParams: SkillHubStarterSession | null;

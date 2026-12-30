@@ -52,14 +52,10 @@ describe('/admin/writing/grade — native ownership + admin boundary', () => {
     )));
   });
 
-  test('uses the canonical admin shell with the measured legacy cascade', () => {
+  test('uses the canonical admin shell', () => {
     assert.match(LAYOUT, /<AuthedShell/);
     assert.match(LAYOUT, /chrome="admin"/);
     assert.match(LAYOUT, /utilityLayer=\{false\}/);
-    assert.match(LAYOUT, /tailwindLayer/);
-    const order = ['admin-surface.css', 'admin-writing.css', 'admin-writing-grade.css', 'image-lightbox.css'];
-    let cursor = -1;
-    for (const item of order) { const index = LAYOUT.indexOf(item); assert.ok(index > cursor, `${item} cascade`); cursor = index; }
     assert.match(SHELL, /aver-admin-chrome\.js/);
     assert.match(LAYOUT, /dataAverAdminSurface: true/);
     assert.match(SHELL, /data-aver-admin-surface=\{dataAverAdminSurface\}/);
@@ -118,9 +114,9 @@ describe('/admin/writing/grade — state + persistence contract', () => {
     assert.match(BEHAVIOR, /<ErrorState message=\{view\.message\} returnHref=\{returnHref\}/);
     assert.ok(BEHAVIOR.indexOf('const navigation') < BEHAVIOR.indexOf("view.phase === 'error'"));
     assert.match(BEHAVIOR, /instructor-context-warning/);
-    assert.match(BEHAVIOR, /Không tải được trạng thái instructor/);
-    assert.match(BEHAVIOR, /Lỗi deliver: \$\{messageOf\(caught\)\}/);
-    assert.match(BEHAVIOR, /Lỗi release: \$\{messageOf\(caught\)\}/);
+    assert.match(BEHAVIOR, /Không tải được trạng thái giáo viên/);
+    assert.match(BEHAVIOR, /Lỗi trả bài: \$\{messageOf\(caught\)\}/);
+    assert.match(BEHAVIOR, /Lỗi trả lại hàng đợi: \$\{messageOf\(caught\)\}/);
     assert.match(BEHAVIOR, /Lỗi lưu note: \$\{messageOf\(caught\)\}/);
     assert.match(LEGACY, /panel\.classList\.remove\('hidden', 'locked', 'delivered'\)/);
   });

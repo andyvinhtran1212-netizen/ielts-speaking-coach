@@ -132,6 +132,7 @@ export const PARTIAL_FAILURE_STAT_LABELS = Object.freeze({
 // carry a label so the banner never drops a failure.
 const PARTIAL_FAILURE_BLOCKS = Object.freeze({
   students: { stats: ['students.total', 'students.active_7d', 'students.active_30d', 'activity'] },
+  study_sources: { stats: ['students.active_7d', 'students.active_30d'] },
   cohorts: { stats: [], labels: ['Phân bố theo lớp'] },
   sessions_recent: { stats: ['speaking.sessions_7d', 'speaking.avg_band_7d', 'students.active_7d', 'students.active_30d', 'activity'] },
   sessions_total: { stats: ['speaking.sessions_total'] },
@@ -336,14 +337,32 @@ export function formatBackend5xxCard(backend5xx, locale = 'vi-VN') {
   };
 }
 
-const AI_GRADER_FEATURE_LABELS = {
+export const AI_GRADER_FEATURE_LABELS = Object.freeze({
   speaking_grading: 'Speaking',
   writing_grading: 'Writing',
   course_writing: 'Soát bài tự luận',
   advanced_vocab_rewrite: 'Từ vựng nâng cao',
   question_generation: 'Sinh câu hỏi Speaking',
   listening_audit: 'Kiểm duyệt Listening',
-};
+});
+
+export const AI_FEATURE_LABELS = Object.freeze({
+  ...AI_GRADER_FEATURE_LABELS,
+  speaking_grading: 'Chấm Speaking',
+  writing_grading: 'Chấm Writing',
+  speaking_stt: 'Chép lời Speaking',
+  pronunciation: 'Chấm phát âm',
+  off_topic_judge: 'Kiểm lạc đề Speaking',
+  writing_prompt_analysis: 'Phân tích đề Writing',
+  vocabulary_feedback: 'Nhận xét từ vựng',
+  listening_gist: 'Nghe ý chính',
+  question_tts: 'Đọc câu hỏi Speaking',
+  speaking_question_tts: 'Đọc câu hỏi Speaking',
+});
+
+export function aiFeatureLabel(feature) {
+  return AI_FEATURE_LABELS[feature] || feature;
+}
 
 function aiGraderFeatureLabel(feature) {
   return AI_GRADER_FEATURE_LABELS[feature] || feature;

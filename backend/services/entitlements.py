@@ -270,7 +270,7 @@ def describe_code_grant(access_code_row: dict, user_id: UUID | str) -> dict:
     code_expires = parse_ts(access_code_row.get("expires_at"))
     out = {"kind": None, "course_label": None, "cohort_label": None, "days": None,
            "expires_on": None, "ai_credits": None,
-           "code_expires_on": code_expires.date().isoformat() if code_expires else None,
+           "code_expires_on": code_expires.astimezone(VN_TZ).date().isoformat() if code_expires else None,
            "already_has_course": False}
     product_id = access_code_row.get("product_id")
     if not product_id:
@@ -288,7 +288,7 @@ def describe_code_grant(access_code_row: dict, user_id: UUID | str) -> dict:
                days=days, ai_credits=access_code_row.get("grant_credits"),
                already_has_course=has_course_entitlement(user_id, product["course_id"]))
     if days is not None:
-        out["expires_on"] = (datetime.now(timezone.utc) + timedelta(days=int(days))).date().isoformat()
+        out["expires_on"] = (datetime.now(VN_TZ) + timedelta(days=int(days))).date().isoformat()
     cohort_id = access_code_row.get("cohort_id")
     if cohort_id:
         cohort = (supabase_admin.table("cohorts").select("name").eq("id", str(cohort_id))
