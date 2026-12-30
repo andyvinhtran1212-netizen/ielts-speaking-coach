@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 
 import {
   assertNotLoginPage,
@@ -109,6 +110,21 @@ test('self-test: open-page /login guard, full /auth/me wire shape, and surface t
   const obs = buildPageLoadObserverInitScript();
   assert.equal(obs.includes('layout-shift'), true);
   assert.equal(obs.includes('buffered:true'), true);
+});
+
+test('a first frame that comes late counts as blank time, and the table says run 2 has no HTTP cache', () => {
+  let frame = null;
+  const window = {};
+  vm.runInNewContext(buildPageLoadObserverInitScript(), {
+    window,
+    document: { body: { innerText: 'Nội dung đã có sẵn' }, querySelector: (s) => (s === '.av2-root' ? {} : null) },
+    performance: { now: () => 1500 },
+    requestAnimationFrame: (fn) => { frame = fn; },
+  });
+  frame();
+  const surface = summarizeSurfaceTimeline(window.__m, 2000);
+  assert.deepEqual([surface.blankMs, surface.firstNewTextMs], [1500, 1500]);
+  assert.match(formatPageLoadMarkdownTable([]), /Lần 2 .*KHÔNG dùng bộ đệm HTTP/);
 });
 
 test('self-test (861 A-E + seeded slow bug): settledMs comparison, /sessions intercept, redirect HỎNG, 3-hop chain, median KB & max CLS', () => {

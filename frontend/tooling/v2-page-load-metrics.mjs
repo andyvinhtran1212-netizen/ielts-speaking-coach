@@ -408,12 +408,13 @@ export function buildSupabaseSessionInitScript({
 /**
  * Init script recording:
  * - `window.__cls`: buffered `layout-shift` sum excluding `hadRecentInput`
- * - `window.__m`: state transitions `['trống'|'cũ'|'mới', ms]` via rAF
+ * - `window.__m`: state transitions `['trống'|'cũ'|'mới', ms]` via rAF. Starts blank at 0:
+ *   nothing is painted before the first frame, however late that frame comes
  * - `window.__t`: `[lastTextKey, settledMs]`
  */
 export function buildPageLoadObserverInitScript() {
   return [
-    `window.__m=[];window.__cls=0;window.__t=['',0];`,
+    `window.__m=[['trống',0]];window.__cls=0;window.__t=['',0];`,
     `try{new PerformanceObserver(l=>{for(const e of l.getEntries()){if(!e.hadRecentInput)window.__cls+=e.value||0;}}).observe({type:'layout-shift',buffered:true});}catch{}`,
     `const __avObs=()=>{const x=(document.body?.innerText||'').trim(),v=!!document.querySelector('.av2-root'),k=x.length<5?'trống':v?'mới':'cũ';const l=window.__m.at(-1),n=Math.round(performance.now());if(!l||l[0]!==k)window.__m.push([k,n]);const y=x+(document.querySelector('[aria-busy="true"]')?'#':'');if(y!==window.__t[0])window.__t=[y,n];requestAnimationFrame(__avObs)};requestAnimationFrame(__avObs);`,
   ].join('');
@@ -435,5 +436,7 @@ export function formatPageLoadMarkdownTable(rows = []) {
       `| ${r.route} | ${r.viewport} | ${r.lan ?? 1} | ${r.blankMs ?? '—'} | ${r.oldFlashMs ?? '—'} | ${oldFmt} / ${newFmt} | ${r.apiCount ?? '—'} | ${r.duplicates || '0'} | ${waterfallCell} | ${r.transferKb ?? '—'} | ${r.prefetchCount ?? 0} | ${r.cls ?? '—'} | ${r.unmeasured ? 'CHƯA ĐO' : r.redFlags?.length ? `ĐỎ: ${r.redFlags.join('; ')}` : 'OK'} | ${r.suspect || '—'} |`
     );
   }
+  // Playwright turns the HTTP cache off on a page with page.route().
+  lines.push('', 'Lần 2 mở lại trong cùng phiên trình duyệt nhưng KHÔNG dùng bộ đệm HTTP: JS và CSS tải lại từ đầu, nên không phải số của lượt mở lại bình thường.');
   return lines.join('\n');
 }

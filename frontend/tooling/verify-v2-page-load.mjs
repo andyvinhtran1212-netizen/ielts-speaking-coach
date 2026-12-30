@@ -259,7 +259,8 @@ async function run() {
      try {
       for (const vp of viewports) {
         for (const delayMs of vp.delays) {
-          // Alternating old, new, old, new (3 pairs), each context opened twice (lan 1 cold, lan 2 warm).
+          // Alternating old, new, old, new (3 pairs), each context opened twice. Lan 2 keeps the
+          // context but not the HTTP cache: page.route() turns that off, so it is not a warm load.
           const oldByLan = { 1: [], 2: [] };
           const newByLan = { 1: [], 2: [] };
           for (let i = 0; i < 3; i += 1) {
