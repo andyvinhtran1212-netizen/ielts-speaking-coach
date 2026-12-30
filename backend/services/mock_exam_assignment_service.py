@@ -31,6 +31,10 @@ class RevocationError(RuntimeError):
     must know to clear it by hand."""
 
 
+class ServableCheckError(RuntimeError):
+    """The exam's papers could not be read, so nothing was assigned; retry."""
+
+
 class UnservableSkillError(ValueError):
     """A skill was assigned that this retake exam has no content for.
 
@@ -144,9 +148,13 @@ def _assert_servable(exam_id, merged: dict) -> None:
     try:
         exam = (supabase_admin.table("mock_exams").select("*")
                 .eq("id", str(exam_id)).limit(1).execute().data or [None])[0]
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        # Unknown is not servable: assigning now could hand out an empty paper.
         logger.exception("[retake] servable-skill lookup failed exam=%s", exam_id)
-        return
+        raise ServableCheckError(
+            "Chưa kiểm tra được kỳ thi này có đủ đề hay không nên chưa giao cho học viên nào. "
+            "Bạn thử gán lại sau ít phút."
+        ) from exc
     if not exam:
         # NOT our error to raise: mock_exam_assignments.exam_id is NOT NULL
         # REFERENCES mock_exams(id) (mig 154), so a non-existent exam is already
