@@ -167,6 +167,8 @@ def test_grading_waits_for_cpu_slot_before_starting_pron_timeout(monkeypatch):
             assert kwargs["audio_bytes"] == b"WAV:raw"
             return {"pronunciation_score": 88}
 
+        monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_KEY", "k-test")
+        monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_REGION", "southeastasia")
         monkeypatch.setattr(grading.azure_pronunciation, "_convert_to_wav", _fake_convert)
         monkeypatch.setattr(grading.azure_pronunciation, "assess_pronunciation", _fake_assess)
 
@@ -202,6 +204,8 @@ def test_uploaded_wav_is_still_converted_before_azure(monkeypatch):
         sent.append((kwargs["content_type"], kwargs["audio_bytes"]))
         return {"pronunciation_score": 88}
 
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_KEY", "k-test")
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_REGION", "southeastasia")
     monkeypatch.setattr(grading.azure_pronunciation, "_convert_to_wav", lambda audio: b"16k-mono:" + audio)
     monkeypatch.setattr(grading.azure_pronunciation, "assess_pronunciation", _fake_assess)
 
@@ -244,3 +248,142 @@ def test_cancelled_caller_keeps_its_cpu_slot_until_the_thread_ends():
         assert running["done"] == 2 * limit
 
     asyncio.run(scenario())
+
+
+def _stub_ready_azure(monkeypatch, *, key="k-test", region="southeastasia"):
+    from routers import grading
+    from services import provider_fixtures, rate_limit
+
+    monkeypatch.setattr(rate_limit, "enforce_ai_kill_switch", lambda _scope: None)
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: False)
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_KEY", key)
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_REGION", region)
+    return grading
+
+
+def test_azure_assess_bounded_skips_wav_when_kill_switch_on(monkeypatch):
+    from fastapi import HTTPException
+    from services import rate_limit
+
+    grading = _stub_ready_azure(monkeypatch)
+    conv_calls: list[bytes] = []
+    assess_calls: list[dict] = []
+
+    def _kill(_scope):
+        raise HTTPException(503, "pronunciation paused")
+
+    monkeypatch.setattr(rate_limit, "enforce_ai_kill_switch", _kill)
+    monkeypatch.setattr(grading.azure_pronunciation, "_convert_to_wav", lambda b: conv_calls.append(b) or b"WAV")
+
+    async def _fake_assess(**kwargs):
+        assess_calls.append(kwargs)
+        return {"pronunciation_score": 99}
+
+    monkeypatch.setattr(grading.azure_pronunciation, "assess_pronunciation", _fake_assess)
+
+    result = asyncio.run(grading._azure_assess_bounded(
+        b"raw", "audio/webm", 10.0,
+        user_id="u-1", session_id="s-1", resource_type="session", resource_id="r-1",
+    ))
+    assert result is None
+    assert conv_calls == []
+    assert assess_calls == []
+
+
+def test_azure_assess_bounded_skips_wav_in_fixture_mode(monkeypatch):
+    from services import provider_fixtures
+
+    grading = _stub_ready_azure(monkeypatch, key="", region="")
+    fixture_payload = {"pronunciation_score": 77, "source": "fixture"}
+    conv_calls: list[bytes] = []
+    assess_calls: list[dict] = []
+
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: True)
+    monkeypatch.setattr(provider_fixtures, "fixture_pronunciation", lambda: fixture_payload)
+    monkeypatch.setattr(grading.azure_pronunciation, "_convert_to_wav", lambda b: conv_calls.append(b) or b"WAV")
+
+    async def _fake_assess(**kwargs):
+        assess_calls.append(kwargs)
+        return {"pronunciation_score": 99}
+
+    monkeypatch.setattr(grading.azure_pronunciation, "assess_pronunciation", _fake_assess)
+
+    result = asyncio.run(grading._azure_assess_bounded(
+        b"raw", "audio/webm", 10.0,
+        user_id="u-1", session_id="s-1", resource_type="session", resource_id="r-1",
+    ))
+    assert result == fixture_payload
+    assert conv_calls == []
+    assert assess_calls == []
+
+
+@pytest.mark.parametrize(("key", "region"), [("", "southeastasia"), ("k-test", ""), ("", "")])
+def test_azure_assess_bounded_skips_wav_when_azure_credentials_missing(monkeypatch, key, region):
+    grading = _stub_ready_azure(monkeypatch, key=key, region=region)
+    conv_calls: list[bytes] = []
+    assess_calls: list[dict] = []
+
+    monkeypatch.setattr(grading.azure_pronunciation, "_convert_to_wav", lambda b: conv_calls.append(b) or b"WAV")
+
+    async def _fake_assess(**kwargs):
+        assess_calls.append(kwargs)
+        return {"pronunciation_score": 99}
+
+    monkeypatch.setattr(grading.azure_pronunciation, "assess_pronunciation", _fake_assess)
+
+    result = asyncio.run(grading._azure_assess_bounded(
+        b"raw", "audio/webm", 10.0,
+        user_id="u-1", session_id="s-1", resource_type="session", resource_id="r-1",
+    ))
+    assert result is None
+    assert conv_calls == []
+    assert assess_calls == []
+
+
+def test_azure_assess_bounded_converts_wav_once_on_normal_path(monkeypatch):
+    grading = _stub_ready_azure(monkeypatch)
+    conv_calls: list[bytes] = []
+    assess_calls: list[dict] = []
+
+    def _fake_convert(audio: bytes) -> bytes:
+        conv_calls.append(audio)
+        return b"WAV:" + audio
+
+    async def _fake_assess(**kwargs):
+        assess_calls.append(kwargs)
+        return {"pronunciation_score": 88}
+
+    monkeypatch.setattr(grading.azure_pronunciation, "_convert_to_wav", _fake_convert)
+    monkeypatch.setattr(grading.azure_pronunciation, "assess_pronunciation", _fake_assess)
+
+    result = asyncio.run(grading._azure_assess_bounded(
+        b"raw", "audio/webm", 10.0,
+        user_id="u-1", session_id="s-1", resource_type="session", resource_id="r-1",
+    ))
+    assert result == {"pronunciation_score": 88}
+    assert conv_calls == [b"raw"]
+    assert len(assess_calls) == 1
+    assert assess_calls[0]["content_type"] == "audio/wav"
+    assert assess_calls[0]["audio_bytes"] == b"WAV:raw"
+
+
+def test_assess_pronunciation_reuses_preflight_checks(monkeypatch):
+    from fastapi import HTTPException
+    from services import provider_fixtures, rate_limit
+
+    grading = _stub_ready_azure(monkeypatch, key="", region="")
+    with pytest.raises(ValueError, match="AZURE_SPEECH_KEY"):
+        asyncio.run(grading.azure_pronunciation.assess_pronunciation(b"raw"))
+
+    fixture_payload = {"pronunciation_score": 71}
+    monkeypatch.setattr(provider_fixtures, "fixture_mode_enabled", lambda: True)
+    monkeypatch.setattr(provider_fixtures, "fixture_pronunciation", lambda: fixture_payload)
+    assert asyncio.run(grading.azure_pronunciation.assess_pronunciation(b"raw")) == fixture_payload
+
+    def _kill(_scope):
+        raise HTTPException(503, "paused")
+
+    monkeypatch.setattr(rate_limit, "enforce_ai_kill_switch", _kill)
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(grading.azure_pronunciation.assess_pronunciation(b"raw"))
+    assert exc_info.value.status_code == 503

@@ -12,9 +12,18 @@ import asyncio
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from routers import grading   # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _azure_configured(monkeypatch):
+    # 1142 / #4080: _azure_assess_bounded runs shared Azure preflight before ffmpeg.
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_KEY", "k-test")
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_REGION", "southeastasia")
 
 
 def _fake_assess_recorder(calls):

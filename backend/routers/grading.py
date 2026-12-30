@@ -351,9 +351,15 @@ async def _azure_assess_bounded(
                 "usage_resource_id": resource_id,
                 "audio_seconds": assessment_duration,
             }
-        # 1142 / D-1477: acquire the CPU-heavy slot and convert to WAV BEFORE
-        # starting the 45 s Azure timeout, so queueing for ffmpeg never drops
-        # pronunciation scores and the CPU slot is not held during network I/O.
+        # 1142 / D-1477 (#4080): run the shared early-exit checks (kill switch,
+        # fixture mode, Azure credentials) BEFORE acquiring a CPU-heavy slot or
+        # running ffmpeg.
+        fixture_result, _key, _region = azure_pronunciation._preflight_assessment()
+        if fixture_result is not None:
+            return fixture_result
+        # Acquire the CPU-heavy slot and convert to WAV BEFORE starting the
+        # 45 s Azure timeout, so queueing for ffmpeg never drops pronunciation
+        # scores and the CPU slot is not held during network I/O.
         # A WAV is converted too: a learner's own WAV can be 44.1 kHz stereo, and
         # Azure must get 16 kHz mono.
         wav_bytes = await run_cpu_heavy(azure_pronunciation._convert_to_wav, send_bytes)
