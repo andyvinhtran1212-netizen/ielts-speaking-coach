@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, Query, status
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
@@ -1763,6 +1763,61 @@ def _advanced_vocab_assignment_tally(
     if local_degraded:
         out_payload["degraded"] = local_degraded
     return out_payload
+
+
+@router.get("/{cohort_id}/assignments/{assignment_id}/weak-groups")
+async def assignment_weak_groups(
+    cohort_id: str,
+    assignment_id: str,
+    by: Literal["skill", "subtype"] = Query(default="skill"),
+    authorization: str | None = Header(default=None),
+):
+    """Bảng nhóm yếu cho bài giao khoá (`skill` hoặc `subtype`), chỉ dành cho admin."""
+    await require_admin(authorization)
+    return await run_in_threadpool(_assignment_weak_groups_sync, cohort_id, assignment_id, by)
+
+
+def _assignment_weak_groups_sync(cohort_id: str, assignment_id: str, by: str) -> dict:
+    from services import quiz_service
+
+    try:
+        rows = (
+            supabase_admin.table("class_assignments")
+            .select("id, cohort_id, skill, content_id, content_config")
+            .eq("id", assignment_id)
+            .eq("cohort_id", cohort_id)
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "[class] weak-groups assignment read failed cohort=%s asg=%s: %s",
+            cohort_id, assignment_id, exc,
+        )
+        return {
+            "cohort_id": cohort_id,
+            "assignment_id": assignment_id,
+            "bank_id": None,
+            "by": by,
+            "applicable": True,
+            "reason": None,
+            "stale": True,
+            "excluded_left_count": None,
+            "dropped": None,
+            "excluded_essay_questions": None,
+            "groups": [],
+        }
+    if not rows:
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    assignment = rows[0]
+    return quiz_service.course_assignment_weak_groups(
+        cohort_id=cohort_id,
+        assignment_id=assignment_id,
+        bank_id=str(assignment.get("content_id") or ""),
+        assignment=assignment,
+        by=by,
+    )
 
 
 @router.get("/{cohort_id}/assignments/{assignment_id}/tally")

@@ -41,6 +41,7 @@ from .read_play import (
 from .grammar_labels import _grammar_item_label
 from .sessions import (
     _course_bank_shape,
+    _parse_answer_index,
     grade_attempt,
 )
 
@@ -449,6 +450,496 @@ def _course_stage_count(bank_id: str) -> tuple[int, int, bool]:
     return -(-len(mcq_qids) // 10), writing, True
 
 
+_UNGROUPED_LABEL = "Chưa gắn nhóm"
+
+
+def _load_course_assignment_roster(assignment_id: str) -> dict:
+    """Đọc người nhận bài (`class_assignment_items`) và cầu nối `student_id -> user_id`.
+
+    Dùng chung cho `course_attempt_report` và `course_assignment_weak_groups`
+    để hai mặt đọc không nhân đôi truy vấn và không lệch danh sách người nhận.
+    """
+    items_ok = True
+    roster_ok = True
+    try:
+        items = _report_pages(
+            "class_assignment_items", "id, student_id, passed_at, score, mastery",
+            lambda q: q.eq("assignment_id", assignment_id),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] attempt-report items failed asg=%s: %s", assignment_id, exc)
+        return {
+            "items": [],
+            "item_ids": set(),
+            "item_row_by_id": {},
+            "item_of_student": {},
+            "item_row_of_student": {},
+            "sids": [],
+            "roster": {},
+            "items_ok": False,
+            "roster_ok": False,
+        }
+
+    item_ids = {i["id"] for i in items}
+    item_row_by_id = {i["id"]: i for i in items}
+    item_of_student = {i["student_id"]: i["id"] for i in items if i.get("student_id")}
+    item_row_of_student = {i["student_id"]: i for i in items if i.get("student_id")}
+    sids = [i["student_id"] for i in items if i.get("student_id")]
+    roster: dict[str, str | None] = {sid: None for sid in sids}
+    for i in range(0, len(sids), _REPORT_IDS):
+        try:
+            for st in _report_pages(
+                "students", "id, user_id",
+                lambda q, c=sids[i:i + _REPORT_IDS]: q.in_("id", c),
+            ):
+                roster[st["id"]] = st.get("user_id")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[quiz] attempt-report roster failed: %s", exc)
+            roster_ok = False
+    return {
+        "items": items,
+        "item_ids": item_ids,
+        "item_row_by_id": item_row_by_id,
+        "item_of_student": item_of_student,
+        "item_row_of_student": item_row_of_student,
+        "sids": sids,
+        "roster": roster,
+        "items_ok": items_ok,
+        "roster_ok": roster_ok,
+    }
+
+
+def _load_course_first_attempts(
+    *,
+    bank_id: str,
+    item_ids: set[str],
+    include_question_details: bool = False,
+    excluded_item_ids: set[str] | None = None,
+    excluded_user_ids: set[str] | None = None,
+) -> dict:
+    """Thu và chọn lượt ĐẦU của từng `(user_id, qid)` cho một bài giao khoá.
+
+    Giữ đủ năm điều để số không lệch khỏi `course_attempt_report`:
+      1. Gom hết mọi lô rồi mới xếp theo giờ (`created_at`).
+      2. Khoá lượt đầu là `(user_id, qid)`.
+      3. Câu không thuộc phần trắc nghiệm bị bỏ TRƯỚC khi ghi lượt đầu.
+      4. Chấm lại bằng `grade_attempt`, không tin cờ đúng/sai từ máy.
+      5. Chỉ phiên `run` thuộc đúng bài giao (`class_assignment_item_id in item_ids`).
+
+    Không sửa thẳng `is_correct` trên dòng `quiz_attempts` dùng chung.
+    """
+    sessions_ok = True
+    attempts_ok = True
+    questions_ok = True
+
+    sessions: list[dict] = []
+    if item_ids:
+        try:
+            sessions = _report_pages(
+                "quiz_sessions",
+                "id, user_id, ended_at, started_at, duration_sec, total_questions, "
+                "total_correct, accuracy, kind, class_assignment_item_id",
+                lambda q: q.eq("bank_id", bank_id),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[quiz] attempt-report sessions failed bank=%s: %s", bank_id, exc)
+            sessions_ok = False
+            sessions = []
+
+    sessions = [x for x in sessions if (x.get("kind") or "run") == "run"]
+    # Chỉ phiên thuộc ĐÚNG bài giao này. Phiên không gắn mục nào là phiên tự
+    # luyện, cũng không thuộc về bảng này.
+    sessions = [x for x in sessions if x.get("class_assignment_item_id") in item_ids]
+
+    open_ids = {x["id"] for x in sessions if not x.get("ended_at")}
+    sess_user = {x["id"]: x.get("user_id") for x in sessions}
+    sess_item = {x["id"]: x.get("class_assignment_item_id") for x in sessions}
+
+    # THU hết trước, XỬ LÝ sau. Sắp trong từng lô là sai: `seen_q` dùng chung
+    # cho mọi lô, nên một lượt MỚI hơn ở lô đầu chặn mất lượt CŨ hơn ở lô sau —
+    # và bảng lớp cho ra con số khác báo cáo từng em (codex cục bộ 06/08).
+    all_rows: list[dict] = []
+    for i in range(0, len(sessions), _REPORT_IDS):
+        ids = [x["id"] for x in sessions[i:i + _REPORT_IDS]]
+        try:
+            all_rows += _report_pages(
+                "quiz_attempts",
+                # `answer_given` PHẢI có mặt: chấm lại từ nó, và thiếu nó thì
+                # mọi lượt rơi về cờ client — bản vá thành vô hiệu mà không có
+                # gì đỏ (codex cục bộ 06/08).
+                "session_id, item_key, qid, is_correct, answer_given, "
+                "response_time_ms, created_at",
+                lambda q, c=ids: q.in_("session_id", c),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[quiz] attempt-report attempts failed: %s", exc)
+            attempts_ok = False
+
+    # Đáp án GỐC của đề, để tự chấm lại — cùng lý do như `course_answer_report`.
+    question_cols = (
+        "qid, answer, type, subtype, skill, item_key, prompt, options, "
+        "explain, why_wrong, counts_toward_mastery, order"
+        if include_question_details
+        else "qid, answer, type, item_key, counts_toward_mastery"
+    )
+    key_of: dict[str, int] = {}
+    axis_of: dict[str, str] = {}
+    questions_by_qid: dict[str, dict] = {}
+    all_bank_qids: set[str] = set()
+    excluded_essay_questions = 0
+    try:
+        for q in _report_pages(
+            "quiz_questions",
+            question_cols,
+            lambda q2: q2.eq("bank_id", bank_id),
+        ):
+            qid = q.get("qid")
+            if qid:
+                all_bank_qids.add(qid)
+            if not _is_course_quiz_question(q):
+                excluded_essay_questions += 1
+                continue
+            if qid:
+                questions_by_qid[qid] = q
+            if isinstance(q.get("answer"), int) and qid:
+                key_of[qid] = q["answer"]
+            if q.get("item_key") and qid:
+                axis_of[qid] = q["item_key"]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] attempt-report answers failed: %s", exc)
+        questions_ok = False
+
+    def _ok(a: dict) -> bool:
+        """Đúng/sai TÍNH LẠI từ `answer_given`, không tin cờ client gửi.
+
+        Dùng CHUNG `grade_attempt` với lượt xét và báo cáo cá nhân — ba nơi này
+        từng chấm ba kiểu và cho ba con số cho cùng một lượt làm.
+        """
+        got = grade_attempt(a.get("answer_given"), key_of.get(a.get("qid")))
+        return bool(a.get("is_correct")) if got is None else got
+
+    skip_items = excluded_item_ids or set()
+    skip_users = excluded_user_ids or set()
+
+    with_work: set[str] = set()
+    seen_q: set[tuple[str, str]] = set()
+    first_attempts: list[dict] = []
+    dropped_qids: set[str] = set()
+
+    all_rows.sort(key=lambda x: x.get("created_at") or "")
+    for a in all_rows:
+        sid = a["session_id"]
+        if sid in open_ids:
+            with_work.add(sid)
+        uid = sess_user.get(sid)
+        item_id = sess_item.get(sid)
+        if item_id in skip_items or (uid and uid in skip_users):
+            continue
+        qid = a.get("qid")
+        if qid not in key_of:
+            # Attempts của section bổ trợ hoặc câu đã gỡ khỏi đề không phải
+            # bằng chứng Grammar và không được ghi vào lượt đầu.
+            if qid and qid not in all_bank_qids:
+                dropped_qids.add(qid)
+            continue
+        key2 = (uid, qid)
+        # LƯỢT ĐẦU của mỗi câu, giống hệt `course_answer_report`. Áp cho CẢ trục
+        # sai lẫn số đúng/tổng, không chỉ cho thời gian.
+        if not uid or not qid or key2 in seen_q:
+            continue
+        seen_q.add(key2)
+        first_attempts.append({
+            "attempt": a,
+            "uid": uid,
+            "qid": qid,
+            "is_correct": _ok(a),
+        })
+
+    return {
+        "sessions": sessions,
+        "with_work": with_work,
+        "first_attempts": first_attempts,
+        "key_of": key_of,
+        "axis_of": axis_of,
+        "questions_by_qid": questions_by_qid,
+        "dropped_qids": dropped_qids,
+        "excluded_essay_questions": excluded_essay_questions,
+        "sessions_ok": sessions_ok,
+        "attempts_ok": attempts_ok,
+        "questions_ok": questions_ok,
+    }
+
+
+def _weak_group_key(q: dict, by: str) -> tuple[str, bool]:
+    """Return ``(group_key, is_ungrouped)`` for a course objective question.
+
+    ``import_course_exercise_bank.py`` falls back to ``dang[0]`` when
+    ``truc_nhom`` is absent, so a 1-character ``skill`` matching the first
+    character of ``subtype`` is treated as "Chưa gắn nhóm".
+    """
+    if by == "subtype":
+        subtype = str(q.get("subtype") or "").strip()
+        if not subtype:
+            return _UNGROUPED_LABEL, True
+        return subtype, False
+    skill = str(q.get("skill") or "").strip()
+    subtype = str(q.get("subtype") or "").strip()
+    if not skill or (subtype and len(skill) == 1 and skill == subtype[0]):
+        return _UNGROUPED_LABEL, True
+    return skill, False
+
+
+def course_assignment_weak_groups(
+    *,
+    cohort_id: str,
+    assignment_id: str,
+    bank_id: str,
+    assignment: dict,
+    by: str = "skill",
+) -> dict:
+    """Gom lỗi sai theo nhóm ngữ pháp (`skill`) hoặc dạng câu (`subtype`).
+
+    Khác `course_attempt_report`:
+      - Trả MỌI nhóm có câu trắc nghiệm trong đề (kể cả 0 lỗi / 0 lượt), không cắt 15.
+      - Bỏ học viên đã rời lớp qua `left_memberships_for_cohort`, trả kèm số em đã bỏ.
+      - Dùng lại `_load_course_assignment_roster` và `_load_course_first_attempts`.
+    """
+    if by not in ("skill", "subtype"):
+        raise ValueError("by must be 'skill' or 'subtype'")
+
+    out: dict = {
+        "cohort_id": cohort_id,
+        "assignment_id": assignment_id,
+        "bank_id": bank_id,
+        "by": by,
+        "applicable": True,
+        "reason": None,
+        "stale": False,
+        "excluded_left_count": 0,
+        "dropped": 0,
+        "excluded_essay_questions": 0,
+        "groups": [],
+    }
+    runtime = ((assignment.get("content_config") or {}).get("runtime") or {})
+    if runtime.get("kind") == "advanced_vocab":
+        out["applicable"] = False
+        out["reason"] = "advanced_vocab"
+        return out
+    if assignment.get("skill") != "course" or not bank_id:
+        out["applicable"] = False
+        out["reason"] = "not_course"
+        return out
+
+    roster_data = _load_course_assignment_roster(assignment_id)
+    items_ok = roster_data["items_ok"]
+    roster_ok = roster_data["roster_ok"]
+    items = roster_data["items"]
+    item_ids = roster_data["item_ids"]
+    sids = roster_data["sids"]
+    roster = roster_data["roster"]
+
+    left_ok = True
+    excluded_student_ids: set[str] = set()
+    if items_ok and sids:
+        from services import class_membership_service
+        try:
+            left_map = class_membership_service.left_memberships_for_cohort(
+                supabase_admin, cohort_id, sids,
+            )
+            excluded_student_ids = {str(sid) for sid in (left_map or {}).keys()}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[quiz] weak-groups left memberships failed cohort=%s asg=%s: %s",
+                cohort_id, assignment_id, exc,
+            )
+            left_ok = False
+
+    excluded_item_ids = {
+        i["id"] for i in items if i.get("student_id") in excluded_student_ids
+    }
+    excluded_user_ids = {
+        roster[sid] for sid in excluded_student_ids if roster.get(sid)
+    }
+
+    loaded = _load_course_first_attempts(
+        bank_id=bank_id,
+        item_ids=item_ids,
+        include_question_details=True,
+        excluded_item_ids=excluded_item_ids,
+        excluded_user_ids=excluded_user_ids,
+    )
+    sessions_ok = loaded["sessions_ok"]
+    attempts_ok = loaded["attempts_ok"]
+    questions_ok = loaded["questions_ok"]
+
+    out["excluded_left_count"] = len(excluded_student_ids) if left_ok else None
+    out["dropped"] = (
+        len(loaded["dropped_qids"])
+        if (items_ok and left_ok and sessions_ok and attempts_ok and questions_ok)
+        else None
+    )
+    out["excluded_essay_questions"] = (
+        loaded["excluded_essay_questions"] if questions_ok else None
+    )
+    out["stale"] = not (
+        items_ok and roster_ok and left_ok and sessions_ok and attempts_ok and questions_ok
+    )
+
+    # Đọc hỏng thì KHÔNG trả số 0 hay suy diễn applicable=false.
+    if not (items_ok and left_ok and sessions_ok and attempts_ok and questions_ok):
+        return out
+
+    key_of: dict[str, int] = loaded["key_of"]
+    questions_by_qid: dict[str, dict] = loaded["questions_by_qid"]
+    gradable_qids = [qid for qid in key_of if qid in questions_by_qid]
+    if not gradable_qids:
+        out["applicable"] = False
+        out["reason"] = "no_objective_questions"
+        return out
+
+    group_meta: dict[str, dict] = {}
+    q_to_group: dict[str, str] = {}
+    for qid in gradable_qids:
+        q = questions_by_qid[qid]
+        gkey, ungrouped = _weak_group_key(q, by)
+        q_to_group[qid] = gkey
+        meta = group_meta.setdefault(gkey, {
+            "key": gkey,
+            "label": gkey,
+            "ungrouped": ungrouped,
+            "question_count": 0,
+            "attempts": 0,
+            "wrong": 0,
+            "students": set(),
+            "wrong_students": set(),
+            "q_attempts": {},
+            "q_wrong": {},
+            "q_wrong_opt_students": {},
+        })
+        meta["question_count"] += 1
+
+    for entry in loaded["first_attempts"]:
+        qid = entry["qid"]
+        uid = entry["uid"]
+        a = entry["attempt"]
+        is_correct = entry["is_correct"]
+        gkey = q_to_group.get(qid)
+        if gkey is None:
+            continue
+        meta = group_meta[gkey]
+        meta["attempts"] += 1
+        meta["students"].add(uid)
+        meta["q_attempts"][qid] = meta["q_attempts"].get(qid, 0) + 1
+        if not is_correct:
+            meta["wrong"] += 1
+            meta["wrong_students"].add(uid)
+            meta["q_wrong"][qid] = meta["q_wrong"].get(qid, 0) + 1
+            picked = _parse_answer_index(a.get("answer_given"))
+            q = questions_by_qid[qid]
+            opts = q.get("options") or []
+            authored_answer = key_of.get(qid)
+            if (
+                picked is not None
+                and isinstance(opts, list)
+                and 0 <= picked < len(opts)
+                and picked != authored_answer
+            ):
+                opt_map = meta["q_wrong_opt_students"].setdefault(qid, {})
+                opt_map.setdefault(picked, set()).add(uid)
+
+    groups_out: list[dict] = []
+    for gkey, meta in group_meta.items():
+        n_attempts = meta["attempts"]
+        n_wrong = meta["wrong"]
+        student_count = len(meta["students"])
+        wrong_student_count = len(meta["wrong_students"])
+
+        missed_qids = [qid for qid, wc in meta["q_wrong"].items() if wc > 0]
+        missed_qids.sort(
+            key=lambda qid: (
+                -meta["q_wrong"][qid],
+                -(meta["q_wrong"][qid] / meta["q_attempts"][qid] if meta["q_attempts"].get(qid) else 0.0),
+                questions_by_qid[qid].get("order") if isinstance(questions_by_qid[qid].get("order"), int) else 0,
+                qid,
+            )
+        )
+
+        top_questions: list[dict] = []
+        for qid in missed_qids[:3]:
+            q = questions_by_qid[qid]
+            order = course_option_order(q)
+            shown = course_question_as_shown(q)
+            shown_opts = shown.get("options") or []
+            shown_answer = shown.get("answer")
+            answer_text = (
+                shown_opts[shown_answer]
+                if isinstance(shown_answer, int) and 0 <= shown_answer < len(shown_opts)
+                else None
+            )
+            top_wrong = None
+            opt_counts = meta["q_wrong_opt_students"].get(qid) or {}
+            if opt_counts:
+                authored_idx = max(
+                    opt_counts,
+                    key=lambda idx: (len(opt_counts[idx]), -idx),
+                )
+                shown_idx = (
+                    order.index(authored_idx)
+                    if order is not None and authored_idx in order
+                    else authored_idx
+                )
+                shown_why = shown.get("why_wrong")
+                why_wrong_text = (
+                    shown_why.get(str(shown_idx))
+                    if isinstance(shown_why, dict)
+                    else None
+                )
+                top_wrong = {
+                    "option_index": shown_idx,
+                    "option": (chr(ord("A") + shown_idx) if 0 <= shown_idx < 26 else str(shown_idx)),
+                    "text": (shown_opts[shown_idx] if 0 <= shown_idx < len(shown_opts) else None),
+                    "count": len(opt_counts[authored_idx]),
+                    "why_wrong": why_wrong_text,
+                }
+            top_questions.append({
+                "qid": qid,
+                "prompt": q.get("prompt"),
+                "answer": shown_answer,
+                "answer_text": answer_text,
+                "attempted": meta["q_attempts"].get(qid, 0),
+                "wrong": meta["q_wrong"][qid],
+                "explain": q.get("explain"),
+                "top_wrong": top_wrong,
+            })
+
+        groups_out.append({
+            "key": gkey,
+            "label": meta["label"],
+            "ungrouped": meta["ungrouped"],
+            "question_count": meta["question_count"],
+            "attempts": n_attempts,
+            "wrong": n_wrong,
+            "wrong_rate": round(n_wrong / n_attempts, 3) if n_attempts else None,
+            "student_count": student_count,
+            "wrong_student_count": wrong_student_count,
+            "sample_low": student_count < 3,
+            "top_questions": top_questions,
+        })
+
+    groups_out.sort(
+        key=lambda g: (
+            g["sample_low"],
+            -(g["wrong_rate"] if g["wrong_rate"] is not None else -1.0),
+            -g["wrong"],
+            -g["attempts"],
+            g["ungrouped"],
+            g["key"],
+        )
+    )
+    out["groups"] = groups_out
+    return out
+
+
 def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
     """Học viên làm bài tập theo buổi TRONG BAO LÂU, và vướng ở đâu.
 
@@ -550,37 +1041,19 @@ def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
         out["stale"] = True
 
     # Sổ người nhận của CHÍNH bài giao này = danh sách học viên của báo cáo.
-    try:
-        items = _report_pages(
-            "class_assignment_items", "id, student_id, passed_at, score, mastery",
-            lambda q: q.eq("assignment_id", assignment_id),
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[quiz] attempt-report items failed asg=%s: %s", assignment_id, exc)
+    roster_data = _load_course_assignment_roster(assignment_id)
+    if not roster_data["items_ok"]:
         out["stale"] = True
         return out
-    item_ids = {i["id"] for i in items}
-    item_row_by_id = {i["id"]: i for i in items}
-    item_of_student = {i["student_id"]: i["id"] for i in items if i.get("student_id")}
-    item_row_of_student = {i["student_id"]: i for i in items if i.get("student_id")}
+    item_ids = roster_data["item_ids"]
+    item_row_by_id = roster_data["item_row_by_id"]
+    item_of_student = roster_data["item_of_student"]
+    item_row_of_student = roster_data["item_row_of_student"]
+    roster = roster_data["roster"]
+    if not roster_data["roster_ok"]:
+        out["stale"] = True
     if not item_ids:
         return out
-
-    # student_id → user_id. Phiên ghi theo TÀI KHOẢN, sổ ghi theo HỌC VIÊN, nên
-    # phải có cầu nối — nhưng danh tính của một DÒNG là học viên, không phải tài
-    # khoản: em chưa kích hoạt có `user_id` NULL và vẫn phải có một dòng.
-    sids = [i["student_id"] for i in items if i.get("student_id")]
-    roster: dict[str, str | None] = {sid: None for sid in sids}
-    for i in range(0, len(sids), _REPORT_IDS):
-        try:
-            for st in _report_pages(
-                "students", "id, user_id",
-                lambda q, c=sids[i:i + _REPORT_IDS]: q.in_("id", c),
-            ):
-                roster[st["id"]] = st.get("user_id")
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[quiz] attempt-report roster failed: %s", exc)
-            out["stale"] = True
 
     out["stages_total"], out["writing_total"], _count_ok = _course_stage_count(bank_id)
     if not _count_ok:
@@ -602,33 +1075,23 @@ def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
             logger.warning("[quiz] attempt-report writing failed: %s", exc)
             out["stale"] = True
 
-    try:
-        sessions = _report_pages(
-            "quiz_sessions",
-            "id, user_id, ended_at, started_at, duration_sec, total_questions, "
-            "total_correct, accuracy, kind, class_assignment_item_id",
-            lambda q: q.eq("bank_id", bank_id),
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[quiz] attempt-report sessions failed bank=%s: %s", bank_id, exc)
+    loaded = _load_course_first_attempts(
+        bank_id=bank_id,
+        item_ids=item_ids,
+        include_question_details=False,
+    )
+    if not (loaded["sessions_ok"] and loaded["attempts_ok"] and loaded["questions_ok"]):
         out["stale"] = True
-        sessions = []
 
-    sessions = [x for x in sessions if (x.get("kind") or "run") == "run"]
-    # Chỉ phiên thuộc ĐÚNG bài giao này. Phiên không gắn mục nào là phiên tự
-    # luyện, cũng không thuộc về bảng này.
-    sessions = [x for x in sessions if x.get("class_assignment_item_id") in item_ids]
+    sessions = loaded["sessions"]
+    with_work = loaded["with_work"]
+    axis_of = loaded["axis_of"]
 
     by_user: dict[str, list[dict]] = {}
     for x in sessions:
         if x.get("user_id"):
             by_user.setdefault(x["user_id"], []).append(x)
 
-    # Phiên nào CÓ BÀI — phân biệt "đang làm dở" với "bấm vào rồi thoát ngay".
-    # Tải lại trang từng đẻ ra hàng loạt phiên rỗng; đếm chúng là đang-làm-dở
-    # sẽ báo cả lớp đang dở dang trong khi không ai đụng vào bài.
-    open_ids = [x["id"] for x in sessions if not x.get("ended_at")]
-    with_work: set[str] = set()
     slow: dict[str, list[int]] = {}
     wrong: dict[str, int] = {}
     attempted: dict[str, int] = {}
@@ -637,85 +1100,22 @@ def course_attempt_report(*, bank_id: str, assignment_id: str) -> dict:
     # Thời gian theo TỪNG HỌC VIÊN, để bảng lớp nói được "em nào chậm bất
     # thường" mà không phải mở từng báo cáo một.
     per_user_secs: dict[str, list[float]] = {}
-    seen_q: set = set()
     first_by_user: dict[str, list[dict]] = {}
-    sess_user = {x["id"]: x.get("user_id") for x in sessions}
-    # THU hết trước, XỬ LÝ sau. Sắp trong từng lô là sai: `seen_q` dùng chung
-    # cho mọi lô, nên một lượt MỚI hơn ở lô đầu chặn mất lượt CŨ hơn ở lô sau —
-    # và bảng lớp cho ra con số khác báo cáo từng em (codex cục bộ 06/08).
-    all_rows: list[dict] = []
-    for i in range(0, len(sessions), _REPORT_IDS):
-        ids = [x["id"] for x in sessions[i:i + _REPORT_IDS]]
-        try:
-            all_rows += _report_pages(
-                "quiz_attempts",
-                # `answer_given` PHẢI có mặt: `_ok()` đọc nó để tự chấm lại, và
-                # thiếu nó thì mọi lượt rơi về cờ client — bản vá thành vô hiệu
-                # mà không có gì đỏ (codex cục bộ 06/08).
-                "session_id, item_key, qid, is_correct, answer_given, "
-                "response_time_ms, created_at",
-                lambda q, c=ids: q.in_("session_id", c),
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[quiz] attempt-report attempts failed: %s", exc)
-            out["stale"] = True
-
-    # Đáp án GỐC của đề, để tự chấm lại — cùng lý do như `course_answer_report`.
-    key_of: dict[str, int] = {}
-    axis_of: dict[str, str] = {}
-    try:
-        for q in _report_pages(
-                "quiz_questions",
-                "qid, answer, type, item_key, counts_toward_mastery",
-                               lambda q2: q2.eq("bank_id", bank_id)):
-            if not _is_course_quiz_question(q):
-                continue
-            if isinstance(q.get("answer"), int):
-                key_of[q["qid"]] = q["answer"]
-            if q.get("item_key"):
-                axis_of[q["qid"]] = q["item_key"]
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[quiz] attempt-report answers failed: %s", exc)
-        out["stale"] = True
-
-    def _ok(a: dict) -> bool:
-        """Đúng/sai TÍNH LẠI từ `answer_given`, không tin cờ client gửi.
-
-        Dùng CHUNG `grade_attempt` với lượt xét và báo cáo cá nhân — ba nơi này
-        từng chấm ba kiểu và cho ba con số cho cùng một lượt làm.
-        """
-        got = grade_attempt(a.get("answer_given"), key_of.get(a.get("qid")))
-        return bool(a.get("is_correct")) if got is None else got
-
-    all_rows.sort(key=lambda x: x.get("created_at") or "")
-    for a in all_rows:
-        if a["session_id"] in open_ids:
-            with_work.add(a["session_id"])
-        uid = sess_user.get(a["session_id"])
-        if a.get("qid") not in key_of:
-            # Attempts của section bổ trợ từng lọt qua runner cũ không phải bằng
-            # chứng Grammar và không được làm phình số câu/tỷ lệ sai của admin.
-            continue
-        key2 = (uid, a.get("qid"))
-        # LƯỢT ĐẦU của mỗi câu, giống hệt `course_answer_report`. Áp cho CẢ trục
-        # sai lẫn số đúng/tổng, không chỉ cho thời gian: em làm Q1 đúng, đóng
-        # tab, làm lại và trả lời Q1 sai thì hai mặt đọc phải nói cùng một điều.
-        # LƯỢT ĐẦU của mỗi câu (`key2 not in seen_q`) — giống hệt
-        # `course_answer_report`.
-        if not uid or not a.get("qid") or key2 in seen_q:
-            continue
-        seen_q.add(key2)
-        first_by_user.setdefault(uid, []).append(a)
+    for entry in loaded["first_attempts"]:
+        a = entry["attempt"]
+        uid = entry["uid"]
+        qid = entry["qid"]
+        is_correct = entry["is_correct"]
+        first_by_user.setdefault(uid, []).append(entry)
         # TRỤC lấy từ ĐỀ, không lấy từ cờ client gửi lên: `log_progress` lưu
         # nguyên `item_key` client khai, nên một payload sửa tay đổi được cả
         # bảng "cả lớp vướng ở đâu" của giáo viên. Báo cáo từng em vốn đã đọc
         # từ đề — hai mặt đọc phải cùng một nguồn (codex cục bộ 06/08).
-        key = axis_of.get(a.get("qid")) or a.get("item_key")
-        a["is_correct"] = _ok(a)
+        key = axis_of.get(qid) or a.get("item_key")
         if key:
             attempted[key] = attempted.get(key, 0) + 1
             students_by_axis.setdefault(key, set()).add(uid)
-            if not a["is_correct"]:
+            if not is_correct:
                 wrong[key] = wrong.get(key, 0) + 1
                 affected_by_axis.setdefault(key, set()).add(uid)
         ms = a.get("response_time_ms")
