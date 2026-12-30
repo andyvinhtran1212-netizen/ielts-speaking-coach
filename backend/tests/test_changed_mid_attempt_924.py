@@ -410,6 +410,7 @@ def _run_writing_assigned_edit_case(
     monkeypatch.setattr(essay_service, "supabase_admin", db)
     monkeypatch.setattr(admin_writing_prompts, "supabase_admin", db)
     monkeypatch.setattr(instructor, "instructor_db", lambda me: db)
+    monkeypatch.setattr(instructor, "supabase_admin", db)
     monkeypatch.setattr(admin_writing_prompts, "require_admin", AsyncMock(side_effect=_fake_admin))
     monkeypatch.setattr(instructor, "_me", AsyncMock(side_effect=_fake_me))
     monkeypatch.setattr(writing_student, "datetime", _FixedDatetime)
@@ -442,16 +443,26 @@ def _run_writing_assigned_edit_case(
     with block_network():
         # 1) Trigger prompt edit via real admin or instructor route
         if edit_kind == "admin_patch":
-            edit_resp = client.patch(
+            guard_resp = client.patch(
                 f"/admin/writing/prompts/{PROMPT_ID}",
                 json={"prompt_text": PROMPT_V2},
                 headers={"Authorization": "Bearer fake-admin"},
             )
+            edit_resp = client.patch(
+                f"/admin/writing/prompts/{PROMPT_ID}",
+                json={"prompt_text": PROMPT_V2, "confirm_in_progress": True},
+                headers={"Authorization": "Bearer fake-admin"},
+            )
             edit_loc = "backend/routers/admin_writing_prompts.py:436"
         else:
-            edit_resp = client.patch(
+            guard_resp = client.patch(
                 f"/instructor/prompts/{PROMPT_ID}",
                 json={"prompt_text": PROMPT_V2},
+                headers={"Authorization": "Bearer fake-inst"},
+            )
+            edit_resp = client.patch(
+                f"/instructor/prompts/{PROMPT_ID}",
+                json={"prompt_text": PROMPT_V2, "confirm_in_progress": True},
                 headers={"Authorization": "Bearer fake-inst"},
             )
             edit_loc = "backend/routers/instructor.py:173"
@@ -470,7 +481,7 @@ def _run_writing_assigned_edit_case(
             cham_theo_de="mới" if db_prompt_after_edit == PROMPT_V2 else "cũ",
             giao_vien_thay="có (nháp còn, đề hiện tại là V2)",
             man_viet_hien_de="chưa tải lại",
-            spec_quyet_dinh="Không kiểm bài đang mở khi sửa đề (lỗi chấm sai đề đếm 1 lần ở dòng nop)",
+            spec_quyet_dinh="Lần đầu trả 409 prompt_in_use; đây là lần đã xác nhận Vẫn lưu (lỗi chấm sai đề đếm 1 lần ở dòng nop)",
             tep_dong=edit_loc,
             ket_luan="Giữ" if edit_resp.status_code == 200 else "Chưa đo",
         ))
@@ -612,6 +623,7 @@ def _run_writing_assigned_edit_case(
     evidence = {
         "db": db,
         "grader_calls": grader_calls,
+        "guard_resp": guard_resp,
         "edit_resp": edit_resp,
         "save_resp": save_resp,
         "submit_resp": submit_resp,
@@ -704,6 +716,9 @@ def _pg_available() -> bool:
 @pytest.mark.parametrize("edit_kind", ["admin_patch", "instructor_patch"])
 def test_spot1_writing_assigned_prompt_edit_mid_attempt(monkeypatch, edit_kind):
     rows, ev = _run_writing_assigned_edit_case(edit_kind, monkeypatch=monkeypatch)
+    # The first save is refused while a learner is writing; the edit below is the confirmed one.
+    assert ev["guard_resp"].status_code == 409
+    assert ev["guard_resp"].json()["detail"]["code"] == "prompt_in_use"
     assert ev["edit_resp"].status_code == 200
     assert ev["save_resp"].status_code == 200
     assert ev["submit_resp"].status_code == 200
@@ -854,10 +869,10 @@ def _hard_delete(room):
 
 
 @pytest.mark.parametrize("state", ["dang_lam", "het_han_lam_tiep", "da_nop"])
-def test_spot3_listening_hard_delete_keeps_attempt_but_loses_audio(monkeypatch, state):
+def test_spot3_listening_hard_delete_keeps_attempt_and_audio(monkeypatch, state):
     """Trigger của migration 306 chặn xoá đề khi còn lượt làm, nên bài của học viên còn nguyên.
 
-    Nhưng route xoá tệp âm thanh trước khi xoá dòng đề: đề còn mà tệp nghe đã mất.
+    Đề không xoá được thì tệp âm thanh cũng không bị đụng tới.
     """
     with _listening_room(monkeypatch) as room:
         if state == "het_han_lam_tiep":
@@ -872,7 +887,7 @@ def test_spot3_listening_hard_delete_keeps_attempt_but_loses_audio(monkeypatch, 
         assert deleted.status_code >= 400
         assert room.fetchval("SELECT count(*) FROM public.listening_tests") == 1
         assert room.fetchval("SELECT count(*) FROM public.listening_test_attempts") == 1
-        assert room.db.storage.removed == ["bia/924.mp3"]  # lỗi sản phẩm: phải là [] vì đề không bị xoá
+        assert room.db.storage.removed == []  # đề không bị xoá thì tệp nghe cũng còn
         if state == "dang_lam":
             assert room.client.patch(f"{room.one}/answers", json={"q_num": 1, "user_answer": "alpha"}).status_code == 200
             reopened = room.client.get(f"/api/listening/tests/{room.test_id}/attempts/in-progress")
