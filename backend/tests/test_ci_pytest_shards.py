@@ -259,9 +259,9 @@ def test_workflow_matrix_run_and_verify_agree_on_shard_count():
         "&& needs.changes.outputs.run_backend != 'false')) }}"
     )
     pg17_if = (
-        "${{ !cancelled() && (github.event_name == 'push' "
-        "|| (needs.changes.outputs.run_tests != 'false' "
-        "&& needs.changes.outputs.run_pg17 != 'false')) }}"
+        # Item 1335: pushes follow the `changes` decision too.
+        "${{ !cancelled() && needs.changes.outputs.run_tests != 'false' "
+        "&& needs.changes.outputs.run_pg17 != 'false' }}"
     )
     assert yaml.safe_load(text)["jobs"]["backend-pg17"]["if"] == pg17_if
     assert yaml.safe_load(text)["jobs"]["backend-pg17-verify"]["if"] == pg17_if

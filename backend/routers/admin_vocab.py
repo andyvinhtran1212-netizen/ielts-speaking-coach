@@ -35,7 +35,7 @@ from database import supabase_admin
 from routers.admin import require_admin
 from services.public_cache_invalidation import invalidate_vocabulary_cache
 from services.vocab_content import vocab_service
-from services.vocab_import import import_vocab_file
+from services.vocab_import import import_vocab_file, reset_stale_audio
 
 logger = logging.getLogger(__name__)
 
@@ -185,28 +185,35 @@ async def list_vocab(
     topics, so we never load everything at once)."""
     await require_admin(authorization)
 
-    query = supabase_admin.table("vocab_cards").select(_LIST_COLS, count="exact")
-    if category:
-        query = query.eq("category", category)
-    if q:
-        query = query.ilike("headword", f"%{q}%")
-    res = query.order("updated_at", desc=True).range(offset, offset + limit - 1).execute()
-    return {
-        "words":  res.data or [],
-        "total":  getattr(res, "count", None),
-        "limit":  limit,
-        "offset": offset,
-    }
+    def _load():
+        query = supabase_admin.table("vocab_cards").select(_LIST_COLS, count="exact")
+        if category:
+            query = query.eq("category", category)
+        if q:
+            query = query.ilike("headword", f"%{q}%")
+        res = query.order("updated_at", desc=True).range(offset, offset + limit - 1).execute()
+        return {
+            "words":  res.data or [],
+            "total":  getattr(res, "count", None),
+            "limit":  limit,
+            "offset": offset,
+        }
+
+    return await asyncio.to_thread(_load)
 
 
 @router.get("/{vocab_id}")
 async def get_vocab(vocab_id: UUID, authorization: str | None = Header(None)):
     """Full row for the edit form."""
     await require_admin(authorization)
-    res = supabase_admin.table("vocab_cards").select("*").eq("id", str(vocab_id)).limit(1).execute()
-    if not res.data:
-        raise HTTPException(404, "Không tìm thấy từ vựng.")
-    return res.data[0]
+
+    def _load():
+        res = supabase_admin.table("vocab_cards").select("*").eq("id", str(vocab_id)).limit(1).execute()
+        if not res.data:
+            raise HTTPException(404, "Không tìm thấy từ vựng.")
+        return res.data[0]
+
+    return await asyncio.to_thread(_load)
 
 
 @router.patch("/{vocab_id}")
@@ -223,6 +230,18 @@ async def update_vocab(
     patch = body.model_dump(exclude_unset=True)
     if not patch:
         raise HTTPException(400, "Không có trường nào để cập nhật.")
+    # Mục 931 A1: clear cached TTS audio only when the spoken text truly changes.
+    if "example" in patch or "headword" in patch:
+        prev_res = await asyncio.to_thread(
+            lambda: supabase_admin.table("vocab_cards")
+            .select("id, headword, example")
+            .eq("id", str(vocab_id))
+            .limit(1)
+            .execute()
+        )
+        if not prev_res.data:
+            raise HTTPException(404, "Không tìm thấy từ vựng.")
+        reset_stale_audio(patch, prev_res.data[0])
     # Keep topic_id in sync when the category changes (the topic spine relies on
     # topic_id; a category edit must re-point the card to the matching topic).
     if "category" in patch:

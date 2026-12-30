@@ -937,6 +937,12 @@ def _lookup_existing_l3_time_limit(test_id: str) -> int | None:
 _L3_DRAFT_LEFT_NOTICE = (
     "Đề đang ở bản nháp, chưa mở cho học viên. Nhập lại tệp này để hoàn tất."
 )
+# The central handler replaces a plain-text 5xx detail with a generic sentence and
+# keeps a dict that has an error_code. Fixed text only: nothing from the failure.
+_L3_DRAFT_LEFT_500 = {
+    "error_code": "reading_import_left_draft",
+    "message": f"Không lưu được test. {_L3_DRAFT_LEFT_NOTICE}",
+}
 
 _L3_AUDIENCES = ("exam_only", "library")
 _L3_DEFAULT_AUDIENCE_WARNING = (
@@ -1394,6 +1400,12 @@ async def _commit_l3_parsed(
             and isinstance(exc.detail, str)
             and _L3_DRAFT_LEFT_NOTICE not in exc.detail
         ):
+            if exc.status_code >= 500:
+                logger.error("import_reading_content L3 left draft test_id=%s: %s",
+                             parsed.test_id, exc.detail)
+                raise HTTPException(
+                    exc.status_code, dict(_L3_DRAFT_LEFT_500), headers=exc.headers,
+                ) from exc
             raise HTTPException(
                 exc.status_code,
                 f"{exc.detail} {_L3_DRAFT_LEFT_NOTICE}",
@@ -1403,10 +1415,9 @@ async def _commit_l3_parsed(
     except Exception as exc:
         logger.error("import_reading_content L3 commit failed test_id=%s: %s",
                      parsed.test_id, exc)
-        detail = "Không lưu được test. Vui lòng thử lại."
         if held_as_draft and test_uuid is not None:
-            detail = f"{detail} {_L3_DRAFT_LEFT_NOTICE}"
-        raise HTTPException(500, detail)
+            raise HTTPException(500, dict(_L3_DRAFT_LEFT_500))
+        raise HTTPException(500, "Không lưu được test. Vui lòng thử lại.")
     finally:
         lock.release()
 
@@ -1989,36 +2000,21 @@ async def admin_delete_diagram_image(
     question_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Sprint 20.14f-α — remove the diagram image so the admin can
-    re-upload (e.g. after a new render). Both the Storage object and
-    the `payload.template.image_*` metadata are cleared.
+    """Mục 941 · D-1215 — unlink the `payload.template.image_*` metadata so the
+    admin can re-upload. The Storage object is intentionally kept because
+    other questions and historical attempt snapshots may still reference it.
 
     Status codes:
-      • 200 — deleted (or no-op if no image was present)
+      • 200 — unlinked (or no-op if no image was present)
       • 404 — question_id not found
       • 422 — wrong question_type
     """
-    from config import settings
-
     admin_user = await require_admin(authorization)
     question = await asyncio.to_thread(lambda: _fetch_question_or_404(question_id))
 
     payload = dict(question.get("payload") or {})
     template = dict(payload.get("template") or {})
     storage_path = template.get("image_storage_path")
-
-    if storage_path:
-        try:
-            await asyncio.to_thread(lambda: supabase_admin.storage.from_(
-                settings.READING_IMAGES_BUCKET,
-            ).remove([storage_path]))
-        except Exception as exc:                                              # pragma: no cover
-            logger.warning(
-                "[reading_image] delete bytes failed q=%s path=%s: %s",
-                question_id, storage_path, exc,
-            )
-            # Continue — clearing the row metadata is the primary
-            # source of truth, the stale bytes can be reaped later.
 
     # Strip every image_* key from template; keep unrelated template
     # fields (e.g. a future summary_text) intact.
@@ -2030,12 +2026,14 @@ async def admin_delete_diagram_image(
     else:
         payload.pop("template", None)
 
-    (
+    res = (
         await asyncio.to_thread(lambda: supabase_admin.table("reading_questions")
         .update({"payload": payload})
         .eq("id", question_id)
         .execute())
     )
+    if not res.data:
+        raise HTTPException(404, "Question not found.")
 
     logger.info(
         "[reading_image] delete q=%s by=%s",

@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from routers import admin_reading as ar
+from services.errors import safe_detail
 
 ADMIN = {"id": "admin-698"}
 NOTICE = "Đề đang ở bản nháp, chưa mở cho học viên. Nhập lại tệp này để hoàn tất."
@@ -193,7 +194,12 @@ def test_new_test_failure_at_passage_3_leaves_draft_and_reimport_publishes(monke
     with pytest.raises(HTTPException) as exc:
         asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert exc.value.status_code == 500
-    assert NOTICE in exc.value.detail
+    # What the admin receives after the central 5xx handler: the notice and no failure text.
+    sent = safe_detail(exc.value.status_code, exc.value.detail)
+    assert sent == {
+        "error_code": "reading_import_left_draft",
+        "message": f"Không lưu được test. {NOTICE}",
+    }
     assert db.tests[0]["status"] == "draft"
     assert "published" not in db.test_status_history
     assert any("status" in cols for tbl, cols in db.select_cols if tbl == "reading_tests")
@@ -214,7 +220,12 @@ def test_new_test_failure_at_final_questions_leaves_draft(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN, audience="exam_only"))
     assert exc.value.status_code == 500
-    assert NOTICE in exc.value.detail
+    # What the admin receives after the central 5xx handler: the notice and no failure text.
+    sent = safe_detail(exc.value.status_code, exc.value.detail)
+    assert sent == {
+        "error_code": "reading_import_left_draft",
+        "message": f"Không lưu được test. {NOTICE}",
+    }
     assert db.tests[0]["status"] == "draft"
     assert "published" not in db.test_status_history
 
@@ -267,3 +278,14 @@ def test_final_update_zero_rows_raises_409_without_overwriting_admin_change(monk
     assert NOTICE not in exc.value.detail
     assert db.tests[0]["status"] == "archived"
     assert db.final_update_filters == [("id", "t-uuid-698"), ("status", "draft")]
+
+
+def test_failure_on_a_published_test_keeps_the_generic_500(monkeypatch):
+    db = _FakeDB(existing_status="published", fail_passage_slug="p3")
+    _wire(monkeypatch, db, status="published")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(ar._commit_l3_parsed(_Parsed(), dry_run=False, admin=ADMIN))
+    assert exc.value.status_code == 500
+    assert safe_detail(500, exc.value.detail)["error_code"] == "internal_error"
+    assert db.tests[0]["status"] == "published"

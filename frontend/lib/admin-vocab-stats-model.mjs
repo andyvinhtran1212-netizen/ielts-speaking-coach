@@ -19,12 +19,26 @@ function requiredMetrics(source, keys) {
 }
 
 export function normalizeVocabStatsPayload(raw) {
-  return requiredMetrics(raw, [
+  const row = record(raw);
+  if (!row) return null;
+  const keys = [
     'vocab_bank_total',
     'fp_reports_total',
     'fp_rate_percent',
     'users_with_vocab_enabled',
-  ]);
+  ];
+  const output = {};
+  for (const key of keys) {
+    output[key] = metric(row[key]);
+  }
+  output.failures = Array.isArray(row.failures)
+    ? row.failures.filter((item) => typeof item === 'string' && item.trim())
+    : [];
+  // A number may be missing only when the backend says it could not be read;
+  // otherwise the payload is malformed, as before.
+  const incomplete = keys.some((key) => output[key] === null);
+  if (incomplete && output.failures.length === 0) return null;
+  return output;
 }
 
 export function normalizeFlashcardStatsPayload(raw) {
@@ -57,7 +71,11 @@ export function normalizeFlashcardStatsPayload(raw) {
     ? stats.engagement.top_reviewed_words.flatMap((value) => {
       const row = record(value);
       const count = metric(row?.review_count);
-      return typeof row?.headword === 'string' && row.headword.trim() && count != null
+      if (count == null) return [];
+      // The word was reviewed but its name could not be read: keep the row, or the
+      // list would claim that nobody reviewed anything.
+      if (row.headword_lookup_failed === true) return [{ headword: null, review_count: count }];
+      return typeof row.headword === 'string' && row.headword.trim()
         ? [{ headword: row.headword.trim(), review_count: count }]
         : [];
     })

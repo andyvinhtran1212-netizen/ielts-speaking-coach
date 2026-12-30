@@ -167,6 +167,67 @@ def test_diagram_upload_keeps_an_answer_saved_meanwhile(monkeypatch):
     assert saved[0]["payload"]["template"]["title"] == "Cycle"
 
 
+def _record_delete(monkeypatch, module, table_name, row, fetch_name):
+    """Call order of a delete: the row read, the row write, any Storage call."""
+    db = FakeDB({table_name: [row]})
+    calls, table = [], db.table
+
+    def recorded(name):
+        query = table(name)
+        update = query.update
+        query.update = lambda value: (calls.append(("write", value)), update(value))[1]
+        return query
+
+    def fetch(_id):
+        calls.append(("read", None))
+        return dict(row)
+
+    db.table = recorded
+    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
+        remove=lambda paths: calls.append(("remove", paths))))
+    monkeypatch.setattr(module, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(module, "supabase_admin", db)
+    monkeypatch.setattr(module, fetch_name, fetch)
+    return calls
+
+
+# Deleting only unlinks the image (D-1215). A Storage call used to sit between the
+# read and the write, long enough for an edit saved meanwhile to be lost, so the
+# write has to follow the read directly.
+def test_diagram_delete_writes_right_after_reading_and_keeps_the_rest(monkeypatch):
+    question = {"id": "q1", "passage_id": "p1", "payload": {
+        "answer": "kept",
+        "template": {
+            "title": "Cycle",
+            "image_storage_path": "t1/q1-old.png",
+            "image_source": "manual_upload",
+        },
+    }}
+    calls = _record_delete(
+        monkeypatch, admin_reading, "reading_questions", question, "_fetch_question_or_404")
+    res = asyncio.run(admin_reading.admin_delete_diagram_image("q1", authorization="x"))
+    assert res == {"question_id": "q1", "deleted": True}
+    assert [name for name, _ in calls][-2:] == ["read", "write"]
+    assert "remove" not in [name for name, _ in calls]
+    assert calls[-1][1] == {"payload": {"answer": "kept", "template": {"title": "Cycle"}}}
+
+
+def test_map_delete_writes_right_after_reading_and_keeps_the_rest(monkeypatch):
+    exercise = {"id": "e1", "content_id": "c1", "payload": {
+        "template_kind": "plan_label",
+        "answer": "kept",
+        "map_image_storage_path": "t1/e1-old.png",
+        "map_image_source": "manual_upload",
+    }}
+    calls = _record_delete(
+        monkeypatch, admin_audit, "listening_exercises", exercise, "_fetch_exercise_or_404")
+    res = asyncio.run(admin_audit.admin_delete_map_image("e1", authorization="x"))
+    assert res == {"deleted": True, "had_image": True}
+    assert [name for name, _ in calls][-2:] == ["read", "write"]
+    assert "remove" not in [name for name, _ in calls]
+    assert calls[-1][1] == {"payload": {"template_kind": "plan_label", "answer": "kept"}}
+
+
 class _SlowDB(paper_db._DB):
     """Nhả luồng trước mỗi lệnh, và trả bản sao như PostgREST."""
 

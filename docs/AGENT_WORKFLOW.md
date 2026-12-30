@@ -126,6 +126,11 @@ stop hooks are not the authoritative verification record.
 On a draft PR the required `Tests` checks report green without running: the
 `changes` gate skips the heavy steps, as for a specs-only PR. Draft green is
 not test evidence; `ready_for_review` runs the full suite on the same head.
+In `next-native-browser.yml` the browser verifiers run in two parallel parts,
+learner and admin; the required check "Next-native browser regression" is a last
+job that fails if a part failed or a `frontend/tooling/verify-*.mjs` did not run.
+Add a new verifier step to one part, or list the file with a reason in
+`frontend/tooling/next-native-gate.mjs`.
 A new push to a PR cancels that PR's older runs. In `backend-tests.yml` and
 `next-native-browser.yml`, pushes to `staging` share one waiting slot: the
 running run finishes, the newest push waits, and pushes in between are dropped
