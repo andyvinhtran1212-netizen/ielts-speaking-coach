@@ -318,6 +318,14 @@ describe('Part 3 with its optional follow-up question', () => {
     expect(noteText()).toBe('');
   });
 
+  it('question 2 has no answer although the follow-up is graded: the follow-up is not counted as one of the three', async () => {
+    mount({ ...PART3, responses: [row('q1'), row('q3'), row('f1')] }, false, 3, [FOLLOWUP]);
+    await prep();
+    expect(counter()).toBe('Câu 2 / 3');
+    expect(noteText()).toBe('Bạn đã trả lời 2 trên 3 câu. Làm tiếp từ câu 2.');
+    expect(visible(finishGraded())).toBe(false);
+  });
+
   it('follow-up graded as well: one completion, then the result', async () => {
     mount({ ...PART3, responses: ['q1', 'q2', 'q3', 'f1'].map((id) => row(id)) }, false, 3, [FOLLOWUP]);
     await waitFor(() => expect(runtime.router.replace).toHaveBeenCalledWith(RESULT));
