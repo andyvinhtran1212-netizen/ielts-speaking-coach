@@ -13,6 +13,7 @@ from typing import Literal, Union
 from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel, Field
 
+from config import settings
 from database import supabase_admin
 from services.active_player_lifecycle import (
     ACTIVE_PLAYER_EXPIRED_DETAIL,
@@ -20,6 +21,7 @@ from services.active_player_lifecycle import (
     require_resume_active,
 )
 from services.question_visibility import redact_questions, should_reveal
+from services import speaking_followup
 
 logger = logging.getLogger(__name__)
 from routers.auth import get_supabase_user
@@ -86,6 +88,24 @@ _FALLBACK_PART1 = [
     {"question_text": "Where did you grow up, and do you still live there?","question_type": "place"},
 ]
 
+_FULL_TEST_FALLBACK_PART1 = [
+    ("Daily Life", [
+        {"question_text": "Do you enjoy spending time outdoors?",             "question_type": "personal"},
+        {"question_text": "How often do you use public transport?",           "question_type": "time"},
+        {"question_text": "What do you usually do in the evenings?",          "question_type": "personal"},
+    ]),
+    ("Technology", [
+        {"question_text": "What do you use your phone for most often?",       "question_type": "personal"},
+        {"question_text": "How often do you use a computer?",                 "question_type": "time"},
+        {"question_text": "Do you think technology has improved daily life?", "question_type": "opinion"},
+    ]),
+    ("Society", [
+        {"question_text": "Do you know your neighbours well?",                "question_type": "personal"},
+        {"question_text": "Do people in your area often help each other?",    "question_type": "opinion"},
+        {"question_text": "Have you ever done any volunteer work?",           "question_type": "personal"},
+    ]),
+]
+
 _FALLBACK_PART2 = {
     "question_text":       "Describe an interesting place you have visited.",
     "cue_card_bullets":    [
@@ -114,12 +134,11 @@ def _make_fallback_rows(session_id: str, part: int, is_full_test: bool = False) 
 
     if part == 1:
         if is_full_test:
-            # Full test needs 9 questions in 3 groups of 3
-            subtopic_labels = ["Daily Life", "Technology", "Society"]
+            # Full test needs 9 distinct questions in 3 groups of 3 (Mục 950 · D-1227)
             rows = []
-            for group_idx, label in enumerate(subtopic_labels):
-                for q_idx, q in enumerate(_FALLBACK_PART1):
-                    order = group_idx * 3 + q_idx + 1
+            order = 1
+            for label, questions in _FULL_TEST_FALLBACK_PART1:
+                for q in questions:
                     rows.append({
                         **base, "order_num": order,
                         "question_text": q["question_text"],
@@ -127,8 +146,7 @@ def _make_fallback_rows(session_id: str, part: int, is_full_test: bool = False) 
                         "cue_card_bullets": None, "cue_card_reflection": None,
                         "subtopic": label,
                     })
-                    if q_idx == 2:
-                        break  # exactly 3 per group
+                    order += 1
             return rows
         return [
             {**base, "order_num": i + 1,
@@ -578,25 +596,54 @@ async def generate_questions(
     try:
         if part == 1:
             if is_full_test:
-                # 3 topics × 3 questions = 9 total; each row tagged with subtopic
+                # 3 topics × 3 questions = 9 total; each row tagged with subtopic.
+                # Mục 944 · D-1218: group duplicate topics (case/whitespace-insensitive)
+                # and request 3 * occurrences in one call, sharing used_texts across groups
+                # so neither AI output nor fallbacks repeat across topics.
                 subtopics = [t.strip() for t in topic.split("|||") if t.strip()]
                 if len(subtopics) < 3:
                     fallback = subtopics[0] if subtopics else topic
                     subtopics = (subtopics + [fallback] * 3)[:3]
+                groups: dict[str, list[tuple[int, str]]] = {}
+                for idx, st in enumerate(subtopics):
+                    key = " ".join(st.split()).lower()
+                    groups.setdefault(key, []).append((idx, st))
+                by_slot: dict[int, list[dict]] = {}
+                used_texts: set[str] = set()
+                for slots in groups.values():
+                    lead_topic = slots[0][1]
+                    needed = 3 * len(slots)
+                    qs = await generate_part1_questions(
+                        lead_topic,
+                        count=needed,
+                        user_id=user_id,
+                        exclude_texts=used_texts,
+                    )
+                    for q in qs:
+                        used_texts.add(q["question_text"])
+                    for chunk_idx, (slot_idx, st_label) in enumerate(slots):
+                        chunk = qs[chunk_idx * 3 : (chunk_idx + 1) * 3]
+                        by_slot[slot_idx] = [
+                            {
+                                "question_text": q["question_text"],
+                                "question_type": q.get("question_type", "personal"),
+                                "subtopic": st_label,
+                            }
+                            for q in chunk
+                        ]
                 rows = []
                 order = 1
-                for st in subtopics:
-                    qs = await generate_part1_questions(st, count=3, user_id=user_id)
-                    for q in qs[:3]:
+                for slot_idx in range(len(subtopics)):
+                    for item in by_slot.get(slot_idx, []):
                         rows.append({
                             "session_id": session_id,
                             "part": 1,
                             "order_num": order,
-                            "question_text": q["question_text"],
-                            "question_type": q.get("question_type", "personal"),
+                            "question_text": item["question_text"],
+                            "question_type": item["question_type"],
                             "cue_card_bullets": None,
                             "cue_card_reflection": None,
-                            "subtopic": st,
+                            "subtopic": item["subtopic"],
                         })
                         order += 1
             else:
@@ -1127,3 +1174,161 @@ def _load_pinned_class_questions(session_id: str, session: dict) -> list[dict]:
             "listen_only":         listen_only,
         })
     return out
+
+
+@router.post("/sessions/{session_id}/questions/followup")
+async def create_followup_question(
+    session_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """SPK-FOLLOWUP-1 (D-085 / D-475): generate one follow-up question after
+    the last graded Part 3 question of a self-selected practice session.
+
+    Flag ``SPEAKING_FOLLOWUP_ENABLED`` defaults to False (404 when off).
+    Idempotent: at most one ``question_type='followup'`` row per session.
+    """
+    if not settings.SPEAKING_FOLLOWUP_ENABLED:
+        raise HTTPException(
+            status_code=404,
+            detail="Tính năng câu hỏi nối tiếp chưa được bật.",
+        )
+
+    auth_user = await get_supabase_user(authorization)
+    user_id = auth_user["id"]
+
+    def _load_session():
+        return (
+            supabase_admin.table("sessions")
+            .select("id, user_id, part, mode, status, sitting_id, class_assignment_item_id, resume_expires_at")
+            .eq("id", session_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+
+    try:
+        s_res = await asyncio.to_thread(_load_session)
+    except Exception as exc:
+        logger.error("[followup] session lookup failed session=%s: %s", session_id, exc)
+        raise HTTPException(status_code=500, detail="Lỗi khi tải session. Vui lòng thử lại.") from None
+
+    if not s_res.data:
+        raise HTTPException(status_code=404, detail="Session không tồn tại")
+
+    session = s_res.data[0]
+    if session.get("status") == "completed":
+        raise HTTPException(status_code=409, detail="Phiên luyện đã hoàn tất.")
+    if not speaking_followup.is_followup_eligible_session(session):
+        raise HTTPException(
+            status_code=400,
+            detail="Câu hỏi nối tiếp chỉ áp dụng cho phiên luyện Part 3 tự chọn.",
+        )
+    require_resume_active(session)
+
+    def _load_questions():
+        return (
+            supabase_admin.table("questions")
+            .select("*")
+            .eq("session_id", session_id)
+            .order("order_num")
+            .execute()
+        )
+
+    try:
+        q_res = await asyncio.to_thread(_load_questions)
+    except Exception as exc:
+        logger.error("[followup] questions lookup failed session=%s: %s", session_id, exc)
+        raise HTTPException(status_code=500, detail="Lỗi khi tải danh sách câu hỏi.") from None
+
+    all_questions = q_res.data or []
+    existing_followups = [
+        q for q in all_questions
+        if q.get("question_type") == speaking_followup.FOLLOWUP_QUESTION_TYPE
+    ]
+    if existing_followups:
+        return {"question": redact_questions([existing_followups[0]])[0], "created": False}
+
+    regular_questions = [
+        q for q in all_questions
+        if q.get("question_type") != speaking_followup.FOLLOWUP_QUESTION_TYPE
+    ]
+    if not regular_questions:
+        raise HTTPException(status_code=409, detail="Phiên luyện chưa có câu hỏi Part 3.")
+
+    last_q = regular_questions[-1]
+
+    def _load_last_response():
+        return (
+            supabase_admin.table("responses")
+            .select("id, transcript, grading_status, overall_band")
+            .eq("session_id", session_id)
+            .eq("question_id", last_q["id"])
+            .limit(1)
+            .execute()
+        )
+
+    try:
+        r_res = await asyncio.to_thread(_load_last_response)
+    except Exception as exc:
+        logger.error("[followup] last response lookup failed session=%s: %s", session_id, exc)
+        raise HTTPException(status_code=500, detail="Lỗi khi kiểm tra câu trả lời cuối.") from None
+
+    if not r_res.data:
+        raise HTTPException(
+            status_code=409,
+            detail="Hãy trả lời câu Part 3 cuối trước khi tạo câu hỏi nối tiếp.",
+        )
+
+    last_resp = r_res.data[0]
+    if last_resp.get("grading_status") != "completed" or last_resp.get("overall_band") is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Câu Part 3 cuối chưa được chấm xong.",
+        )
+
+    try:
+        followup_text = await speaking_followup.generate_followup_question(
+            original_question=last_q.get("question_text") or "",
+            transcript=last_resp.get("transcript") or "",
+            user_id=user_id,
+            session_id=session_id,
+        )
+    except Exception as exc:
+        logger.warning(
+            "[followup] generation failed session=%s error_type=%s",
+            session_id, type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Chưa tạo được câu hỏi nối tiếp lúc này. Bạn có thể hoàn thành phiên ngay.",
+        ) from None
+
+    next_order = max(int(q.get("order_num") or 0) for q in all_questions) + 1
+    row_to_insert = {
+        "session_id": session_id,
+        "part": 3,
+        "order_num": next_order,
+        "question_text": followup_text,
+        "question_type": speaking_followup.FOLLOWUP_QUESTION_TYPE,
+    }
+
+    def _insert_followup():
+        return supabase_admin.table("questions").insert(row_to_insert).execute()
+
+    try:
+        ins_res = await asyncio.to_thread(_insert_followup)
+    except Exception as exc:
+        if _is_unique_violation(exc):
+            logger.info("[followup] concurrent insert resolved session=%s", session_id)
+            retry_res = await asyncio.to_thread(_load_questions)
+            winners = [
+                q for q in (retry_res.data or [])
+                if q.get("question_type") == speaking_followup.FOLLOWUP_QUESTION_TYPE
+            ]
+            if winners:
+                return {"question": redact_questions([winners[0]])[0], "created": False}
+        logger.error("[followup] insert failed session=%s: %s", session_id, exc)
+        raise HTTPException(status_code=500, detail="Không lưu được câu hỏi nối tiếp.") from None
+
+    inserted = (ins_res.data or [row_to_insert])[0]
+    return {"question": redact_questions([inserted])[0], "created": True}

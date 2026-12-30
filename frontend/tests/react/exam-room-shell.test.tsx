@@ -293,6 +293,14 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(submit().getAttribute('aria-describedby')).toBeNull();
   });
 
+  it('a failed save without onRetry: no button on the bar, and the submit reason does not name one', () => {
+    render(<ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1 } })} />);
+    expect(screen.getByText('Not saved.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByText('Answers not saved yet')).toBeTruthy();
+    expect(screen.queryByText(/Press Retry/)).toBeNull();
+  });
+
   it('a failed save the room is still re-sending says so on both lines, then both point to Retry once it stops', () => {
     const at = (stopped: boolean) => (
       <ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1, stopped, onRetry: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()) } })} />
