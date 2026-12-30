@@ -266,6 +266,20 @@ def _latest_turn_rows(ledger_rows: list[dict[str, Any]]) -> list[dict[str, Any]]
     return list(by_key.values())
 
 
+def _cohort_hashes(samples: list[dict[str, Any]], stt_rows: list[dict[str, Any]]) -> dict[str, str]:
+    """The recording each listed sample stands for: its audio now, else the last one heard."""
+    last_heard = {str(r.get("sample_id", "")): str(r.get("audio_hash", "")) for r in stt_rows}
+    return {
+        str(s["sample_id"]): str(s.get("audio_hash") or last_heard.get(str(s["sample_id"]), ""))
+        for s in samples
+    }
+
+
+def _cohort_rows(rows: list[dict[str, Any]], hashes: dict[str, str]) -> list[dict[str, Any]]:
+    """Drop rows of samples no longer listed and of recordings since replaced."""
+    return [r for r in rows if hashes.get(str(r.get("sample_id", ""))) == str(r.get("audio_hash", ""))]
+
+
 def _measured_sample_ids(
     latest_rows: list[dict[str, Any]],
     samples_by_id: dict[str, dict[str, Any]],
@@ -387,6 +401,10 @@ def evaluate_ab_report(
 ) -> dict[str, Any]:
     """Build complete spec 0051 T005 A/B report from saved ledger rows (zero API calls)."""
     samples_by_id = {str(s["sample_id"]): s for s in samples}
+    # Every criterion reads the current cohort only; ``cumulative_usd`` keeps the full history.
+    hashes = _cohort_hashes(samples, stt_rows)
+    stt_rows = _cohort_rows(stt_rows, hashes)
+    regrade_rows = _cohort_rows(regrade_rows or [], hashes)
     latest = _latest_turn_rows(stt_rows)
     # Count what was measured, not what the manifest lists: a run stopped by the cap
     # after a few samples must not pass on the strength of the other 50-odd names.
@@ -398,7 +416,7 @@ def evaluate_ab_report(
 
     base = _model_stats(latest, stt_rows, samples_by_id, baseline_model)
     cand = _model_stats(latest, stt_rows, samples_by_id, candidate_model)
-    regrade = _regrade_stats(regrade_rows or [], baseline_model, candidate_model)
+    regrade = _regrade_stats(regrade_rows, baseline_model, candidate_model)
 
     criteria: list[dict[str, Any]] = []
 
