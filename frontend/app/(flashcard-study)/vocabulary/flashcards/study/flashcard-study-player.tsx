@@ -19,7 +19,7 @@ import {
   normalizeReviewReceipt,
   parseFlashcardStack,
 } from '@/lib/flashcard-study-model.mjs';
-import { learnerErrorMessage, SERVER_ERROR_COPY } from '@/lib/learner-error-message.mjs';
+import { learnerErrorMessage, pageErrorMessage, saveErrorMessage, SERVER_ERROR_COPY } from '@/lib/learner-error-message.mjs';
 import { sendWithDeadline } from '@/lib/send-with-deadline.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { useExamRoomFlag } from '@/lib/exam-room/use-exam-room-flag';
@@ -45,9 +45,9 @@ const SOURCE_LABEL: Record<string, string> = {
   manual: 'Tự thêm',
 };
 
-function messageOf(caught: unknown) {
-  return caught instanceof Error ? caught.message : String(caught);
-}
+const LOAD_FAILED = 'Chưa tải được bộ thẻ. Bạn thử lại nhé.';
+// Also what a cancelled save says: "Thử lưu lại" shows only beside a message.
+const TRY_AGAIN = 'Bạn thử lại nhé.';
 
 /**
  * EXAMDRILL-0073: what the room says when a stack does not load. The status decides, never the
@@ -56,12 +56,11 @@ function messageOf(caught: unknown) {
  */
 function loadFailure(caught: any): { message: string; canReload: boolean } {
   if (caught?.status === 404) return { message: 'Bộ thẻ này không tồn tại.', canReload: false };
-  const retry = 'Chưa tải được bộ thẻ. Bạn thử lại nhé.';
   if (caught?.status >= 500) return { message: SERVER_ERROR_COPY, canReload: true };
   if (caught instanceof TypeError) {
-    return { message: learnerErrorMessage(caught, retry, { fallbackUntranslatedWithoutStatus: true }) || retry, canReload: true };
+    return { message: learnerErrorMessage(caught, LOAD_FAILED, { fallbackUntranslatedWithoutStatus: true }) || LOAD_FAILED, canReload: true };
   }
-  return { message: retry, canReload: true };
+  return { message: LOAD_FAILED, canReload: true };
 }
 
 /** EXAMDRILL-0073 FR-006: why the server did not take a rating. A 401 is the sign-in box's job. */
@@ -205,6 +204,8 @@ export function FlashcardStudyPlayer() {
   accountRef.current = accountKey;
   const generationRef = useRef(0);
   const mutationOwnerRef = useRef<symbol | null>(null);
+  // The network came back while a rating was unsaved: one resend is owed (EXAMROOM-0066 FR-014).
+  const resendOwedRef = useRef(false);
   const sourceTriggerRef = useRef<HTMLButtonElement>(null);
   const sourceDialogRef = useRef<HTMLElement>(null);
   const sourceCloseRef = useRef<HTMLButtonElement>(null);
@@ -291,6 +292,7 @@ export function FlashcardStudyPlayer() {
     setSaveFailure(null);
     setBusy(false);
     mutationOwnerRef.current = null;
+    resendOwedRef.current = false;
     setBreakdown({ again: 0, hard: 0, good: 0, easy: 0 });
     setPublicBreakdown({ known: 0, review: 0 });
 
@@ -359,7 +361,7 @@ export function FlashcardStudyPlayer() {
           setPhase('disabled');
         } else {
           const failure = loadFailure(caught);
-          setMessage(drillRef.current ? failure.message : messageOf(caught));
+          setMessage(drillRef.current ? failure.message : pageErrorMessage(caught, LOAD_FAILED) ?? LOAD_FAILED);
           setCanReload(failure.canReload);
           setPhase('error');
         }
@@ -426,6 +428,7 @@ export function FlashcardStudyPlayer() {
   }, [sourceOpen]);
 
   const advance = useCallback(() => {
+    resendOwedRef.current = false;
     setFlipped(false);
     setSaveError('');
     setSaveFailure(null);
@@ -435,6 +438,8 @@ export function FlashcardStudyPlayer() {
   }, [cards.length, index]);
 
   const submitRating = useCallback(async (rating: Rating, retry?: PendingRating) => {
+    // One rating at a time: a click, a number key and the resend can land before `busy` is drawn.
+    if (mutationOwnerRef.current) return;
     if (!card || publicMode || busy || !accountKey) return;
     // FR-003: the exam-room branch rates only a card that was turned.
     if (drill && !retry && revealedIndex !== index) return;
@@ -494,7 +499,7 @@ export function FlashcardStudyPlayer() {
     } catch (caught) {
       if (ownsMutation()) {
         const failure = saveFailureOf(caught);
-        setSaveError(`Chưa lưu được đánh giá: ${messageOf(caught)}`);
+        setSaveError(`Chưa lưu được đánh giá: ${saveErrorMessage(caught, TRY_AGAIN) ?? TRY_AGAIN}`);
         setSaveFailure(failure);
         // Any refusal but a 401 means the token was good: close the sign-in box if it was open.
         if (failure !== 'retry') setSession('active');
@@ -537,6 +542,31 @@ export function FlashcardStudyPlayer() {
       setReloadTick((tick) => tick + 1);
     } else setSession('active');
   };
+
+  // The network is back: the unsaved rating goes once by itself, the way "Thử lưu lại" sends it.
+  // One still on its way is waited for first. Only a new `online` event owes another resend, so
+  // a server that keeps failing is not asked in a loop. An expired session is FR-013's job.
+  const settleResendRef = useRef<() => void>(() => {});
+  settleResendRef.current = () => {
+    if (!resendOwedRef.current || mutationOwnerRef.current) return;
+    resendOwedRef.current = false;
+    if (phase === 'active' && session === 'active' && !busy && pendingRating && saveFailure === 'retry') {
+      void submitRating(pendingRating.rating, pendingRating);
+    }
+  };
+  const ratingUnsavedRef = useRef(false);
+  ratingUnsavedRef.current = Boolean(pendingRating);
+  useEffect(() => { settleResendRef.current(); }, [busy, pendingRating, saveFailure, session, phase]);
+  useEffect(() => {
+    if (!drill) return undefined;
+    const onOnline = () => {
+      if (!ratingUnsavedRef.current && !mutationOwnerRef.current) return;
+      resendOwedRef.current = true;
+      settleResendRef.current();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [drill]);
 
   const markPublic = useCallback((mark: PublicMark) => {
     if (!card || !publicMode || phase !== 'active') return;

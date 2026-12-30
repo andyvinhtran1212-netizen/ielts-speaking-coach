@@ -46,11 +46,12 @@ vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   },
   sharedAuthMe: (...args: unknown[]) => profile.sharedAuthMe(...(args as [])),
 }));
-vi.mock('next/dynamic', () => ({
-  default: () => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
-    return <p>hub {skill} for {accountId}</p>;
-  },
-}));
+const LazyHub = vi.hoisted(() => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
+  return <p>hub {skill} for {accountId}</p>;
+});
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => LazyHub }));
+// The /reading entry still loads its hub with next/dynamic.
+vi.mock('next/dynamic', () => ({ default: () => LazyHub }));
 
 type Body = Record<string, unknown>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -842,7 +843,7 @@ it('SPEAKING-CARDS-HUB-V2-1: blocked, loading, and error Speaking hub states do 
   const loadingView = render(<SkillHub skill="speaking" accountId="learner-1" />);
   expect(screen.getByText('Đang tải Speaking')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Theo dõi bài nói' })).toBeNull();
-  expect(getWith).not.toHaveBeenCalled();
+  expect(getWith.mock.calls.filter(([url]) => url !== '/api/me/credits/summary')).toHaveLength(0);
   loadingView.unmount();
 
   // 3. Error hub
@@ -852,7 +853,7 @@ it('SPEAKING-CARDS-HUB-V2-1: blocked, loading, and error Speaking hub states do 
   const errorView = render(<SkillHub skill="speaking" accountId="learner-1" />);
   expect(await screen.findByText('Chưa tải được trang Speaking.')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Theo dõi bài nói' })).toBeNull();
-  expect(getWith).not.toHaveBeenCalled();
+  expect(getWith.mock.calls.filter(([url]) => url !== '/api/me/credits/summary')).toHaveLength(0);
   errorView.unmount();
 });
 
@@ -1014,6 +1015,23 @@ it('558: a Speaking starter that meets a dead network answers in Vietnamese; a c
   await waitFor(() => expect((screen.getByRole('button', { name: 'Bắt đầu' }) as HTMLButtonElement).disabled).toBe(false));
   expect(showToast).toHaveBeenCalledTimes(1);
   delete (window as { showToast?: unknown }).showToast;
+});
+
+/** Item 927: [what, the two server fields, the line]. */
+const CLASS_LINES = [
+  ['still open', { class_due_at: '2026-12-25T12:00:00Z', class_closed: false }, 'Bài của lớp · hạn 19:00, 25/12'],
+  ['past the deadline', { class_due_at: '2026-12-25T12:00:00Z', class_closed: true }, 'Đã quá hạn nộp cho lớp. Bạn vẫn làm tiếp được để luyện.'],
+  ['fields left out', {}, null],
+  ['fields empty', { class_due_at: null, class_closed: null }, null],
+] as const;
+
+it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  mount('listening', payload('listening', { resume: [{ kind: 'listening', title: 'Test 2', state: 'in_progress', href: '/listening/x', updated_at: '2026-12-20T03:00:00Z', ...fields }] }));
+  const block = await screen.findByRole('region', { name: 'Làm tiếp' });
+  const row = within(block).getByRole('listitem');
+  expect(within(row).getByRole('link', { name: 'Làm tiếp' })).toBeTruthy();
+  if (line) expect(within(row).getByText(line)).toBeTruthy();
+  else expect(row.textContent).not.toMatch(/lớp|hạn/);
 });
 
 // Item 1047: the ID of a Speaking start, and the button on the way back.

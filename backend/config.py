@@ -254,6 +254,12 @@ class Settings(BaseSettings):
     CORE_ATTEMPT_EVIDENCE_ENABLED: bool = False
     # Separate write-path rollout; verify migration 241/schema cache before use.
     SPEAKING_CREATION_RECEIPT_ENABLED: bool = False
+    # SPK-FOLLOWUP-1 (D-085 / D-475): optional single follow-up question after
+    # the last Part 3 question of a self-selected practice session. Default OFF.
+    # Never affects session band scores or deducts credits; still counts toward
+    # MAX_GRADINGS_PER_USER_PER_DAY.
+    SPEAKING_FOLLOWUP_ENABLED: bool = False
+    SPEAKING_FOLLOWUP_MODEL: str = "claude-haiku-5-5"
     # Separate durable admission protocol, local foundation only (migration 247).
     # Does not enroll old routes or enable itself with diagnostic evidence.
     CORE_ADMISSION_LEDGER_ENABLED: bool = False
@@ -307,6 +313,7 @@ class Settings(BaseSettings):
     ANTHROPIC_MODEL_ADVANCED_VOCAB_REWRITE: str = ""
     ANTHROPIC_MODEL_QUESTION_GENERATION: str = ""
     ANTHROPIC_MODEL_LISTENING_AUDIT: str = ""
+    ANTHROPIC_MODEL_SPEAKING_FOLLOWUP: str = ""
     # Bounds one Claude attempt so a slow call still leaves the fallback time.
     ANTHROPIC_TIMEOUT_SECONDS: float = 60.0
     # AIOPS-0024: how often each backend process re-reads the admin overrides
@@ -616,6 +623,11 @@ class Settings(BaseSettings):
     # the primary model.
     WRITING_REAPER_ENABLED: bool = True
     WRITING_REAPER_INTERVAL_SECONDS: int = 120
+
+    # Full Test finalizer backstop: finishes parts left 'submitted' when the
+    # server restarts mid-finalize. Must stay above the finalizer's ~220 s window.
+    FULL_TEST_REAPER_ENABLED: bool = True
+    FULL_TEST_REAPER_INTERVAL_SECONDS: int = Field(default=300, ge=300)
 
     # Retake self-timing backstop (mode='retake'): an in-process loop collects a
     # retaker's section when its per-sitting clock expires even if their browser

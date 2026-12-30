@@ -412,6 +412,7 @@ export function normalizeRepeatErrorsPayload(value, cohortId) {
   return {
     cohort_id: payloadCohort,
     window_days: windowDays != null && windowDays >= 1 ? Math.trunc(windowDays) : 30,
+    practice_events_unavailable: payload.practice_events_unavailable === true,
     items,
   };
 }

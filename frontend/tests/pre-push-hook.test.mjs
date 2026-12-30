@@ -489,6 +489,25 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
     }
   });
 
+  // Item 1310: a test record may sit in the old ledger (branches opened before
+  // the split) or in its own file; neither place makes the push run pytest.
+  for (const record of ['docs/TEST_INVARIANT_LEDGER.md', 'docs/test-invariants/1310.md']) {
+    test(`a push that only adds a record to ${record} skips pytest`, () => {
+      const { temp, main, remote, env, git, commitFiles, pytestMarker } = setupFastPathRepo();
+      try {
+        git(main, 'checkout', '-qb', 'topic/test-record');
+        commitFiles({ [record]: '# Record\n' });
+        execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/test-record'], {
+          cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        assert.equal(existsSync(pytestMarker), false, `pytest must not run for ${record}`);
+        assert.equal(git(remote, 'rev-parse', 'refs/heads/topic/test-record'), git(main, 'rev-parse', 'HEAD'));
+      } finally {
+        rmSync(temp, { recursive: true, force: true });
+      }
+    });
+  }
+
   for (const [label, relPath] of [
     ['frontend/types/api.d.ts', 'frontend/types/api.d.ts'],
     ['frontend/lib/admin-grammar-revision-model.ts', 'frontend/lib/admin-grammar-revision-model.ts'],
@@ -506,6 +525,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
     ['specs/0032-admin-aal2-staff-guard/rollout.md', 'specs/0032-admin-aal2-staff-guard/rollout.md'],
     ['backend/main.py', 'backend/main.py'],
     ['docs/note.md', 'docs/note.md'],
+    ['docs/test-invariants/data.json', 'docs/test-invariants/data.json'],
   ]) {
     test(`fails closed and runs pytest when ${label} changes`, () => {
       const { temp, main, env, git, commitFiles, pytestMarker } = setupFastPathRepo();
@@ -535,6 +555,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       commitFiles({
         'backend/content/foundations/articles.md': '# Articles\n',
         'docs/TEST_INVARIANT_LEDGER.md': '# Ledger\n',
+        'docs/test-invariants/1310.md': '# Entry\n',
       }, 'grammar md + ledger');
       resetMarkers();
       const out = execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/grammar-md-only'], {

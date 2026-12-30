@@ -52,7 +52,7 @@ def test_personal_gives_reach_today_and_the_assigned_list(monkeypatch, cohorts, 
     page = student_assigned.get_assigned("u1", "A", NOW)
     assert page["has_class"] is bool(cohorts) and page["degraded"] == []
     assert {i["item_id"] for i in page["items"]} == set(expected)
-    assert today["assigned_total_open"] == len(page["items"])
+    assert today["assigned_total_open"] == page["assigned_total_open"] == len(page["items"])
 
 
 def test_a_failed_personal_read_is_marked_stale_not_empty(monkeypatch):

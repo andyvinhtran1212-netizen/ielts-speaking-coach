@@ -262,6 +262,11 @@ export function selectWritingResultView(resultState, requestKey) {
 const LEXICAL_ORIGINAL_FIELDS = ['originalWord', 'original', 'word', 'from'];
 const LEXICAL_UPGRADE_FIELDS = ['suggestedUpgrade', 'upgrade', 'suggestion', 'upgraded', 'to', 'improved'];
 
+// A suggestion written wholly in one pair of brackets, such as "(remove entirely)",
+// is an instruction to the learner, not a word to save. Partial brackets stay.
+const INSTRUCTION_ONLY = /^\([^()]*\)\.?$/;
+const isInstructionOnly = (value) => typeof value === 'string' && INSTRUCTION_ONLY.test(value.trim());
+
 function lexicalWordArray(value) {
   if (Array.isArray(value)) return value;
   if (!value || typeof value !== 'object') return null;
@@ -294,6 +299,8 @@ export function writingUpgradeSaveRows(lexicalValue, limit = 8) {
       const single = LEXICAL_UPGRADE_FIELDS.map((k) => item[k]).find((v) => typeof v === 'string' && v.trim());
       if (single) candidates = [single];
     }
+    // Drop them before the round-robin, so a real suggestion behind them keeps its turn.
+    candidates = candidates.filter((candidate) => !isInstructionOnly(candidate));
     if (candidates.length > 0) items.push({ original, candidates });
   }
 

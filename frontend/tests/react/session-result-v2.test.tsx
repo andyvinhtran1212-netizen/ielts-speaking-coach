@@ -9,7 +9,7 @@ vi.mock('next/font/google', () => ({
   Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
 }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('id=s1') }));
-vi.mock('next/dynamic', () => ({ default: () => () => <p>v2 page</p> }));
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => () => <p>v2 page</p> }));
 vi.mock('@/components/learner/learner-frame', () => ({
   LearnerFrame: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
 }));
@@ -96,6 +96,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const region = (name: string | RegExp) => within(screen.getByRole('region', { name }));
 
 it('shows the saved band, the change since last time in words, and one answer already open', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-26T03:00:00Z')); // the year of the earlier session
   render(<SessionResultPageV2 />);
   expect((await screen.findByTestId('overall')).textContent).toBe('6.0');
   expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['A skill you learned']);
