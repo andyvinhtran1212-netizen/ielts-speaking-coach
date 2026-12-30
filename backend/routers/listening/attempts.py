@@ -2156,6 +2156,9 @@ async def submit_listening_test_attempt(
     result = grader.grade_attempt(
         graded_answers, answer_key, number_forms=new_forms,
         answer_forms=new_forms and grader.answer_forms_allowed(attempt))
+    if attempt.get("sitting_id"):
+        from services import mock_exam_service
+        await run_in_threadpool(mock_exam_service.drop_band_in_raw_exam, attempt, "listening", result)
 
     # C1: keep the CAS finalize UPDATE together with finalize_item_observations,
     # _mock_sealed, and capture_required_envelope in ONE worker thread so a

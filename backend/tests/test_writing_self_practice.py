@@ -846,6 +846,36 @@ def test_credit_metering_full_deliver_orphan_rollback_and_daily_quota_zero_ai_ca
         assert r4_ok.status_code == 200
 
 
+def test_used_up_turns_still_open_and_save_a_draft_and_only_submit_is_refused(env):
+    """Item 961: the UI keeps "Tiếp tục nháp" open on this promise."""
+    base = "/api/writing/self-practice"
+    with TestClient(app) as client:
+        first = client.post(f"{base}/sessions", headers=_AUTH, json={"prompt_id": P_OK}).json()
+        sid = first["session_id"]
+        env.store.tables["writing_self_practice_daily_quota"].append(
+            {"user_id": U1, "quota_date": first["quota"]["quota_date"], "used_count": 3}
+        )
+
+        elig = client.get(f"{base}/eligibility", headers=_AUTH).json()
+        assert elig["remaining"] == 0
+        assert [s["prompt_id"] for s in elig["active_sessions"]] == [P_OK]
+
+        opened = client.post(f"{base}/sessions", headers=_AUTH, json={"prompt_id": P_OK})
+        assert opened.status_code == 200 and opened.json()["reused"] is True
+        assert opened.json()["session_id"] == sid and opened.json()["quota"]["remaining"] == 0
+
+        saved = client.patch(f"{base}/sessions/{sid}/draft", headers=_AUTH, json={"draft_text": "Still writing today"})
+        assert saved.status_code == 200
+        again = client.post(f"{base}/sessions", headers=_AUTH, json={"prompt_id": P_OK}).json()
+        assert again["draft_text"] == "Still writing today"
+
+        refused = client.post(
+            f"{base}/sessions/{sid}/submit", headers=_AUTH, json={"essay_text": _VALID_TEXT, "request_id": str(uuid4())},
+        )
+        assert refused.status_code == 429 and refused.json()["detail"]["error_code"] == "daily_limit_reached"
+        assert env.grader_calls == 0
+
+
 @pytest.mark.asyncio
 async def test_concurrent_submit_commit_transport_recovery_and_cas_dispatch(env):
     env.metering = True

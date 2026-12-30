@@ -508,10 +508,8 @@ def _update_prompt_sync(
         old_public_id = None
         current = None
         server_updated_at = None
-        if image_contract_touched or check_prompt_text or content_touched:
-            cols = "id, task_type, prompt_image_url, prompt_image_public_id, prompt_image_analysis_public_id"
-            if check_prompt_text or content_touched:
-                cols += ", prompt_text"
+        if content_touched or check_prompt_text:
+            cols = "id, task_type, prompt_text, prompt_image_url, prompt_image_public_id, prompt_image_analysis_public_id"
             if check_prompt_text:
                 cols += ", updated_at"
             existing = (

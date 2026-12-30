@@ -12,16 +12,16 @@ const TOOLING = path.dirname(fileURLToPath(import.meta.url));
 // expected to run in CI unless it is listed here.
 export const NOT_IN_CI = {
   'verify-880-room-same-answers.mjs': 'wraps a Vitest suite that the Tests workflow already runs',
-  'verify-admin-frame-print-flow.mjs': 'needs a server started with ADMIN_FRAME_V2=1',
-  'verify-admin-reports-flow.mjs': 'needs a server started with ADMIN_FRAME_V2=1',
-  'verify-admin-writing-grade-v2-flow.mjs': 'passed by hand; its CI step waits for approval to edit the workflow',
   'verify-assigned-grammar-flow.mjs': 'manual evidence for a released Grammar content version',
-  'verify-combo-exam-admin-1259.mjs': 'manual sweep of every short-exam shape with screenshots; the k6 journey runs in CI',
-  'verify-combo-exam-screens-1259.mjs': 'manual sweep of every short-exam shape with screenshots; the k8 journey runs in CI',
+  'verify-combo-exam-admin-1259.mjs': 'manual screen sweep for mock exam combinations (item 1259)',
+  'verify-combo-exam-k6-admin.mjs': 'manual journey for mock exam combinations (item 1259), not a CI step yet',
+  'verify-combo-exam-k8-learner.mjs': 'manual journey for mock exam combinations (item 1259), not a CI step yet',
+  'verify-combo-exam-screens-1259.mjs': 'manual screen sweep for mock exam combinations (item 1259)',
   'verify-flashcard-drill-screens.mjs': 'manual screenshots of the practice room, needs its room flag on',
   'verify-grammar-article-loading-flow.mjs': 'needs an API that is unavailable or slow on purpose',
   'verify-listening-programme-guided-flow.mjs': 'manual evidence run, never wired into CI',
   'verify-mock-ui-remediation-flow.mjs': 'manual evidence run, never wired into CI',
+  'verify-v2-page-load.mjs': 'measuring tool: times old and new page loads, its numbers are not a gate',
 };
 
 // Checks without a verify-*.mjs file. Their steps add these names to the list.

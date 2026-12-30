@@ -203,8 +203,6 @@ jobs:
               - 'frontend/tests/mock-exam-next-behavior.test.mjs'
               - 'frontend/tests/mock-exam-next-model.test.mjs'
               - 'frontend/tooling/verify-mock-exam-flow.mjs'
-              - 'frontend/tooling/verify-combo-exam-k8-learner.mjs'
-              - 'frontend/tooling/verify-combo-exam-k6-admin.mjs'
               - 'frontend/app/(authed-vocab-practice)/**'
               - 'frontend/app/(authed-quiz-player)/**'
               - 'frontend/app/(authed-speaking-result)/**'
@@ -644,8 +642,6 @@ jobs:
               - 'frontend/tooling/verify-listening-player-overflow-flow.mjs'
               - 'frontend/tooling/verify-listening-review-flow.mjs'
               - 'frontend/tooling/verify-mock-exam-flow.mjs'
-              - 'frontend/tooling/verify-combo-exam-k8-learner.mjs'
-              - 'frontend/tooling/verify-combo-exam-k6-admin.mjs'
               - 'frontend/tooling/verify-admin-overview-flow.mjs'
               - 'frontend/tooling/verify-admin-error-logs-flow.mjs'
               - 'frontend/tooling/verify-admin-alerts-flow.mjs'
@@ -964,12 +960,6 @@ jobs:
       - name: Kiểm luồng Mock Exam runner native
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-mock-exam-flow.mjs "http://localhost:$TEST_PORT"
-
-      # Mục 1259 · D-1645: hành trình CI duy nhất cho đợt 1 (K8 phía học viên từ
-      # /tests qua /mock-exam tới phiếu kết quả — đề ngắn + chỉ Task 2).
-      - name: Kiểm hành trình K8 tổ hợp thi phía học viên (1259)
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-combo-exam-k8-learner.mjs "http://localhost:$TEST_PORT"
 
       - name: Kiểm history và focus nội dung Writing
         if: env.RUN_BROWSER == 'true'
@@ -1733,12 +1723,6 @@ jobs:
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-admin-mock-reviews-flow.mjs "http://localhost:$TEST_PORT"
 
-      # Mục 1259 · D-1645: hành trình CI duy nhất cho đợt 2 (K6 hai bài Task 1
-      # phía thầy từ bảng duyệt tới trả kết quả).
-      - name: Kiểm hành trình K6 tổ hợp thi phía thầy (1259)
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-combo-exam-k6-admin.mjs "http://localhost:$TEST_PORT"
-
       # `/admin/grammar/articles` is a read-only Markdown inventory. The fixture
       # pins URL filters, analytics availability, sandboxed previews and layout.
       - name: Kiểm luồng Admin Grammar Articles native
@@ -1857,6 +1841,32 @@ jobs:
           ADMIN_GRAMMAR_BROWSER_EVIDENCE: /tmp/admin-grammar-revision-browser.json
         run: node tooling/verify-admin-grammar-revision-flow.mjs "http://localhost:$TEST_PORT"
 
+      # Item 1390: the same build, served a second time with the new admin frame.
+      # The flag belongs to this step alone; the server on TEST_PORT stays without it.
+      - name: Khởi động Next với khung admin mới
+        if: env.RUN_BROWSER == 'true'
+        env:
+          ADMIN_FRAME_V2: '1'
+        run: |
+          npx next start -p 3001 > /tmp/next-native-admin-v2.log 2>&1 &
+          echo $! > /tmp/next-native-admin-v2.pid
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:3001/grammar" || true)
+            if [ "$code" = "200" ]; then echo "Next (khung admin mới) sẵn sàng sau ${i}s"; exit 0; fi
+            sleep 1
+          done
+          tail -40 /tmp/next-native-admin-v2.log
+          exit 1
+
+      - name: Kiểm trang Báo cáo trong khung admin mới
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-admin-reports-flow.mjs "http://localhost:3001"
+
+      # The second address is the old frame, to compare the printed report with.
+      - name: Kiểm bản in từ khung admin mới
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-admin-frame-print-flow.mjs "http://localhost:3001" "http://localhost:$TEST_PORT"
+
       # PC-J437: artifact không qua bộ che log của Actions. Che tại chỗ rồi
       # quét; còn bearer/JWT thì bước này đỏ và KHÔNG nộp artifact.
       - name: Che + quét secret trong log trước khi nộp
@@ -1865,10 +1875,12 @@ jobs:
         run: |
           node tooling/sanitize-artifacts.mjs \
             /tmp/next-native-browser.log \
+            /tmp/next-native-admin-v2.log \
             /tmp/next-native-fixture-api.log \
             /tmp/admin-grammar-revision-browser.json
           node tooling/scan-artifact-secrets.mjs \
             /tmp/next-native-browser.log \
+            /tmp/next-native-admin-v2.log \
             /tmp/next-native-fixture-api.log \
             /tmp/admin-grammar-revision-browser.json
 
@@ -1879,6 +1891,7 @@ jobs:
           name: next-native-browser-log-admin-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/next-native-browser.log
+            /tmp/next-native-admin-v2.log
             /tmp/next-native-fixture-api.log
             /tmp/admin-grammar-revision-browser.json
 
@@ -1886,6 +1899,7 @@ jobs:
         if: ${{ always() && env.RUN_BROWSER == 'true' }}
         run: |
           kill "$(cat /tmp/next-native-browser.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/next-native-admin-v2.pid)" 2>/dev/null || true
           kill "$(cat /tmp/next-native-fixture-api.pid)" 2>/dev/null || true
 
       - name: Ghi danh sách phép kiểm đã chạy

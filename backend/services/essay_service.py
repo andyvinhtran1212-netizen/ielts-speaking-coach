@@ -481,6 +481,60 @@ def create_essay_row_only(*, data: dict, admin_id: str, review_mode: Optional[st
     return {"essay_id": essay["id"], "eta_seconds": eta}
 
 
+async def rollback_regrade_claim_if_no_job(
+    essay_id: str,
+    essay: dict,
+    claim_timestamp: str,
+    *,
+    log_prefix: str = "[writing]",
+    job_exists_fn=None,
+) -> bool:
+    """Hoàn nguyên các trường claim regrade nếu chắc chắn chưa có job đang chờ/chạy.
+
+    Báo cáo săn lỗi B1-21 / CR #2697 / 647 (D-778):
+      • Không có job đang chờ/chạy ⇒ hoàn nguyên đủ 7 trường claim kèm điều kiện
+        status='grading' và last_regraded_at=claim_timestamp để không đè lượt khác.
+      • Có job đang chờ/chạy ⇒ giữ 'grading' cho reaper xử lý.
+      • Lỗi đọc writing_jobs ⇒ giữ 'grading' cho reaper, ghi log lỗi.
+    """
+    checker = job_exists_fn or active_writing_job_exists
+    try:
+        job_exists = await asyncio.to_thread(checker, str(essay_id))
+    except Exception as lookup_exc:
+        logger.error(
+            "%s regrade job lookup failed essay=%s; leaving grading for the reaper: %s",
+            log_prefix, essay_id, lookup_exc, exc_info=True,
+        )
+        return False
+    if job_exists:
+        return False
+    try:
+        await asyncio.to_thread(
+            supabase_admin.table("writing_essays")
+            .update({
+                "status":             essay["status"],
+                "regrade_count":      essay.get("regrade_count"),
+                "last_regraded_at":   essay.get("last_regraded_at"),
+                "last_regraded_by":   essay.get("last_regraded_by"),
+                "analysis_level":     essay.get("analysis_level"),
+                "selected_model":     essay.get("selected_model"),
+                "is_manually_edited": bool(essay.get("is_manually_edited")),
+            })
+            .eq("id", str(essay_id))
+            .eq("status", "grading")
+            .eq("last_regraded_at", claim_timestamp)
+            .execute
+        )
+        note_writing_mutation(str(essay_id))
+        return True
+    except Exception as restore_exc:
+        logger.error(
+            "%s regrade status restore failed essay=%s: %s",
+            log_prefix, essay_id, restore_exc, exc_info=True,
+        )
+        return False
+
+
 def schedule_grading_job(
     *,
     essay_id: str,
@@ -488,6 +542,7 @@ def schedule_grading_job(
     selected_model: str = "gemini-2.5-pro",
     grading_tier: str = "standard",
     restore_status: str | None = None,
+    reopen_review: bool = False,
 ) -> dict:
     """Sprint 2.7.1: insert ONE writing_jobs row pointing at an
     already-created essay. Returns {"job_id": <uuid>, "eta_seconds": <int>}.
@@ -516,8 +571,13 @@ def schedule_grading_job(
         "status":       "queued",
         "max_attempts": settings.WRITING_GRADING_MAX_ATTEMPTS,
     }
+    job_payload: dict = {}
     if restore_status is not None:
-        payload["job_payload"] = {"restore_status": restore_status}
+        job_payload["restore_status"] = restore_status
+    if reopen_review:
+        job_payload["reopen_review"] = True
+    if job_payload:
+        payload["job_payload"] = job_payload
     try:
         jr = supabase_admin.table("writing_jobs").insert(payload).execute()
     except Exception as exc:
@@ -1401,9 +1461,27 @@ def _persist_grade(essay_id: str, job_id: str, feedback_row: dict, result) -> No
     ).eq("id", essay_id).execute()
 
 
+def _reopen_review_after_regrade(essay_id: str) -> None:
+    """647 (D-778): an instructor's regrade is saved and its credit settled. While the
+    essay is still 'graded' (not auto-delivered), a delivered instructor_reviews row
+    goes back to 'claimed' so the instructor can deliver again. Idempotent; never
+    touches writing_assignments. Raises on a database error."""
+    cur_rows = (
+        supabase_admin.table("writing_essays")
+        .select("status")
+        .eq("id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if cur_rows and cur_rows[0].get("status") == "graded":
+        from services import instructor_workflow
+        from uuid import UUID
+        instructor_workflow.reopen_review_after_regrade(UUID(essay_id))
+
+
 def _settle_and_close(
     essay: dict, essay_id: str, job_id: str, attempt_no: int, result,
-    fenced_at: Optional[str],
+    fenced_at: Optional[str], *, reopen_review: bool = False,
 ) -> bool:
     """WRITING-SETTLE-BEFORE-CLOSE-1 (1231, D-1601): run the post-grade steps, then
     close the job. Same order as ``_reconcile_completed_job_sync``. False leaves the
@@ -1447,6 +1525,11 @@ def _settle_and_close(
         from uuid import UUID
         instructor_workflow.create_review(UUID(essay_id))
 
+    # 4b. 647 (D-778): the review reopens before the job closes. An error leaves the
+    # job open, so the sweep retries it (it reads the same job_payload flag).
+    if reopen_review:
+        _reopen_review_after_regrade(essay_id)
+
     # 5. Close the job LAST, against the timestamp written in step 1.
     comp_q = (
         supabase_admin.table("writing_jobs")
@@ -1472,14 +1555,17 @@ def _settle_and_close(
 
 def _persist_grade_and_follow_up(
     essay: dict, job_id: str, attempt_no: int, feedback_row: dict, result,
-    fenced_at: Optional[str],
+    fenced_at: Optional[str], *, reopen_review: bool = False,
 ) -> bool:
     """``_persist_grade``, then ``_settle_and_close``. Sync: run it in one worker
     thread. False when the job was left open or another attempt took it over."""
     essay_id = feedback_row["essay_id"]
     _persist_grade(essay_id, job_id, feedback_row, result)
     try:
-        return _settle_and_close(essay, essay_id, job_id, attempt_no, result, fenced_at)
+        return _settle_and_close(
+            essay, essay_id, job_id, attempt_no, result, fenced_at,
+            reopen_review=reopen_review,
+        )
     except Exception:  # noqa: BLE001 — the grade is saved: never requeue or fail it
         logger.exception(
             "[grade %s] job=%s post-grade settle/close failed; leaving job running for the sweep",
@@ -1521,6 +1607,7 @@ async def _bg_grade_essay(
     # passes None for the param — still restores a prior good grade on terminal
     # failure instead of stranding it in 'failed'.
     restore_status = restore_status_on_fail
+    reopen_review = False
     usage_run_id = str(uuid.uuid4())
 
     claim_started_at = _now()
@@ -1538,9 +1625,10 @@ async def _bg_grade_essay(
             observed_started_at = jrow[0].get("started_at")
             attempt_no = int(observed_attempt_count or 0) + 1
             max_attempts = int(jrow[0].get("max_attempts") or max_attempts)
-            if restore_status is None:
-                jp = jrow[0].get("job_payload") or {}
-                if isinstance(jp, dict):
+            jp = jrow[0].get("job_payload") or {}
+            if isinstance(jp, dict):
+                reopen_review = bool(jp.get("reopen_review"))
+                if restore_status is None:
                     restore_status = jp.get("restore_status")
 
         # Mark in-flight (and persist the incremented attempt counter).
@@ -1798,6 +1886,7 @@ async def _bg_grade_essay(
         completed = await asyncio.to_thread(
             _persist_grade_and_follow_up, essay, job_id, attempt_no, feedback_row, result,
             persist_ts if has_claimed_row else None,
+            reopen_review=reopen_review,
         )
         if not completed:
             return
@@ -2257,6 +2346,10 @@ def _reconcile_completed_job_sync(job: dict, essay: dict) -> bool:
         from services import instructor_workflow
         from uuid import UUID
         instructor_workflow.create_review(UUID(essay_id))
+    # 647: the live run stopped before reopening the instructor's review.
+    payload = job.get("job_payload")
+    if essay_status == "graded" and isinstance(payload, dict) and payload.get("reopen_review"):
+        _reopen_review_after_regrade(essay_id)
 
     # Close writing_jobs LAST under CAS matching the snapshot read by the reaper.
     attempt_no = int(job.get("attempt_count") or 0)

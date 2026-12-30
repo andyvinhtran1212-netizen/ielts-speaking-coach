@@ -124,6 +124,8 @@ def _guard_stt_model(model: str) -> STTCapability:
 
 
 _STT_TIMEOUT_SECONDS = 120.0
+_STT_PRIMARY_TIMEOUT_WITH_FALLBACK_SECONDS = 60.0
+_invalid_fallback_logged: set[tuple[str, str]] = set()
 
 
 def _stt_model() -> str:
@@ -190,6 +192,33 @@ async def _create_with_budget(
     )
 
 
+def _resolve_usable_fallback(primary_model: str) -> tuple[str, STTCapability] | None:
+    """Return ``(model, cap)`` only when ``STT_FALLBACK_MODEL`` is genuinely usable.
+
+    Must be non-empty, different from ``primary_model``, registered in
+    ``STT_CAPABILITIES``, and not retired. When configured but unusable, logs
+    ``[stt] fallback_config_invalid`` once so primary keeps the full 120 s budget.
+    """
+    fallback_model = _fallback_stt_model()
+    if not fallback_model:
+        return None
+    if fallback_model == primary_model:
+        reason = "same_as_primary"
+    else:
+        try:
+            return fallback_model, _guard_stt_model(fallback_model)
+        except Exception as exc:
+            reason = str(exc)
+    key = (primary_model, fallback_model)
+    if key not in _invalid_fallback_logged:
+        _invalid_fallback_logged.add(key)
+        logger.error(
+            "[stt] fallback_config_invalid primary=%s fallback=%s reason=%s",
+            primary_model, fallback_model, reason,
+        )
+    return None
+
+
 async def _run_stt_with_fallback(
     client,
     primary_model: str,
@@ -201,17 +230,27 @@ async def _run_stt_with_fallback(
 ) -> tuple[str, STTCapability, object, bool, float, list[dict]]:
     """Run primary STT, falling back at most once to ``STT_FALLBACK_MODEL``.
 
-    When ``STT_FALLBACK_MODEL`` is set, both attempts run with ``max_retries=0``
-    and share a single 120 s wall-clock deadline. Never falls back on 4xx or
-    invalid/retired fallback models. Failed attempts are recorded with
-    ``audio_seconds=0.0`` and ``status="error"`` (never double-billed).
+    When ``STT_FALLBACK_MODEL`` is set and genuinely usable, primary runs with a
+    60 s budget (``_STT_PRIMARY_TIMEOUT_WITH_FALLBACK_SECONDS``) while both
+    attempts share a single 120 s total wall-clock deadline (``_STT_TIMEOUT_SECONDS``)
+    with ``max_retries=0``. If the configured fallback is unknown, retired, or
+    equal to primary, a config error is logged once and primary keeps 120 s.
+    Failed attempts are recorded with ``audio_seconds=0.0`` and ``status="error"``
+    (never double-billed).
     """
     fallback_model = _fallback_stt_model()
     use_fallback_budget = bool(fallback_model)
-    deadline_mono = time.monotonic() + _STT_TIMEOUT_SECONDS
+    usable_fallback = _resolve_usable_fallback(primary_model) if use_fallback_budget else None
+    start_mono = time.monotonic()
+    total_deadline_mono = start_mono + _STT_TIMEOUT_SECONDS
+    primary_deadline_mono = (
+        min(total_deadline_mono, start_mono + _STT_PRIMARY_TIMEOUT_WITH_FALLBACK_SECONDS)
+        if usable_fallback is not None
+        else total_deadline_mono
+    )
     attempts: list[dict] = []
 
-    async def _invoke(model: str, cap: STTCapability):
+    async def _invoke(model: str, cap: STTCapability, deadline_mono: float):
         use_words = want_words and cap.supports_timestamp_granularities
         if want_words and not use_words:
             _warn_word_timestamps_ignored_once(model)
@@ -250,38 +289,30 @@ async def _run_stt_with_fallback(
         return resp, use_words, dur_rounded
 
     try:
-        resp, used_words, dur = await _invoke(primary_model, primary_cap)
+        resp, used_words, dur = await _invoke(primary_model, primary_cap, primary_deadline_mono)
         return primary_model, primary_cap, resp, used_words, dur, attempts
     except Exception as primary_exc:
         if not use_fallback_budget:
             # No fallback configured: a failed call leaves no ledger row, as before 998.
             raise
-        if fallback_model == primary_model or not _should_fallback_stt(primary_exc):
+        if usable_fallback is None or not _should_fallback_stt(primary_exc):
             setattr(primary_exc, "stt_attempts", attempts)
             raise
-        try:
-            fb_cap = _guard_stt_model(fallback_model)
-        except Exception as fb_guard_exc:
-            logger.error(
-                "[stt] fallback_skipped primary=%s fallback=%s reason=%s",
-                primary_model, fallback_model, fb_guard_exc,
-            )
-            setattr(primary_exc, "stt_attempts", attempts)
-            raise primary_exc
-        if deadline_mono - time.monotonic() <= 0:
+        fb_model, fb_cap = usable_fallback
+        if total_deadline_mono - time.monotonic() <= 0:
             logger.error(
                 "[stt] fallback_skipped primary=%s fallback=%s reason=deadline_exhausted",
-                primary_model, fallback_model,
+                primary_model, fb_model,
             )
             setattr(primary_exc, "stt_attempts", attempts)
             raise primary_exc
         logger.warning(
             "[stt] fallback_attempt primary=%s fallback=%s error=%s",
-            primary_model, fallback_model, _error_code_for_stt(primary_exc),
+            primary_model, fb_model, _error_code_for_stt(primary_exc),
         )
         try:
-            resp, used_words, dur = await _invoke(fallback_model, fb_cap)
-            return fallback_model, fb_cap, resp, used_words, dur, attempts
+            resp, used_words, dur = await _invoke(fb_model, fb_cap, total_deadline_mono)
+            return fb_model, fb_cap, resp, used_words, dur, attempts
         except Exception as fb_exc:
             setattr(fb_exc, "stt_attempts", attempts)
             raise

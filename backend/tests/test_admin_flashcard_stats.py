@@ -291,8 +291,9 @@ def test_timeseries_fills_missing_days(monkeypatch):
     return 8 entries (today + previous 7), with `reviews=0` on quiet days."""
     _allow_admin(monkeypatch)
     now_utc = datetime.now(timezone.utc)
-    from services.study_day import vn_now
-    today = vn_now(now_utc).date()
+    from services.study_day import VN_TZ, vn_now
+    vn_today_start = vn_now(now_utc).astimezone(VN_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    today = vn_today_start.date()
     three_days_ago = (today - timedelta(days=3)).isoformat()
     today_str = today.isoformat()
 
@@ -302,8 +303,8 @@ def test_timeseries_fills_missing_days(monkeypatch):
         "flashcard_reviews":    ([], None),
         "flashcard_review_log": (
             [
-                {"id": "l1", "reviewed_at": (now_utc - timedelta(minutes=10)).isoformat()},
-                {"id": "l2", "reviewed_at": (now_utc - timedelta(minutes=5)).isoformat()},
+                {"id": "l1", "reviewed_at": vn_today_start.astimezone(timezone.utc).isoformat()},
+                {"id": "l2", "reviewed_at": now_utc.isoformat()},
                 {"id": "l3", "reviewed_at": three_days_ago + "T08:00:00+00:00"},
             ],
             None,
@@ -533,7 +534,9 @@ def test_reviews_source_error_keeps_review_log_and_counts_intact(monkeypatch):
         "cards_mastered_30plus_days": None,
         "cards_with_lapses": None,
     }
-    assert out["stats"]["engagement"]["top_reviewed_words"] == [{"headword": "sustain", "headword_lookup_failed": False, "review_count": 2}]
+    assert out["stats"]["engagement"]["top_reviewed_words"] == [
+        {"headword": "sustain", "headword_lookup_failed": False, "review_count": 2},
+    ]
     assert sum(p["reviews"] for p in out["stats"]["timeseries"]) == 2
 
 

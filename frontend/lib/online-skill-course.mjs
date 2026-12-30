@@ -63,6 +63,10 @@ export function onlineCoursesWithSkill(raw, skill, now = Date.now()) {
       byCode.set(code, copy);
       out.push(copy);
     } else {
+      // The enroll page is the one of the term that can be renewed.
+      if (!prev.product_slug || (row.can_renew === true && prev.can_renew !== true)) {
+        prev.product_slug = row.product_slug || prev.product_slug;
+      }
       prev.can_renew = futureCodes.has(code) ? false : (prev.can_renew === true || row.can_renew === true);
       if ((!prev.renew_order_code || typeof prev.renew_order_code !== 'string')
           && typeof row.renew_order_code === 'string' && row.renew_order_code) {
@@ -106,6 +110,7 @@ export function selectOnlineSkillCourse(raw, skill, now = Date.now()) {
     }
   }
   return {
+    slug: typeof row.product_slug === 'string' && row.product_slug.trim() ? row.product_slug.trim() : null,
     canRenew: row.can_renew === true,
     renewOrderCode: typeof row.renew_order_code === 'string' && row.renew_order_code ? row.renew_order_code : null,
     renewCredits: Number.isInteger(row.ai_credits) && row.ai_credits > 0 ? row.ai_credits : null,

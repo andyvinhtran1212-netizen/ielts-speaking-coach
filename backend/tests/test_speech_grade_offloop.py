@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -44,6 +45,57 @@ def test_a_graded_answer_never_waits_on_the_loop(monkeypatch, world):
     out = credit._grade(monkeypatch, credit._session(2), save=save)
     assert out.error is None and out.result["response_id"]
     _assert_off_loop({**seen, "save_response": saved})
+    assert credit._statuses(world.fake) == ["committed"]
+
+
+def _cancel_from_thread(monkeypatch):
+    """Returns a function that, called in a worker thread, cancels the running request."""
+    held = {}
+    real = grading.require_resume_active
+
+    def note(session):
+        held["task"], held["loop"] = asyncio.current_task(), asyncio.get_running_loop()
+        return real(session)
+    monkeypatch.setattr(grading, "require_resume_active", note)
+    monkeypatch.setattr(grading, "require_speaking_entitlement", lambda *_a: None)
+
+    def cancel(times=1):
+        for _ in range(times):
+            held["loop"].call_soon_threadsafe(held["task"].cancel)
+            time.sleep(0.05)   # the loop handles this cancel while the thread is still busy
+    return cancel
+
+
+@pytest.mark.parametrize("cancels", [1, 2])
+@pytest.mark.parametrize("save_ok, grader_fails, status", [
+    (True, False, "committed"),    # the grade reached the database: the credit is spent once
+    (False, False, "released"),    # the write failed: nothing to pay for
+    (True, True, "released"),      # only the recording was saved
+])
+def test_a_request_cancelled_while_saving_settles_by_what_was_saved(
+        monkeypatch, world, cancels, save_ok, grader_fails, status):
+    cancel = _cancel_from_thread(monkeypatch)
+    writes = []
+
+    def save(_db, _row, **_k):
+        if not writes:
+            cancel(cancels)
+        assert world.fake.names("fn_credit_settle_attempt") == []
+        writes.append(1)
+        if not save_ok:
+            raise RuntimeError("db down")
+        return str(uuid4())
+    with pytest.raises(asyncio.CancelledError):
+        credit._grade(monkeypatch, credit._session(2), save=save, grader_fails=grader_fails)
+    assert writes and credit._statuses(world.fake) == [status]
+    assert len(world.fake.names("fn_credit_settle_attempt")) == 1
+
+
+def test_a_request_cancelled_after_the_save_still_commits(monkeypatch, world):
+    cancel = _cancel_from_thread(monkeypatch)
+    monkeypatch.setattr(grading, "_increment_tokens", lambda *_a: cancel())
+    with pytest.raises(asyncio.CancelledError):
+        credit._grade(monkeypatch, credit._session(2))
     assert credit._statuses(world.fake) == ["committed"]
 
 

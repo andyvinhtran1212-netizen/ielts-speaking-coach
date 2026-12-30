@@ -60,7 +60,7 @@ os.environ.setdefault("SUPABASE_SERVICE_KEY", "test-service-key")
 os.environ["ENABLE_API_DOCS"] = "0"
 os.environ["SENTRY_DSN"] = ""
 
-from scripts import measure_write_fails_1054 as m1054  # noqa: E402
+import measure_write_fails_1054 as m1054  # noqa: E402
 
 # Deterministic IDs so two independent runs produce byte-identical TSV output.
 FIXED_NOW = "2026-12-26T02:00:00+00:00"
