@@ -53,6 +53,8 @@
   var _questions    = [];
   var _currentIdx   = 0;
   var _currentQ     = null;
+  var _followupLoading = false;
+  var _followupError = '';
   var _currentState = null;   // top-level state name
   var _playerGeneration = 0;  // suppress stale async UI after soft navigation
   var _playerActive = false;
@@ -1044,13 +1046,37 @@
 
   // ── Header ────────────────────────────────────────────────────────────────────
 
+  function _isFollowupQuestion(q) {
+    return !!(q && q.question_type === 'followup');
+  }
+
+  function _regularQuestionCount() {
+    var count = 0;
+    for (var i = 0; i < _questions.length; i++) {
+      if (!_isFollowupQuestion(_questions[i])) count++;
+    }
+    return count;
+  }
+
+  function _regularQuestionIndex(idx) {
+    var count = 0;
+    var limit = Math.min(idx, _questions.length - 1);
+    for (var i = 0; i <= limit; i++) {
+      if (!_isFollowupQuestion(_questions[i])) count++;
+    }
+    return count;
+  }
+
   function _updateHeader() {
     if (!_sessionData) return;
     // For Full Test Part 1, the topic is a '|||'-joined string — show only the part number.
     var topicStr = (_sessionData.topic || '');
     var headerTopic = (topicStr.indexOf('|||') !== -1) ? '' : (' · ' + topicStr);
     var infoText = 'Part ' + _sessionData.part + headerTopic;
-    var progressText = (_currentIdx + 1) + ' / ' + _questions.length;
+    var isFollowupQ = _isFollowupQuestion(_questions[_currentIdx]);
+    var regularCount = _regularQuestionCount();
+    var regularNumber = _regularQuestionIndex(_currentIdx);
+    var progressText = isFollowupQ ? 'Câu hỏi nối tiếp' : (regularNumber + ' / ' + regularCount);
     var pct = 0;
     var labelText = '';
     if (_testMode === 'test_full') {
@@ -1059,12 +1085,12 @@
       var _FT_TOTAL  = 15;
       var currentPart        = _ftCurrentPart || _sessionData.part;
       var doneBeforeThisPart = _FT_BEFORE[currentPart] || 0;
-      var overallDone        = doneBeforeThisPart + (_currentIdx + 1);
+      var overallDone        = doneBeforeThisPart + regularNumber;
       pct = Math.round((overallDone / _FT_TOTAL) * 100);
-      labelText = 'Part ' + currentPart + ' / 3  ·  Câu ' + (_currentIdx + 1) + ' / ' + _questions.length + '  ·  Tổng: ' + overallDone + ' / ' + _FT_TOTAL;
+      labelText = 'Part ' + currentPart + ' / 3  ·  Câu ' + regularNumber + ' / ' + regularCount + '  ·  Tổng: ' + overallDone + ' / ' + _FT_TOTAL;
     } else if (_testMode) {
-      pct = _questions.length > 0 ? Math.round((_currentIdx + 1) / _questions.length * 100) : 0;
-      labelText = 'Câu ' + (_currentIdx + 1) + ' / ' + _questions.length;
+      pct = regularCount > 0 ? Math.round(regularNumber / regularCount * 100) : 0;
+      labelText = isFollowupQ ? 'Câu hỏi nối tiếp' : ('Câu ' + regularNumber + ' / ' + regularCount);
     }
 
     if (_updateNativeView('header', {
@@ -1083,7 +1109,7 @@
     }
     var prog = $('hdr-progress');
     if (prog) {
-      prog.textContent = (_currentIdx + 1) + ' / ' + _questions.length;
+      prog.textContent = progressText;
       prog.classList.remove('hidden');
     }
 
@@ -1115,7 +1141,8 @@
       return;
     }
 
-    var counterText = 'Câu ' + (_currentIdx + 1) + ' / ' + _questions.length;
+    var isFollowupQ = _isFollowupQuestion(_currentQ);
+    var counterText = isFollowupQ ? 'Câu hỏi nối tiếp' : ('Câu ' + _regularQuestionIndex(_currentIdx) + ' / ' + _regularQuestionCount());
     var partBadge = 'Part ' + (_sessionData ? _sessionData.part : '');
 
     // Full Test Part 1 — show subtopic group header
@@ -1168,6 +1195,7 @@
       cueReflection: '',
       inlineRecordingVisible: false,
       startButtonVisible: true,
+      skipFollowupVisible: isFollowupQ,
       isFirstQuestion: _currentIdx === 0,
       focusEligible: !_testMode && !(_sessionData && _sessionData.sitting_id),
     });
@@ -1183,6 +1211,8 @@
       if (inlineRec) inlineRec.style.display = 'none';
       var startBtn = $('prep-start-btn');
       if (startBtn) startBtn.style.display = '';
+      var skipFollowupBtn = $('btn-skip-followup');
+      if (skipFollowupBtn) skipFollowupBtn.style.display = isFollowupQ ? '' : 'none';
 
     var revealWrap = $('prep-text-reveal');
     var revealBtn  = $('prep-reveal-btn');
@@ -2503,6 +2533,8 @@
     var overallNumber = _nativeFiniteNumber(payload.overall_band);
     var isLast = _currentIdx >= _questions.length - 1;
     var reviewingSheet = _sheetReviewIdx >= 0;
+    var showFollowup = _canOfferFollowup();
+    var finishName = showFollowup ? 'Xong phiên' : FINISH_LABEL;
     var pronunciation = _nativePronunciationView(payload.pronunciation, _currentResponseId);
     var weakWords = pronunciation.status === 'completed' ? pronunciation.weakWords : [];
     window.__pronSessionId = _sessionId;
@@ -2526,9 +2558,12 @@
       backToSheetVisible: reviewingSheet,
       nextVisible: !reviewingSheet && !isLast,
       finishVisible: !reviewingSheet && isLast,
-      finishLabel: isLast ? FINISH_LABEL + ' →' : 'Hoàn thành phiên luyện',
+      finishLabel: isLast ? finishName + (showFollowup ? '' : ' →') : 'Hoàn thành phiên luyện',
       deadlineNote: !reviewingSheet && isLast && payload.response_id
-        ? _classDeadlineNote('“' + FINISH_LABEL + '”', 'bài') : '',
+        ? _classDeadlineNote('“' + finishName + '”', 'bài') : '',
+      followupVisible: showFollowup,
+      followupLoading: _followupLoading,
+      followupError: _followupError,
     }));
     if (!updated) return false;
     showState('feedback');
@@ -2705,13 +2740,20 @@
 
     // ── Next / Finish buttons ────────────────────────────────────────────────
     var isLast    = (_currentIdx >= _questions.length - 1);
+    var showFollowup = _canOfferFollowup();
     var btnNext   = $('btn-next-q');
     var btnFinish = $('btn-finish');
+    var btnFollowup = $('btn-followup');
     if (btnNext)   { btnNext.style.display   = isLast ? 'none' : ''; }
+    if (btnFollowup) {
+      btnFollowup.style.display = showFollowup ? '' : 'none';
+      btnFollowup.disabled = _followupLoading;
+      btnFollowup.textContent = _followupLoading ? 'Đang tạo câu hỏi…' : 'Trả lời câu hỏi nối tiếp';
+    }
     if (btnFinish) {
       btnFinish.style.display = isLast ? '' : 'none';
       if (isLast) {
-        btnFinish.textContent = 'Xem kết quả toàn session →';
+        btnFinish.textContent = showFollowup ? 'Xong phiên' : 'Xem kết quả toàn session →';
       }
     }
 
@@ -5596,10 +5638,12 @@
       }
       var nextTopic;
       if (part === 2) {
-        if (_ftP2Topic) {
+        if (_sittingId) {
+          // Mục 847: never let a stale tab ielts_ft_p2topic leak into a mock exam;
+          // the server overrides topic canonically from speaking_topic_set.
+          nextTopic = 'General';
+        } else if (_ftP2Topic) {
           nextTopic = _ftP2Topic;
-        } else if (_sittingId) {
-          nextTopic = _sessionData.topic || 'General';
         } else if (existingNextPart) {
           nextTopic = 'General';
         } else {
@@ -7370,6 +7414,80 @@
     return 'Chưa nộp được: mất kết nối mạng. Kiểm tra mạng rồi bấm nộp lại.';
   }
 
+  function _canOfferFollowup() {
+    if (!_sessionData || _sessionData.followup_enabled !== true) return false;
+    if (_sessionData.part !== 3) return false;
+    if (_testMode || _sessionData.mode !== 'practice') return false;
+    if (_sessionData.sitting_id || _sessionData.class_assignment_item_id) return false;
+    if (_sheetReviewIdx >= 0) return false;
+    if (_currentIdx < _questions.length - 1) return false;
+    return !_questions.some(function (q) { return q && q.question_type === 'followup'; });
+  }
+
+  async function requestFollowup() {
+    if (_followupLoading || !_canOfferFollowup()) return;
+    var generation = _playerGeneration;
+    var sessionId = _sessionId;
+    _followupLoading = true;
+    _followupError = '';
+    _updateNativeView('feedback', {
+      followupVisible: true,
+      followupLoading: true,
+      followupError: '',
+    });
+    var btnFollowup = $('btn-followup');
+    if (btnFollowup) {
+      btnFollowup.disabled = true;
+      btnFollowup.textContent = 'Đang tạo câu hỏi…';
+    }
+    try {
+      var res = await window.api.post('/sessions/' + sessionId + '/questions/followup', {});
+      if (generation !== _playerGeneration || sessionId !== _sessionId) return;
+      var q = res && res.question;
+      if (!q || !q.id) {
+        throw new Error('Phản hồi câu hỏi nối tiếp không hợp lệ.');
+      }
+      var existingIdx = _questions.findIndex(function (item) { return item && item.id === q.id; });
+      if (existingIdx === -1) {
+        _questions.push(q);
+        _currentIdx = _questions.length - 1;
+      } else {
+        _currentIdx = existingIdx;
+      }
+      _followupLoading = false;
+      _followupError = '';
+      _updateNativeView('feedback', {
+        followupVisible: false,
+        followupLoading: false,
+        followupError: '',
+      });
+      _showPrep();
+    } catch (err) {
+      if (generation !== _playerGeneration || sessionId !== _sessionId) return;
+      _followupLoading = false;
+      _followupError = 'Chưa tạo được câu hỏi nối tiếp. Bạn có thể chọn "Xong phiên" để xem kết quả.';
+      _updateNativeView('feedback', {
+        followupVisible: _canOfferFollowup(),
+        followupLoading: false,
+        followupError: _followupError,
+      });
+      if (btnFollowup) {
+        btnFollowup.disabled = false;
+        btnFollowup.textContent = 'Trả lời câu hỏi nối tiếp';
+      }
+    }
+  }
+
+  async function skipFollowup() {
+    if (_roomReadOnly()) return;
+    if (!_isFollowupQuestion(_currentQ)) return;
+    _releaseRecorderResources();
+    _recSubState = 'idle';
+    _recordingDirty = false;
+    _recordedBlob = null;
+    await finishSession();
+  }
+
   function nextQuestion() {
     if (_recSubState === 'recording') {
       _showRecError('Hãy nhấn "Dừng ghi âm" trước khi sang câu tiếp theo.');
@@ -7500,6 +7618,8 @@
     _questions = [];
     _currentQ = null;
     _currentIdx = 0;
+    _followupLoading = false;
+    _followupError = '';
     _testMode = null;
     _testResults = [];
     _ftAllSessionIds = [];
@@ -7925,6 +8045,27 @@
         }
       }
 
+      // Practice Part 3 follow-up resume: if a learner generated the optional
+      // follow-up, reloaded, and already answered every core question, land
+      // directly on the unanswered follow-up so "Bỏ qua, xem kết quả" is reachable.
+      if (!_testMode && _sessionData.mode === 'practice' && _sessionData.part === 3
+          && _sessionData.responses && _sessionData.responses.length
+          && _questions.some(_isFollowupQuestion)) {
+        var _practiceAnswered = {};
+        _sessionData.responses.forEach(function (r) {
+          if (r && r.question_id) _practiceAnswered[r.question_id] = true;
+        });
+        var _allCoreAnswered = _questions.every(function (q) {
+          return _isFollowupQuestion(q) || !!_practiceAnswered[q.id || q.question_id];
+        });
+        if (_allCoreAnswered) {
+          var _pendingFollowupIdx = _questions.findIndex(function (q) {
+            return _isFollowupQuestion(q) && !_practiceAnswered[q.id || q.question_id];
+          });
+          if (_pendingFollowupIdx >= 0) _currentIdx = _pendingFollowupIdx;
+        }
+      }
+
       // Show a warning banner if Gemini was unavailable and fallback questions are being used
       var isFallback = questions.some(function (q) { return q._fallback; });
       if (!_updateNativeView('prep', { fallbackWarningVisible: isFallback })) {
@@ -8070,6 +8211,8 @@
     resetRecording:       resetRecording,
     submitRecording:      submitRecording,
     nextQuestion:         nextQuestion,
+    requestFollowup:      requestFollowup,
+    skipFollowup:         skipFollowup,
     finishSession:        finishSession,
     backToSheet:          _backToSheet,
     sheetListen:          _sheetListen,

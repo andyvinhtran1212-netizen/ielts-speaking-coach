@@ -1,0 +1,118 @@
+/* Item 679: the mock-test console on the v2 content UI. Only --av2-*.
+   The `mts-*` names stay on the markup: the browser script and the tests find the parts by them.
+   Their old sheet (public/css/admin-mock-tests-next.css) is no longer loaded here. */
+.console.console { max-width: 1600px; gap: var(--av2-space-7); }
+
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: var(--av2-rule-w) solid var(--av2-rule); background: var(--av2-surface); }
+.stats > div { display: grid; gap: var(--av2-space-2); padding: var(--av2-space-5) var(--av2-space-6); }
+.stats > div + div { border-inline-start: var(--av2-rule-w) solid var(--av2-rule); }
+.stats span { color: var(--av2-muted); font-size: var(--av2-fs-14); }
+.stats strong { font-size: var(--av2-fs-24); line-height: 1.2; font-variant-numeric: tabular-nums; }
+
+.console :global(.mts-cockpit) { display: grid; grid-template-columns: minmax(260px, 310px) minmax(0, 1fr); align-items: start; gap: var(--av2-space-6); }
+.console :global(.mts-cockpit.is-wide) { grid-template-columns: minmax(0, 1fr); }
+.console :global(.mts-rail),
+.console :global(.mts-panel) { min-width: 0; border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); background: var(--av2-surface); }
+.console :global(.mts-rail) { position: sticky; top: var(--av2-space-6); display: grid; gap: var(--av2-space-5); padding: var(--av2-space-5); }
+.console :global(.mts-rail__head) { display: flex; align-items: baseline; justify-content: space-between; gap: var(--av2-space-4); }
+.console :global(.mts-rail__head) h2 { display: inline; margin: 0; font-family: var(--av2-font-sans); font-size: var(--av2-fs-16); line-height: var(--av2-lh-body); }
+.console :global(.mts-rail__head) small,
+.console :global(.mts-live-dot) { margin-inline-start: var(--av2-space-3); color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.console :global(.mts-filters) { display: flex; flex-wrap: wrap; gap: var(--av2-space-3); }
+.console :global(.mts-filters) button {
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: inherit;
+  font-size: var(--av2-fs-14);
+  cursor: pointer;
+}
+.console :global(.mts-filters) button[aria-pressed='true'] { border-color: var(--av2-ink); background: var(--av2-tint); font-weight: var(--av2-fw-strong); }
+.console :global(.mts-search) input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font: inherit;
+}
+.console :global(.mts-list) { display: grid; max-height: calc(100vh - 300px); margin: 0; padding: 0; overflow: auto; border-block-start: var(--av2-rule-w) solid var(--av2-rule); list-style: none; }
+.console :global(.mts-list) li { min-width: 0; margin: 0; }
+.console :global(.mts-list) button {
+  display: grid;
+  gap: var(--av2-space-1);
+  width: 100%;
+  padding: var(--av2-space-4);
+  border: 0;
+  border-block-end: var(--av2-rule-w) solid var(--av2-rule);
+  border-inline-start: var(--av2-rule-strong-w) solid transparent;
+  background: transparent;
+  color: var(--av2-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.console :global(.mts-list) button:hover { background: var(--av2-tint); }
+.console :global(.mts-list) button[aria-current='true'] { border-inline-start-color: var(--av2-ink); background: var(--av2-tint); }
+.console :global(.mts-exam__top) { display: flex; align-items: center; justify-content: space-between; gap: var(--av2-space-3); min-width: 0; }
+.console :global(.mts-exam__top) strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--av2-fs-14); }
+.console :global(.mts-exam__title) { overflow-wrap: anywhere; font-size: var(--av2-fs-14); }
+.console :global(.mts-list) small { color: var(--av2-muted); font-size: var(--av2-fs-13); }
+.console :global(.mts-stage) { flex: none; }
+.console :global(.mts-rail__state) { color: var(--av2-muted); font-size: var(--av2-fs-14); }
+
+.console :global(.mts-tabs) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-block-end: var(--av2-rule-w) solid var(--av2-rule); }
+.console :global(.mts-tabs) button {
+  min-width: 0;
+  min-height: 60px;
+  padding: var(--av2-space-4);
+  border: 0;
+  border-block-end: var(--av2-rule-strong-w) solid transparent;
+  background: transparent;
+  color: var(--av2-muted);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+.console :global(.mts-tabs) strong,
+.console :global(.mts-tabs) small { display: block; overflow-wrap: anywhere; }
+.console :global(.mts-tabs) strong { font-size: var(--av2-fs-15); }
+.console :global(.mts-tabs) small { font-size: var(--av2-fs-13); line-height: 1.35; }
+.console :global(.mts-tabs) button:hover { background: var(--av2-tint); color: var(--av2-ink); }
+.console :global(.mts-tabs) button[aria-selected='true'] { border-block-end-color: var(--av2-ink); color: var(--av2-ink); }
+.console :global(.mts-context) { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--av2-space-2) var(--av2-space-4); padding: var(--av2-space-4) var(--av2-space-6); border-block-end: var(--av2-rule-w) solid var(--av2-rule); font-size: var(--av2-fs-14); }
+.console :global(.mts-context) strong,
+.console :global(.mts-context) span { min-width: 0; overflow-wrap: anywhere; }
+.console :global(.mts-context) span { color: var(--av2-muted); }
+.console :global(.mts-frame-wrap) { min-height: calc(100vh - 264px); }
+.console :global(.mts-frame) { display: block; width: 100%; min-height: calc(100vh - 264px); border: 0; background: var(--av2-surface); }
+.console :global(.mts-need-exam) { display: grid; place-content: center; justify-items: center; gap: var(--av2-space-4); min-height: calc(100vh - 264px); padding: var(--av2-space-8); text-align: center; }
+.console :global(.mts-need-exam) > strong { font-family: var(--av2-font-serif); font-size: var(--av2-fs-20); }
+.console :global(.mts-need-exam) > span { max-width: 52ch; color: var(--av2-muted); }
+.console :is(:global(.mts-filters), :global(.mts-list), :global(.mts-tabs)) button:focus-visible,
+.console :global(.mts-search) input:focus-visible,
+.console :global(.mts-frame-wrap):focus-visible { outline: var(--av2-focus); outline-offset: calc(-1 * var(--av2-rule-strong-w)); }
+
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 1200px) {
+  .console :global(.mts-cockpit) { grid-template-columns: minmax(0, 1fr); }
+  .console :global(.mts-rail) { position: static; }
+  .console :global(.mts-list) { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 310px; }
+}
+@media (max-width: 900px) {
+  .console :is(:global(.mts-frame), :global(.mts-frame-wrap), :global(.mts-need-exam)) { min-height: 70vh; }
+}
+@media (max-width: 560px) {
+  .stats,
+  .console :global(.mts-tabs) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats > div:nth-child(odd) { border-inline-start: 0; }
+  .stats > div:nth-child(n + 3) { border-block-start: var(--av2-rule-w) solid var(--av2-rule); }
+  .console :global(.mts-list) { grid-template-columns: minmax(0, 1fr); }
+}

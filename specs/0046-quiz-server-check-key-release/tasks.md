@@ -4,8 +4,18 @@ Tasks are dependency ordered and test-first: each task lands its failing
 tests before the code. No `[P]` task: all backend tasks touch
 `services/quiz_service.py`.
 
-Build is HOLD until this spec is approved on `staging` and #2091 (J411R2) is
-on `staging` (merged `c7ed31b32`).
+#2091 (J411R2) is on `staging` (merged `c7ed31b32`).
+
+- **Đợt 1 (đã duyệt riêng theo `D-913`, mục `751` / `D-927` / `D-939`, tách sang [`SERVERCHECK-0108`](../0108-quiz-server-check-phase1/spec.md)):**
+  `T001`, `T002`, `T003`, `T005`, `T006` — `0` migration (KHÔNG cần bước `A0`),
+  `0` AI, `0` env, `0` cờ. Ghi chú: đợt 1 chỉ giấu đáp án, chưa chống tự sửa
+  điểm (`T004`, đợt 2). Bước 1 chỉ viết từ sau `30/12`. PR mã đợt 1 dùng
+  `Spec: SERVERCHECK-0108`; `0046/spec.md` giữ `status: draft` cho đợt 2.
+- **Đợt 2 (CHƯA duyệt — spec còn `draft`, KHÔNG làm trong mục `751`):**
+  `T011` (migration `A0`), `T004`, `T007`, `T008`, và nghiệm thu trọn spec
+  `T009`, `T010`.
+
+## Đợt 1 — đã duyệt (`D-913`, 0 migration)
 
 - [ ] T001 Contracts: `QuizCheckBody`, `QuizCheckResponse`, sealed
   `/course/report` fields, `verdict_sessions_incomplete` 422 body, ledger
@@ -39,6 +49,43 @@ on `staging` (merged `c7ed31b32`).
   refusal; review: key for an answered qid, 409 and no key for an unanswered
   one, nothing stored. `owns: backend/routers/quiz.py, backend/services/quiz_service.py
   (check_answer), backend/tests/test_quiz_check_endpoint.py` `depends: T002`
+- [ ] T005 Player on server verdicts (FR-010, owner: xưởng, sau `T003`): engine record/apply split,
+  player states, retry with the same `client_id`, review from verdicts,
+  policy eligibility from `text_match_eligible` (from T001, already in the
+  keyed step-A payload; a payload without it is a load error). Send
+  `quiz_contract=server-check-v1` through `quiz-player-api.ts` on every
+  self-study bank GET (initial load, managed reset, reopen); add a full page
+  reload action for `quiz_client_refresh_required`, without local grading.
+  Node tests for
+  `quiz-engine.js` (credit only after verdict; no local grading; retry
+  idempotent; adaptive loop unchanged given the same verdicts), a policy
+  validator test on a keyed step-A payload with derived fields and an
+  explicit `text_match_by_qid` policy (bank accepted, typo mode applied),
+  and React/API tests for player states, marker on every bank fetch and
+  refresh action.
+  `owns: frontend/lib/quiz-player-api.ts, frontend/public/js/quiz-engine.js,
+  frontend/public/js/quiz-text-match-policy.js,
+  frontend/app/(authed-quiz-player)/quiz/quiz-player.tsx,
+  frontend/tests/quiz-engine*.test.mjs, frontend/tests/react/quiz-player*`
+  `depends: T001, T003`
+- [ ] T006 Key-free self-study payload (FR-009, **PR riêng — promote SAU lần có `T005`**): projection without keys
+  (derived fields already shipped by T001),
+  `test_quiz_bank_student_payload.py` tightened to "no mode has a key
+  field". First add red route tests: missing or unknown `quiz_contract`
+  returns 409 `quiz_client_refresh_required` with no questions or key fields;
+  `server-check-v1` returns 200 key-free; existing auth/access refusals and
+  Course admission remain unchanged. Enforce the server gate before
+  building/returning the self-study play payload. Keep a pre-FR-010 tab open
+  across both promotions and verify reset/reopen is blocked, then a full
+  page reload recovers (verification.md). A separate PR, merged after the
+  T005 frontend is live on the same environment and promoted in a later
+  promotion; block key removal until this guard and journey pass (rollout
+  step 1B). `owns: backend/routers/quiz.py, backend/services/quiz_service.py
+  (get_bank_for_play), backend/tests/test_quiz_bank_student_payload.py`
+  `depends: T005`
+
+## Đợt 2 — chưa duyệt (spec còn `draft`, KHÔNG làm trong mục `751`)
+
 - [ ] T004 Server grading everywhere (FR-006..FR-008): `log_progress` grades
   every self-study row, ignores client flag (no filter), metadata from the
   question row, 422 on missing/foreign qid (also
@@ -60,40 +107,6 @@ on `staging` (merged `c7ed31b32`).
   self-study one still do. `owns: backend/services/quiz_service.py
   (log_progress, end_session, close_dead_course_sessions),
   backend/tests/test_quiz_server_grading.py` `depends: T002, T011`
-- [ ] T005 Player on server verdicts (FR-010): engine record/apply split,
-  player states, retry with the same `client_id`, review from verdicts,
-  policy eligibility from `text_match_eligible` (from T001, already in the
-  keyed step-A payload; a payload without it is a load error). Send
-  `quiz_contract=server-check-v1` through `quiz-player-api.ts` on every
-  self-study bank GET (initial load, managed reset, reopen); add a full page
-  reload action for `quiz_client_refresh_required`, without local grading.
-  Node tests for
-  `quiz-engine.js` (credit only after verdict; no local grading; retry
-  idempotent; adaptive loop unchanged given the same verdicts), a policy
-  validator test on a keyed step-A payload with derived fields and an
-  explicit `text_match_by_qid` policy (bank accepted, typo mode applied),
-  and React/API tests for player states, marker on every bank fetch and
-  refresh action.
-  `owns: frontend/lib/quiz-player-api.ts, frontend/public/js/quiz-engine.js,
-  frontend/public/js/quiz-text-match-policy.js,
-  frontend/app/(authed-quiz-player)/quiz/quiz-player.tsx,
-  frontend/tests/quiz-engine*.test.mjs, frontend/tests/react/quiz-player*`
-  `depends: T001, T003`
-- [ ] T006 Key-free self-study payload (FR-009): projection without keys
-  (derived fields already shipped by T001),
-  `test_quiz_bank_student_payload.py` tightened to "no mode has a key
-  field". First add red route tests: missing or unknown `quiz_contract`
-  returns 409 `quiz_client_refresh_required` with no questions or key fields;
-  `server-check-v1` returns 200 key-free; existing auth/access refusals and
-  Course admission remain unchanged. Enforce the server gate before
-  building/returning the self-study play payload. Keep a pre-FR-010 tab open
-  across both promotions and verify reset/reopen is blocked, then a full
-  page reload recovers (verification.md). A separate PR, merged after the
-  T005 frontend is live on the same environment and promoted in a later
-  promotion; block key removal until this guard and journey pass (rollout
-  step B). `owns: backend/routers/quiz.py, backend/services/quiz_service.py
-  (get_bank_for_play), backend/tests/test_quiz_bank_student_payload.py`
-  `depends: T005`
 - [ ] T011 Migration (FR-008 functions, FR-017, FR-018), through
   `/db-migrate`, before T004, T007 and T008.
   First the read-only inventory on staging and production: no client code,

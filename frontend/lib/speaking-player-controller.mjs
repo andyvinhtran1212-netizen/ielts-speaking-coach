@@ -58,6 +58,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     cueReflection: '',
     inlineRecordingVisible: false,
     startButtonVisible: true,
+    skipFollowupVisible: false,
     isFirstQuestion: false,
     focusEligible: false,
   }),
@@ -173,6 +174,9 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     finishVisible: false,
     finishLabel: 'Hoàn thành phiên luyện',
     deadlineNote: '',
+    followupVisible: false,
+    followupLoading: false,
+    followupError: '',
   }),
   testResults: Object.freeze({
     overallBand: '—',

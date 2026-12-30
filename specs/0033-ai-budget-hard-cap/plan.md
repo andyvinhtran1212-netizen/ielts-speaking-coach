@@ -34,6 +34,15 @@ This plan is for implementation **after** AIBUDGET-0033 is approved on
   - `AI_BUDGET_MODE` is `enforce` by default and for any unrecognised
     value. `shadow` logs `would_refuse` and lets the call through (staging
     calibration only, Q6).
+  - **Runtime flag `ai_budget_guard` (Amendment 2, 30/12/2026, `Mục: 1098`):**
+    Missing row, disabled, or read error all resolve to **OFF**. When OFF,
+    `guard` does not reserve, does not estimate, and refuses nothing for
+    budget reasons; FR-005's fail-closed rules apply only when
+    `ai_budget_guard` is ON. This is an intentional exception to the last
+    sentence of FR-006 on flag read errors and must be revisited before
+    enabling blocking enforcement. `AI_KILL_SWITCH` remains independent and
+    always enforced; `AI_BUDGET_MODE` keeps its existing meaning. Enabling
+    the flag in any environment requires a separate explicit line from Andy.
   - **Soft scopes (FR-002, FR-021).** `anthropic` and `total` are soft.
     The RPC records every line on its provider scope and on `total`. A soft
     scope is never compared with a cap. If the RPC fails and the request's
