@@ -49,6 +49,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
+from services import content_read_monitor
 from services.maintenance_guard import ablock_new_work, block_new_work
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import (
@@ -550,7 +551,9 @@ async def get_vocab_passage(
     """One published L1 passage + its glossary + light comprehension Qs with
     the answer key STRIPPED (answer + explanation withheld until /check)."""
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(_get_vocab_passage_sync, slug, user["id"])
+    passage = await asyncio.to_thread(_get_vocab_passage_sync, slug, user["id"])
+    content_read_monitor.note_open(user["id"], "reading_vocab", str(slug))
+    return passage
 
 
 # ── Check (instant feedback, server-side) ─────────────────────────────
@@ -744,7 +747,9 @@ async def get_skill_exercise(
     """One published L2 exercise (passage body + skill-tagged Qs, answer
     keys stripped from the fetch — strip-keys watch-item)."""
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(_get_skill_exercise_sync, slug, user["id"])
+    passage = await asyncio.to_thread(_get_skill_exercise_sync, slug, user["id"])
+    content_read_monitor.note_open(user["id"], "reading_skill", str(slug))
+    return passage
 
 
 @router.post("/skill/{slug}/check", response_model=ReadingPracticeCheck)
@@ -893,15 +898,17 @@ def _assert_exam_content_allowed(test: dict, user_id, class_item: str | None = N
 def _build_reading_test_detail(test_id: str, password: str | None = None,
                                user_id=None, class_item: str | None = None, sitting_id=None) -> dict:
     """Return the student-safe L3 test bundle with answer keys stripped.
-    Enforces the lock gate (F1) then drops the raw metadata (never leak the
-    password to the client)."""
+    Enforces the lock gate (F1) unless the caller already owns an active,
+    unexpired attempt for this test, then drops the raw metadata (never leak
+    the password to the client)."""
     test = dict(_fetch_published_test(test_id))
     decision = _assert_exam_content_allowed(test, user_id, class_item, sitting_id=sitting_id)
     if not decision.get("attempt_id"):
         require_active_cohort_for_cambridge(supabase_admin, test, user_id)
-    _require_test_unlocked(test, password)
     from services.mock_paper_policy import owned_delivery_snapshot
     attempt, snapshot = owned_delivery_snapshot(supabase_admin, "reading", test["id"], user_id, decision)
+    if attempt is None:
+        _require_test_unlocked(test, password)
     if snapshot is not None:
         from services.mock_player_context import reading_snapshot_bundle
         return reading_snapshot_bundle(snapshot, sign_images=_stamp_diagram_image_urls)
@@ -1372,9 +1379,11 @@ async def get_reading_test(
     three parts. The exam UI scrolls between them; the backend doesn't
     enforce a per-part lock here — that's a UX call in 20.6."""
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(
+    detail = await asyncio.to_thread(
         _build_reading_test_detail, test_id, x_reading_password, user["id"]
     )
+    content_read_monitor.note_open(user["id"], "reading_test", str(test_id))
+    return detail
 
 
 @router.get("/test/{test_id}/boot")
@@ -1393,9 +1402,11 @@ async def boot_reading_test(
     ``in_progress`` as either the existing resume payload or ``null``.
     """
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(
+    payload = await asyncio.to_thread(
         _boot_reading_test_sync, test_id, x_reading_password, user["id"], class_item, sitting_id
     )
+    content_read_monitor.note_open(user["id"], "reading_test", str(test_id))
+    return payload
 
 
 def _boot_reading_test_sync(test_id: str, x_reading_password: str | None, user_id: str,

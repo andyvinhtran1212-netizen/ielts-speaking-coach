@@ -121,18 +121,20 @@ def _refuse_if_archived(cohort) -> None:
 @router.get("/{cohort_id}/lessons")
 async def list_lessons(cohort_id: str, authorization: str | None = Header(default=None)):
     await require_admin(authorization)
-    _require_cohort(cohort_id)
 
-    try:
-        rows = (
-            supabase_admin.table("class_lessons").select("*")
-            .eq("cohort_id", cohort_id).execute().data
-        ) or []
-    except Exception as exc:
-        logger.error("[class-lessons] list lessons failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải buổi học. Vui lòng thử lại.") from None
+    def _load():
+        _require_cohort(cohort_id)
+        try:
+            rows = (
+                supabase_admin.table("class_lessons").select("*")
+                .eq("cohort_id", cohort_id).execute().data
+            ) or []
+        except Exception as exc:
+            logger.error("[class-lessons] list lessons failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải buổi học. Vui lòng thử lại.") from None
+        return {"lessons": sorted(rows, key=_sort_key)}
 
-    return {"lessons": sorted(rows, key=_sort_key)}
+    return await asyncio.to_thread(_load)
 
 
 @router.post("/{cohort_id}/lessons", status_code=status.HTTP_201_CREATED)
