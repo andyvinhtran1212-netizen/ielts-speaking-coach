@@ -149,7 +149,7 @@ draft -> approved -> implementing -> verified -> shipped
 | GRAMMARFIG-0084 | Grammar Wiki articles show numbered, accessible sentence diagrams written as semantic figure blocks, and a malformed block never hides the article | approved | medium | [spec](0084-grammar-wiki-figures/spec.md) |
 | CLASSRESULT-0085 | Class assignment result view (remaining gaps after 712/752) and shared assign drawer | approved | high | [spec](0085-class-assignment-result/spec.md) |
 | MOCKORG-0086 | Admins organise assigned mock exams for classes, single learners and saved groups, run live or self-paced sittings without breaks, and release results from one tab | approved | high | [spec](0086-mock-exam-organisation/spec.md) |
-| CONTENTBATCH-0087 | Admins see every content import script run as a read-only batch and work one review queue per question on the four-tab content pages | draft | high | [spec](0087-content-import-batches/spec.md) |
+| CONTENTBATCH-0087 | Admins see every content import script run as a read-only batch and work one review queue per question on the four-tab content pages | approved | high | [spec](0087-content-import-batches/spec.md) |
 | WRITINGGPT-0088 | Writing grades that Claude cannot serve fall back to GPT before Gemini | draft | high | [spec](0088-writing-gpt-fallback/spec.md) |
 | REWRITE-0090 | Học viên sửa từng đoạn bài Writing đã trả nhận xét và AI đối chiếu bản viết lại ngay | approved | high | [spec](0090-writing-rewrite/spec.md) |
 | ACCOUNTDATA-0100 | Learners download a copy of their data and request account deletion, which a sweep carries out after a cancellable grace period while payment records stay on an anonymised id | approved | high | [spec](0100-account-data-rights/spec.md) |
