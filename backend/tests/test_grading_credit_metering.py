@@ -372,6 +372,25 @@ def test_stt_failure_releases_stt_failed(monkeypatch, world):
     out.grade.assert_not_awaited()
 
 
+def test_stt_failure_with_recorded_attempts_logs_each_and_still_answers_502(monkeypatch, world):
+    """Both STT models failed: one ledger row per attempt, then the usual 502."""
+    def both_fail():
+        exc = RuntimeError("both failed")
+        exc.stt_attempts = [
+            {"model": m, "status": "error", "error_code": "http_503", "latency_ms": 100, "audio_seconds": 0.0}
+            for m in ("gpt-transcribe", "whisper-1")
+        ]
+        raise exc
+
+    out = _grade(monkeypatch, _session(2), on_stt=both_fail)
+    assert out.error.status_code == 502
+    logged = grading.ai_usage_logger.log_whisper_async.await_args_list
+    assert [(c.kwargs["model"], c.kwargs["status"], c.kwargs["audio_seconds"]) for c in logged] == [
+        ("gpt-transcribe", "error", 0.0), ("whisper-1", "error", 0.0)]
+    assert _reasons(world.fake) == ["stt_failed"] and _statuses(world.fake) == ["released"]
+    out.grade.assert_not_awaited()
+
+
 def test_too_short_answer_is_released(monkeypatch, world):
     out = _grade(monkeypatch, _session(1), duration=5.0)
     assert out.error.status_code == 422

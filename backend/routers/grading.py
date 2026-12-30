@@ -859,8 +859,8 @@ async def grade_response_endpoint(
             failed_attempts = getattr(e, "stt_attempts", None)
             if failed_attempts:
                 from services.whisper import record_stt_usage_attempts
-                await asyncio.to_thread(
-                    record_stt_usage_attempts,
+                # Schedules ledger tasks on the running loop: never call it in a thread.
+                record_stt_usage_attempts(
                     ai_usage_logger,
                     attempts=failed_attempts,
                     user_id=user_id,
