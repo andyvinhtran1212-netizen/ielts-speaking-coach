@@ -715,19 +715,16 @@ def test_react_error_codes_split_and_args_merge():
     r418_a = err(
         1,
         "Minified React error #418; visit https://react.dev/errors/418?args[]=HTML&args[]=text for the full message",
-        source="frontend",
         url="/dashboard",
     )
     r418_b = err(
         2,
         "Minified React error #418; visit https://react.dev/errors/418?args[]=text&args[]=SVG for the full message",
-        source="frontend",
         url="/dashboard",
     )
     r310 = err(
         3,
         "Minified React error #310; visit https://react.dev/errors/310 for the full message",
-        source="frontend",
         url="/dashboard",
     )
     groups = grouping.group_errors([r418_a, r418_b, r310])
