@@ -289,7 +289,8 @@ def test_content_scrub_nulls_heavy_cols_preserves_scores(monkeypatch):
     res = sweep.sweep_content()
     assert res["purged"] == 1
     resp_update = next(c for c in calls if c["type"] == "update" and c["table"] == "responses")
-    assert set(resp_update["payload"]) == {"transcript", "raw_transcript_text", "feedback", "pronunciation_payload"}
+    assert set(resp_update["payload"]) == {"transcript", "raw_transcript_text", "feedback",
+                                          "pronunciation_payload", "transcript_logprobs"}
     # Score columns must NOT be touched.
     for score_col in ("overall_band", "final_overall_band", "final_band_p",
                       "pronunciation_score", "pronunciation_fluency"):

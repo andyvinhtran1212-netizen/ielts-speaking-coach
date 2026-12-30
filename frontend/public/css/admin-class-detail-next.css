@@ -27,7 +27,7 @@
 .acx-hero > div:first-child > p:last-child { max-width: 780px; margin: var(--av-space-3) 0 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); line-height: 1.6; }
 .acx-meta { margin-top: var(--av-space-3); display: flex; align-items: center; flex-wrap: wrap; gap: var(--av-space-2); }
 .acx-meta code { padding: 3px 7px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-sm); background: var(--av-surface-sunken); color: var(--av-text-secondary); font-family: var(--av-font-mono); font-size: var(--av-fs-xs); }
-.acx-hero-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--av-space-2); }
+.acx-hero-actions { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--av-space-2); }
 .acx-hero-grant-note { flex-basis: 100%; color: var(--av-text-secondary); font-size: var(--av-fs-xs); text-align: right; }
 .acx-grant-extra-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--av-space-2); }
 .acx-grant-extra-fieldset > legend { margin-bottom: var(--av-space-1); padding: 0; color: var(--av-text-secondary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); letter-spacing: var(--av-tracking-wide); text-transform: uppercase; }
@@ -154,6 +154,7 @@
 }
 
 @media (max-width: 768px) {
+  .acx-shell > .acd-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--av-space-2); }
   .acx-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .acx-hero, .acx-section-head, .acx-lesson-head { align-items: stretch; flex-direction: column; }
   .acx-hero-actions, .acx-section-head > button { width: 100%; }
@@ -166,10 +167,15 @@
 }
 
 @media (max-width: 520px) {
-  .acx-tabs, .acx-roster-toolbar, .acx-form-row { grid-template-columns: 1fr; }
+  .acx-roster-toolbar, .acx-form-row { grid-template-columns: 1fr; }
+  .acx-shell .acd-kpi { padding: var(--av-space-3); justify-content: space-between; gap: var(--av-space-1); }
+  .acx-shell .acd-kpi > span { letter-spacing: 0; text-transform: none; }
+  .acx-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .acx-tabs button, .acx-legacy-workspace { min-height: 56px; text-align: center; align-items: center; }
+  .acx-tabs button { min-height: 48px; padding: var(--av-space-2); }
+  .acx-tabs button small { display: none; }
   .acx-hero { padding: var(--av-space-4); }
-  .acx-hero-actions { flex-direction: column; }
+  .acx-hero-actions { flex-direction: row; }
   .acx-lesson-card { padding: var(--av-space-3); }
 }
 

@@ -434,3 +434,167 @@ def test_fanout_endpoint_happy_returns_counts():
     assert r.json()["created_count"] == 3
     # assigned_by stamped from the auth context.
     assert db.rpc.call_args.args[1]["p_assigned_by"] == _ADMIN_USER["id"]
+
+
+# ── Mục 1340 (D-1787): hide band of blind-graded mock essays ──────────
+
+
+def _cohort_student_essays_request(
+    essays: list[dict],
+    feedback: list[dict],
+    *,
+    fail_is_self_practice_once: bool = False,
+):
+    """Build a db mock serving /admin/writing/cohorts/{cid}/students/{sid}/essays."""
+    seen = {"essay_calls": 0, "selects": []}
+
+    class _EssayChain(_Chain):
+        def __getattr__(self, name):
+            if name == "select":
+                def _select(cols, *a, **k):
+                    seen["selects"].append(cols)
+                    return self
+                return _select
+            if name == "execute":
+                def _execute():
+                    seen["essay_calls"] += 1
+                    if fail_is_self_practice_once and seen["essay_calls"] == 1:
+                        raise Exception('column writing_essays.is_self_practice does not exist')
+                    return MagicMock(data=[dict(row) for row in essays])
+                return _execute
+            return lambda *a, **k: self
+
+    db = MagicMock()
+    db.table.side_effect = lambda name: (
+        _EssayChain(essays)
+        if name == "writing_essays"
+        else _Chain(feedback if name in ("writing_feedback", "writing_feedback_current") else [])
+    )
+    return db, seen
+
+
+def test_cohort_student_essays_blind_flag_on_hides_only_graded_mock():
+    essays = [
+        {"id": "e-mock-graded", "task_type": "task2", "status": "graded", "is_flagged": False,
+         "created_at": "2026-12-20T00:00:00Z", "sitting_id": "sit-1"},
+        {"id": "e-mock-reviewed", "task_type": "task2", "status": "reviewed", "is_flagged": False,
+         "created_at": "2026-12-19T00:00:00Z", "sitting_id": "sit-1"},
+        {"id": "e-practice-graded", "task_type": "task2", "status": "graded", "is_flagged": False,
+         "created_at": "2026-12-18T00:00:00Z", "sitting_id": None},
+    ]
+    feedback = [
+        {"essay_id": "e-mock-graded", "overall_band_score": 6.5},
+        {"essay_id": "e-mock-reviewed", "overall_band_score": 7.0},
+        {"essay_id": "e-practice-graded", "overall_band_score": 6.0},
+    ]
+    db, seen = _cohort_student_essays_request(essays, feedback)
+    cid, sid = uuid.uuid4(), uuid.uuid4()
+    with patch("routers.admin_writing_cohorts.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_cohorts.supabase_admin", db), \
+         patch("routers.admin_writing_cohorts.student_is_active_in_cohort", return_value=True), \
+         patch("services.essay_service.is_mock_blind_trial_active", return_value=True) as mock_blind:
+        r = _client().get(f"/admin/writing/cohorts/{cid}/students/{sid}/essays", headers=_ADMIN_AUTH)
+    assert r.status_code == 200
+    assert mock_blind.call_count == 1
+    assert "sitting_id" in seen["selects"][0]
+    by_id = {row["id"]: row for row in r.json()["essays"]}
+    assert by_id["e-mock-graded"]["overall_band_score"] is None
+    assert by_id["e-mock-reviewed"]["overall_band_score"] == 7.0
+    assert by_id["e-practice-graded"]["overall_band_score"] == 6.0
+    assert all("sitting_id" not in row for row in r.json()["essays"])
+
+
+def test_cohort_student_essays_blind_flag_off_keeps_band():
+    essays = [
+        {"id": "e-mock-graded", "task_type": "task2", "status": "graded", "is_flagged": False,
+         "created_at": "2026-12-20T00:00:00Z", "sitting_id": "sit-1"},
+    ]
+    feedback = [{"essay_id": "e-mock-graded", "overall_band_score": 6.5}]
+    db, _ = _cohort_student_essays_request(essays, feedback)
+    cid, sid = uuid.uuid4(), uuid.uuid4()
+    with patch("routers.admin_writing_cohorts.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_cohorts.supabase_admin", db), \
+         patch("routers.admin_writing_cohorts.student_is_active_in_cohort", return_value=True), \
+         patch("services.essay_service.is_mock_blind_trial_active", return_value=False) as mock_blind:
+        r = _client().get(f"/admin/writing/cohorts/{cid}/students/{sid}/essays", headers=_ADMIN_AUTH)
+    assert r.status_code == 200
+    assert mock_blind.call_count == 1
+    row = r.json()["essays"][0]
+    assert row["overall_band_score"] == 6.5
+    assert "sitting_id" not in row
+
+
+def test_cohort_student_essays_blind_flag_read_error_fails_closed():
+    essays = [
+        {"id": "e-mock-graded", "task_type": "task2", "status": "graded", "is_flagged": False,
+         "created_at": "2026-12-20T00:00:00Z", "sitting_id": "sit-1"},
+    ]
+    feedback = [{"essay_id": "e-mock-graded", "overall_band_score": 6.5}]
+    db, _ = _cohort_student_essays_request(essays, feedback)
+    cid, sid = uuid.uuid4(), uuid.uuid4()
+    with patch("routers.admin_writing_cohorts.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_cohorts.supabase_admin", db), \
+         patch("routers.admin_writing_cohorts.student_is_active_in_cohort", return_value=True), \
+         patch("services.runtime_flags.is_enabled", return_value=True) as mock_flag, \
+         patch("services.essay_service.settings.MOCK_WRITING_BLIND_TRIAL_UNTIL", "2099-01-01T00:00:00+00:00"):
+        r = _client().get(f"/admin/writing/cohorts/{cid}/students/{sid}/essays", headers=_ADMIN_AUTH)
+    assert r.status_code == 200
+    # Verify on_error=True fail-closed contract is used by is_mock_blind_trial_active().
+    assert mock_flag.call_count == 1
+    assert mock_flag.call_args.kwargs.get("on_error") is True
+    assert r.json()["essays"][0]["overall_band_score"] is None
+    assert "sitting_id" not in r.json()["essays"][0]
+
+
+def test_cohort_student_essays_no_mock_essay_does_not_read_flag():
+    essays = [
+        {"id": "e-practice", "task_type": "task2", "status": "graded", "is_flagged": False,
+         "created_at": "2026-12-20T00:00:00Z", "sitting_id": None},
+        {"id": "e-mock-reviewed", "task_type": "task2", "status": "reviewed", "is_flagged": False,
+         "created_at": "2026-12-19T00:00:00Z", "sitting_id": "sit-1"},
+    ]
+    feedback = [
+        {"essay_id": "e-practice", "overall_band_score": 6.0},
+        {"essay_id": "e-mock-reviewed", "overall_band_score": 7.0},
+    ]
+    db, _ = _cohort_student_essays_request(essays, feedback)
+    cid, sid = uuid.uuid4(), uuid.uuid4()
+    with patch("routers.admin_writing_cohorts.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_cohorts.supabase_admin", db), \
+         patch("routers.admin_writing_cohorts.student_is_active_in_cohort", return_value=True), \
+         patch("services.essay_service.is_mock_blind_trial_active") as mock_blind:
+        r = _client().get(f"/admin/writing/cohorts/{cid}/students/{sid}/essays", headers=_ADMIN_AUTH)
+    assert r.status_code == 200
+    mock_blind.assert_not_called()
+    by_id = {row["id"]: row for row in r.json()["essays"]}
+    assert by_id["e-practice"]["overall_band_score"] == 6.0
+    assert by_id["e-mock-reviewed"]["overall_band_score"] == 7.0
+    assert all("sitting_id" not in row for row in r.json()["essays"])
+
+
+def test_cohort_student_essays_missing_column_fallback_also_hides_blind_mock():
+    essays = [
+        {"id": "e-mock-graded", "task_type": "task2", "status": "graded", "is_flagged": False,
+         "created_at": "2026-12-20T00:00:00Z", "sitting_id": "sit-1"},
+        {"id": "e-practice-graded", "task_type": "task2", "status": "graded", "is_flagged": False,
+         "created_at": "2026-12-18T00:00:00Z", "sitting_id": None},
+    ]
+    feedback = [
+        {"essay_id": "e-mock-graded", "overall_band_score": 6.5},
+        {"essay_id": "e-practice-graded", "overall_band_score": 6.0},
+    ]
+    db, seen = _cohort_student_essays_request(essays, feedback, fail_is_self_practice_once=True)
+    cid, sid = uuid.uuid4(), uuid.uuid4()
+    with patch("routers.admin_writing_cohorts.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_cohorts.supabase_admin", db), \
+         patch("routers.admin_writing_cohorts.student_is_active_in_cohort", return_value=True), \
+         patch("services.essay_service.is_mock_blind_trial_active", return_value=True) as mock_blind:
+        r = _client().get(f"/admin/writing/cohorts/{cid}/students/{sid}/essays", headers=_ADMIN_AUTH)
+    assert r.status_code == 200
+    assert seen["essay_calls"] == 2
+    assert "sitting_id" in seen["selects"][1]
+    assert mock_blind.call_count == 1
+    by_id = {row["id"]: row for row in r.json()["essays"]}
+    assert by_id["e-mock-graded"]["overall_band_score"] is None
+    assert by_id["e-practice-graded"]["overall_band_score"] == 6.0
+    assert all("sitting_id" not in row for row in r.json()["essays"])

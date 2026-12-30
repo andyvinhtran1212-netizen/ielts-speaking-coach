@@ -27,6 +27,17 @@ class _Table:
     def in_(self, f, vals):
         self._rows = [r for r in self._rows if r.get(f) in vals]
         return self
+    @property
+    def not_(self):
+        parent = self
+        class _Not:
+            def is_(self, f, v):
+                parent._rows = [
+                    r for r in parent._rows
+                    if (r.get(f) is not None if v == "null" else r.get(f) != v)
+                ]
+                return parent
+        return _Not()
     def order(self, *_a, **_k): return self
     def limit(self, *_a): return self
     def range(self, s, e): self._rows = self._rows[s:e + 1]; return self
