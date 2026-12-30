@@ -102,6 +102,7 @@ to `/`; the historical source file is not a separately served marketing page.
 |---|---|---|
 | `/writing/dashboard` | student | Essay queue + submit (gated by `permissions.writing`) → `/api/writing/*` (Gemini grader). |
 | `/writing/result` | student | Per-essay feedback (12-section analysis, tips). |
+| `/writing/essays/[id]/rewrite` | student | Rewrite one paragraph of a returned essay and compare it with its comments (spec 0090; off unless `WRITING_REWRITE_ENABLED`). |
 
 ### 4.4 Student — Listening
 

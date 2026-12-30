@@ -36,6 +36,7 @@ export const V2_ROUTES = Object.freeze([
   '/profile/v2-pilot',
   '/terms',
   '/ui-library',
+  '/writing/essays/[id]/rewrite',
 ]);
 
 const V2_SET = new Set(V2_ROUTES.filter((route) => !route.includes('[')));

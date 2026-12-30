@@ -411,3 +411,34 @@ it('a returned essay whose feedback could not be read offers a retry, not "not r
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: /[Tt]hử lại|Tải lại/ })); });
   expect(screen.getByTestId('overall')).toBeTruthy();
 });
+
+// Spec 0090 FR-004 (mục 1423): the way to rewrite one paragraph.
+const REWRITES_PATH = `${ESSAY_PATH}/rewrites`;
+const REWRITES = {
+  paragraphs: [
+    { paragraph_index: 1, feedback_items: [], omitted_feedback: [] },
+    { paragraph_index: 2, feedback_items: [{ id: 'a' }, { id: 'b' }], omitted_feedback: [{ id: 'c' }] },
+  ],
+};
+
+it('máy chủ mở phần viết lại: mỗi đoạn có nhận xét một lối, nút Viết lại bài này giữ nguyên', async () => {
+  replies[REWRITES_PATH] = REWRITES;
+  await mount(delivered({}, { rewrite_enabled: true }));
+  const block = screen.getByRole('region', { name: 'Viết lại một đoạn' });
+  expect(within(block).getByText('3 nhận xét cần sửa')).toBeTruthy();
+  expect(within(block).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/writing/essays/essay-1/rewrite?doan=2']);
+});
+
+it('cờ tắt: không hỏi máy chủ, không hiện gì', async () => {
+  replies[REWRITES_PATH] = REWRITES;
+  await mount(delivered());
+  expect(screen.queryByRole('region', { name: 'Viết lại một đoạn' })).toBeNull();
+  expect(getWith.mock.calls.some(([path]) => path === REWRITES_PATH)).toBe(false);
+});
+
+it('đọc phần viết lại hỏng: phiếu vẫn nguyên, không có lối vào', async () => {
+  replies[REWRITES_PATH] = new Error('HTTP 503');
+  await mount(delivered({}, { rewrite_enabled: true }));
+  expect(screen.queryByRole('region', { name: 'Viết lại một đoạn' })).toBeNull();
+  expect(screen.getByTestId('overall').textContent).toBe('6.0');
+});

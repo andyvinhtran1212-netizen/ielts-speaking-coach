@@ -18,6 +18,12 @@
 // - Storage failures never throw: the copy is a convenience, not the save.
 
 const PREFIX = 'aver:writing-local-draft:v1:';
+/**
+ * Ids of the paragraph-rewrite page (lib/writing-rewrite-model.mjs) start with
+ * this. They share the store so sign-out empties them too, but they are not
+ * assignments: `listLocalDrafts` leaves them out.
+ */
+export const REWRITE_DRAFT_ID = '__rewrite__:';
 export const LOCAL_DRAFT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const LOCAL_DRAFT_MAX_CHARS = 60000;
 
@@ -93,6 +99,7 @@ export function listLocalDrafts(storage, accountId, now = Date.now()) {
   for (const encoded of found) {
     let assignmentId;
     try { assignmentId = decodeURIComponent(encoded); } catch { continue; }
+    if (assignmentId.startsWith(REWRITE_DRAFT_ID)) continue;
     const copy = readLocalDraft(storage, accountId, assignmentId, now);
     if (copy) out.push({ assignmentId, ...copy });
   }

@@ -13,7 +13,7 @@ import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { classifyWritingResult, selectWritingResultView, selectWritingTips } from '@/lib/writing-result-model.mjs';
 
-export type ReadyView = { kind: 'ready'; essay: any; feedback: any; instructorNote: string; feedbackJson: any };
+export type ReadyView = { kind: 'ready'; essay: any; feedback: any; instructorNote: string; feedbackJson: any; rewriteEnabled?: boolean };
 export type WritingView =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
@@ -65,7 +65,10 @@ export function useWritingResult(essayId: string, accountId: string) {
       }
       try {
         const payload = await getBrowserJsonAt('/api/writing/my-essays/{essay_id}', essayPath(essayId));
-        if (!dead) put(classifyWritingResult(payload) as WritingView);
+        if (!dead) {
+          const value = classifyWritingResult(payload) as WritingView;
+          put(value.kind === 'ready' ? { ...value, rewriteEnabled: payload?.rewrite_enabled === true } : value);
+        }
       } catch (caught) {
         if (!dead) put({ kind: 'error', message: messageOf(caught, 'Có lỗi xảy ra. Vui lòng thử lại sau.') });
       }

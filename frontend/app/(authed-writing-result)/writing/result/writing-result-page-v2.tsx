@@ -29,6 +29,7 @@ import {
   writingTipPreview,
 } from '@/lib/writing-result-model.mjs';
 
+import { RewriteEntry } from './rewrite-entry';
 import { useNextClassAssignment } from './use-next-class-assignment';
 import {
   REGRADE_MAX,
@@ -379,6 +380,8 @@ function Delivered({ view, essayId, accountId, fromMyClass, onReload }: {
           </div>
         ))}
       </div>
+
+      {view.rewriteEnabled ? <RewriteEntry essayId={essayId} /> : null}
 
       <div className={styles.noPrint}>
         <NextSteps essay={essay} essayId={essayId} accountId={accountId} hasMistakes={mistakes.length > 0} fromMyClass={fromMyClass} />

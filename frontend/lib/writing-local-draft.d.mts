@@ -1,5 +1,6 @@
 export type LocalDraft = { text: string; base: string | null; savedAt: number };
 
+export declare const REWRITE_DRAFT_ID: string;
 export declare const LOCAL_DRAFT_MAX_AGE_MS: number;
 export declare const LOCAL_DRAFT_MAX_CHARS: number;
 
