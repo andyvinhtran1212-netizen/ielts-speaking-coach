@@ -185,6 +185,12 @@ def _load_owned_session(user_id: str, session_id: UUID | None) -> dict | None:
     return result.data[0]
 
 
+def _check_speaker_access(user_id: str, session_id: UUID | None) -> None:
+    """Activation, then session ownership, then entitlement — in that order."""
+    activation_gate.ensure_account_active(user_id)
+    require_speaking_entitlement(user_id, _load_owned_session(user_id, session_id))
+
+
 def _resolve_db_question_text(
     user_id: str,
     question_id: UUID,
@@ -304,8 +310,7 @@ async def text_to_speech(
     # W-03 — activation before any lookup: an inactive account gets the
     # activation 403 whether or not session_id exists (the router gate already
     # confirmed this request, so this costs no query).
-    activation_gate.ensure_account_active(user_id)
-    require_speaking_entitlement(user_id, _load_owned_session(user_id, body.session_id))
+    await asyncio.to_thread(_check_speaker_access, user_id, body.session_id)
     enforce_ai_kill_switch(_FEATURE)
 
     if body.question_id is None:
@@ -358,7 +363,7 @@ async def text_to_speech(
 
     voice = tts_audio.resolve_tts_voice(body.voice, engine=engine)
 
-    _enforce_daily_quota(user_id)
+    await asyncio.to_thread(_enforce_daily_quota, user_id)
 
     try:
         # Single synth path; preserve monkeypatch compatibility when tests patch

@@ -176,14 +176,14 @@ def test_both_routes_block_archived_test_with_409_and_uuid_ledger_lookup(monkeyp
     expected = "Mã này là bản đã cất. Hãy dùng mã khác, hoặc nhập vào bản đang dùng: RDG-730-NEW."
 
     with pytest.raises(HTTPException) as exc1:
-        asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=False, authorization="Bearer t"))
+        asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=False, audience=None, authorization="Bearer t"))
     assert exc1.value.status_code == 409
     assert exc1.value.detail == expected
 
     with pytest.raises(HTTPException) as exc2:
         asyncio.run(ar.import_reading_test_bundle(
             test_file=_upload("t.md"), solution_file=_upload("s.md"),
-            dry_run=False, published=True, mini=False, authorization="Bearer t",
+            dry_run=False, published=True, mini=False, audience=None, authorization="Bearer t",
         ))
     assert exc2.value.status_code == 409
     assert exc2.value.detail == expected
@@ -202,7 +202,7 @@ def test_archived_without_ledger_or_missing_replacement_or_ledger_error(monkeypa
     for db in cases:
         _wire(monkeypatch, db)
         with pytest.raises(HTTPException) as exc:
-            asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=False, authorization="Bearer t"))
+            asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=False, audience=None, authorization="Bearer t"))
         assert exc.value.status_code == 409
         assert exc.value.detail == "Mã này là bản đã cất. Hãy dùng mã khác."
         assert db.writes == []
@@ -212,11 +212,11 @@ def test_status_read_failure_returns_500_on_commit_and_warns_on_dry_run(monkeypa
     db = _FakeDB(fail_status_read=True)
     _wire(monkeypatch, db)
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=False, authorization="Bearer t"))
+        asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=False, audience=None, authorization="Bearer t"))
     assert exc.value.status_code == 500
     assert db.writes == []
 
-    res = asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=True, authorization="Bearer t"))
+    res = asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=True, audience=None, authorization="Bearer t"))
     assert "Chưa kiểm được đề đã cất hay chưa." in res["warnings"]
     assert db.writes == []
 
@@ -225,7 +225,7 @@ def test_dry_run_on_archived_has_no_contradictory_overwrite_warning(monkeypatch)
     db = _archived_db(with_replacement=True)
     _wire(monkeypatch, db, mock_dup=False)
 
-    res = asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=True, authorization="Bearer t"))
+    res = asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=True, audience=None, authorization="Bearer t"))
     assert res["validation_errors"] == []
     assert "Mã này là bản đã cất. Hãy dùng mã khác, hoặc nhập vào bản đang dùng: RDG-730-NEW." in res["warnings"]
     assert not any("ghi đè đề này" in w for w in res["warnings"]), res["warnings"]
@@ -249,7 +249,7 @@ def test_dry_run_on_archived_has_no_contradictory_overwrite_warning(monkeypatch)
 def test_published_and_draft_reimport_succeed_as_before(monkeypatch, status):
     db = _FakeDB(tests=[{"id": OLD_UUID, "test_id": "RDG-730", "status": status, "time_limit_minutes": 60}])
     _wire(monkeypatch, db)
-    res = asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=False, authorization="Bearer t"))
+    res = asyncio.run(ar.import_reading_content(file=_upload("test.md"), dry_run=False, audience=None, authorization="Bearer t"))
     assert res["action"] == "updated"
     assert ("reading_tests", "update") in db.writes
 

@@ -371,14 +371,29 @@ def _mirror_outcome(result: Optional[dict]) -> dict:
 def _precheck_mirror(exam: dict, rows: list[dict]) -> None:
     """Run assign()'s own refusals before anything is written (CR R2)."""
     servable = set(assign_svc.servable_skills(exam))
+    from services.mock_exam_service import writing_tasks_set
+    new_writing: list[str] = []
+    if not writing_tasks_set(exam) and any(
+        "writing" in (r.get("skills") or ()) and r.get("user_id") for r in rows
+    ):
+        existing = assign_svc._existing_assignment_skills(exam["id"])
+        new_writing = assign_svc.missing_new_writing_users(exam, rows, existing)
+    new_writing_set = set(new_writing)
     for row in rows:
         assignable = [s for s in row.get("skills") or [] if s in _ASSIGNABLE]
         if not assignable:
             continue
+        uid_str = str(row.get("user_id") or "")
         if set(assignable) - servable:
             raise AudienceError("skill_not_servable",
                                 "Kỳ thi chưa có đề cho một kỹ năng đã chọn.",
                                 student_id=row.get("student_id"))
+        if uid_str and uid_str in new_writing_set:
+            raise AudienceError(
+                "skill_not_servable",
+                str(assign_svc.unservable_skill_error(exam, exam.get("id"), {"writing": new_writing})),
+                student_id=row.get("student_id"),
+            )
         try:
             assign_svc._validate_window(row.get("open_from"), row.get("open_until"))
         except assign_svc.InvalidWindowError as exc:
