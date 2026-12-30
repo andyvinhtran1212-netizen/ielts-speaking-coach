@@ -1,5 +1,6 @@
 """Actual route boundaries with fake DB/AI; no production content or requests."""
 import asyncio
+import json
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -177,6 +178,8 @@ def test_actual_grade_routes_never_observe_before_authorization(monkeypatch, cap
 @pytest.mark.parametrize("failed", [False, True])
 def test_real_admin_grade_routes_observe_after_canonical_updates(monkeypatch, capture, route, failed):
     session, question, response = data(full=True)
+    # Admin repair routes reject an active in_progress Full Test (Mục 743 Bản 1.2).
+    session["status"] = "grading_failed"
     db = _DB(sessions=[session], questions=[question], responses=[response])
     monkeypatch.setattr(admin, "supabase_admin", db)
     monkeypatch.setattr(admin, "require_admin", AsyncMock(return_value={"email": "admin@example.test"}))
@@ -230,7 +233,8 @@ def test_full_response_route_saves_failed_grade_then_records_soft_failure(monkey
     monkeypatch.setattr(grading, "_record_progress_mark", lambda *args: None)
     transcript = "This is a private synthetic answer about visiting a library with my friends to read books every weekend."
     monkeypatch.setattr(grading, "transcribe_from_bytes", AsyncMock(return_value={
-        "transcript": transcript, "duration_seconds": 20, "confidence": 0.9, "segments": [],
+        "transcript": transcript, "duration_seconds": 20, "confidence": 0.9,
+        "segments": [{"start": 0.0, "end": 20.0, "text": transcript, "avg_logprob": -0.2, "no_speech_prob": 0.01}],
     }))
     monkeypatch.setattr(grading.claude_grader, "grade_response", AsyncMock(side_effect=RuntimeError("private provider failure")))
     monkeypatch.setattr(grading, "get_judge", lambda: SimpleNamespace(judge=AsyncMock(return_value=None)))
@@ -248,6 +252,8 @@ def test_full_response_route_saves_failed_grade_then_records_soft_failure(monkey
     assert result["_error"] == "Chấm điểm AI đang tạm gián đoạn. Bản ghi âm và transcript của bạn đã được lưu."
     assert result["response_id"] == response["id"]
     writes = [payload for table, action, payload in db.calls if table == "responses" and action == "update"]
+    assert json.loads(writes[-1]["transcript_logprobs"]) == [
+        {"start": 0.0, "end": 20.0, "avg_logprob": -0.2, "no_speech_prob": 0.01}]   # never the spoken words
     assert writes[-1]["grading_status"] == "failed" and writes[-1]["overall_band"] is None
     if enabled:
         assert writes_at_observation == writes

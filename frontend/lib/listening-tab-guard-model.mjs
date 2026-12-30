@@ -10,7 +10,7 @@
 import { createTabGuard } from './exam-room/tab-guard.mjs';
 
 /**
- * @typedef {'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported'} ListeningTabState
+ * @typedef {'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'load-failed' | 'unsupported'} ListeningTabState
  */
 
 /**
@@ -79,6 +79,7 @@ export function createListeningTabGuardController(options) {
     try { onChange({ state: currentState, refused }); } catch { /* listener errors never break guard */ }
   };
 
+  /** @type {ReturnType<typeof createTabGuard>} */
   const guard = createTabGuard({
     surface: 'listening',
     attemptKey,
@@ -91,7 +92,9 @@ export function createListeningTabGuardController(options) {
       return reloadFromServer();
     },
     onChange: (next) => {
-      if (next === 'read-only' || next === 'stuck') behind = true;
+      // `pending` after writing: the browser took the lock while the page was away, and another tab may have written since.
+      if (next === 'read-only' || next === 'stuck' || next === 'load-failed'
+        || (next === 'pending' && currentState !== 'pending') || guard.waitedForOwn) behind = true;
       // On initial entry (`!behind`), `becomeWriter` runs only after this tab already
       // holds the exclusive lock/token and `reloadFromServer` is a synchronous no-op.
       const resolved = next === 'acquiring' && !behind ? 'writer' : next;
@@ -156,6 +159,10 @@ export function createListeningTabGuardController(options) {
     },
     reload() {
       guard.reload();
+    },
+    /** The room is closing but still saving: the same page may enter again before `stop()`. */
+    leaving() {
+      guard.leaving();
     },
     stop() {
       guard.stop();

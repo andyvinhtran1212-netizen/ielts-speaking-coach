@@ -28,6 +28,7 @@ import {
   dateText,
   holdHours,
   isEarlyRenewal,
+  isPastDue,
   normalizeOrder,
   pollsStatus,
   rawAccountNo,
@@ -50,6 +51,12 @@ import styles from './enroll-order.module.css';
 /** FR-040: ask again every 20 s while the tab is visible, at most 30 min. */
 export const POLL_MS = 20_000;
 export const POLL_LIMIT_MS = 30 * 60_000;
+/** ORDER-TRANSFER-SCREEN-STALE-1: least time between two reads on coming back to the tab. */
+export const RETURN_READ_GAP_MS = 5_000;
+/** The server closes overdue orders every 5 minutes, so the read at `payBy` is usually too early to see it. */
+export const AFTER_HOLD_MS = 6 * 60_000;
+/** The longest delay a browser timer holds; a later deadline is waited for in steps. */
+const TIMER_MAX_MS = 2 ** 31 - 1;
 const COPIED_MS = 3_000;
 
 const resolve = (href: string) => liveHref({ href, today: null });
@@ -57,6 +64,8 @@ const ORDERS = resolve('/account/orders') ?? '/account/orders';
 
 type ApiError = { status?: number; detail?: { error_code?: string } | string };
 const statusOf = (e: unknown) => (e && typeof e === 'object' ? (e as ApiError).status ?? null : null);
+const MOVED_ON = 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.';
+const MOVED_ON_UNREAD = 'Đơn vừa đổi trạng thái nhưng trang chưa tải lại được. Bạn tải lại trang nhé.';
 const codeOf = (e: unknown) => {
   const detail = e && typeof e === 'object' ? (e as ApiError).detail : null;
   return detail && typeof detail === 'object' ? detail.error_code ?? null : null;
@@ -145,6 +154,15 @@ function OrderContent({
     else if (!quiet) setLoad({ kind: 'error' });
   }, [notFoundHref]);
 
+  // The router keeps this page's state while the learner is on another route.
+  // Coming back is a new visit: an old notice, an open question or a send that
+  // leaving cut off must not still be there.
+  useEffect(() => {
+    setMessage(null);
+    setConfirmCancel(false);
+    setBusy(null);
+  }, []);
+
   useEffect(() => {
     const abort = new AbortController();
     alive.current = abort;
@@ -203,6 +221,58 @@ function OrderContent({
     };
   }, [polling, read, show]);
 
+  // ORDER-TRANSFER-SCREEN-STALE-1 (item 940): the learner leaves screen 2 for the
+  // bank app, and meanwhile the order can be confirmed or expire. Coming back to
+  // the tab reads it once. Screen 2 left open also reads when `payBy` passes and
+  // once more after the server has closed overdue orders (item 951). An expired
+  // order is read on coming back too: admin can still confirm it. So is one that
+  // needs more money (item 1041), but only once its 20 s polling has run out: a
+  // learner back from the bank app must not be told to pay a shortfall already settled.
+  const orderStatus = order?.status ?? null;
+  const payBy = orderStatus === 'awaiting_transfer' ? order?.payBy ?? null : null;
+  const lastReturnRead = useRef(-Infinity);
+  const rereads = (orderStatus === 'awaiting_transfer' || orderStatus === 'expired' || orderStatus === 'needs_info') && !busy;
+  useEffect(() => {
+    if (!rereads) return undefined;
+    let pending: AbortController | undefined;
+    const timers = new Map<number, ReturnType<typeof setTimeout>>();
+    const reread = async () => {
+      pending?.abort();
+      const request = new AbortController();
+      pending = request;
+      const next = await read(request.signal);
+      // A button pressed meanwhile answers for the order, not this older read.
+      if (request.signal.aborted || inFlight.current) return;
+      show(next, true);
+      if (next && next !== 'missing' && next.status !== orderStatus) {
+        setConfirmCancel(false);
+        setMessage({ kind: 'warning', text: MOVED_ON });
+      }
+    };
+    const onVisible = () => {
+      // Until the limit the polling effect answers a return by itself.
+      if (orderStatus === 'needs_info' && Date.now() - opened.current < POLL_LIMIT_MS) return;
+      if (document.visibilityState !== 'visible' || Date.now() - lastReturnRead.current < RETURN_READ_GAP_MS) return;
+      lastReturnRead.current = Date.now();
+      void reread();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const waitUntil = (at: number) => {
+      const left = at - Date.now();
+      timers.set(at, setTimeout(() => {
+        if (left > TIMER_MAX_MS) waitUntil(at);
+        else void reread();
+      }, Math.min(left, TIMER_MAX_MS)));
+    };
+    const deadline = payBy ? Date.parse(payBy) : NaN;
+    for (const at of [deadline, deadline + AFTER_HOLD_MS]) if (at > Date.now()) waitUntil(at);
+    return () => {
+      pending?.abort();
+      timers.forEach((timer) => clearTimeout(timer));
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [orderStatus, payBy, read, rereads, show]);
+
   // FR-055: carried credits come from G04's course list, matched to this order's entitlement.
   const unlockedSlug = screen === 'unlocked' ? order?.slug ?? null : null;
   const unlockedExpiresAt = screen === 'unlocked' ? order?.entitlementExpiresAt ?? null : null;
@@ -243,7 +313,7 @@ function OrderContent({
         if (signal.aborted) return false;
         acted.current = !!latest && latest !== 'missing';
         show(latest, true);
-        setMessage({ kind: 'warning', text: 'Đơn đăng ký này vừa đổi trạng thái. Trang đã cập nhật.' });
+        setMessage({ kind: 'warning', text: latest ? MOVED_ON : MOVED_ON_UNREAD });
       } else if (codeOf(error) === 'invalid_note') {
         setMessage({ kind: 'error', text: 'Ghi chú cần ít nhất 3 ký tự.' });
       } else {
@@ -422,6 +492,22 @@ function CopyRow({ label, shown, raw, statusId }: { label: string; shown: string
   );
 }
 
+/** The account rows with the amount to send: the tuition on screen 2, the shortfall in `NeedsInfo`. */
+function TransferRows({ transfer: t, amount, amountLabel }: {
+  transfer: NonNullable<EnrollOrder['transfer']>; amount: number; amountLabel: string;
+}) {
+  const base = useId();
+  return (
+    <dl className={styles.copyList}>
+      {t.bankName ? <CopyRow label="Ngân hàng" shown={t.bankName} statusId={`${base}-bank`} /> : null}
+      <CopyRow label="Số tài khoản" shown={t.accountNo} raw={rawAccountNo(t.accountNo)} statusId={`${base}-acct`} />
+      {t.accountName ? <CopyRow label="Chủ tài khoản" shown={t.accountName} statusId={`${base}-name`} /> : null}
+      <CopyRow label={amountLabel} shown={vnd(amount) ?? String(amount)} raw={rawAmount(amount)} statusId={`${base}-amount`} />
+      <CopyRow label="Nội dung" shown={t.memo} raw={t.memo} statusId={`${base}-memo`} />
+    </dl>
+  );
+}
+
 function ManualTransfer({ order }: { order: EnrollOrder }) {
   const base = useId();
   const t = order.transfer;
@@ -435,13 +521,7 @@ function ManualTransfer({ order }: { order: EnrollOrder }) {
   return (
     <section className={styles.block} aria-labelledby={`${base}-manual`}>
       <h2 id={`${base}-manual`} className={styles.blockTitle}>Chuyển khoản theo thông tin này</h2>
-      <dl className={styles.copyList}>
-        {t.bankName ? <CopyRow label="Ngân hàng" shown={t.bankName} statusId={`${base}-bank`} /> : null}
-        <CopyRow label="Số tài khoản" shown={t.accountNo} raw={rawAccountNo(t.accountNo)} statusId={`${base}-acct`} />
-        {t.accountName ? <CopyRow label="Chủ tài khoản" shown={t.accountName} statusId={`${base}-name`} /> : null}
-        <CopyRow label="Số tiền" shown={vnd(t.amount) ?? String(t.amount)} raw={rawAmount(t.amount)} statusId={`${base}-amount`} />
-        <CopyRow label="Nội dung" shown={t.memo} raw={t.memo} statusId={`${base}-memo`} />
-      </dl>
+      <TransferRows transfer={t} amount={t.amount} amountLabel="Số tiền" />
       <div className={styles.rules}>
         <p className={styles.rule}>Ghi đúng nội dung chuyển khoản: {t.memo}</p>
         <p>Mã đơn là cách duy nhất để biết khoản tiền này của bạn. Không thêm tên khoá, không viết tắt.</p>
@@ -518,6 +598,29 @@ function TransferNoteDisclosure({
   );
 }
 
+/** `isPastDue`, turning true by itself while the page is open. */
+function usePastDue(order: EnrollOrder): boolean {
+  const [, again] = useState(0);
+  const pastDue = isPastDue(order);
+  const { payBy } = order;
+  useEffect(() => {
+    if (pastDue || !payBy) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+      const left = Date.parse(payBy) - Date.now();
+      // Asked again when the timer fires: it can come a moment early on this clock.
+      if (left > 0) timer = setTimeout(wait, Math.min(left, TIMER_MAX_MS));
+      else again((n) => n + 1);
+    };
+    wait();
+    // A phone can hold back the timer of a hidden tab.
+    const onVisible = () => again((n) => n + 1);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [pastDue, payBy]);
+  return pastDue;
+}
+
 function TransferScreen({ order, email, busy, onReport, onCancel }: {
   order: EnrollOrder; email: string | null; busy: string | null; onReport: (note?: string) => void; onCancel: () => void;
 }) {
@@ -525,29 +628,67 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
   const reportNoteId = useId();
   const payBy = whenText(order.payBy);
   const hours = holdHours(order);
+  // Item 1284: past the hold time nothing here asks for money any more. Who has
+  // already paid can still say so, so the note and the report button stay as they are.
+  const pastDue = usePastDue(order);
+  const canReport = pastDue || Boolean(order.transfer);
   return (
     <>
-      <Header eyebrow={`${order.title} · Thanh toán`} title={`Chuyển khoản cho đơn ${order.code}`}>
-        {email ? <p className={styles.lead}>Thông tin chuyển khoản này cũng được gửi tới {email}, kèm đường dẫn quay lại trang này.</p> : null}
+      <Header eyebrow={pastDue ? order.title : `${order.title} · Thanh toán`} title={pastDue ? `Đơn ${order.code}` : `Chuyển khoản cho đơn ${order.code}`}>
+        {email && !pastDue ? <p className={styles.lead}>Thông tin chuyển khoản này cũng được gửi tới {email}, kèm đường dẫn quay lại trang này.</p> : null}
       </Header>
       {payBy ? (
-        <p className={styles.hold}>
-          <strong>Đơn đang được giữ tới {payBy}</strong>
-          {hours ? ` · ${hours} giờ kể từ lúc tạo.` : '.'} Quá hạn mà chưa báo chuyển khoản thì đơn hết hạn; nếu sau đó khoản chuyển đúng mã đơn tới nơi, đơn tự mở lại.
+        <p className={styles.hold} role="status">
+          {pastDue ? (
+            <>
+              <strong>Đơn đã hết thời gian giữ lúc {payBy}.</strong> Đừng chuyển khoản mới cho đơn này.
+              Nếu bạn chưa chuyển thì không cần làm gì, đơn sẽ tự đóng.
+            </>
+          ) : (
+            <>
+              <strong>Đơn đang được giữ tới {payBy}</strong>
+              {hours ? ` · ${hours} giờ kể từ lúc tạo.` : '.'} Quá hạn mà chưa báo chuyển khoản thì đơn hết hạn; nếu sau đó khoản chuyển đúng mã đơn tới nơi, đơn tự mở lại.
+            </>
+          )}
         </p>
       ) : null}
-      <ManualTransfer order={order} />
-      <TransferNoteDisclosure note={note} onChange={setNote} disabled={!order.transfer || busy !== null} />
+      {pastDue ? null : <ManualTransfer order={order} />}
+      <TransferNoteDisclosure note={note} onChange={setNote} disabled={!canReport || busy !== null} />
       <div className={styles.actions}>
         <div className={styles.report}>
-          <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!order.transfer} aria-describedby={reportNoteId}>
+          <Button variant="primary" onClick={() => onReport(note)} loading={busy === 'report-transfer'} loadingLabel="Đang gửi…" disabled={!canReport} aria-describedby={reportNoteId}>
             Tôi đã chuyển khoản
           </Button>
-          <p id={reportNoteId} className={styles.note}>Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.</p>
+          <p id={reportNoteId} className={styles.note}>
+            {pastDue
+              ? 'Nếu bạn đã chuyển khoản, bấm nút này để admin đối chiếu. Khoá chưa mở ngay.'
+              : 'Bấm sau khi ngân hàng báo thành công. Nút này báo admin đối chiếu, chưa mở khoá ngay.'}
+          </p>
         </div>
         <Button variant="secondary" onClick={onCancel} disabled={busy !== null}>Huỷ đơn này</Button>
       </div>
     </>
+  );
+}
+
+/**
+ * ORDER-UNDERPAID-NO-ACCOUNT-1 (item 1041): where to send the missing part.
+ * `transfer.amount` and the server's QR always carry the full tuition, so
+ * neither is used here.
+ */
+function ShortfallTransfer({ order, missing, sent }: { order: EnrollOrder; missing: number; sent: boolean }) {
+  const titleId = useId();
+  const t = order.transfer;
+  if (!t) {
+    return <p>Chưa có thông tin tài khoản nhận trên trang này. Bạn hỏi chúng tôi ở phần hỗ trợ bên dưới trước khi chuyển.</p>;
+  }
+  return (
+    <section aria-labelledby={titleId}>
+      <h3 id={titleId} className={styles.subTitle}>Chuyển phần còn thiếu theo thông tin này</h3>
+      <TransferRows transfer={t} amount={missing} amountLabel="Số tiền còn thiếu" />
+      <p className={styles.rule}>Ghi đúng nội dung chuyển khoản: {t.memo}.</p>
+      {sent ? null : <p>Đã chuyển phần này rồi thì đừng chuyển lại, bấm &ldquo;Tôi đã bổ sung&rdquo; bên dưới.</p>}
+    </section>
   );
 }
 
@@ -573,6 +714,7 @@ function NeedsInfo({ order, email, busy, onSupplement }: {
       <>
         <p>Đã nhận {vnd(short.received)}, đơn cần {vnd(short.tuition)}, còn thiếu <strong>{vnd(short.missing)}</strong>.</p>
         <p>Chuyển thêm phần còn thiếu với cùng nội dung {order.code}{until ? ` trước ${until}` : ''}; khoá mở khi đủ.</p>
+        <ShortfallTransfer order={order} missing={short.missing} sent={sent} />
       </>
     );
   } else if (order.infoKind === 'not_found') {

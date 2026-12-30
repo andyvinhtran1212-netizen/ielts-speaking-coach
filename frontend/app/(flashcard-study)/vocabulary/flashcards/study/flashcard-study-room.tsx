@@ -50,6 +50,9 @@ export function drillSourceLabel(sourceType: unknown): string {
 export type DrillSaveFailure = 'retry' | 'gone' | 'quota' | 'refused';
 
 export const DRILL_SAVE_ERROR = 'Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.';
+/** The next card waits for this one's rating, so the shared "vẫn có thể làm tiếp" would be untrue here. */
+export const DRILL_OFFLINE = 'Mất kết nối mạng. Đánh giá sẽ được lưu khi có mạng, rồi bạn học tiếp.';
+export const DRILL_BACK_ONLINE = 'Đã kết nối lại.';
 export const DRILL_SAVE_COPY: Record<DrillSaveFailure, string> = {
   retry: DRILL_SAVE_ERROR,
   gone: 'Từ này không còn trong sổ từ của bạn.',
@@ -346,11 +349,14 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   // A rating waiting for the server (sending, failed or behind an expired
   // session) is unsaved work: the bar says so and reload/leave are guarded.
   const unsaved = props.hasPending || props.busy ? 1 : 0;
-  // "Chưa lưu" without a second retry button: the card's own "Thử lưu lại" is it.
+  // A failed rating goes again by itself only once, when the network comes back (or on
+  // sign-in after an expired session), so it says "Chưa lưu được." No retry button on
+  // the bar: the card's own "Thử lưu lại" is the only one.
+  const failed = props.hasPending && failure !== null && props.session === 'active';
   const saveStatus: ExamRoomSaveStatus = props.busy
     ? { state: 'saving' }
-    // The bar's words are "đang thử lại": not for a rating the server turned down, which only the card's notice explains.
-    : unsaved > 0 && !canSkip ? { state: 'retrying', unsaved } : { state: 'idle' };
+    // Nor for a rating the server turned down: only the card's notice explains that one.
+    : unsaved > 0 && !canSkip ? { state: failed ? 'failed' : 'retrying', unsaved } : { state: 'idle' };
   return (
     <>
       <ExamRoomShell
@@ -360,6 +366,11 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
         title={props.title}
         subtitle={phone ? undefined : counter}
         saveStatus={saveStatus}
+        connectionCopy={!publicMode && phase === 'active' ? {
+          offline: DRILL_OFFLINE,
+          // The server answered but did not keep this rating: "đã được lưu" would be untrue.
+          online: failure ? DRILL_BACK_ONLINE : undefined,
+        } : undefined}
         layout={{ kind: 'single', body: <div className={styles.body}>{body}</div> }}
         exit={{ href: props.returnHref, flush: props.flush, losesWork: () => unsaved > 0 }}
         ownerKey={props.ownerKey}

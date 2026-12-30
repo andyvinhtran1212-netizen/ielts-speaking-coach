@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
 import time
+import weakref
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from fastapi import (
@@ -32,6 +34,20 @@ from ._common import (
 
 
 # ── Content audit (verify + fix in place, no re-import) ──────────────────────
+
+_ASSEMBLY_LOCK = threading.Lock()
+
+# Reading a test's audio columns, storing the file and writing those columns
+# must not interleave with another change to the same test's audio.
+_test_audio_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+def _test_audio_lock(test_id: str) -> asyncio.Lock:
+    lock = _test_audio_locks.get(test_id)
+    if lock is None:
+        lock = _test_audio_locks[test_id] = asyncio.Lock()
+    return lock
+
 
 def _fetch_test_audit_rows(test_id: str) -> tuple[dict, list[dict], list[dict]]:
     """Fetch a test + its content + exercises (FULL payload incl. answers — admin
@@ -178,6 +194,13 @@ async def admin_get_test_audit(
     if saved:
         saved = {**saved, "issues": listening_audit_svc.with_issue_sources(saved.get("issues"))}
     # Editor view — the fields the audit-detail page renders + edits inline.
+    def _divergent_why_correct(q: dict) -> str | None:
+        sol = q.get("solution")
+        why = sol.get("why_correct") if isinstance(sol, dict) else None
+        if isinstance(why, str) and why.strip() and why != (q.get("notes") or ""):
+            return why
+        return None
+
     editor_sections = [{
         "section_num": s["section_num"],
         "content_id":  s["content_id"],
@@ -196,6 +219,7 @@ async def admin_get_test_audit(
             "trap_mechanisms": q["trap_mechanisms"],
             "solution":      q["notes"],
             "audio_window":  q["audio_window"],
+            **({"why_correct": wc} if (wc := _divergent_why_correct(q)) is not None else {}),
         } for q in s["questions"]],
     } for s in h["sections"]]
     return {
@@ -520,8 +544,12 @@ async def admin_edit_exercise_question(
             questions[q_idx] = q_obj
         changed.append("options")
 
+    orig_answer = None
+    orig_alternatives = None
     if a_idx is not None:
         ans = dict(answers[a_idx])
+        orig_answer = ans.get("answer")
+        orig_alternatives = ans.get("alternatives")
         if body.answer is not None:
             ans["answer"] = body.answer; changed.append("answer")
         if body.alternatives is not None:
@@ -619,6 +647,22 @@ async def admin_edit_exercise_question(
                 f"Đáp án nằm ngoài lựa chọn cho câu {clip_user_value(bad_q_nums, 64)}: {clip_user_value(details, 200)}.",
             )
 
+    if payload.get("template_kind") == "mcq_multi" and a_idx is not None:
+        answer_changed = body.answer is not None and body.answer != orig_answer
+        alts_changed = (
+            body.alternatives is not None
+            and (body.alternatives or []) != (orig_alternatives or [])
+        )
+        edited_ans = answers[a_idx]
+        if edited_ans.get("scoring") != "self_check" and (answer_changed or alts_changed):
+            form_err = listening_fulltest_import.mcq_multi_answer_form_error(
+                edited_ans.get("answer"),
+                edited_ans.get("alternatives"),
+                len(answers),
+            )
+            if form_err:
+                raise HTTPException(422, form_err)
+
     payload["questions"] = questions
     payload["answers"] = answers
 
@@ -630,6 +674,14 @@ async def admin_edit_exercise_question(
             cur["answer"] = body.answer
         sols[str(q_num)] = cur
         payload["solutions"] = sols
+    elif body.answer is not None:
+        sols_raw = payload.get("solutions")
+        if isinstance(sols_raw, dict) and isinstance(sols_raw.get(str(q_num)), dict):
+            sols = dict(sols_raw)
+            cur = dict(sols[str(q_num)])
+            cur["answer"] = body.answer
+            sols[str(q_num)] = cur
+            payload["solutions"] = sols
 
     if "audio_window" in body.model_fields_set:
         wins = dict(payload.get("audio_windows") or {})
@@ -758,27 +810,31 @@ async def admin_upload_test_full_audio(
         audio, listening_audio.FULL_AUDIO_MAX_BYTES,
         lambda _size: upload_error("listening-audio", 413, max_bytes=listening_audio.FULL_AUDIO_MAX_BYTES))
 
-    result = listening_audio.validate_full_audio(data)
+    result = await asyncio.to_thread(listening_audio.validate_full_audio, data)
     if result["errors"]:
         raise HTTPException(422, "; ".join(result["errors"]))
 
-    storage_path = f"tests/{test_id}/full.mp3"
-    await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
+    async with _test_audio_lock(test_id):
+        # The row read before the check may be stale: other requests run meanwhile.
+        test = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
-    update: dict = {
-        "full_audio_storage_path":     storage_path,
-        "full_audio_duration_seconds": result["duration_seconds"],
-        "full_audio_size_bytes":       result["size_bytes"],
-    }
-    if not test.get("audio_assembly_mode"):
-        update["audio_assembly_mode"] = "full_premixed"
+        storage_path = f"tests/{test_id}/full.mp3"
+        await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
 
-    (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
-        .update(update)
-        .eq("id", test_id)
-        .execute())
-    )
+        update: dict = {
+            "full_audio_storage_path":     storage_path,
+            "full_audio_duration_seconds": result["duration_seconds"],
+            "full_audio_size_bytes":       result["size_bytes"],
+        }
+        if not test.get("audio_assembly_mode"):
+            update["audio_assembly_mode"] = "full_premixed"
+
+        (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
+            .update(update)
+            .eq("id", test_id)
+            .execute())
+        )
 
     signed = None
     try:
@@ -830,58 +886,62 @@ async def admin_upload_test_section_audio(
         audio, listening_audio.SECTION_AUDIO_MAX_BYTES,
         lambda _size: upload_error("listening-audio", 413, max_bytes=listening_audio.SECTION_AUDIO_MAX_BYTES))
 
-    result = listening_audio.validate_section_audio(data)
+    result = await asyncio.to_thread(listening_audio.validate_section_audio, data)
     if result["errors"]:
         raise HTTPException(422, "; ".join(result["errors"]))
 
-    # Locate the section content row.
-    sec_res = (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
-        .select("id")
-        .eq("test_id", test_id)
-        .eq("section_num", section_num)
-        .limit(1)
-        .execute())
-    )
-    if not sec_res.data:
-        raise HTTPException(
-            404,
-            f"Section {section_num} row missing — test này chưa có content row "
-            f"cho section đó. Import lại đề (import-fulltest) trước khi upload.",
-        )
-    content_id = sec_res.data[0]["id"]
+    async with _test_audio_lock(test_id):
+        # The row read before the check may be stale: other requests run meanwhile.
+        test = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
-    storage_path = f"tests/{test_id}/section-{section_num}.mp3"
-    await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
-
-    (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
-        .update({
-            "audio_storage_path":     storage_path,
-            "audio_duration_seconds": result["duration_seconds"],
-            "audio_size_bytes":       result["size_bytes"],
-        })
-        .eq("id", content_id)
-        .execute())
-    )
-
-    tests_update: dict = {}
-    if not test.get("audio_assembly_mode"):
-        tests_update["audio_assembly_mode"] = "parts_only"
-    # Any section change invalidates the cached assembled audio. We
-    # don't delete the file (preserve history) but null the path so the
-    # assemble endpoint re-renders on next click.
-    if test.get("assembled_audio_storage_path"):
-        tests_update["assembled_audio_storage_path"] = None
-        tests_update["assembled_audio_generated_at"] = None
-
-    if tests_update:
-        (
-            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
-            .update(tests_update)
-            .eq("id", test_id)
+        # Locate the section content row.
+        sec_res = (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
+            .select("id")
+            .eq("test_id", test_id)
+            .eq("section_num", section_num)
+            .limit(1)
             .execute())
         )
+        if not sec_res.data:
+            raise HTTPException(
+                404,
+                f"Section {section_num} row missing — test này chưa có content row "
+                f"cho section đó. Import lại đề (import-fulltest) trước khi upload.",
+            )
+        content_id = sec_res.data[0]["id"]
+
+        storage_path = f"tests/{test_id}/section-{section_num}.mp3"
+        await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, data))
+
+        (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
+            .update({
+                "audio_storage_path":     storage_path,
+                "audio_duration_seconds": result["duration_seconds"],
+                "audio_size_bytes":       result["size_bytes"],
+            })
+            .eq("id", content_id)
+            .execute())
+        )
+
+        tests_update: dict = {}
+        if not test.get("audio_assembly_mode"):
+            tests_update["audio_assembly_mode"] = "parts_only"
+        # Any section change invalidates the cached assembled audio. We
+        # don't delete the file (preserve history) but null the path so the
+        # assemble endpoint re-renders on next click.
+        if test.get("assembled_audio_storage_path"):
+            tests_update["assembled_audio_storage_path"] = None
+            tests_update["assembled_audio_generated_at"] = None
+
+        if tests_update:
+            (
+                await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
+                .update(tests_update)
+                .eq("id", test_id)
+                .execute())
+            )
 
     return {
         "content_id":             content_id,
@@ -954,6 +1014,8 @@ async def admin_assemble_test_audio(
         except Exception:                                                   # pragma: no cover
             pass
 
+    start_updated_at = {r["id"]: r.get("updated_at") for r in rows}
+
     # Download the 4 section audios from storage.
     section_audios: list[bytes] = []
     narrator_intros: list[Any] = []
@@ -976,35 +1038,69 @@ async def admin_assemble_test_audio(
     voice_id = (body.narrator_voice_id or listening_audio.DEFAULT_NARRATOR_VOICE).strip()
     model    = (body.narrator_model or listening_audio.DEFAULT_NARRATOR_MODEL).strip()
 
+    def _run_assembly_locked():
+        if not _ASSEMBLY_LOCK.acquire(blocking=False):
+            return ("busy", None)
+        try:
+            return ("ok", listening_audio.assemble_test_audio(
+                section_audios, narrator_intros,
+                narrator_voice_id=voice_id, narrator_model=model,
+            ))
+        finally:
+            _ASSEMBLY_LOCK.release()
+
     try:
-        assembly = listening_audio.assemble_test_audio(
-            section_audios, narrator_intros,
-            narrator_voice_id=voice_id, narrator_model=model,
-        )
-    except Exception as exc:
+        status, assembly = await asyncio.to_thread(_run_assembly_locked)
+    except Exception:
         logger.exception("Assembly failed for test %s", test_id)
         raise HTTPException(
             500,
             "Assembly thất bại. Kiểm tra ffmpeg + ElevenLabs quota.",
         ) from None
+    if status == "busy":
+        raise HTTPException(
+            409,
+            "Đang ghép một đề, thử lại sau vài phút.",
+        )
 
-    storage_path = f"tests/{test_id}/assembled.mp3"
-    await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, assembly.mp3_bytes))
+    async with _test_audio_lock(test_id):
+        # Re-read under the lock: until the last write no other request can replace a
+        # part or switch the mode.
+        latest_res = await asyncio.to_thread(lambda: (
+            supabase_admin.table("listening_content")
+            .select("id,updated_at")
+            .eq("test_id", test_id)
+            .execute()
+        ))
+        if {r["id"]: r.get("updated_at") for r in (latest_res.data or [])} != start_updated_at:
+            raise HTTPException(
+                409,
+                "Có phần vừa được thay, bấm ghép lại.",
+            )
+        current = await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
+        if current.get("audio_assembly_mode") != test.get("audio_assembly_mode"):
+            raise HTTPException(
+                409,
+                "Kiểu âm thanh của đề vừa được đổi, bấm ghép lại nếu vẫn cần.",
+            )
 
-    from datetime import datetime, timezone
-    now_iso = datetime.now(timezone.utc).isoformat()
+        storage_path = f"tests/{test_id}/assembled.mp3"
+        await asyncio.to_thread(lambda: _upload_audio_to_bucket(storage_path, assembly.mp3_bytes))
 
-    (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
-        .update({
-            "assembled_audio_storage_path": storage_path,
-            "assembled_audio_generated_at": now_iso,
-            "cue_points":                   assembly.cue_points,
-            "audio_assembly_mode":          "parts_auto_assembled",
-        })
-        .eq("id", test_id)
-        .execute())
-    )
+        from datetime import datetime, timezone
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
+            .update({
+                "assembled_audio_storage_path": storage_path,
+                "assembled_audio_generated_at": now_iso,
+                "cue_points":                   assembly.cue_points,
+                "audio_assembly_mode":          "parts_auto_assembled",
+            })
+            .eq("id", test_id)
+            .execute())
+        )
 
     return {
         "assembled_audio_storage_path": storage_path,
@@ -1039,14 +1135,16 @@ async def admin_patch_test_audio_mode(
             422, f"mode must be one of {sorted(_AUDIO_ASSEMBLY_MODES)}",
         )
 
-    await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
+    async with _test_audio_lock(test_id):
+        await asyncio.to_thread(lambda: _fetch_test_or_404(test_id))
 
-    (
-        await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
-        .update({"audio_assembly_mode": mode})
-        .eq("id", test_id)
-        .execute())
-    )
+        (
+            await asyncio.to_thread(lambda: supabase_admin.table("listening_tests")
+            .update({"audio_assembly_mode": mode})
+            .eq("id", test_id)
+            .execute())
+        )
+
     return {"id": test_id, "audio_assembly_mode": mode}
 
 
@@ -1325,22 +1423,14 @@ async def admin_delete_map_image(
     exercise_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Sprint 13.5.6 — remove the generated map image so the admin can
-    regenerate with a different model or a refined description. Both
-    the Storage object and the payload metadata are cleared.
+    """Mục 941 · D-1215 — unlink the map image metadata from the exercise payload
+    so the admin can upload a replacement. The Storage object is intentionally
+    kept because in-progress/historical attempt snapshots may still reference it.
     """
     await require_admin(authorization)
     exercise = await asyncio.to_thread(lambda: _fetch_exercise_or_404(exercise_id))
     payload = dict(exercise.get("payload") or {})
     storage_path = payload.get("map_image_storage_path")
-
-    if storage_path:
-        try:
-            await asyncio.to_thread(lambda: supabase_admin.storage.from_(
-                settings.LISTENING_IMAGES_BUCKET
-            ).remove([storage_path]))
-        except Exception as exc:                                              # pragma: no cover
-            logger.warning("[map_image] storage delete failed for %s: %s", storage_path, exc)
 
     cleared = False
     # Sprint 13.5.9.3 — clear the new manual-upload tags too so a
@@ -1362,12 +1452,14 @@ async def admin_delete_map_image(
             cleared = True
 
     if cleared:
-        (
+        res = (
             await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
             .update({"payload": payload})
             .eq("id", exercise_id)
             .execute())
         )
+        if not res.data:
+            raise HTTPException(404, "Exercise not found.")
 
     return {"deleted": True, "had_image": bool(storage_path)}
 

@@ -2,6 +2,7 @@
 
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { anonymousReadingScope, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
@@ -31,7 +32,7 @@ import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/compo
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
-import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
+import { AttemptReviewFlagStatus, reviewFlagsFailed } from '@/components/attempt-review-flag-status';
 import { formatReadingPassage } from '@/lib/reading-passage-presentation.mjs';
 import {
   addSpan,
@@ -417,6 +418,8 @@ function QuestionControl({ question, value, onChange, includePrompt = true }: {
   );
 }
 
+// While a save runs, a question's own status line is for screen readers only: shown, it pushed the next field away from
+// the learner's tap. The bar at the bottom shows the save to everyone, in room of its own.
 function QuestionCard({ question, answer, saveState, flagged, flagReady, current, onAnswer, onFlag, onCurrent }: {
   question: Question;
   answer: string;
@@ -448,7 +451,7 @@ function QuestionCard({ question, answer, saveState, flagged, flagReady, current
             {hasVietnameseLetters(answer) ? TELEX_WARNING_TEXT : ''}
           </p>
         ) : null}
-        {saveState ? <small role="status" aria-live="polite">
+        {saveState ? <small className={saveState === 'failed' ? undefined : 'vh'} role="status" aria-live="polite">
           {saveState === 'pending' ? 'Saving…' : saveState === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
         </small> : null}
       </div>
@@ -487,7 +490,7 @@ type QuestionRunProps = {
 
 function SaveHint({ state }: { state?: 'pending' | 'retrying' | 'failed' }) {
   if (!state) return null;
-  return <small className="reading-next-gap-save" role="status" aria-live="polite">
+  return <small className={state === 'failed' ? 'reading-next-gap-save' : 'vh'} role="status" aria-live="polite">
     {state === 'pending' ? 'Saving…' : state === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
   </small>;
 }
@@ -825,6 +828,7 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
           </div>
           <span className="exam-result-status">Đã nộp</span>
         </header>
+        <ClassLateNote kind="reading" attemptId={attemptId} classWork={!adminPreview && (Boolean(classItem) || from === 'my-class')} />
 
         <section className="exam-result-hero" aria-label="Tổng quan kết quả">
           <div className="exam-result-band">
@@ -2125,6 +2129,8 @@ export function ReadingExamSession() {
   });
   const questionRuns = readingDisplayQuestionRuns(questions) as Question[][];
   const unsavedFailed = [...saveStates.values()].filter((state) => state === 'failed').length;
+  // One message at a time in the bar: answers that are not saved, then review marks that are not, then a save still running.
+  const marksFailed = reviewFlagsFailed(flagApi);
   const unsavedRetrying = [...saveStates.values()].filter((state) => state === 'retrying').length;
   const unsavedPending = [...saveStates.values()].filter((state) => state === 'pending').length;
   const attemptFinished = readingAttemptFinished({ phase, submitOutcome, mockFlushed, closedAttemptId, attempt });
@@ -2974,15 +2980,20 @@ export function ReadingExamSession() {
               </button>
             </div>
           ) : null}
-          {saveStates.size ? <p className="reading-next-save-banner" role="status">
-            {unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}
-            {unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}
-            {unsavedFailed ? `${unsavedFailed} answers have not been saved to the server.` : 'Keep this tab open until saving finishes.'}
-            {unsavedFailed ? <button type="button" onClick={() => coordinatorRef.current?.retryFailed?.()}>Retry</button> : null}
-          </p> : null}
-          {!params?.adminPreview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
           <div className="exam-palette__actions">
             <label className="reading-next-review-toggle"><input type="checkbox" checked={flagged.has(currentQuestion)} disabled={phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => toggleFlag(currentQuestion)} /> Review</label>
+            {/* The slot keeps its height with or without the message, so a save never resizes the question pane. */}
+            <div className="reading-next-save-slot">
+              {saveStates.size ? <p className={marksFailed && !unsavedFailed && !unsavedRetrying ? 'vh' : 'reading-next-save-banner'} role="status">
+                <span>
+                  {unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}
+                  {unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}
+                  {unsavedFailed ? `${unsavedFailed} answers have not been saved to the server.` : 'Keep this tab open until saving finishes.'}
+                </span>
+                {unsavedFailed ? <button type="button" onClick={() => coordinatorRef.current?.retryFailed?.()}>Retry</button> : null}
+              </p> : null}
+              {!params?.adminPreview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} slot={unsavedFailed || unsavedRetrying ? 'behind' : 'free'} /> : null}
+            </div>
             <div className="exam-palette__nav" role="group" aria-label="Previous or next question">
               <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions[0]?.q_num} onClick={(event) => moveQuestion(-1, questionFocusMode(event))}>← Previous</button>
               <button className="exam-palette__nav-btn" type="button" disabled={currentQuestion === test.questions.at(-1)?.q_num} onClick={(event) => moveQuestion(1, questionFocusMode(event))}>Next →</button>

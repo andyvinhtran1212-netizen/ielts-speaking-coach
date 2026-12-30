@@ -214,6 +214,52 @@ describe('flag on: personal stack', () => {
     expect(reviews[1].body).toEqual(reviews[0].body);
   });
 
+  // D-732 / FLASHCARD-ROOM-SAVE-FAILED-COPY-1
+  describe('the bar while a rating is not saved', () => {
+    const bar = () => document.querySelector('[data-tone]')!.textContent;
+    const retryButtons = () => screen.queryAllByRole('button', { name: 'Thử lưu lại' });
+    async function rateOnce(response: typeof reviewResponse) {
+      reviewResponse = response;
+      render(<FlashcardStudyPlayer />);
+      await screen.findByText(/Thẻ 1 trên 2/);
+      fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
+      fireEvent.click(rate('Khó nhớ'));
+    }
+    const down = () => new Response('{}', { status: 500 });
+
+    it('failed: "Chưa lưu được." with one retry button, on the card; retry saves', async () => {
+      await rateOnce(down);
+      await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
+      expect(bar()).toBe('Chưa lưu được.');
+      expect(retryButtons()).toHaveLength(1);
+
+      let answer!: (response: Response) => void;
+      reviewResponse = () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response;
+      fireEvent.click(retryButtons()[0]);
+      await waitFor(() => expect(reviews).toHaveLength(2));
+      expect(bar()).toBe('Đang lưu…');
+      expect(retryButtons()).toHaveLength(0);
+      await act(async () => { answer(new Response(JSON.stringify(receipt(CARD_A)))); });
+      await screen.findByText(/Thẻ 2 trên 2/);
+      expect(bar()).toBe('');
+    });
+
+    it('session expired: still "đang thử lại", because signing in sends it again', async () => {
+      await rateOnce(() => new Response('{}', { status: 401 }));
+      await waitFor(() => expect(bar()).toBe('Chưa lưu được, đang thử lại'));
+      expect(retryButtons().length).toBeLessThanOrEqual(1);
+    });
+
+    it('no save code could be made: nothing is waiting, so the bar stays empty', async () => {
+      vi.stubGlobal('crypto', {});
+      await rateOnce(down);
+      await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
+      expect(reviews).toHaveLength(0);
+      expect(bar()).toBe('');
+      expect(retryButtons()).toHaveLength(0);
+    });
+  });
+
   it('while a rating is unsaved the number keys send nothing; only the retry goes, with the same id', async () => {
     reviewResponse = () => new Response('{}', { status: 500 });
     render(<FlashcardStudyPlayer />);
@@ -311,6 +357,222 @@ describe('flag on: personal stack', () => {
   });
 });
 
+// D-1446 / FLASHCARD-ROOM-RECONNECT-SEND-1 (0066 FR-014)
+describe('flag on: the network comes back', () => {
+  const NETWORK = 'Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.';
+  const SAVED = /Bài của bạn đã được lưu/;
+  const down = () => new Response('{}', { status: 500 });
+  const lost = () => { throw new TypeError('Failed to fetch'); };
+  const accepted = (id: string) => new Response(JSON.stringify(receipt(id)));
+  const offline = () => act(() => { window.dispatchEvent(new Event('offline')); });
+  const online = () => act(async () => { window.dispatchEvent(new Event('online')); });
+  const later = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  const strip = () => document.querySelector('[data-connection-banner]')?.textContent?.replace(/^Cảnh báo/, '') ?? '';
+  const turnAndRate = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
+    fireEvent.click(rate('Khó nhớ'));
+  };
+  /** The next review waits for the returned function to answer it. */
+  const hold = () => {
+    let answer!: (response: Response) => void;
+    reviewResponse = () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response;
+    return (response: Response) => act(async () => { answer(response); });
+  };
+  const open = async () => { render(<FlashcardStudyPlayer />); await screen.findByText(/Thẻ 1 trên 2/); };
+
+  it('sends the unsaved rating once, with its own id, and goes to the next card', async () => {
+    await open();
+    offline();
+    expect(strip()).toBe('Mất kết nối mạng. Đánh giá sẽ được lưu khi có mạng, rồi bạn học tiếp.');
+    reviewResponse = lost;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    reviewResponse = accepted;
+    await online();
+    await screen.findByText(/Thẻ 2 trên 2/);
+    await later();
+    expect(reviews).toHaveLength(2);
+    expect(reviews[1]).toEqual(reviews[0]);
+    expect(strip()).toMatch(SAVED);
+  });
+
+  it('while a rating is on its way: waits for it, and sends nothing more when it is saved', async () => {
+    await open();
+    offline();
+    const answer = hold();
+    turnAndRate();
+    await waitFor(() => expect(reviews).toHaveLength(1));
+    await online();
+    await later();
+    expect(reviews).toHaveLength(1);
+    // Not said before the server has answered.
+    expect(strip()).not.toMatch(SAVED);
+    await answer(accepted(CARD_A));
+    await screen.findByText(/Thẻ 2 trên 2/);
+    expect(strip()).toMatch(SAVED);
+    // That event is used up: a failure on the next card is not sent again by itself.
+    reviewResponse = down;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    await later();
+    expect(reviews).toHaveLength(2);
+  });
+
+  it('while a rating is on its way: when that one fails it goes again exactly once', async () => {
+    await open();
+    offline();
+    const answer = hold();
+    turnAndRate();
+    await waitFor(() => expect(reviews).toHaveLength(1));
+    await online();
+    reviewResponse = down;
+    await answer(down());
+    await waitFor(() => expect(reviews).toHaveLength(2));
+    await screen.findByText(NETWORK);
+    await later();
+    expect(reviews).toHaveLength(2);
+    expect(reviews[1]).toEqual(reviews[0]);
+  });
+
+  it('a resend that fails stops there; the strip never says saved; the next reconnect or the button sends again', async () => {
+    await open();
+    offline();
+    reviewResponse = down;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    await online();
+    await later();
+    expect(reviews).toHaveLength(2);
+    expect(strip()).not.toMatch(SAVED);
+    expect(document.querySelector('[data-tone]')!.textContent).toBe('Chưa lưu được.');
+    offline();
+    await online();
+    await later();
+    expect(reviews).toHaveLength(3);
+    reviewResponse = accepted;
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
+    await screen.findByText(/Thẻ 2 trên 2/);
+    expect(new Set(reviews.map((review) => review.body.client_review_id)).size).toBe(1);
+  });
+
+  it('with nothing waiting it owes nothing: a later 500 is not sent again by itself', async () => {
+    await open();
+    offline();
+    await online();
+    reviewResponse = down;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    await later();
+    expect(reviews).toHaveLength(1);
+  });
+
+  it.each(['button first', 'network first'])('the button and the network in the same moment send one command (%s)', async (order) => {
+    await open();
+    reviewResponse = down;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    const answer = hold();
+    const steps = [
+      () => screen.getByRole('button', { name: 'Thử lưu lại' }).click(),
+      () => { window.dispatchEvent(new Event('online')); },
+    ];
+    await act(async () => { (order === 'button first' ? steps : steps.reverse()).forEach((step) => step()); });
+    await waitFor(() => expect(reviews).toHaveLength(2));
+    await answer(accepted(CARD_A));
+    await screen.findByText(/Thẻ 2 trên 2/);
+    await later();
+    expect(reviews).toHaveLength(2);
+  });
+
+  it('two number keys in the same moment send one rating', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
+    const answer = hold();
+    await act(async () => {
+      for (const key of ['1', '4']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+    await later();
+    expect(reviews.map((review) => review.body.rating)).toEqual(['again']);
+    await answer(accepted(CARD_A));
+  });
+
+  const answered = (status: number, detail: unknown) => () => new Response(JSON.stringify({ detail }), { status });
+  it.each([
+    ['gone', answered(404, 'x'), 'Từ này không còn trong sổ từ của bạn.'],
+    ['refused', answered(422, 'x'), 'Máy chủ không nhận đánh giá này.'],
+    ['quota', answered(429, { error: 'rate_limit_exceeded', exercise_type: 'FLASHCARD' }), /Bạn đã dùng hết lượt ôn hôm nay/],
+  ])('%s: never sent again by itself, and the strip does not say it was saved', async (_name, fail, copy) => {
+    await open();
+    offline();
+    reviewResponse = lost;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    reviewResponse = fail;
+    await online();
+    await screen.findByText(copy);
+    expect(reviews).toHaveLength(2);
+    expect(strip()).toBe('Đã kết nối lại.');
+    offline();
+    await online();
+    await later();
+    expect(reviews).toHaveLength(2);
+    expect(strip()).not.toMatch(SAVED);
+  });
+
+  it('skipping the refused card does not turn the strip into "saved"', async () => {
+    await open();
+    offline();
+    reviewResponse = lost;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    reviewResponse = answered(422, 'x');
+    await online();
+    fireEvent.click(await screen.findByRole('button', { name: 'Bỏ qua thẻ này' }));
+    await screen.findByText(/Thẻ 1 trên 1/);
+    expect(strip()).toBe('Đã kết nối lại.');
+    // The next strip starts over: this rating is saved, so it says so.
+    offline();
+    const answer = hold();
+    turnAndRate();
+    await waitFor(() => expect(reviews).toHaveLength(3));
+    await online();
+    await answer(accepted(CARD_B));
+    await waitFor(() => expect(strip()).toMatch(SAVED));
+  });
+
+  it('an expired session keeps its own way back: one send for one event', async () => {
+    await open();
+    reviewResponse = () => new Response('{}', { status: 401 });
+    turnAndRate();
+    await screen.findByText('Phiên đăng nhập đã hết hạn');
+    expect(reviews).toHaveLength(1);
+    await online();
+    await later();
+    expect(reviews).toHaveLength(2);
+    reviewResponse = accepted;
+    await online();
+    await screen.findByText(/Thẻ 2 trên 2/);
+    expect(reviews).toHaveLength(3);
+  });
+
+  it('a public set keeps the shared words', async () => {
+    openStack('wiki:environment');
+    await open();
+    offline();
+    expect(strip()).toBe('Mất kết nối mạng. Bạn vẫn có thể làm tiếp; bài sẽ được lưu khi có mạng.');
+  });
+
+  it('the summary keeps the shared words', async () => {
+    await open();
+    turnAndRate();
+    await screen.findByText(/Thẻ 2 trên 2/);
+    turnAndRate();
+    await screen.findByRole('heading', { name: /^Xong 2 thẻ/ });
+    offline();
+    expect(strip()).toBe('Mất kết nối mạng. Bạn vẫn có thể làm tiếp; bài sẽ được lưu khi có mạng.');
+  });
+});
+
 describe('flag on: a rating the server does not take', () => {
   const GONE = 'Từ này không còn trong sổ từ của bạn.';
   const QUOTA = 'Bạn đã dùng hết lượt ôn hôm nay. Đánh giá thẻ này chưa được lưu; các đánh giá trước đó đã lưu. Lượt mới có từ 0 giờ.';
@@ -355,8 +617,9 @@ describe('flag on: a rating the server does not take', () => {
     expect(document.body.textContent).not.toMatch(/failed to fetch|not found|HTTP \d|error|daily limit|too many/i);
     expect(Boolean(screen.queryByRole('button', { name: 'Thử lưu lại' }))).toBe(retry);
     expect(Boolean(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' }))).toBe(skip);
-    // The bar says "đang thử lại" only when sending again is the way on.
-    expect(Boolean(screen.queryByText(/đang thử lại/))).toBe(retry && !skip);
+    // The bar says "Chưa lưu được." only when sending again is the way on; the room never sends again by itself here.
+    expect(document.querySelector('[data-tone]')!.textContent).toBe(retry && !skip ? 'Chưa lưu được.' : '');
+    expect(screen.queryByText(/đang thử lại/)).toBeNull();
     // Whatever the reason, neither a button nor a number key sends another rating.
     for (const name of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) expect(rate(name).disabled).toBe(true);
     for (const key of ['1', '2', '3', '4']) fireEvent.keyDown(document.body, { key });

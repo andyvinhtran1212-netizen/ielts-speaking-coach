@@ -182,6 +182,54 @@ def course_assignment_action(
     return "review" if action in {"passed", "timed_out", "completed"} else "continue"
 
 
+def prefetch_expired_course_sessions(
+    item_ids: list[str],
+    *,
+    db=None,
+    chunk_size: int = 100,
+    page_size: int = 1000,
+) -> dict[str, list[dict]]:
+    """Batch-read ``quiz_sessions`` for expired course retry items in one pass.
+
+    On ANY error, returns ``{}`` so ``_expired_course_session_is_pending`` falls
+    back to its per-item query (where read failure remains conservatively pending).
+    """
+    unique_ids = sorted({str(iid) for iid in item_ids if iid})
+    if not unique_ids:
+        return {}
+    client = db or supabase_admin
+    grouped: dict[str, list[dict]] = {iid: [] for iid in unique_ids}
+    try:
+        for i in range(0, len(unique_ids), chunk_size):
+            chunk = unique_ids[i:i + chunk_size]
+            start = 0
+            while True:
+                q = (
+                    client.table("quiz_sessions")
+                    .select("id, class_assignment_item_id, bank_id, user_id, kind, created_at, ended_at, ended_by")
+                    .in_("class_assignment_item_id", chunk)
+                    .order("id")  # stable pages: an unordered range can skip a session
+                )
+                if hasattr(q, "range"):
+                    rows = list(q.range(start, start + page_size - 1).execute().data or [])
+                else:
+                    rows = list(q.execute().data or [])
+                for row in rows:
+                    iid = row.get("class_assignment_item_id")
+                    if iid is not None and str(iid) in grouped:
+                        grouped[str(iid)].append(row)
+                if not hasattr(q, "range") or len(rows) < page_size:
+                    break
+                start += page_size
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "[quiz] prefetch expired retry sessions failed (%d items): %s — falling back per item",
+            len(unique_ids), exc,
+        )
+        return {}
+    return grouped
+
+
 def _expired_course_session_is_pending(
     item: dict | None,
     assignment: dict | None,
@@ -189,6 +237,7 @@ def _expired_course_session_is_pending(
     bank_id: str,
     user_id: str | None = None,
     db=None,
+    session_memo: dict[str, list[dict]] | None = None,
 ) -> bool:
     """Whether an expired retry generation still lacks a mastery verdict.
 
@@ -222,21 +271,29 @@ def _expired_course_session_is_pending(
         for session_id in (attempt.get("sessions") or [])
         if session_id
     }
-    try:
-        client = db or supabase_admin
-        query = (client.table("quiz_sessions")
-                 .select("id, kind, created_at, ended_at, ended_by")
-                 .eq("class_assignment_item_id", item.get("id"))
-                 .eq("bank_id", bank_id))
-        if user_id:
-            query = query.eq("user_id", user_id)
-        rows = (query.execute().data) or []
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "[quiz] expired retry session read failed item=%s: %s",
-            item.get("id"), exc,
-        )
-        return True
+    item_id = str(item.get("id")) if item.get("id") is not None else ""
+    if session_memo is not None and item_id in session_memo:
+        rows = [
+            r for r in session_memo[item_id]
+            if str(r.get("bank_id")) == str(bank_id)
+            and (not user_id or str(r.get("user_id")) == str(user_id))
+        ]
+    else:
+        try:
+            client = db or supabase_admin
+            query = (client.table("quiz_sessions")
+                     .select("id, kind, created_at, ended_at, ended_by")
+                     .eq("class_assignment_item_id", item.get("id"))
+                     .eq("bank_id", bank_id))
+            if user_id:
+                query = query.eq("user_id", user_id)
+            rows = (query.execute().data) or []
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[quiz] expired retry session read failed item=%s: %s",
+                item.get("id"), exc,
+            )
+            return True
 
     for row in rows:
         if str(row.get("id")) in recorded_ids:
@@ -261,6 +318,7 @@ def course_assignment_action_with_session_truth(
     now: datetime | None = None,
     writing_expected: bool | None = None,
     db=None,
+    session_memo: dict[str, list[dict]] | None = None,
 ) -> str:
     """Learner action including an unrecorded expired retry generation.
 
@@ -273,6 +331,7 @@ def course_assignment_action_with_session_truth(
         timer.get("is_expired")
         and _expired_course_session_is_pending(
             item, assignment, bank_id=bank_id, user_id=user_id, db=db,
+            session_memo=session_memo,
         )
     )
     return course_assignment_action(

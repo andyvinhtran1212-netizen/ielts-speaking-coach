@@ -274,6 +274,22 @@ export function listeningResumeOffsetSeconds(startedAt, now = Date.now(), offset
   return Math.max(0, Math.floor((serverNow - started) / 1000));
 }
 
+/** A learner this close to the opening of the section was waiting in the room, not late. */
+export const MOCK_AUDIO_ON_TIME_SECONDS = 30;
+
+/**
+ * Where a mock sitting's audio starts, from the seconds on the shared exam clock.
+ * The waiting room asks the server every 8 seconds and then loads the player, so
+ * a learner who was there on time would otherwise miss the first questions. The
+ * section keeps 120 spare seconds after the recording, so this delay still fits.
+ * @param {number | null | undefined} elapsedSeconds null = no exam clock to follow
+ * @returns {number | null | undefined}
+ */
+export function mockAudioStartSeconds(elapsedSeconds) {
+  if (typeof elapsedSeconds !== 'number' || elapsedSeconds > MOCK_AUDIO_ON_TIME_SECONDS) return elapsedSeconds;
+  return 0;
+}
+
 /** @param {string | null | undefined} from @param {string | null | undefined} [sittingId] */
 export function listeningLibraryHref(from, sittingId = null) {
   if (from === 'mini') return '/listening/mini-test';

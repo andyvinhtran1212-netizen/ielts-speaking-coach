@@ -79,7 +79,7 @@ type ClassRead =
 type WorkRead =
   | { kind: 'loading' }
   | { kind: 'error' }
-  | { kind: 'ready'; owner: string; items: AssignedItem[]; links: Map<string, string>; linksDown: boolean; stale: boolean };
+  | { kind: 'ready'; owner: string; items: AssignedItem[]; totalOpen: number | null; links: Map<string, string>; linksDown: boolean; stale: boolean };
 
 /**
  * Sanitised Markdown as nodes, each table in its own scrolling, named frame.
@@ -368,7 +368,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
       setWork((was) => {
         const links = quiet && linksDown && was.kind === 'ready' && was.owner === owner
           ? { links: was.links, linksDown: was.linksDown } : { links: lessonLinks(raw.items), linksDown };
-        return { kind: 'ready', owner, items: assigned.items, stale: assigned.stale, ...links };
+        return { kind: 'ready', owner, items: assigned.items, totalOpen: assigned.totalOpen, stale: assigned.stale, ...links };
       });
     } catch {
       if (!stale()) fail();
@@ -555,7 +555,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
   }
 
   const hasClass = Boolean(owned?.data.hasClass);
-  const count = ownedWork.kind === 'ready' ? openCount(ownedWork.items) : 0;
+  const count = ownedWork.kind === 'ready' ? openCount(ownedWork) : 0;
   return (
     <div className={styles.main} aria-busy={!owned && classRead.kind !== 'error' ? true : undefined}>
       <header className={styles.header}>
