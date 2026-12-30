@@ -18,6 +18,7 @@ Every function here is synchronous; routes call them through
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 import unicodedata
@@ -28,7 +29,7 @@ from typing import Any, Iterable, Optional
 from fastapi import HTTPException
 
 from database import supabase_admin
-from services import learner_attention, test_data_visibility
+from services import learner_attention, learner_read_pool, test_data_visibility
 from services.name_search import fold
 from services.class_membership_service import active_memberships_for_students
 
@@ -160,15 +161,16 @@ def resolve(ref: str) -> Person:
     return Person(user=None, student=students[0])
 
 
-def cohorts_of(people: Iterable[Person]) -> dict[str, list[dict]]:
+def cohorts_of(people: Iterable[Person], *, db: Any = None) -> dict[str, list[dict]]:
     """Active classes per student id, ``[{id, name}]``. Raises on a failed read."""
+    client = db if db is not None else supabase_admin
     ids = [p.student_id for p in people if p.student_id]
-    memberships = active_memberships_for_students(supabase_admin, ids) if ids else []
+    memberships = active_memberships_for_students(client, ids) if ids else []
     cohort_ids = list({str(m["cohort_id"]) for m in memberships if m.get("cohort_id")})
     names: dict[str, Optional[str]] = {}
     for offset in range(0, len(cohort_ids), _ID_CHUNK):
         chunk = cohort_ids[offset:offset + _ID_CHUNK]
-        for row in supabase_admin.table("cohorts").select("id, name").in_("id", chunk).execute().data or []:
+        for row in client.table("cohorts").select("id, name").in_("id", chunk).execute().data or []:
             names[str(row["id"])] = row.get("name")
     out: dict[str, list[dict]] = {}
     for m in memberships:
@@ -336,7 +338,8 @@ def goal_of(person: Person) -> dict[str, Any]:
     return {**(admin if has_admin else learner), "source": "admin" if has_admin else "learner"}
 
 
-def _writing_bands(student_id: str) -> list[float]:
+def _writing_bands(student_id: str, *, db: Any = None) -> list[float]:
+    client = db if db is not None else supabase_admin
     from services.writing_self_practice import (
         apply_committed_essay_filter,
         filter_committed_essays,
@@ -346,7 +349,7 @@ def _writing_bands(student_id: str) -> list[float]:
     res = run_committed_essay_filtered(
         lambda extra, flt: (
             apply_committed_essay_filter(
-                supabase_admin.table("writing_essays")
+                client.table("writing_essays")
                 .select(
                     f"id, status, is_flagged, delivered_at{extra}, "
                     "writing_feedback:writing_feedback_current(overall_band_score)"
@@ -373,10 +376,11 @@ def _writing_bands(student_id: str) -> list[float]:
     return bands
 
 
-def _speaking_bands(user_id: str) -> list[float]:
+def _speaking_bands(user_id: str, *, db: Any = None) -> list[float]:
+    client = db if db is not None else supabase_admin
     # Practice sessions only: a mock-exam Speaking session (sitting_id set)
     # is exam work, not a practice band (FR-104).
-    rows = (supabase_admin.table("sessions").select("id, overall_band, started_at")
+    rows = (client.table("sessions").select("id, overall_band, started_at")
             .eq("user_id", user_id).eq("status", "completed").not_.is_("overall_band", "null")
             .is_("sitting_id", "null")
             .order("started_at", desc=True).limit(_RECENT_BANDS).execute().data or [])
@@ -393,22 +397,65 @@ def summary(person: Person, thresholds: Optional[dict[str, Optional[int]]],
     ``cohort_ids`` is a teacher's scope (``None`` for an admin). With it, the
     classes, the overdue work and the late streak come only from those
     classes (FR-102): a learner in two teachers' classes shows each teacher
-    only their own class."""
+    only their own class.
+
+    Independent leaf reads (cohorts, writing/speaking bands, care note) are
+    submitted to ``learner_read_pool`` while the caller thread runs
+    ``assignment_history(..., parallel=True)`` and ``compute(..., parallel=True)``
+    so no task inside the pool ever waits on the pool."""
     now = now or datetime.now(timezone.utc)
+    db = supabase_admin
     failed: list[str] = []
+    pool = learner_read_pool.get_pool()
+    leaf_handles: dict[str, tuple[Any, Any]] = {}
 
-    try:
-        cohorts: Optional[list[dict]] = cohorts_of([person]).get(person.student_id or "", [])
-    except Exception:
-        cohorts, failed = None, failed + ["cohorts"]
-    if cohorts is not None and cohort_ids is not None:
-        cohorts = [c for c in cohorts if str(c.get("id")) in cohort_ids]
+    def _launch(key: str, fn) -> None:
+        ctx = contextvars.copy_context()
+        try:
+            leaf_handles[key] = (pool.submit(ctx.run, fn), fn)
+        except RuntimeError:
+            leaf_handles[key] = (None, fn)
 
+    def _collect(key: str, default: Any) -> Any:
+        fut, fn = leaf_handles[key]
+        if fut is not None:
+            if fut.cancel():
+                try:
+                    return fn()
+                except Exception:
+                    failed.append(key)
+                    return default
+            try:
+                return fut.result()
+            except Exception:
+                failed.append(key)
+                return default
+        try:
+            return fn()
+        except Exception:
+            failed.append(key)
+            return default
+
+    _launch("cohorts", lambda: cohorts_of([person], db=learner_read_pool.worker_db(db)).get(person.student_id or "", []))
+    if cohort_ids is None and person.student_id:
+        _launch("writing", lambda: _writing_bands(person.student_id, db=learner_read_pool.worker_db(db)))
+    if cohort_ids is None and person.user:
+        uid = str(person.user["id"])
+        _launch("speaking", lambda: _speaking_bands(uid, db=learner_read_pool.worker_db(db)))
+    if cohort_ids is None:
+        from services import learner_care_notes   # it imports Person from here
+
+        _launch("care_notes", lambda: learner_care_notes.latest(person))
+
+    # Caller thread runs assignment_history (which itself dispatches leaf reads
+    # to learner_read_pool) so nothing inside the pool ever nests back in.
     overdue: Optional[dict[str, Any]] = {"count": 0, "latest_title": None}
-    history = {}
+    history: Any = {}
     if person.student_id:
         try:
-            history = learner_attention.assignment_history([person.student_id], now, cohort_ids)
+            history = learner_attention.assignment_history(
+                [person.student_id], now, cohort_ids, parallel=True,
+            )
         except Exception:
             history, overdue = None, None
         else:
@@ -421,34 +468,26 @@ def summary(person: Person, thresholds: Optional[dict[str, Optional[int]]],
                 overdue = {"count": len(rows), "latest_title": rows[0]["title"] if rows else None}
     result = learner_attention.compute(
         [person.attention_input()], thresholds, now=now, history=history,
-        hide_test=hide_test, include_band_drop=(cohort_ids is None),
+        hide_test=hide_test, include_band_drop=(cohort_ids is None), parallel=True,
     )
     failed += result.sources_failed
 
-    bands: dict[str, Optional[list[float]]] = {"writing": [], "speaking": []}
+    cohorts: Optional[list[dict]] = _collect("cohorts", None)
+    if cohorts is not None and cohort_ids is not None:
+        cohorts = [c for c in cohorts if str(c.get("id")) in cohort_ids]
+
     if cohort_ids is not None:
         # A teacher sees only their classes' work (FR-102). Practice bands
         # belong to no class, so a teacher gets none of them.
-        bands = {"writing": None, "speaking": None}
-    elif person.student_id:
-        try:
-            bands["writing"] = _writing_bands(person.student_id)
-        except Exception:
-            bands["writing"], failed = None, failed + ["writing"]
-    if person.user and cohort_ids is None:
-        try:
-            bands["speaking"] = _speaking_bands(str(person.user["id"]))
-        except Exception:
-            bands["speaking"], failed = None, failed + ["speaking"]
+        bands: dict[str, Optional[list[float]]] = {"writing": None, "speaking": None}
+    else:
+        bands = {
+            "writing": _collect("writing", None) if person.student_id else [],
+            "speaking": _collect("speaking", None) if person.user else [],
+        }
 
     # Care notes are an admin's (Q16 b): a teacher gets none.
-    latest_note = None
-    if cohort_ids is None:
-        from services import learner_care_notes   # it imports Person from here
-        try:
-            latest_note = learner_care_notes.latest(person)
-        except Exception:
-            failed.append("care_notes")
+    latest_note = _collect("care_notes", None) if cohort_ids is None else None
 
     return {
         "name": person.name,
