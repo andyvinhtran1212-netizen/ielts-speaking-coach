@@ -94,10 +94,13 @@ function Rewrite({ accountId, essayId, askedParagraph }: { accountId: string; es
   const [focusTurn, setFocusTurn] = useState(0);
   const prompt = usePrompt(essayId);
 
+  const onScreen = useRef<number | null>(null);
+
   const onDone = useCallback((index: number, requestId: string, sentText: string) => {
     setShown((all) => ({ ...all, [index]: requestId }));
     setTexts((all) => (all[index] === sentText ? { ...all, [index]: undefined } : all));
-    setFocusTurn((turn) => turn + 1);
+    // Someone writing another paragraph keeps their place.
+    if (onScreen.current === index) setFocusTurn((turn) => turn + 1);
   }, []);
   const rewrite = useRewrite(accountId, essayId, onDone);
 
@@ -105,6 +108,10 @@ function Rewrite({ accountId, essayId, askedParagraph }: { accountId: string; es
   useEffect(() => { if (focusTurn) heading.current?.focus(); }, [focusTurn]);
 
   const { load } = rewrite;
+  const open = load.kind === 'ready' ? load.view.paragraphs.filter(canOpen) : [];
+  const current = open.find((item) => item.paragraph_index === picked) ?? open[0] ?? null;
+  useEffect(() => { onScreen.current = current?.paragraph_index ?? null; });
+
   if (load.kind !== 'ready') {
     return (
       <LearnerPage title={TITLE} crumbs={crumbsOf(essayId)}>
@@ -123,9 +130,6 @@ function Rewrite({ accountId, essayId, askedParagraph }: { accountId: string; es
   }
 
   const { view } = load;
-  const open = view.paragraphs.filter(canOpen);
-  const current = open.find((item) => item.paragraph_index === picked) ?? open[0] ?? null;
-
   const pick = (index: number) => {
     setPicked(index);
     setFocusTurn((turn) => turn + 1);
@@ -242,6 +246,8 @@ function Editor({ accountId, essayId, view, paragraph, rewrite, onShow, text: ty
   const words = countRewriteWords(text);
   const sending = rewrite.sending === index;
   const waiting = paragraph.in_flight || sending;
+  /** This page sends one paragraph at a time. */
+  const elsewhere = rewrite.sending !== null && !sending ? rewrite.sending : null;
   const note = waiting ? undefined : rewrite.notes[index];
   // The last send has no known outcome: the button asks for that one, whatever was typed since.
   const pending = note?.kind === 'lost' || note?.kind === 'closed';
@@ -250,7 +256,7 @@ function Editor({ accountId, essayId, view, paragraph, rewrite, onShow, text: ty
   const over = words > REWRITE_MAX_WORDS;
   const unchanged = sameWords(text, seed) || sameWords(text, paragraph.text);
   const last = paragraph.history[paragraph.history.length - 1];
-  const ready = !waiting && (pending || (!limits.length && !over && !unchanged && words > 0));
+  const ready = !waiting && elsewhere === null && (pending || (!limits.length && !over && !unchanged && words > 0));
 
   const type = (value: string) => {
     onText(value);
@@ -303,6 +309,7 @@ function Editor({ accountId, essayId, view, paragraph, rewrite, onShow, text: ty
           <a href={sheetHref(essayId)}>Để sau</a>
           {last?.request_id ? <Button variant="text" onClick={() => onShow(String(last.request_id))}>Xem kết quả lần trước</Button> : null}
         </div>
+        {elsewhere !== null ? <p className={page.meta}>Đoạn {elsewhere} đang được đối chiếu. Xong đoạn đó bạn nộp được đoạn này.</p> : null}
         {unchanged && !limits.length && !waiting && !pending ? <p className={page.meta}>Bạn sửa đoạn này rồi mới nộp được.</p> : null}
         {pending ? null : <p className={page.meta}>{quotaLine(paragraph, view)}</p>}
       </form>

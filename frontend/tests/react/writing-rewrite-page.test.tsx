@@ -562,3 +562,62 @@ describe('nháp', () => {
     expect(resultHeading()).toBeTruthy();
   });
 });
+
+describe('hai đoạn cùng lúc', () => {
+  const openThird = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Đoạn 3/ })); }); await flush(); };
+
+  it('đoạn kia đang đối chiếu: nói rõ vì sao chưa nộp được, xong thì nộp được', async () => {
+    await mount();
+    let answer!: () => void;
+    server.script.push((_body, save) => new Promise((resolve) => { answer = () => resolve({ status: 'succeeded', rewrite: save(), omitted_feedback: [] }); }));
+    await send(GOOD);
+    await openThird();
+    type('In conclusion, I believe that it is a good change.');
+    expect(button().disabled).toBe(true);
+    expect(screen.getByText(/^Đoạn 2 đang được đối chiếu\. Xong đoạn đó bạn nộp được đoạn này\.$/)).toBeTruthy();
+    await act(async () => { answer(); });
+    await flush();
+    expect(button().disabled).toBe(false);
+    await send();
+    expect(server.posts.map((body) => body.paragraph_index)).toEqual([2, 3]);
+  });
+
+  it('kết quả của đoạn kia về lúc đang gõ: con trỏ vẫn ở ô viết', async () => {
+    await mount();
+    let answer!: () => void;
+    server.script.push((_body, save) => new Promise((resolve) => { answer = () => resolve({ status: 'succeeded', rewrite: save(), omitted_feedback: [] }); }));
+    await send(GOOD);
+    await openThird();
+    box().focus();
+    type('In conclusion, I believe');
+    await act(async () => { answer(); });
+    await flush();
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe('In conclusion, I believe');
+  });
+});
+
+describe('khoá của lượt gửi', () => {
+  it.each([502, 504])('cổng phía trước trả %d: nộp lại bằng đúng khoá cũ', async (status) => {
+    server.script.push(() => { throw httpError(status); });
+    await mount();
+    await send(GOOD);
+    await send();
+    expect(server.posts[1].request_id).toBe(server.posts[0].request_id);
+  });
+
+  it('đoạn đang chạy một lượt khác: lượt đó xong thì không báo bản này hỏng', async () => {
+    server.script.push(() => {
+      server.running = { request_id: 'other', paragraph_index: 2 };
+      throw httpError(409, { error_code: 'paragraph_in_flight', message: 'x' });
+    });
+    await mount();
+    await send(GOOD);
+    server.running = null;
+    await flush(4_100);
+    expect(screen.queryByText('Chưa đối chiếu được bản này.')).toBeNull();
+    expect(box().value).toBe(GOOD);
+    await send();
+    expect(server.posts[1].request_id).not.toBe(server.posts[0].request_id);
+  });
+});
