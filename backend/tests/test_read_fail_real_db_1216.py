@@ -763,15 +763,25 @@ def test_flush_drops_the_knowledge_point_index(monkeypatch: pytest.MonkeyPatch) 
 SHELL = SCRIPTS_DIR / "run_1216_real_db.sh"
 
 
-def _run_shell(tmp_path: Path, **overrides: str) -> tuple[int, str]:
-    """Run the script with a fake psql that only records its call, then fails."""
-    log = tmp_path / "psql.log"
+def _fake_cluster(tmp_path: Path, live: str) -> tuple[Path, Path]:
+    """A psql that says which data folder it serves, records any other call, then fails."""
+    log, own = tmp_path / "psql.log", tmp_path / "own"
+    own.mkdir()
+    (tmp_path / "other").mkdir()
     fake = tmp_path / "psql"
-    fake.write_text(f'#!/bin/bash\necho "${{PGHOSTADDR:-none}} $*" >> "{log}"\nexit 9\n')
+    fake.write_text(
+        f'#!/bin/bash\ncase "$*" in *"SHOW data_directory"*) echo "{tmp_path / live}"; '
+        f'[ -z "${{PGHOSTADDR:-}}" ]; exit;; esac\n'
+        f'echo "${{PGHOSTADDR:-none}} $*" >> "{log}"\nexit 9\n')
     fake.chmod(0o755)
+    return log, own
+
+
+def _run_shell(tmp_path: Path, live: str = "own", **overrides: str) -> tuple[int, str]:
+    log, own = _fake_cluster(tmp_path, live)
     env = {
         "PATH": f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin",
-        "REAL_DB_PG_URL": "postgresql://postgres@127.0.0.1:55953",
+        "REAL_DB_PG_URL": "postgresql://postgres@127.0.0.1:55953", "REAL_DB_PG_DATA": str(own),
         "REAL_DB_NAME": "aver_1216_test", "REAL_DB_PGRST_BIN": "/bin/false",
         "REAL_DB_PY": sys.executable, "REAL_DB_WORKDIR": str(tmp_path), **overrides,
     }
@@ -789,6 +799,9 @@ def _run_shell(tmp_path: Path, **overrides: str) -> tuple[int, str]:
     {"REAL_DB_NAME": 'x"; drop database "test'},
     {"REAL_DB_NAME": "aver_test", "REAL_DB_TEMPLATE": "aver_test"},
     {"REAL_DB_TEMPLATE": 'aver_tpl" owner "x'},
+    {"live": "other"},
+    {"live": "missing"},
+    {"REAL_DB_PG_DATA": "/no/such/folder"},
 ])
 def test_shell_refuses_before_any_database_command(tmp_path: Path, bad: dict[str, str]) -> None:
     assert _run_shell(tmp_path, **bad) == (2, "")
@@ -797,6 +810,23 @@ def test_shell_refuses_before_any_database_command(tmp_path: Path, bad: dict[str
 def test_shell_ignores_an_inherited_server_address(tmp_path: Path) -> None:
     code, calls = _run_shell(tmp_path, PGHOSTADDR="203.0.113.9")
     assert code == 9 and calls.startswith("none ") and "drop database" in calls
+
+
+@pytest.mark.parametrize("live,declared,reaches", [
+    ("own", True, True), ("other", True, False), ("missing", True, False), ("own", False, False),
+])
+def test_each_rebuild_from_python_checks_the_cluster_first(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, live: str, declared: bool, reaches: bool) -> None:
+    log, own = _fake_cluster(tmp_path, live)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    monkeypatch.setenv("PGHOSTADDR", "203.0.113.9")
+    cfg = r1216.RealDbConfig.from_env(_base_env(**({"REAL_DB_PG_DATA": str(own)} if declared else {})))
+    measure = r1216.make_reading_live_measure_fn()
+    spec = r1216.TARGET_15_REAL_DB_ROUTES[0]
+    with pytest.raises(subprocess.CalledProcessError if reaches else r1216.LocalOnlyError):
+        measure(spec, cfg, None)
+    calls = log.read_text() if log.exists() else ""
+    assert (calls.startswith("none ") and "drop database" in calls) if reaches else calls == ""
 
 
 def test_a_response_pointing_at_another_seeded_paper_is_not_a_pass() -> None:

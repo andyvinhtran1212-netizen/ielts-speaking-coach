@@ -4,6 +4,8 @@
 set -eu
 
 : "${REAL_DB_PG_URL:?REAL_DB_PG_URL required (postgresql://...@127.0.0.1:PORT)}"
+# The data folder of the throwaway cluster: a loopback port alone may be a real cluster or a tunnel.
+: "${REAL_DB_PG_DATA:?REAL_DB_PG_DATA required (data folder of the throwaway Postgres cluster)}"
 : "${REAL_DB_NAME:?REAL_DB_NAME required (must contain 1216, 85, or test)}"
 : "${REAL_DB_PGRST_BIN:?REAL_DB_PGRST_BIN required}"
 : "${REAL_DB_PY:?REAL_DB_PY required}"
@@ -29,7 +31,11 @@ case "$REAL_DB_NAME" in
   *) echo "REAL_DB_NAME must contain 1216, 85, or test"; exit 2;;
 esac
 # libpq lets these redirect a loopback URL to another server.
-unset PGHOST PGHOSTADDR PGPORT PGSERVICE PGSERVICEFILE PGOPTIONS
+unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGSERVICE PGSERVICEFILE PGOPTIONS
+own=$(cd "$REAL_DB_PG_DATA" 2>/dev/null && pwd -P) || { echo "REAL_DB_PG_DATA is not a folder"; exit 2; }
+live=$(psql -XqAt "$REAL_DB_PG_URL/postgres" -c "SHOW data_directory") || { echo "cannot identify the Postgres cluster"; exit 2; }
+live=$(cd "$live" 2>/dev/null && pwd -P) || live=""
+[ "$live" = "$own" ] || { echo "the server on this port is not the throwaway cluster"; exit 2; }
 
 Q="psql -X -q -v ON_ERROR_STOP=1"
 $Q "$REAL_DB_PG_URL/postgres" \
@@ -57,6 +63,7 @@ sleep 2
 cd "$REAL_DB_WORKDIR/backend"
 env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ=UTC PYTHONPATH="$REAL_DB_WORKDIR/backend" \
   REAL_DB_PG_URL="$REAL_DB_PG_URL" \
+  REAL_DB_PG_DATA="$own" \
   REAL_DB_TEMPLATE="$MAU" \
   REAL_DB_NAME="$REAL_DB_NAME" \
   REAL_DB_PGRST_URL="http://127.0.0.1:$PGRST_PORT" \

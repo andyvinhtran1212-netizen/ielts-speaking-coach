@@ -174,6 +174,7 @@ class RealDbConfig:
     private_cases_path: Path = DEFAULT_PRIVATE_CASES_PATH
     baseline_no_1191_table: Path | None = None
     fake_db_baseline_table: Path | None = None
+    pg_data_dir: Path | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "RealDbConfig":
@@ -223,6 +224,7 @@ class RealDbConfig:
             private_cases_path=private_cases_path,
             baseline_no_1191_table=no_1191,
             fake_db_baseline_table=fake_tbl,
+            pg_data_dir=Path(e["REAL_DB_PG_DATA"]) if e.get("REAL_DB_PG_DATA") else None,
         )
 
 
@@ -235,6 +237,27 @@ def _mint_service_jwt(secret: str, *, role: str) -> str:
     signing_input = header + b"." + payload
     sig = _b64(hmac.new(secret.encode(), signing_input, hashlib.sha256).digest())
     return (signing_input + b"." + sig).decode()
+
+
+def ensure_throwaway_cluster(cfg: RealDbConfig) -> None:
+    """Refuse unless the live server is the cluster in ``REAL_DB_PG_DATA``.
+
+    A loopback port can be a real cluster or a tunnel. libpq variables are
+    dropped first: they redirect a loopback URL to another server.
+    """
+    import subprocess
+
+    for var in ("PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS"):
+        os.environ.pop(var, None)
+    if cfg.pg_data_dir is None or not cfg.pg_data_dir.is_dir():
+        raise LocalOnlyError("REAL_DB_PG_DATA must be the data folder of the throwaway cluster")
+    live = subprocess.run(
+        ["psql", "-XqAt", f"{cfg.pg_url.rstrip('/')}/postgres", "-c", "SHOW data_directory"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    if live.returncode or not live.stdout.strip() or (
+            Path(live.stdout.strip()).resolve() != cfg.pg_data_dir.resolve()):
+        raise LocalOnlyError("the server on this port is not the throwaway cluster")
 
 
 def build_fresh_db_commands(cfg: RealDbConfig) -> list[list[str]]:
@@ -1398,6 +1421,7 @@ def make_reading_live_measure_fn(
     import subprocess
 
     def _default_clone_db(cfg: RealDbConfig) -> None:
+        ensure_throwaway_cluster(cfg)
         for cmd in build_fresh_db_commands(cfg):
             subprocess.run(cmd, check=True, capture_output=True, text=True)
 
