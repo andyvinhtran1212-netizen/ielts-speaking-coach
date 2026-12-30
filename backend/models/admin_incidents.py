@@ -20,6 +20,14 @@ class IncidentGroupItem(BaseModel):
     level: Optional[str] = None
     count: int
     learners: int
+    count_24h: int = 0
+    learners_24h: int = 0
+    count_7d: int = 0
+    learners_7d: int = 0
+    window_count: int = 0
+    window_learners: int = 0
+    is_at_least: bool = False
+    on_current_release: Optional[int] = None
     first_at: Optional[str]
     last_at: Optional[str]
     status: Status
@@ -47,6 +55,8 @@ class IncidentGroupsOut(BaseModel):
     # Sources with more than 5,000 rows: only the newest 5,000 were grouped.
     truncated: bool
     sources_truncated: list[Source]
+    window: Literal["24h", "7d", "14d", "all"] = "all"
+    at_least_sources: list[Source] = Field(default_factory=list)
     generated_at: str
 
 

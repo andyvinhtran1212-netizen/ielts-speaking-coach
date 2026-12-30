@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query
@@ -50,11 +50,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/incidents", tags=["admin-incidents"])
 
 _LEARNER_LIST_MAX = 50
-_SORTS = {
-    "learners": lambda g: (len(g.learner_ids), g.last_at or ""),
-    "last": lambda g: (g.last_at or "", len(g.learner_ids)),
-    "count": lambda g: (g.count, g.last_at or ""),
-}
 
 
 async def _thresholds() -> Optional[dict]:
@@ -65,13 +60,68 @@ async def _thresholds() -> Optional[dict]:
         return None
 
 
-def _item(group: Group, stored: Optional[dict], thresholds, now, names: dict) -> dict:
+_WINDOW_DELTAS: dict[str, Optional[timedelta]] = {
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "14d": timedelta(days=14),
+    "all": None,
+}
+
+
+def _cutoff_for(window: str, now: datetime) -> Optional[datetime]:
+    delta = _WINDOW_DELTAS.get(window)
+    return now - delta if delta is not None else None
+
+
+def _source_is_at_least(source: str, snap: inbox.Snapshot, cutoff: Optional[datetime]) -> bool:
+    if source not in snap.truncated:
+        return False
+    if source != "errors":
+        return True
+    if cutoff is None or snap.errors_oldest_first_read is None:
+        return True
+    return cutoff < snap.errors_oldest_first_read
+
+
+def _sort_key(sort: str, window_stats_by_key: dict[tuple[str, str], tuple[int, int]]):
+    def key(g: Group):
+        wc, wl = window_stats_by_key[(g.source, g.fingerprint)]
+        if sort == "last":
+            return (g.last_at or "", wl)
+        if sort == "count":
+            return (wc, g.last_at or "")
+        return (wl, g.last_at or "")
+    return key
+
+
+def _item(
+    group: Group,
+    stored: Optional[dict],
+    thresholds,
+    now: datetime,
+    names: dict,
+    *,
+    snap: inbox.Snapshot,
+    window_cutoff: Optional[datetime] = None,
+    web_sha: Optional[str] = None,
+) -> dict:
     status, reopened = inbox.effective_status(group, stored)
     claimed = (stored or {}).get("claimed_by") if status == "in_review" else None
+    count_24h, learners_24h = inbox.window_stats(group, now - timedelta(hours=24), snap.staff_ids)
+    count_7d, learners_7d = inbox.window_stats(group, now - timedelta(days=7), snap.staff_ids)
+    window_count, window_learners = inbox.window_stats(group, window_cutoff, snap.staff_ids)
     return {
         "source": group.source, "fingerprint": group.fingerprint, "title": group.title,
         "area": group.area, "level": group.level, "count": group.count,
-        "learners": len(group.learner_ids), "first_at": group.first_at, "last_at": group.last_at,
+        "learners": len(group.learner_ids),
+        "count_24h": count_24h, "learners_24h": learners_24h,
+        "count_7d": count_7d, "learners_7d": learners_7d,
+        "window_count": window_count, "window_learners": window_learners,
+        "is_at_least": _source_is_at_least(group.source, snap, window_cutoff),
+        "on_current_release": inbox.on_current_release(
+            group, backend_sha=inbox.backend_release(), web_sha=web_sha,
+        ),
+        "first_at": group.first_at, "last_at": group.last_at,
         "status": status, "claimed_by_name": names.get(str(claimed)) if claimed else None,
         "overdue": inbox.is_overdue(group, stored, status, reopened, thresholds, now),
     }
@@ -93,6 +143,8 @@ async def list_groups(
     level: Optional[Literal["error", "warning", "info"]] = None,
     status: Literal["open", "new", "in_review", "resolved", "ignored", "all"] = "open",
     sort: Literal["learners", "last", "count"] = "learners",
+    window: Literal["24h", "7d", "14d", "all"] = "all",
+    web_release: Optional[str] = Query(default=None),
     page: int = Query(default=1, ge=1, le=10_000),
 ):
     await require_admin(authorization)
@@ -105,9 +157,12 @@ async def list_groups(
                                   "message": "Chưa tải được trạng thái sự cố. Thử lại sau ít phút."}) from exc
     thresholds = await _thresholds()
     now = datetime.now(timezone.utc)
+    cutoff = _cutoff_for(window, now)
+    web_sha = inbox.normalize_release(web_release)
 
     counts = {s: (None if s in snap.sources_failed else 0) for s in SOURCES}
     chosen: list[Group] = []
+    stats_by_key: dict[tuple[str, str], tuple[int, int]] = {}
     for key, group in snap.groups.items():
         state, _ = inbox.effective_status(group, stored.get(key))
         if state in inbox.OPEN_STATUSES:
@@ -118,8 +173,12 @@ async def list_groups(
             continue
         if level is not None and group.level != level:
             continue
+        wc, wl = inbox.window_stats(group, cutoff, snap.staff_ids)
+        if window != "all" and wc == 0:
+            continue
+        stats_by_key[key] = (wc, wl)
         chosen.append(group)
-    chosen.sort(key=_SORTS[sort], reverse=True)
+    chosen.sort(key=_sort_key(sort, stats_by_key), reverse=True)
     start = (page - 1) * inbox.PAGE_SIZE
     page_groups = chosen[start:start + inbox.PAGE_SIZE]
 
@@ -131,12 +190,20 @@ async def list_groups(
         logger.exception("incident inbox: review_items_open count failed")
         review_open = None
 
+    at_least_sources = [s for s in SOURCES if _source_is_at_least(s, snap, cutoff)]
     return {
-        "items": [_item(g, stored.get((g.source, g.fingerprint)), thresholds, now, names) for g in page_groups],
+        "items": [
+            _item(
+                g, stored.get((g.source, g.fingerprint)), thresholds, now, names,
+                snap=snap, window_cutoff=cutoff, web_sha=web_sha,
+            )
+            for g in page_groups
+        ],
         "total": len(chosen), "page": page, "page_size": inbox.PAGE_SIZE,
         "counts": counts, "review_items_open": review_open,
         "sources_failed": snap.sources_failed,
         "truncated": bool(snap.truncated), "sources_truncated": snap.truncated,
+        "window": window, "at_least_sources": at_least_sources,
         "generated_at": now.isoformat(),
     }
 
@@ -161,6 +228,7 @@ async def group_detail(
     source: Literal["errors", "grading", "feedback"],
     fingerprint: str,
     authorization: Optional[str] = Header(default=None),
+    web_release: Optional[str] = Query(default=None),
 ):
     await require_admin(authorization)
     snap = await asyncio.to_thread(inbox.snapshot, (source,))
@@ -187,7 +255,10 @@ async def group_detail(
     names = await asyncio.to_thread(inbox.user_names, [i for i in set(people) | actor_ids if i])
     thresholds = await _thresholds()
     now = datetime.now(timezone.utc)
-    item = _item(group, stored, thresholds, now, names)
+    item = _item(
+        group, stored, thresholds, now, names,
+        snap=snap, window_cutoff=None, web_sha=inbox.normalize_release(web_release),
+    )
     return {
         **item,
         "description": _description(group) if group.count else "Nhóm không còn bản ghi trong 5.000 dòng mới nhất.",

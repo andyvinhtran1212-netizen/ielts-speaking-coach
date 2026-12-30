@@ -83,6 +83,8 @@ class Group:
     count: int = 0
     learner_ids: set = field(default_factory=set)
     times: list = field(default_factory=list)          # ISO strings of every record
+    timed_events: list = field(default_factory=list)   # (timestamp, learner_id|None) pairs
+    releases: list = field(default_factory=list)       # non-empty release SHAs (errors only)
     unrecovered_times: list = field(default_factory=list)  # ISO strings excluding recovered grading records
     recovered_times: list = field(default_factory=list)    # ISO strings of recovered grading records
     recovered_count: int = 0
@@ -111,17 +113,24 @@ class Group:
         is_open: bool,
         *,
         recovered: bool = False,
+        release: Optional[str] = None,
     ) -> None:
         self.count += 1
+        learner_str = str(learner) if learner else None
         if at:
             ts = str(at)
             self.times.append(ts)
+            self.timed_events.append((ts, learner_str))
             if recovered:
                 self.recovered_times.append(ts)
             else:
                 self.unrecovered_times.append(ts)
-        if learner:
-            self.learner_ids.add(str(learner))
+        if learner_str:
+            self.learner_ids.add(learner_str)
+        if release:
+            rel = str(release).strip().lower()
+            if rel:
+                self.releases.append(rel)
         if record_id is not None:
             self.record_ids.append(str(record_id))
             if is_open:
@@ -151,7 +160,13 @@ def group_errors(rows: Iterable[dict]) -> dict[str, Group]:
             level=level or None,
             technical={"origin": origin, "level": level, "path": path, "message": message,
                        "sample_message": str(row.get("message") or "")[:_MESSAGE_MAX]}))
-        group.add(row.get("id"), row.get("occurred_at"), row.get("user_id"), not row.get("dismissed_at"))
+        group.add(
+            row.get("id"),
+            row.get("occurred_at"),
+            row.get("user_id"),
+            not row.get("dismissed_at"),
+            release=row.get("release"),
+        )
     return groups
 
 

@@ -735,6 +735,13 @@ def _safe_error_request_context(request: Request) -> tuple[str, dict | None]:
 # 12.3 extended this to capture the exception into the error_logs table
 # via asyncio.create_task fire-and-forget — the response is returned
 # immediately; logging happens in the background.
+def _backend_release_sha() -> str | None:
+    value = (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "").strip().lower()
+    if 7 <= len(value) <= 64 and all(c in "0123456789abcdef" for c in value):
+        return value
+    return None
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     from services.session_gate import TIMED_START_REFUSED_DETAIL, timed_start_refusal
@@ -785,6 +792,13 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
                  safe_path, request_id, message if validation_error is not None or private_listening else exc,
                  extra={"sentry_skip": True})
 
+    backend_release = _backend_release_sha()
+    extra = {
+        "method": request.method,
+        "query":  safe_query,
+    }
+    if backend_release:
+        extra["release"] = backend_release
     payload = {
         "level":      "error",
         "source":     "backend",
@@ -792,10 +806,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         "stack":      _bounded_traceback(stack),
         "url":        safe_path,
         "request_id": request_id,
-        "extra": {
-            "method": request.method,
-            "query":  safe_query,
-        },
+        "extra": extra,
     }
     try:
         now = _unhandled_error_log_clock()
@@ -929,18 +940,22 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
                         and getattr(exc, "_expected_unavailable_warning", False) is True
                     )
                 )
+                backend_release = _backend_release_sha()
+                extra = {
+                    "method":      request.method,
+                    "status_code": exc.status_code,
+                    "error_code":  error_code,
+                    "handled":     True,
+                }
+                if backend_release:
+                    extra["release"] = backend_release
                 payload = {
                     "level":      "warning" if is_expected_gate else "error",
                     "source":     "backend",
                     "message":    f"HTTP {exc.status_code} {error_code}",
                     "url":        safe_path,
                     "request_id": request_id,
-                    "extra": {
-                        "method":      request.method,
-                        "status_code": exc.status_code,
-                        "error_code":  error_code,
-                        "handled":     True,
-                    },
+                    "extra": extra,
                 }
                 task = _asyncio.create_task(
                     _asyncio.to_thread(_insert_error_log_safely, payload)

@@ -45,6 +45,8 @@ overlays the state a person decided (``incident_groups``, migration 451).
 from __future__ import annotations
 
 import logging
+import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
@@ -70,6 +72,67 @@ class Snapshot:
     sources_failed: list[str] = field(default_factory=list)
     truncated: list[str] = field(default_factory=list)
     open_truncated: list[str] = field(default_factory=list)
+    staff_ids: set[str] = field(default_factory=set)
+    errors_oldest_first_read: Optional[datetime] = None
+
+
+_RELEASE_SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
+_ERROR_COLS = "id, occurred_at, level, source, message, url, user_id, dismissed_at, release:extra->>release"
+
+
+def normalize_release(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    if _RELEASE_SHA_RE.fullmatch(cleaned):
+        return cleaned
+    return None
+
+
+def backend_release() -> Optional[str]:
+    return normalize_release(os.environ.get("RAILWAY_GIT_COMMIT_SHA"))
+
+
+def releases_match(row_release: str, current_release: str) -> bool:
+    if row_release == current_release:
+        return True
+    if min(len(row_release), len(current_release)) >= 7:
+        return row_release.startswith(current_release) or current_release.startswith(row_release)
+    return False
+
+
+def window_stats(group: Group, cutoff: Optional[datetime], staff: set[str]) -> tuple[int, int]:
+    """Return ``(event_count, learner_count)`` within ``[cutoff, +inf)``, excluding staff."""
+    if cutoff is None:
+        return group.count, len(group.learner_ids)
+    count = 0
+    learners: set[str] = set()
+    for ts_str, learner_id in group.timed_events:
+        parsed = _parse(ts_str)
+        if parsed is None or parsed < cutoff:
+            continue
+        count += 1
+        if learner_id and learner_id not in staff:
+            learners.add(learner_id)
+    return count, len(learners)
+
+
+def on_current_release(
+    group: Group,
+    *,
+    backend_sha: Optional[str],
+    web_sha: Optional[str],
+) -> Optional[int]:
+    """Count events on the running release for backend/frontend errors, or None."""
+    if group.source != "errors":
+        return None
+    target = web_sha if group.technical.get("origin") == "frontend" else backend_sha
+    if not target:
+        return None
+    valid = [r for r in (normalize_release(x) for x in group.releases) if r]
+    if not valid:
+        return None
+    return sum(1 for r in valid if releases_match(r, target))
 
 
 def _paged(make_query, limit: Optional[int] = None) -> tuple[list[dict], bool]:
@@ -114,17 +177,19 @@ def _dedupe_by_id(rows: list[dict]) -> list[dict]:
     return out
 
 
-def _read_errors() -> tuple[dict, bool, bool]:
+def _read_errors_with_oldest() -> tuple[dict, bool, bool, Optional[datetime]]:
     rows, more = _paged(lambda: supabase_admin.table("error_logs")
-                        .select("id, occurred_at, level, source, message, url, user_id, dismissed_at")
+                        .select(_ERROR_COLS)
                         .order("occurred_at", desc=True).order("id", desc=True))
+    first_read_times = [t for t in (_parse(r.get("occurred_at")) for r in rows) if t is not None]
+    oldest_first_read = min(first_read_times) if first_read_times else None
     merged = _dedupe_by_id(rows)
     open_more = False
     if more:
         try:
             open_rows, extra_more = _paged(
                 lambda: supabase_admin.table("error_logs")
-                .select("id, occurred_at, level, source, message, url, user_id, dismissed_at")
+                .select(_ERROR_COLS)
                 .is_("dismissed_at", "null")
                 .order("occurred_at", desc=True).order("id", desc=True)
             )
@@ -134,7 +199,12 @@ def _read_errors() -> tuple[dict, bool, bool]:
             logger.exception("incident inbox: errors open-rows read failed; keeping newest scan")
             open_more = True
     merged.sort(key=lambda r: (_parse(r.get("occurred_at")) or _EPOCH_MIN, str(r.get("id") or "")), reverse=True)
-    return grouping.group_errors(merged), more, open_more
+    return grouping.group_errors(merged), more, open_more, oldest_first_read
+
+
+def _read_errors() -> tuple[dict, bool, bool]:
+    groups, more, open_more, _ = _read_errors_with_oldest()
+    return groups, more, open_more
 
 
 _SESSION_COLS = "id, user_id, mode, part, error_code, failed_step, last_error_at, started_at, status, overall_band"
@@ -276,9 +346,14 @@ def snapshot(sources: Iterable[str] = grouping.SOURCES) -> Snapshot:
         # Counts then include staff; logged, never hidden as zero learners.
         logger.exception("incident inbox: staff roles read failed; learner counts include staff")
         staff = set()
+    snap.staff_ids = staff
     for source in sources:
         try:
-            groups, more, open_more = _READERS[source]()
+            if source == "errors":
+                groups, more, open_more, oldest_first = _read_errors_with_oldest()
+                snap.errors_oldest_first_read = oldest_first
+            else:
+                groups, more, open_more = _READERS[source]()
         except Exception:
             logger.exception("incident inbox: source %s failed", source)
             snap.sources_failed.append(source)
