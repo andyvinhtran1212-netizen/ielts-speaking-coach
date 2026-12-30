@@ -177,6 +177,27 @@ it('1 and 3 graded: opens 2, then finishes without asking 3', async () => {
   expect(submitted).toEqual(['q2']);
 });
 
+it('only 2 graded: opens 1, and "Câu tiếp theo" goes to 3 without asking 2', async () => {
+  mount({ responses: [row('q2')] });
+  await prep();
+  expect(counter()).toBe('Câu 1 / 3');
+  await answer();
+  expect([visible(next()), visible(finish())]).toEqual([true, false]);
+  fireEvent.click(next());
+  await prep();
+  expect(counter()).toBe('Câu 3 / 3');
+  await answer();
+  expect([visible(next()), visible(finish())]).toEqual([false, true]);
+  expect(submitted).toEqual(['q1', 'q3']);
+});
+
+it('every answer failed: nothing to look at, so no way out is offered', async () => {
+  mount({ responses: ['q1', 'q2', 'q3'].map((id) => row(id, 'failed')) });
+  await prep();
+  expect(counter()).toBe('Câu 1 / 3');
+  expect(visible(finishGraded())).toBe(false);
+});
+
 it('an answer that keeps failing still has a way out to the graded ones', async () => {
   mount({ responses: [row('q1', 'failed'), row('q2'), row('q3')] });
   await prep();
@@ -235,6 +256,13 @@ it('one-question class work, already graded: nothing is handed in, and the save 
   await answer();
   expect(visible(finish())).toBe(true);
   expect(finishNote()).toBe('');
+});
+
+it('class work known only by its task: nothing is handed in', async () => {
+  mount({ class_task: { item_id: 'item' }, responses: [row('q1')] }, false, 1);
+  await prep();
+  expect(complete).not.toHaveBeenCalled();
+  expect(noteText()).toBe('');
 });
 
 it.each([['a mock exam', { sitting_id: 'sitting' }], ['a Full Test run', { full_test_attempt_id: 'attempt' }]])('%s keeps opening question 1', async (_what, extra) => {
