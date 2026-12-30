@@ -22,7 +22,7 @@ import { StatCard, StatCardGrid } from '@/components/ui/stat-card';
 import { TextArea } from '@/components/ui/text-area';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
-import { formatDictationTime, LEXICAL_DICTATION_POLICY, topDictationWords } from '@/lib/listening-dictation-controller.mjs';
+import { dictationBack, formatDictationTime, LEXICAL_DICTATION_POLICY, topDictationWords } from '@/lib/listening-dictation-controller.mjs';
 
 import { ListLoading, PracticeListFrame } from '../practice-list/practice-list';
 import { useFocusOnChange, VocabSection as Section } from '../vocabulary/vocab-section';
@@ -39,6 +39,8 @@ type Session = ReturnType<typeof useListeningDictationSession>;
 const PATH = '/listening/dictation/session';
 const LISTENING = { label: 'Listening', href: '/listening' };
 const MY_CLASS = { label: 'Lớp của tôi', href: '/course/assigned' };
+// The lists dictation is opened from, by their page titles.
+const LIST_TITLES = { full: 'Đề Listening đầy đủ', mini: 'Mini test Listening', drill: 'Luyện theo dạng câu hỏi' };
 const FLAG_REASONS = [
   { value: 'audio_unclear', label: 'Khó nghe, tiếng không rõ' },
   { value: 'transcript_wrong', label: 'Câu gốc sai' },
@@ -51,9 +53,11 @@ const wordsRight = (result: any) => (result.correct_words == null || result.tota
   : `Đúng ${result.correct_words} trên ${result.total_words} từ`);
 
 /** One sentence to hear, type and compare: the first run and the retry run look the same. */
-function Sentence({ session, player, title, count, note, progress, text, locked, graded, error, onType, onKeyDown, reference, extra, actions }: {
+function Sentence({ session, player, audio, title, count, note, progress, text, locked, graded, error, onType, onKeyDown, reference, extra, actions }: {
   session: Session;
   player: { index: number; timing: any; hints: readonly string[] };
+  /** The retry run of a reopened report has its own recording address; otherwise the test's. */
+  audio?: { audio_url: string; audio_duration_seconds: number };
   title: string;
   count?: string;
   note?: string;
@@ -69,7 +73,8 @@ function Sentence({ session, player, title, count, note, progress, text, locked,
   extra?: ReactNode;
   actions: ReactNode;
 }) {
-  const { bundle, section, isMac, attachAudio, params, classItem } = session;
+  const { bundle, section, isMac, attachAudio, params, classItem, retryAudioRefetchUrl } = session;
+  const recording = audio ?? bundle;
   const field = useRef<HTMLDivElement>(null);
   // The next sentence, or the same one again: go on typing at once.
   const step = `${player.index}:${Boolean(graded)}`;
@@ -90,9 +95,9 @@ function Sentence({ session, player, title, count, note, progress, text, locked,
     <>
       <SessionPlayer
         attach={attachAudio as (element: HTMLElement | null) => void}
-        src={bundle.audio_url}
-        refetchUrl={`/api/listening/tests/${encodeURIComponent(params?.testId || bundle.id)}/dictation${classItem ? `?class_item=${encodeURIComponent(classItem)}` : ''}`}
-        durationHint={bundle.audio_duration_seconds}
+        src={recording.audio_url}
+        refetchUrl={(audio && retryAudioRefetchUrl) || `/api/listening/tests/${encodeURIComponent(params?.testId || bundle.id)}/dictation${classItem ? `?class_item=${encodeURIComponent(classItem)}` : ''}`}
+        durationHint={recording.audio_duration_seconds}
         segment={player.timing}
         loop={Boolean(player.timing)}
         label={`Câu ${player.index + 1}`}
@@ -184,7 +189,7 @@ function Work({ session, accountId }: { session: Session; accountId: string }) {
 function Retry({ session }: { session: Session }) {
   const {
     section, retryWrong, setRetryWrong, retryActiveIdx, retryTiming, retryHints, retryResult, retryAttemptsExhausted, retryShowResult,
-    handleTextareaKeyDown, gradeRetryWrong, resetRetryWrongCurrent, advanceRetryWrong, exitRetryWrong,
+    handleTextareaKeyDown, gradeRetryWrong, resetRetryWrongCurrent, advanceRetryWrong, exitRetryWrong, retryAudio,
   } = session;
   if (!retryWrong || retryActiveIdx == null) return null;
   const total = retryWrong.queue.length;
@@ -195,6 +200,7 @@ function Retry({ session }: { session: Session }) {
       <Sentence
         session={session}
         player={{ index: retryActiveIdx, timing: retryTiming, hints: retryHints }}
+        audio={retryAudio}
         title={`Luyện lại câu ${retryActiveIdx + 1}`}
         count={`${retryWrong.cursor + 1} trên ${total} câu sai`}
         note="Điểm đã nộp giữ nguyên."
@@ -285,8 +291,9 @@ function SaveState({ session }: { session: Session }) {
 function Summary({ session }: { session: Session }) {
   const {
     section, results, report, visibleReport, opCounts, params, bundle, classItem, assignedDictationPath, saveState,
-    canRestartSection, restartSection, openPicker, canRetryWrong, wrongSentenceIndices, startRetryWrong, flagContext, flagged, openFlag,
+    canRestartSection, restartSection, openPicker, canRetryWrong, wrongSentenceIndices, startRetryWrong, flagContext, flagged, openFlag, otherSectionsHref,
   } = session;
+  const back = dictationBack(params ?? {});
   const of = (total: unknown) => (total == null ? undefined : `trên ${total}`);
   const missed = topDictationWords(visibleReport?.error_trends?.missed);
   const mistakes = [['Thiếu', opCounts.miss], ['Sai', opCounts.wrong], ['Thừa', opCounts.extra]]
@@ -310,8 +317,9 @@ function Summary({ session }: { session: Session }) {
           {classItem ? null : (
             <>
               <Button variant="secondary" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại phần này</Button>
-              {bundle.sections.length > 1 ? <Button variant="secondary" onClick={openPicker}>Chọn phần khác</Button> : null}
-              <Button variant="secondary" href={LISTENING.href}>Về Listening</Button>
+              {bundle.sections.length > 1 ? <Button variant="secondary" onClick={openPicker}>Chọn phần khác</Button>
+                : otherSectionsHref ? <Button variant="secondary" href={otherSectionsHref}>Chọn phần khác</Button> : null}
+              <Button variant="secondary" href={back.href}>{back.short}</Button>
             </>
           )}
           {assignedDictationPath && saveState === 'saved' ? (
@@ -394,8 +402,10 @@ export function DictationSessionV2() {
   const session = useListeningDictationSession();
   const { user } = useAuth();
   const query = useSearchParams()?.toString() || '';
-  const { phase, retiredAttempt, cambridgeBlocked, classItem, bundle, error, retryBoot, retryWrong } = session;
-  const back = classItem ? { label: 'Về lớp của tôi', href: MY_CLASS.href } : { label: 'Về Listening', href: LISTENING.href };
+  const { phase, retiredAttempt, cambridgeBlocked, classItem, bundle, error, params, retryBoot, retryWrong } = session;
+  const { href, short } = dictationBack(params ?? {});
+  const back = { label: short, href };
+  const list = params?.from ? [{ label: LIST_TITLES[params.from as keyof typeof LIST_TITLES], href }] : [];
   const open = phase === 'loading' || phase === 'error' ? null : phase === 'complete' ? `complete:${retryWrong?.stage ?? 'summary'}` : phase;
   const top = useFocusOnChange(open);
   return (
@@ -403,7 +413,7 @@ export function DictationSessionV2() {
       title={bundle?.title || 'Chép chính tả'}
       lede="Chép chính tả: nghe từng câu, gõ lại rồi đối chiếu từng từ. Nghe lại bao nhiêu lần cũng được."
       {...(classItem ? { section: MY_CLASS } : {})}
-      parents={classItem ? [] : [LISTENING]}
+      parents={classItem ? [] : [LISTENING, ...list]}
       path={`${PATH}${query ? `?${query}` : ''}`}
     >
       {retiredAttempt ? <ClosedAttempt back={back}>{CORE_PLAYER_RETIRED_MESSAGE}</ClosedAttempt> : null}

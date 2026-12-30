@@ -32,6 +32,7 @@ from services.class_assignment_service import (
 from services import listening_fulltest_import
 from services import listening_drill_import
 from services.mock_paper_policy import database_policy_error
+from services.storage_limits import BUCKET_LIMITS
 
 from ._common import _upload_audio_to_bucket, admin_router, logger, require_admin
 
@@ -849,7 +850,8 @@ async def admin_import_fulltest_dry_run(
     return preview
 
 
-_FULLTEST_MAX_AUDIO_BYTES = 60 * 1024 * 1024   # 60MB headroom over the ~26MB pack
+_FULLTEST_MAX_AUDIO_BYTES = BUCKET_LIMITS["listening-audio"][0]
+_FULLTEST_MAX_AUDIO_MB = _FULLTEST_MAX_AUDIO_BYTES // (1024 * 1024)
 
 
 @admin_router.post("/import-fulltest/commit")
@@ -886,7 +888,7 @@ async def admin_import_fulltest_commit(
     audio_bytes = read_upload_capped(
         audio, _FULLTEST_MAX_AUDIO_BYTES,
         lambda size: upload_error("listening-audio", 413, max_bytes=_FULLTEST_MAX_AUDIO_BYTES,
-                                  message=f"Audio quá lớn ({size//(1024*1024)} MB > 60 MB)."))
+                                  message=f"Audio quá lớn ({size//(1024*1024)} MB > {_FULLTEST_MAX_AUDIO_MB} MB)."))
 
     # Parse + FAIL-LOUD validation (the accuracy gate).
     try:

@@ -204,6 +204,8 @@ export function FlashcardStudyPlayer() {
   accountRef.current = accountKey;
   const generationRef = useRef(0);
   const mutationOwnerRef = useRef<symbol | null>(null);
+  // The network came back while a rating was unsaved: one resend is owed (EXAMROOM-0066 FR-014).
+  const resendOwedRef = useRef(false);
   const sourceTriggerRef = useRef<HTMLButtonElement>(null);
   const sourceDialogRef = useRef<HTMLElement>(null);
   const sourceCloseRef = useRef<HTMLButtonElement>(null);
@@ -290,6 +292,7 @@ export function FlashcardStudyPlayer() {
     setSaveFailure(null);
     setBusy(false);
     mutationOwnerRef.current = null;
+    resendOwedRef.current = false;
     setBreakdown({ again: 0, hard: 0, good: 0, easy: 0 });
     setPublicBreakdown({ known: 0, review: 0 });
 
@@ -425,6 +428,7 @@ export function FlashcardStudyPlayer() {
   }, [sourceOpen]);
 
   const advance = useCallback(() => {
+    resendOwedRef.current = false;
     setFlipped(false);
     setSaveError('');
     setSaveFailure(null);
@@ -434,6 +438,8 @@ export function FlashcardStudyPlayer() {
   }, [cards.length, index]);
 
   const submitRating = useCallback(async (rating: Rating, retry?: PendingRating) => {
+    // One rating at a time: a click, a number key and the resend can land before `busy` is drawn.
+    if (mutationOwnerRef.current) return;
     if (!card || publicMode || busy || !accountKey) return;
     // FR-003: the exam-room branch rates only a card that was turned.
     if (drill && !retry && revealedIndex !== index) return;
@@ -536,6 +542,31 @@ export function FlashcardStudyPlayer() {
       setReloadTick((tick) => tick + 1);
     } else setSession('active');
   };
+
+  // The network is back: the unsaved rating goes once by itself, the way "Thử lưu lại" sends it.
+  // One still on its way is waited for first. Only a new `online` event owes another resend, so
+  // a server that keeps failing is not asked in a loop. An expired session is FR-013's job.
+  const settleResendRef = useRef<() => void>(() => {});
+  settleResendRef.current = () => {
+    if (!resendOwedRef.current || mutationOwnerRef.current) return;
+    resendOwedRef.current = false;
+    if (phase === 'active' && session === 'active' && !busy && pendingRating && saveFailure === 'retry') {
+      void submitRating(pendingRating.rating, pendingRating);
+    }
+  };
+  const ratingUnsavedRef = useRef(false);
+  ratingUnsavedRef.current = Boolean(pendingRating);
+  useEffect(() => { settleResendRef.current(); }, [busy, pendingRating, saveFailure, session, phase]);
+  useEffect(() => {
+    if (!drill) return undefined;
+    const onOnline = () => {
+      if (!ratingUnsavedRef.current && !mutationOwnerRef.current) return;
+      resendOwedRef.current = true;
+      settleResendRef.current();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [drill]);
 
   const markPublic = useCallback((mark: PublicMark) => {
     if (!card || !publicMode || phase !== 'active') return;

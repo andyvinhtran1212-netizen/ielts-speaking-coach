@@ -14,12 +14,11 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: 
 const auth = vi.hoisted(() => ({ current: { status: 'signed-in', user: { id: 'a', email: 'a@x.test' } } }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth.current }));
 const page = vi.hoisted(() => ({ mounts: [] as string[], breaks: [] as string[] }));
-// Every lazy page is this probe; the waiting frame is told apart by its title.
-vi.mock('next/dynamic', () => ({
-  default: () => function Lazy({ accountId, title }: { accountId?: string; title?: string }) {
-    return accountId ? <Probe accountId={accountId} /> : <p>{title}</p>;
-  },
+// Every lazy page is this probe; the waiting frame shows its title.
+vi.mock('@/components/learner/lazy-page', () => ({
+  lazyPage: () => function Lazy({ accountId }: { accountId: string }) { return <Probe accountId={accountId} />; },
 }));
+vi.mock('next/dynamic', () => ({ default: () => function Frame({ title }: { title: string }) { return <p>{title}</p>; } }));
 
 function Probe({ accountId }: { accountId: string }) {
   useEffect(() => { page.mounts.push(accountId); }, [accountId]);
