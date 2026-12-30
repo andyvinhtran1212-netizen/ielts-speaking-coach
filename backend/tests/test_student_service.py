@@ -109,7 +109,7 @@ def test_bulk_import_flags_non_numeric_target_band():
         result = student_service.bulk_import_students(csv_content=csv, admin_id=_ADMIN_ID)
 
     assert result["imported"] == 0
-    assert "target_band not numeric" in result["errors"][0]["error"]
+    assert "Band mục tiêu phải là số từ 0 đến 9" in result["errors"][0]["error"]
     mock_create.assert_not_called()
 
 
@@ -133,7 +133,7 @@ def test_bulk_import_collects_duplicate_code_errors_without_aborting():
     assert result["imported"] == 2
     assert len(result["errors"]) == 1
     assert result["errors"][0]["row"] == 3
-    assert "already exists" in result["errors"][0]["error"]
+    assert result["errors"][0]["error"] == "Mã học viên này đã có."
 
 
 def test_bulk_import_normalizes_header_case_and_whitespace():

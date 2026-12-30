@@ -87,7 +87,7 @@ await page.locator('#analytics-surface').waitFor({ state: 'visible' });
 check('request mặc định dùng range=30d', observedRanges[0] === '30d');
 check('tổng lượt lấy từ canonical payload', (await page.locator('#stat-total').innerText()) === '7');
 check('điểm tổng weight theo scored_count', (await page.locator('#stat-avg').innerText()) === '67%'
-  && (await page.locator('#stat-avg-sub').innerText()) === 'trong 6 bài đã nộp');
+  && (await page.locator('#stat-avg-sub').innerText()) === 'trong 6 đề, tính lượt nộp đầu của mỗi đề trong khoảng đang xem');
 check('hoàn thành tổng weight theo attempts_count', (await page.locator('#stat-acc').innerText()) === '86%');
 check('weakest mode do backend quyết định', (await page.locator('#weakest-banner').innerText()).includes('Luyện kỹ năng (drill)'));
 check('bảng giữ đủ bốn mode theo thứ tự canonical',

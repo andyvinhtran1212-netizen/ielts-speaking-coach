@@ -42,6 +42,7 @@ activity (PC-J155: a 42703 on `sessions.created_at` blanked Speaking from
 from __future__ import annotations
 
 from services import listening_blackeye as blackeye
+from services import supabase_paging
 
 import logging
 from collections import Counter
@@ -122,35 +123,45 @@ def _safe_count(q, block: str, failures: list[str]) -> int:
         return 0
 
 
-def _safe_reading_attempt_window(cutoff: str, snapshot_to: str,
-                                 failures: list[str]) -> list[dict]:
-    """Read the complete frozen Reading-attempt window with a stable keyset.
+def _apply_hidden_tests(query, hidden_ids: list[str], *, key: str = "test_id"):
+    for offset in range(0, len(hidden_ids), 100):
+        query = query.or_(f"{key}.is.null,{key}.not.in.({','.join(hidden_ids[offset:offset + 100])})")
+    return query
+
+
+def _safe_time_window(
+    build_query,
+    time_col: str,
+    cutoff: str,
+    snapshot_to: str,
+    block: str,
+    failures: list[str],
+) -> list[dict]:
+    """Read a complete frozen time window with a stable ``(time_col, id)`` keyset.
 
     A bare PostgREST select is capped at roughly 1,000 rows. Offset paging is
-    not safe on this hot table because concurrent inserts can shift later
-    pages, so freeze the upper bound and advance by ``(created_at, id)``.
-    Any page failure discards the partial slice rather than returning a
-    plausible-but-incomplete aggregate.
+    not safe on hot tables because concurrent inserts can shift later pages,
+    so freeze the upper bound and advance by ``(time_col, id)``. Any page
+    failure discards the partial slice rather than returning a plausible-but-
+    incomplete aggregate.
     """
     rows: list[dict] = []
-    cursor_created_at: str | None = None
+    cursor_time: str | None = None
     cursor_id: str | None = None
     try:
         while True:
             query = (
-                supabase_admin.table("reading_test_attempts")
-                .select("id, user_id, anon_src, test_id, status, score, grading_details, "
-                        "created_at, submitted_at")
-                .gte("created_at", cutoff)
-                .lte("created_at", snapshot_to)
+                build_query()
+                .gte(time_col, cutoff)
+                .lte(time_col, snapshot_to)
             )
-            if cursor_created_at is not None and cursor_id is not None:
+            if cursor_time is not None and cursor_id is not None:
                 query = query.or_(
-                    f"created_at.gt.{cursor_created_at},"
-                    f"and(created_at.eq.{cursor_created_at},id.gt.{cursor_id})"
+                    f"{time_col}.gt.{cursor_time},"
+                    f"and({time_col}.eq.{cursor_time},id.gt.{cursor_id})"
                 )
             batch = (
-                query.order("created_at")
+                query.order(time_col)
                 .order("id")
                 .limit(_READING_ATTEMPT_PAGE)
                 .execute()
@@ -162,17 +173,32 @@ def _safe_reading_attempt_window(cutoff: str, snapshot_to: str,
             rows.extend(batch)
             if len(batch) < _READING_ATTEMPT_PAGE:
                 return rows
-            next_created_at = batch[-1].get("created_at")
+            next_time = batch[-1].get(time_col)
             next_id = batch[-1].get("id")
-            if not next_created_at or not next_id or (
-                next_created_at == cursor_created_at and next_id == cursor_id
+            if not next_time or not next_id or (
+                next_time == cursor_time and str(next_id) == cursor_id
             ):
-                raise ValueError("Reading attempt pagination cursor did not advance")
-            cursor_created_at = next_created_at
+                raise ValueError("pagination cursor did not advance")
+            cursor_time = next_time
             cursor_id = str(next_id)
     except Exception as exc:
-        _record_partial(failures, "reading_recent", exc)
+        _record_partial(failures, block, exc)
         return []
+
+
+def _safe_reading_attempt_window(cutoff: str, snapshot_to: str,
+                                 failures: list[str]) -> list[dict]:
+    """Read the complete frozen Reading-attempt window via the shared keyset helper."""
+    return _safe_time_window(
+        lambda: supabase_admin.table("reading_test_attempts")
+        .select("id, user_id, anon_src, test_id, status, score, grading_details, "
+                "created_at, submitted_at"),
+        "created_at",
+        cutoff,
+        snapshot_to,
+        "reading_recent",
+        failures,
+    )
 
 
 def _first_attempt_only(rows: list[dict]) -> list[dict]:
@@ -208,34 +234,87 @@ def _first_reading_attempt_only(rows: list[dict]) -> list[dict]:
     return list(first_by_key.values())
 
 
+_ARCHIVED_COHORT_LABEL = "Lớp đã lưu trữ"
+_NO_COHORT_LABEL = "Chưa vào lớp"
+
+
 def _bucket_students_by_cohort(students: list[dict], cohort_name_by_id: dict[str, str],
-                               memberships: list[dict] | None = None) -> list[dict]:
-    """Count every active membership; students in no class remain Đại trà."""
-    counts: Counter = Counter()
-    if memberships is None:
-        for student in students:
-            counts[student.get("cohort_id")] += 1
-    else:
-        active_by_student: dict[str, set[str]] = {}
+                               memberships: list[dict] | None = None,
+                               *, cohorts_ok: bool = True) -> list[dict]:
+    """Bucket learners by active cohort, archived-only cohorts, or no cohort (mục 628).
+
+    When ``cohorts_ok`` is True:
+    - Learners in at least one active cohort are counted in each active cohort.
+    - Learners belonging only to archived (non-active) cohorts collapse into one
+      ``"Lớp đã lưu trữ"`` row (counted once per learner).
+    - Learners with no cohort appear under ``"Chưa vào lớp"``.
+
+    When ``cohorts_ok`` is False (``"cohorts" in partial_failures``), do not
+    label unknown IDs as archived — keep ``cohort_name: None`` so the caller
+    can distinguish a failed cohort read from zero active cohorts.
+    """
+    active_by_student: dict[str, set[str]] = {}
+    if memberships is not None:
         for row in memberships:
             if row.get("student_id") and row.get("cohort_id"):
                 active_by_student.setdefault(row["student_id"], set()).add(row["cohort_id"])
+
+    if not cohorts_ok:
+        counts: Counter = Counter()
         for student in students:
-            cohort_ids = active_by_student.get(student["id"])
-            if cohort_ids:
-                for cohort_id in cohort_ids:
-                    counts[cohort_id] += 1
+            if memberships is None:
+                counts[student.get("cohort_id")] += 1
             else:
-                counts[None] += 1
-    out: list[dict] = []
-    for cid, n in counts.items():
-        out.append({
+                cohort_ids = active_by_student.get(student["id"])
+                if cohort_ids:
+                    for cohort_id in cohort_ids:
+                        counts[cohort_id] += 1
+                else:
+                    counts[None] += 1
+        out = [{
             "cohort_id":   cid,
-            "cohort_name": cohort_name_by_id.get(cid) if cid else "Đại trà",
+            "cohort_name": cohort_name_by_id.get(cid) if cid else _NO_COHORT_LABEL,
             "count":       n,
+        } for cid, n in counts.items()]
+        out.sort(key=lambda r: (r["cohort_id"] is None, (r["cohort_name"] or "").lower()))
+        return out
+
+    active_counts: Counter = Counter()
+    archived_only_count = 0
+    no_cohort_count = 0
+    for student in students:
+        if memberships is None:
+            raw_cid = student.get("cohort_id")
+            cohort_ids = {raw_cid} if raw_cid else set()
+        else:
+            cohort_ids = active_by_student.get(student["id"]) or set()
+        active_ids = {cid for cid in cohort_ids if cid in cohort_name_by_id}
+        if active_ids:
+            for cohort_id in active_ids:
+                active_counts[cohort_id] += 1
+        elif cohort_ids:
+            archived_only_count += 1
+        else:
+            no_cohort_count += 1
+
+    out = [{
+        "cohort_id":   cid,
+        "cohort_name": cohort_name_by_id[cid],
+        "count":       n,
+    } for cid, n in active_counts.items()]
+    out.sort(key=lambda r: ((r["cohort_name"] or "").lower(), str(r["cohort_id"])))
+    if archived_only_count:
+        out.append({
+            "cohort_id":   None,
+            "cohort_name": _ARCHIVED_COHORT_LABEL,
+            "count":       archived_only_count,
         })
-    # Sort: Đại trà last, real cohorts alphabetical.
-    out.sort(key=lambda r: (r["cohort_id"] is None, (r["cohort_name"] or "").lower()))
+    if no_cohort_count:
+        out.append({
+            "cohort_id":   None,
+            "cohort_name": _NO_COHORT_LABEL,
+            "count":       no_cohort_count,
+        })
     return out
 
 
@@ -260,11 +339,8 @@ def _has_committed_essay_cols_sync() -> bool:
         raise
 
 
-@router.get("/admin/overview", response_model=AdminOverviewOut)
-async def get_admin_overview(authorization: str | None = Header(default=None)):
-    """Cross-module dashboard aggregator. Admin only. Cache-Control: 300s."""
-    await require_admin(authorization)
-
+def _build_admin_overview() -> JSONResponse:
+    """Synchronous body of GET /admin/overview, run on a single worker thread."""
     now = datetime.now(timezone.utc)
     snapshot_to = now.isoformat()
     iso_7d  = (now - timedelta(days=7)).isoformat()
@@ -293,11 +369,11 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
 
     # Sessions provides Speaking activity AND active-user signal. The table
     # has no created_at column — started_at is its age anchor (PC-J155).
-    sessions_recent = _safe_select(
-        supabase_admin.table("sessions")
-        .select("id, user_id, overall_band, started_at, completed_at, status")
-        .gte("started_at", iso_30d),
-        "sessions_recent", partial_failures,
+    sessions_recent = _safe_time_window(
+        lambda: supabase_admin.table("sessions").select(
+            "id, user_id, overall_band, started_at, completed_at, status"
+        ),
+        "started_at", iso_30d, snapshot_to, "sessions_recent", partial_failures,
     )
     sessions_total = _safe_count(
         supabase_admin.table("sessions").select("id", count="exact", head=True),
@@ -308,7 +384,7 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
     from services.writing_self_practice import apply_committed_essay_filter
 
     try:
-        has_sp_cols = await run_in_threadpool(_has_committed_essay_cols_sync)
+        has_sp_cols = _has_committed_essay_cols_sync()
     except Exception as exc:
         for key in ("essays_recent", "essays_total", "essays_pending"):
             _record_partial(partial_failures, key, exc)
@@ -316,12 +392,14 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         essays_total = 0
         essays_pending = 0
     else:
-        essays_recent_q = (
-            supabase_admin.table("writing_essays")
-            .select("id, student_id, status, delivered_at, created_at")
-            .is_("deleted_at", "null")          # exclude soft-deleted
-            .gte("created_at", iso_30d)
-        )
+        def _build_essays_recent_q():
+            q = (
+                supabase_admin.table("writing_essays")
+                .select("id, student_id, status, delivered_at, created_at")
+                .is_("deleted_at", "null")          # exclude soft-deleted
+            )
+            return apply_committed_essay_filter(q) if has_sp_cols else q
+
         essays_total_q = (
             supabase_admin.table("writing_essays")
             .select("id", count="exact")
@@ -336,10 +414,12 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
             .limit(1)
         )
         if has_sp_cols:
-            essays_recent_q = apply_committed_essay_filter(essays_recent_q)
             essays_total_q = apply_committed_essay_filter(essays_total_q)
             essays_pending_q = apply_committed_essay_filter(essays_pending_q)
-        essays_recent = _safe_select(essays_recent_q, "essays_recent", partial_failures)
+        essays_recent = _safe_time_window(
+            _build_essays_recent_q, "created_at", iso_30d, snapshot_to,
+            "essays_recent", partial_failures,
+        )
         essays_total = _safe_count(essays_total_q, "essays_total", partial_failures)
         essays_pending = _safe_count(essays_pending_q, "essays_pending", partial_failures)
 
@@ -347,37 +427,43 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
     # Nguồn: listening_test_attempts — nơi lesson/mini + drill + full test
     # thật sự ghi (audit 2026-07-17; listening_attempts cũ đã chết từ 05/2026).
     # Identity lookup failures must omit Listening data, never read unfiltered rows.
+    # Read the hidden test IDs ONCE and reuse across all pages and listening_total.
     try:
-        listening_recent = _safe_select(
-            (await run_in_threadpool(blackeye.exclude_tests, supabase_admin, supabase_admin.table("listening_test_attempts")
-            .select("id, user_id, test_id, status, score, grading_details, "
-                    "created_at, submitted_at")))
-            .gte("created_at", iso_30d),
-            "listening_recent", partial_failures,
-        )
+        hidden_listening_ids = blackeye.hidden_test_ids(supabase_admin)
     except Exception as exc:
         _record_partial(partial_failures, "listening_recent", exc)
+        _record_partial(partial_failures, "listening_total", exc)
         listening_recent = []
-    try:
+        listening_total = 0
+    else:
+        listening_recent = _safe_time_window(
+            lambda: _apply_hidden_tests(
+                supabase_admin.table("listening_test_attempts")
+                .select("id, user_id, test_id, status, score, grading_details, "
+                        "created_at, submitted_at"),
+                hidden_listening_ids,
+            ),
+            "created_at", iso_30d, snapshot_to, "listening_recent", partial_failures,
+        )
         listening_total = _safe_count(
-            (await run_in_threadpool(blackeye.exclude_tests, supabase_admin, supabase_admin.table("listening_test_attempts")
-            .select("id", count="exact", head=True))),
+            _apply_hidden_tests(
+                supabase_admin.table("listening_test_attempts")
+                .select("id", count="exact", head=True),
+                hidden_listening_ids,
+            ),
             "listening_total", partial_failures,
         )
-    except Exception as exc:
-        _record_partial(partial_failures, "listening_total", exc)
-        listening_total = 0
     reading_recent = _safe_reading_attempt_window(iso_30d, snapshot_to, partial_failures)
     reading_total = _safe_count(
         supabase_admin.table("reading_test_attempts")
         .select("id", count="exact", head=True),
         "reading_total", partial_failures,
     )
-    dictation_recent = _safe_select(
-        supabase_admin.table("dictation_sessions")
-        .select("id, user_id, accuracy, section_title, test_id_external, completed_at, created_at")
-        .gte("created_at", iso_30d),
-        "dictation_recent", partial_failures,
+    dictation_recent = _safe_time_window(
+        lambda: supabase_admin.table("dictation_sessions").select(
+            "id, user_id, accuracy, section_title, test_id_external, completed_at, created_at"
+        ),
+        "created_at", iso_30d, snapshot_to, "dictation_recent", partial_failures,
     )
     dictation_total = _safe_count(
         supabase_admin.table("dictation_sessions").select("id", count="exact", head=True),
@@ -406,9 +492,7 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         .eq("is_archived", False),
         "vocab_learning", partial_failures,
     )
-    # The new query runs off the event loop (Repo Guard: no extra sync I/O).
-    vocab_mastered = await run_in_threadpool(
-        _safe_count,
+    vocab_mastered = _safe_count(
         supabase_admin.table("flashcard_reviews")
         .select("id, user_vocabulary!inner(is_archived)", count="exact", head=True)
         .gte("interval_days", MASTERED_MIN_INTERVAL_DAYS)
@@ -454,12 +538,27 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         "errors_7d", partial_failures,
     )
 
-    # Access codes — counts by type + active total.
-    ac_rows = _safe_select(
-        supabase_admin.table("access_codes")
-        .select("id, code_type, is_active, is_revoked"),
-        "access_codes", partial_failures,
-    )
+    # Access codes — counts by type + active total. Paginated via fetch_all ordered
+    # by id so >1,000 codes are never silently truncated; hitting the 20-page cap
+    # marks partial_failures rather than returning incomplete totals.
+    ac_page = _READING_ATTEMPT_PAGE
+    ac_max_pages = 20
+    try:
+        ac_rows = supabase_paging.fetch_all(
+            lambda: (
+                supabase_admin.table("access_codes")
+                .select("id, code_type, is_active, is_revoked")
+                .order("id")
+            ),
+            page=ac_page,
+            max_pages=ac_max_pages,
+            label="admin_overview.access_codes",
+        )
+        if len(ac_rows) >= ac_page * ac_max_pages:
+            raise ValueError("access_codes pagination reached cap")
+    except Exception as exc:
+        _record_partial(partial_failures, "access_codes", exc)
+        ac_rows = []
     ac_active = sum(
         1 for r in ac_rows
         if r.get("is_active") and not r.get("is_revoked")
@@ -667,7 +766,11 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
             "active_7d":  len(active_7d),
             "active_30d": len(active_30d),
             "by_cohort":  _bucket_students_by_cohort(
-                students, cohort_name_by_id, memberships),
+                students,
+                cohort_name_by_id,
+                memberships,
+                cohorts_ok="cohorts" not in partial_failures,
+            ),
         },
         "skills": {
             "speaking": {
@@ -725,3 +828,10 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         content=response.model_dump(mode="json"),
         headers={"Cache-Control": f"max-age={_CACHE_MAX_AGE_SECONDS}"},
     )
+
+
+@router.get("/admin/overview", response_model=AdminOverviewOut)
+async def get_admin_overview(authorization: str | None = Header(default=None)):
+    """Cross-module dashboard aggregator. Admin only. Cache-Control: 300s."""
+    await require_admin(authorization)
+    return await run_in_threadpool(_build_admin_overview)

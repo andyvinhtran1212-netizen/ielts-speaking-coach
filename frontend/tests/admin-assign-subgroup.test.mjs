@@ -70,9 +70,8 @@ describe('bù học viên vào bài đã giao', () => {
   test('không có ai để bù thì NÓI RA, không im lặng', () => {
     assert.ok(HW.includes("'Mọi học viên phù hợp đều đã có bài này.'"));
   });
-  test('bù xong nạp lại theo dữ liệu chuẩn', () => {
-    assert.match(HW, /setBackfill\(null\);\s*await canonicalMutation\(/);
-  });
+  // Hành vi bù xong thì đóng hộp và đọc lại danh sách đã chuyển sang
+  // frontend/tests/react/admin-class-due-extend-backfill-911.test.tsx (TESTPOLICY-0057).
 });
 
 describe('bù người nhận không được mở rộng phạm vi bài giao', () => {

@@ -54,8 +54,10 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 from urllib.parse import quote
 
+from fastapi import HTTPException
+
 from database import supabase_admin
-from services import grammar_weak_areas, kp_evidence, writing_history
+from services import grammar_weak_areas, kp_evidence, listening_blackeye as blackeye, writing_history
 from services.admin_learner_directory import Person
 from services.listening_test_grader import score_fields
 
@@ -200,8 +202,12 @@ def _test(person: Person, skill: str) -> list[dict]:
         cols += ", scoring_policy"
     # A mock sitting's Reading/Listening part belongs to the mock row, whose
     # band stays hidden until the review is released: never a row of its own.
-    rows = _paged(lambda: supabase_admin.table(table).select(cols).eq("user_id", uid)
-                  .is_("sitting_id", "null"))
+    def _build():
+        q = supabase_admin.table(table).select(cols).eq("user_id", uid).is_("sitting_id", "null")
+        if skill == "listening":
+            q = blackeye.exclude_tests(supabase_admin, q, key="test_id")
+        return q
+    rows = _paged(_build)
     titles = _titles(tests, {str(r["test_id"]) for r in rows if r.get("test_id")})
     out = []
     for r in rows:
@@ -295,7 +301,7 @@ def _weak_grammar(person: Person, now: datetime) -> Optional[list[dict]]:
     if not person.user:
         return None
     uid = str(person.user["id"])
-    areas, _rows = grammar_weak_areas.load_weak_areas_for_user(
+    areas, _rows, practice_unavailable = grammar_weak_areas.load_weak_areas_for_user_with_status(
         supabase_admin,
         uid,
         now=now,
@@ -307,6 +313,10 @@ def _weak_grammar(person: Person, now: datetime) -> Optional[list[dict]]:
         ),
         get_article=grammar_service.get_article_by_slug,
     )
+    if practice_unavailable:
+        # Named in ``sources_failed`` by the caller: without the practice rows
+        # the list would show errors the learner has already corrected.
+        raise kp_evidence.KPEvidenceReadError("practice events unavailable")
     return areas
 
 
@@ -363,6 +373,8 @@ def attempts(person: Person, *, skill: Optional[str] = None, state: Optional[str
     for name in wanted:
         try:
             items.extend(readers[name]())
+        except HTTPException:
+            raise
         except Exception as exc:
             logger.warning("learner attempts: source %s failed (%s)", name, type(exc).__name__)
             failed.append(name)

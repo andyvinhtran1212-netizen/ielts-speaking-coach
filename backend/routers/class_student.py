@@ -35,6 +35,7 @@ from routers.auth import get_supabase_user
 from services.maintenance_guard import MAINTENANCE_RESPONSES, ablock_new_work_unless_resuming
 from services.quiz_service import (
     bank_has_writing,
+    prefetch_banks_have_writing,
     course_assignment_action_with_session_truth,
     course_start_archive_refused,
     course_item_handins,
@@ -48,6 +49,7 @@ from services.class_assignment_service import (
     is_assignment_open,
     item_submission_patch,
     reconcile_test_attempts,
+    speaking_session_handins,
     test_attempt_handins,
 )
 from services.active_player_lifecycle import is_resume_active
@@ -274,7 +276,8 @@ def _display_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def _decorate(item: Dict[str, Any], assignment: Dict[str, Any], now: datetime,
-              writing_memo: Dict[str, bool | None] | None = None) -> Dict[str, Any]:
+              writing_memo: Dict[str, bool | None] | None = None,
+              session_memo: Dict[str, list[Dict[str, Any]]] | None = None) -> Dict[str, Any]:
     """Attach the two derived states the UI needs. Both come from timestamps, so
     they stay correct without any job keeping them so."""
     due_raw = assignment.get("due_at")
@@ -291,6 +294,7 @@ def _decorate(item: Dict[str, Any], assignment: Dict[str, Any], now: datetime,
     course_action = (course_assignment_action_with_session_truth(
         item, assignment, now=now, writing_expected=writing_expected,
         bank_id=str(assignment.get("content_id") or ""), db=supabase_admin,
+        session_memo=session_memo,
     ) if assignment.get("skill") == "course" else None)
 
     return {
@@ -389,6 +393,11 @@ def _writing_give_row(wa: Dict[str, Any], now: datetime,
     """
     is_late, is_missing = writing_give_timing(wa, now)
     review_state = writing_review_state(wa, essay)
+    is_flagged = bool((essay or {}).get("is_flagged"))
+    # Mục 876 · D-1113: a flagged essay must not show as "returned" with a band.
+    # Keep writing_review_state unchanged (shared with the teacher board).
+    if is_flagged and review_state == RETURNED:
+        review_state = "submitted"
     prompt = wa.get("writing_prompts") or {}
     title = wa.get("name") or prompt.get("title") or "Bài viết"
     submitted = bool(wa.get("submitted_at"))
@@ -402,6 +411,7 @@ def _writing_give_row(wa: Dict[str, Any], now: datetime,
         "writing_expected": False,
         "is_late":         is_late,
         "is_missing":      is_missing,
+        "is_flagged":      is_flagged,
         "review_state":    review_state,
         "band":            band if review_state == RETURNED else None,
         "result_path":     writing_result_path(wa.get("essay_id")) if submitted else None,
@@ -433,7 +443,7 @@ def _writing_review_evidence(rows: list[Dict[str, Any]]) -> tuple[dict, dict]:
         erows = filter_committed_essays(
             run_committed_essay_query(
                 lambda extra, ch=chunk: (
-                    supabase_admin.table("writing_essays").select(f"id, status, hide_subbands{extra}")
+                    supabase_admin.table("writing_essays").select(f"id, status, hide_subbands, is_flagged{extra}")
                     .in_("id", ch).is_("deleted_at", "null").execute()
                 )
             ).data or []
@@ -455,7 +465,7 @@ def _writing_review_evidence(rows: list[Dict[str, Any]]) -> tuple[dict, dict]:
     return essays, bands
 
 
-def _visible_writing_gives(student_id: str, cohort_ids: list[str],
+def _visible_writing_gives(student_id: str, cohort_ids: list[str] | None,
                            now: datetime) -> tuple[list, bool]:
     """The student's cohort writing gives, shaped like class-ledger rows.
 
@@ -469,20 +479,25 @@ def _visible_writing_gives(student_id: str, cohort_ids: list[str],
 
     OUTSTANDING WORK IS NEVER CAPPED (same rule as `_visible_assignments`);
     finished gives are capped to the newest `_MAX_HISTORY`.
+
+    ``cohort_ids=None`` reads the gives made to this learner personally
+    (``cohort_id IS NULL``), which belong to no class.
     """
-    if not cohort_ids:
+    if cohort_ids is not None and not cohort_ids:
         return [], False
+
+    def in_scope(q):
+        return q.is_("cohort_id", "null") if cohort_ids is None else q.in_("cohort_id", cohort_ids)
+
     try:
         outstanding = _paged_items_of(
             "writing_assignments",
-            lambda q: (q.eq("student_id", student_id)
-                       .in_("cohort_id", cohort_ids)
-                       .is_("submitted_at", "null")),
+            lambda q: in_scope(q.eq("student_id", student_id)).is_("submitted_at", "null"),
             _WRITING_GIVE_COLUMNS,
         )
         history = (
-            supabase_admin.table("writing_assignments").select(_WRITING_GIVE_COLUMNS)
-            .eq("student_id", student_id).in_("cohort_id", cohort_ids)
+            in_scope(supabase_admin.table("writing_assignments").select(_WRITING_GIVE_COLUMNS)
+                     .eq("student_id", student_id))
             .not_.is_("submitted_at", "null")
             .order("submitted_at", desc=True).limit(_MAX_HISTORY).execute().data
         ) or []
@@ -506,6 +521,48 @@ def _visible_writing_gives(student_id: str, cohort_ids: list[str],
     return [
         _writing_give_row(wa, now, essays.get(wa.get("essay_id")), bands.get(wa.get("essay_id")))
         for wa in rows
+    ], stale
+
+
+def _project_speaking_handins(items: list, assignments: list) -> tuple[list, bool]:
+    """Read-only projection of completed Speaking sessions onto pending items (Mục 919 · D-1191).
+
+    Never writes to the ledger (spec 0063 FR-103 / FR-078). Queries ``sessions``
+    only when at least one pending item belongs to an open Speaking assignment.
+    Skips any hit whose ``when`` is missing/unreadable even on no-deadline tasks.
+    """
+    speaking_assignments = [a for a in assignments if a.get("skill") == "speaking"]
+    if not speaking_assignments:
+        return items, False
+    speaking_ids = {a["id"] for a in speaking_assignments}
+    pending = [
+        row for row in items
+        if not row.get("submitted_at") and row.get("assignment_id") in speaking_ids
+    ]
+    if not pending:
+        return items, False
+
+    projected: dict[str, dict] = {}
+    stale = False
+    try:
+        for item_id, hit in speaking_session_handins(supabase_admin, speaking_assignments, pending).items():
+            when = _at(hit.get("when"))
+            if when is None:
+                continue
+            projected[item_id] = item_submission_patch(
+                artifact_kind="session",
+                artifact_id=hit["session_id"],
+                score=hit.get("score"),
+                now=when,
+            )
+    except Exception as exc:
+        stale = True
+        logger.warning("[class] read-only speaking hand-ins unavailable: %s", exc)
+    if not projected:
+        return items, stale
+    return [
+        {**row, **projected[row["id"]]} if row["id"] in projected and not row.get("submitted_at") else row
+        for row in items
     ], stale
 
 
@@ -540,10 +597,13 @@ def _project_handed_in_items(items: list, assignments: list, course_ids: list, s
     except Exception as exc:
         stale = True
         logger.warning("[class] read-only course hand-ins unavailable: %s", exc)
-    return [
+
+    items = [
         {**row, **projected[row["id"]]} if row["id"] in projected and not row.get("submitted_at") else row
         for row in items
-    ], stale
+    ]
+    items, speaking_stale = _project_speaking_handins(items, assignments)
+    return items, stale or speaking_stale
 
 
 def _visible_assignments(student: Dict[str, Any], now: datetime,
@@ -569,7 +629,13 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     # they are fetched alongside — and merged below — rather than through the
     # class_assignment_items reads. A learner who has ONLY writing homework must
     # still see it, so this cannot sit behind the "no ledger items" early return.
+    from services import server_timing
+    from time import perf_counter
+
+    _t_w = perf_counter()
     writing_out, writing_stale = _visible_writing_gives(student["id"], cohort_ids, now)
+    server_timing.record_detail("assigned_writing", (perf_counter() - _t_w) * 1000)
+    _t_items = perf_counter()
     outstanding = _paged_items(
         lambda q: q.eq("student_id", student["id"]).is_("submitted_at", "null")
     )
@@ -648,6 +714,7 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
             if is_assignment_open(a, now=now):
                 by_id[a["id"]] = a
 
+    server_timing.record_detail("assigned_items", (perf_counter() - _t_items) * 1000)
     # Record any Reading/Listening hand-in before deciding what this student
     # still owes: their test submission does not touch the class ledger, so
     # without this they would see work they have already done sitting under
@@ -661,6 +728,7 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
     # Một khối riêng cho mỗi bộ đối chiếu: chúng đọc hai nguồn bằng chứng rời
     # nhau, nên gộp chung nghĩa là bộ này hỏng thì bộ kia không được thử.
     stale = False
+    _t_rec = perf_counter()
     # The new assigned route repairs only the authenticated student's ledger.
     # Existing callers keep their original repair scope.
     course_repair_ids = [
@@ -692,12 +760,43 @@ def _visible_assignments(student: Dict[str, Any], now: datetime,
         except Exception as exc:
             stale = True
             logger.warning("[class] reread items failed: %s", exc)
+        # Mục 919 · D-1191: phủ Speaking chỉ đọc sau lần đọc lại (kể cả khi lỗi),
+        # không bao giờ ghi sổ phía học viên (FR-103 / FR-078).
+        items, speaking_stale = _project_speaking_handins(items, list(by_id.values()))
+        stale = stale or speaking_stale
+    server_timing.record_detail("assigned_reconcile", (perf_counter() - _t_rec) * 1000)
 
     # MỘT chỗ nhớ cho cả lượt gọi: trang lớp hỏi cùng một bank cho nhiều mục,
     # và một lượt đọc là đủ cho cả trang.
+    _t_dec = perf_counter()
     writing_memo: Dict[str, bool | None] = {}
-    out = [_decorate(i, by_id[i["assignment_id"]], now, writing_memo)
+    visible_course_pairs = [
+        (i, by_id[i["assignment_id"]])
+        for i in items
+        if i["assignment_id"] in by_id and by_id[i["assignment_id"]].get("skill") == "course"
+    ]
+    if visible_course_pairs:
+        prefetch_banks_have_writing(
+            [a.get("content_id") for _, a in visible_course_pairs],
+            writing_memo,
+        )
+    expired_retry_item_ids = [
+        str(i["id"])
+        for i, a in visible_course_pairs
+        if i.get("id")
+        and i.get("timed_expires_at")
+        and isinstance((i.get("mastery") or {}).get("attempts"), list)
+        and (i.get("mastery") or {}).get("attempts")
+    ]
+    session_memo: Dict[str, list[Dict[str, Any]]] = {}
+    if expired_retry_item_ids:
+        from services.quiz_service.read_play import prefetch_expired_course_sessions
+        session_memo = prefetch_expired_course_sessions(
+            expired_retry_item_ids, db=supabase_admin,
+        )
+    out = [_decorate(i, by_id[i["assignment_id"]], now, writing_memo, session_memo=session_memo)
            for i in items if i["assignment_id"] in by_id]
+    server_timing.record_detail("assigned_decorate", (perf_counter() - _t_dec) * 1000)
     out = [row for row in out
            if row["item_id"] in capped_item_ids
            or row.get("course_action") in _COURSE_WORK_ACTIONS]
@@ -840,22 +939,22 @@ async def start_assignment(
     """
     auth_user = await get_supabase_user(authorization)
     from services.student_service import account_display_name
-    student = _student_for_user(auth_user["id"], account_display_name(auth_user))
+    student = await asyncio.to_thread(_student_for_user, auth_user["id"], account_display_name(auth_user))
     if not student:
         raise HTTPException(404, "Không tìm thấy hồ sơ học viên")
 
     rows = (
-        supabase_admin.table("class_assignment_items").select("*")
+        (await asyncio.to_thread(supabase_admin.table("class_assignment_items").select("*")
         .eq("id", item_id).eq("student_id", student["id"])   # ownership in the query
-        .limit(1).execute().data
+        .limit(1).execute)).data
     ) or []
     if not rows:
         raise HTTPException(404, "Không tìm thấy bài tập của bạn")
     item = rows[0]
 
     a_rows = (
-        supabase_admin.table("class_assignments").select("*")
-        .eq("id", item["assignment_id"]).limit(1).execute().data
+        (await asyncio.to_thread(supabase_admin.table("class_assignments").select("*")
+        .eq("id", item["assignment_id"]).limit(1).execute)).data
     ) or []
     if not a_rows or not is_assignment_open(a_rows[0]):
         raise HTTPException(404, "Bài tập không còn mở")
@@ -875,7 +974,8 @@ async def start_assignment(
     # Cohort phải đứng ĐẦU: mục bài tập cố ý sống sót khi học viên chuyển lớp,
     # nên đặt nó sau bước 2 thì một em đã chuyển đi vẫn mở (và nộp tiếp) bài
     # của lớp cũ — đúng thứ `/my-assignments` cố tình giấu đi (codex #931).
-    if not student_is_active_in_cohort(
+    if not await asyncio.to_thread(
+        student_is_active_in_cohort,
         supabase_admin, student["id"], str(assignment.get("cohort_id") or ""),
         student.get("cohort_id"),
     ):
@@ -911,7 +1011,7 @@ async def start_assignment(
     # MỚI, không phải xoá quyền đọc bài mình đã làm. Cấm nộp vẫn nguyên vẹn —
     # nó nằm ở `_record_class_hand_in` (mốc so là giờ phiên hoàn thành) và ở
     # phiếu làm bài (đọc `class_task.accepting` từ chính hàm này).
-    existing = _existing_speaking_session(item_id, auth_user["id"]) \
+    existing = await asyncio.to_thread(_existing_speaking_session, item_id, auth_user["id"]) \
         if skill == "speaking" else None
     if existing and existing["status"] != "completed":
         # Mở lại phiên đang dở là làm tiếp bài, không phải xem lại.
@@ -935,11 +1035,12 @@ async def start_assignment(
         return response
 
     writing_expected = (
-        bank_has_writing(assignment.get("content_id"))
+        await asyncio.to_thread(bank_has_writing, assignment.get("content_id"))
         if (skill == "course" and item.get("passed_at")
             and not item.get("submitted_at")) else None
     )
-    course_action = (course_assignment_action_with_session_truth(
+    course_action = (await asyncio.to_thread(
+        course_assignment_action_with_session_truth,
         item, assignment, writing_expected=writing_expected,
         bank_id=str(assignment.get("content_id") or ""),
         user_id=str(auth_user["id"]), db=supabase_admin,
@@ -1052,10 +1153,10 @@ async def start_assignment(
     timed_course = skill == "course" and cfg.get("time_limit_minutes") is not None
     if item.get("state") == "assigned" and not timed_course:
         try:
-            supabase_admin.table("class_assignment_items").update({
+            await asyncio.to_thread(supabase_admin.table("class_assignment_items").update({
                 "state": "opened",
                 "opened_at": datetime.now(timezone.utc).isoformat(),
-            }).eq("id", item_id).eq("state", "assigned").execute()
+            }).eq("id", item_id).eq("state", "assigned").execute)
         except Exception as exc:
             logger.warning("[class] could not mark item opened item=%s: %s", item_id, exc)
 
@@ -1129,10 +1230,10 @@ async def start_assignment(
     # here instead.
     if skill == "listening":
         rows = (
-            supabase_admin.table("listening_tests")
+            (await asyncio.to_thread(supabase_admin.table("listening_tests")
             .select("id, status, exam_only, is_public, public_practice_enabled, "
                     "full_audio_storage_path, assembled_audio_storage_path")
-            .eq("id", test_uuid).limit(1).execute().data
+            .eq("id", test_uuid).limit(1).execute)).data
         ) or []
         if not rows or (rows[0].get("status") or "") != "published":
             raise HTTPException(409, "Đề nghe của bài tập này hiện không mở được.")
@@ -1168,10 +1269,10 @@ async def start_assignment(
         # ledger keeps the UUID because that is what the hand-in is matched on;
         # the link has to carry the code or the paper opens to a 404.
         row = (
-            supabase_admin.table("reading_tests").select(
+            (await asyncio.to_thread(supabase_admin.table("reading_tests").select(
                 "test_id, status, exam_only, is_public, public_practice_enabled"
             )
-            .eq("id", test_uuid).limit(1).execute().data
+            .eq("id", test_uuid).limit(1).execute)).data
         ) or []
         code = (row[0].get("test_id") if row else None)
         if not code:
@@ -1448,6 +1549,120 @@ def _paged_items_of(table: str, apply_filters, columns: str = "*") -> list:
         if len(page) < _PAGE:
             return rows
         start += _PAGE
+
+
+class ClassLateNoteResponse(BaseModel):
+    late: bool
+    due_at: Optional[str] = None
+
+
+_LATE_NOTE_SOURCES: dict[str, tuple[str, str, str]] = {
+    "reading": ("reading_test_attempts", "submitted", "submitted_at"),
+    "listening": ("listening_test_attempts", "submitted", "submitted_at"),
+    "speaking": ("sessions", "completed", "completed_at"),
+}
+
+
+def _compute_late_note_sync(user_id: str, kind: str, attempt_id: str) -> ClassLateNoteResponse:
+    """Mục 929 · D-1202: chỉ đọc để báo kết quả nộp sau hạn không được lớp ghi nhận."""
+    if kind == "writing":
+        return ClassLateNoteResponse(late=False, due_at=None)
+    table, done_status, ts_col = _LATE_NOTE_SOURCES[kind]
+    try:
+        rows = (
+            supabase_admin.table(table)
+            .select(f"id, user_id, status, {ts_col}, class_assignment_item_id, sitting_id")
+            .eq("id", attempt_id)
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+    except Exception as exc:
+        code = str(getattr(exc, "code", "") or "").strip()
+        if code == "22P02" or "invalid input syntax for type uuid" in str(exc).lower():
+            raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.") from exc
+        raise
+    if not rows or str(rows[0].get("user_id") or "") != user_id:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.")
+    attempt = rows[0]
+    if attempt.get("sitting_id"):
+        return ClassLateNoteResponse(late=False, due_at=None)
+    if attempt.get("status") != done_status:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    item_id = attempt.get("class_assignment_item_id")
+    if not item_id:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    submitted_dt = _at(attempt.get(ts_col))
+    if submitted_dt is None:
+        return ClassLateNoteResponse(late=False, due_at=None)
+
+    item_rows = (
+        supabase_admin.table("class_assignment_items")
+        .select("id, assignment_id, submitted_at")
+        .eq("id", item_id)
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not item_rows:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    item = item_rows[0]
+    if item.get("submitted_at"):
+        return ClassLateNoteResponse(late=False, due_at=None)
+
+    assignment_rows = (
+        supabase_admin.table("class_assignments")
+        .select("id, due_at, status")
+        .eq("id", item["assignment_id"])
+        .limit(1)
+        .execute()
+        .data
+    ) or []
+    if not assignment_rows:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    due_raw = assignment_rows[0].get("due_at")
+    due_dt = _at(due_raw)
+    if due_dt is None:
+        return ClassLateNoteResponse(late=False, due_at=None)
+    if submitted_dt <= due_dt:
+        return ClassLateNoteResponse(late=False, due_at=due_raw)
+
+    others = _paged_items_of(
+        table,
+        lambda q: (
+            q.eq("user_id", user_id)
+            .eq("class_assignment_item_id", item_id)
+            .eq("status", done_status)
+        ),
+        columns=f"id, {ts_col}",
+    )
+    for other in others:
+        if str(other.get("id") or "") == str(attempt_id):
+            continue
+        other_dt = _at(other.get(ts_col))
+        if other_dt is not None and other_dt <= due_dt:
+            return ClassLateNoteResponse(late=False, due_at=due_raw)
+    return ClassLateNoteResponse(late=True, due_at=due_raw)
+
+
+@router.get("/late-note", response_model=ClassLateNoteResponse)
+async def get_class_late_note(
+    kind: Literal["reading", "listening", "speaking", "writing"],
+    attempt_id: str,
+    response: Response,
+    authorization: str | None = Header(default=None),
+):
+    """Báo lượt làm bài lớp có nộp sau hạn mà chưa được ghi nhận vào sổ lớp hay không."""
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    user_id = str(auth_user["id"])
+    try:
+        return await asyncio.to_thread(_compute_late_note_sync, user_id, kind, attempt_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("[class] late-note read failed user=%s kind=%s: %s", user_id, kind, exc)
+        raise HTTPException(status_code=500, detail="Không kiểm tra được hạn nộp bài lớp.") from exc
 
 
 def _reread_items(student_id: str, item_ids: list) -> list:

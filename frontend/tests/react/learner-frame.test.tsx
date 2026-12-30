@@ -6,13 +6,18 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/help' }));
 
 let reply: { status: number; body?: unknown };
 const calls: string[] = [];
+let credits: unknown;
+let held: Promise<unknown> | null = null;
 const getWith = vi.fn(async (path: string) => {
+  // Item 691: the bar's own read, counted apart from the profile reads.
+  if (path === '/api/me/credits/summary') return credits;
   calls.push(path);
+  if (held) return held;
   if (reply.status !== 200) throw Object.assign(new Error(`HTTP ${reply.status}`), { status: reply.status });
   return reply.body;
 });
 
-import { LearnerFrame, useLearnerMe } from '@/components/learner/learner-frame';
+import { LearnerFrame, PROFILE_WAIT_MS, useLearnerMe } from '@/components/learner/learner-frame';
 import { setAuthMeAccount, sharedAuthMe } from '@/lib/auth/auth-me-single-flight.mjs';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 
@@ -37,6 +42,8 @@ async function mount() {
 beforeEach(() => {
   calls.length = 0;
   reportError.mockReset();
+  held = null;
+  credits = { status: 'not_metered', remaining: null };
   reply = { status: 200, body: me({}) };
   Object.assign(window, {
     api: { getWith },
@@ -57,6 +64,44 @@ afterEach(() => {
 });
 
 describe('LearnerFrame', () => {
+  it('a profile that never answers becomes an error, and a late answer still replaces it', async () => {
+    let answer!: (value: unknown) => void;
+    held = new Promise((resolve) => { answer = resolve; });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      render(<AuthProvider><LearnerFrame><Probe /></LearnerFrame></AuthProvider>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_WAIT_MS - 100); });
+      expect(screen.getByText('loading:-')).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(screen.getByText('error:-')).toBeTruthy();
+      await act(async () => { answer(me({})); await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('two readers mounting together send one /auth/me', async () => {
+    const session = { access_token: 'tok-1', user: { id: 'A', email: 'bao@example.com' } };
+    (window as any).getSupabase = () => ({ auth: {
+      getSession: async () => ({ data: { session } }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    } });
+    render(<AuthProvider><LearnerFrame><Probe /></LearnerFrame><LearnerFrame><Probe /></LearnerFrame></AuthProvider>);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(calls).toEqual(['/auth/me']);
+    expect(screen.getAllByText('ready:Trần Quốc Bảo')).toHaveLength(2);
+  });
+
+  it('after a failed read, a profile another reader gets later is used', async () => {
+    reply = { status: 500, body: null };
+    await mount();
+    expect(screen.getByText('error:-')).toBeTruthy();
+    await act(async () => {
+      await sharedAuthMe('tok-1', async () => new Response(JSON.stringify(me({})), { status: 200 }));
+    });
+    expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
+  });
+
   it('reads /auth/me once, names the learner and hands the profile to the page', async () => {
     await mount();
     expect(calls).toEqual(['/auth/me']);
@@ -64,6 +109,12 @@ describe('LearnerFrame', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeNull();
+  });
+
+  it('puts the AI grading credits on the bar when the account is metered', async () => {
+    credits = { status: 'metered', remaining: 12 };
+    await mount();
+    expect((await screen.findByText('12')).closest('a')?.getAttribute('href')).toBe('/account');
   });
 
   it('admin switch and instructor switch come from the server role', async () => {

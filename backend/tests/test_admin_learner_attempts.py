@@ -24,6 +24,8 @@ def db(monkeypatch):
     fake = _DB()
     for module in (directory, learner_attention, staff_scope, admin_learner_attempts):
         monkeypatch.setattr(module, "supabase_admin", fake)
+    # Practice rows are read through kp_evidence's own client.
+    monkeypatch.setattr("services.kp_evidence.supabase_admin", fake)
     monkeypatch.setattr(ops_thresholds, "get", AsyncMock(return_value=dict(DEFAULTS)))
     monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: False)
     monkeypatch.setattr(mod, "require_admin", AsyncMock(return_value={"id": U_ADMIN}))
@@ -205,6 +207,17 @@ def test_a_failed_insight_is_null_and_named(db):
     assert len(out["items"]) == 10
 
 
+def test_unread_practice_is_named_not_shown_as_a_weakness_list(db):
+    from services.grammar_content import grammar_service
+    slug = next(iter(grammar_service.articles_by_slug))
+    db.rows["grammar_recommendations"] = [
+        {"id": f"g{n}", "user_id": U_LAN, "recommended_slug": slug, "created_at": _ago(days=n)} for n in (1, 2)]
+    assert _attempts(f"u-{U_LAN}")["weak_grammar_groups"]
+    db.fail.add("kp_evidence")
+    out = _attempts(f"u-{U_LAN}")
+    assert out["weak_grammar_groups"] is None and out["sources_failed"] == ["weak_grammar_groups"]
+
+
 def test_an_unknown_status_is_other_never_a_guess(db):
     _seed(db)
     db.rows["sessions"][0]["status"] = "brand_new_status"
@@ -235,3 +248,41 @@ def test_an_offline_learner_has_only_their_writing(db):
                                   "is_flagged": False, "deleted_at": None, "created_at": _ago(days=1)}]
     out = _attempts(f"s-{S_OFFLINE}")
     assert [(i["skill"], i["id"], i["state"]) for i in out["items"]] == [("writing", "e-duc", "submitted")]
+
+
+def test_blackeye_listening_attempts_are_excluded(db, monkeypatch):
+    _seed(db)
+    db.rows["listening_tests"].append(
+        {"id": "lt-be", "title": "Black Eye Secret", "programme_id": "blackeye", "metadata": {"blackeye": {}}},
+    )
+    db.rows["listening_test_attempts"] += [
+        {"id": "l-be", "user_id": U_LAN, "test_id": "lt-be", "status": "submitted", "score": 30,
+         "band_estimate": 7.0, "grading_details": [], "started_at": _ago(days=1), "submitted_at": _ago(days=1)},
+        {"id": "l-ok", "user_id": U_LAN, "test_id": "lt1", "status": "submitted", "score": 28,
+         "band_estimate": 6.5, "grading_details": [], "started_at": _ago(days=2), "submitted_at": _ago(days=2)},
+    ]
+
+    def _exclude(_db, q, *, key="test_id"):
+        hidden = set(admin_learner_attempts.blackeye.hidden_test_ids(_db))
+        if hidden:
+            q.filters.append(lambda r: r.get(key) is None or str(r.get(key)) not in hidden)
+        return q
+
+    monkeypatch.setattr(admin_learner_attempts.blackeye, "exclude_tests", _exclude)
+    out = _attempts(f"u-{U_LAN}", skill="listening")
+    by_id = {i["id"]: i for i in out["items"]}
+    assert "l-be" not in by_id
+    assert "Black Eye Secret" not in str(out)
+    assert by_id["l-ok"]["open_href"] == "/listening/review?attempt_id=l-ok&from=admin"
+
+
+def test_blackeye_lookup_unavailable_returns_503_instead_of_swallowing(db, monkeypatch):
+    _seed(db)
+
+    def _unavailable(_db):
+        raise HTTPException(503, "Black Eye frozen contract unavailable.")
+
+    monkeypatch.setattr(admin_learner_attempts.blackeye, "hidden_test_ids", _unavailable)
+    with pytest.raises(HTTPException) as exc:
+        _attempts(f"u-{U_LAN}")
+    assert exc.value.status_code == 503

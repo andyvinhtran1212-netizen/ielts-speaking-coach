@@ -75,6 +75,32 @@ it('A then B repeats that stretch until the loop is cleared', async () => {
   expect(audio.currentTime).toBe(25);
 });
 
+it('a loop waits while the window is too low for its buttons, and goes on when they are back', async () => {
+  const { audio, at } = await openRoom();
+  const { innerWidth, innerHeight } = window;
+  const resize = (width: number, height: number) => act(async () => {
+    Object.assign(window, { innerWidth: width, innerHeight: height });
+    fireEvent(window, new Event('resize'));
+  });
+  try {
+    await at(10);
+    fireEvent.click(screen.getByRole('button', { name: SET_A }));
+    await at(20);
+    fireEvent.click(setB());
+    await resize(844, 390);
+    expect(screen.queryByRole('button', { name: /^Looping/ })).toBeNull();
+    await at(25);
+    expect(audio.currentTime).toBe(25);
+    await resize(innerWidth, innerHeight);
+    expect(screen.getByRole('button', { name: /^Looping .* Press to clear$/ })).toBeTruthy();
+    await at(15);
+    await at(20.3);
+    expect(audio.currentTime).toBe(10);
+  } finally {
+    Object.assign(window, { innerWidth, innerHeight });
+  }
+});
+
 it('B at or before A is ignored, so the recording never sticks', async () => {
   const { audio, at } = await openRoom();
   await at(20);

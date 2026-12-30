@@ -6,9 +6,9 @@
 // guessing. Mirrors `home-tree-switch.tsx` (T14).
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
-import { getCurrentUser } from '@/lib/auth-api';
+import { currentAccessToken, readSharedAuthMe } from '@/components/learner/read-shared-auth-me';
 import { useAuth, type AuthStatus } from '@/lib/auth/auth-provider';
-import { getAuthMeProfile, sharedAuthMe, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import {
   clearForeignLearnerV2Hints,
   clearLearnerV2Hints,
@@ -69,8 +69,18 @@ export function useLearnerV2(): { state: LearnerV2State; accountId: string | nul
   return { state, accountId };
 }
 
-/** How long a remembered 'on' hint may hold the v2 loading frame. */
+/** How long a remembered 'on' hint may hold the v2 loading frame once the account is known. */
 export const LEARNER_V2_HINT_WAIT_MS = 4000;
+/**
+ * The same wait while the account is still unknown. Longer than the 8 s that
+ * AuthProvider gives a hanging activation check (item 1208), plus the session
+ * read before it; otherwise the old page shows for a few seconds in between.
+ */
+export const LEARNER_V2_ACCOUNT_WAIT_MS = 12_000;
+
+/** First pause before a page that is already open reads a failed profile again; doubles up to a minute. */
+export const PROFILE_RETRY_MS = 5000;
+const PROFILE_RETRY_MAX_MS = 60_000;
 
 /**
  * While a remembered `'on'` hint says this account uses v2 but `/auth/me` has
@@ -78,20 +88,29 @@ export const LEARNER_V2_HINT_WAIT_MS = 4000;
  * instead of painting the old tree first. The hook reads `/auth/me` itself
  * (through `sharedAuthMe`, so it joins any flight already running) because the
  * page's own `<aver-chrome>` lives inside the old tree that is not mounted
- * while waiting. After `LEARNER_V2_HINT_WAIT_MS` without a profile the caller
- * falls back to the old tree; a 401/403 keeps the frame (the session handler
+ * while waiting. After `LEARNER_V2_ACCOUNT_WAIT_MS` without an account, or
+ * `LEARNER_V2_HINT_WAIT_MS` with an account but no profile, the caller falls
+ * back to the old tree; a 401/403 keeps the frame (the session handler
  * redirects). Shared by the skill hubs (FR-111) and /home (HOME-V2-NO-FLASH-1).
+ *
+ * `mountEarly` is for pages that only read: `early` is then true while the hint
+ * says v2 and the account is known, so the caller mounts the v2 page at once and
+ * its requests do not queue behind `/auth/me`. Only a profile that says "off"
+ * takes that page away; a failed or slow profile keeps it and is read again,
+ * because after a rollback that answer is the way back to the classic page.
  */
-export function useLearnerV2HintWait(forceClassic: boolean): {
+export function useLearnerV2HintWait(forceClassic: boolean, { mountEarly = false }: { mountEarly?: boolean } = {}): {
   state: LearnerV2State;
   accountId: string | null;
   waiting: boolean;
+  early: boolean;
 } {
   const { status } = useAuth();
   const { state, accountId } = useLearnerV2();
   const hint = useEffectiveLearnerV2Hint(accountId, status);
-  // One wait budget per account turn. `initial-loading` → first account keeps
-  // the same turn (one bounded 4 s ceiling across boot); leaving a signed-in
+  // One turn per account. `initial-loading` → first account keeps the same turn:
+  // the timer starts again with the shorter wait, but a turn that already fell
+  // back to the old tree does not return to the frame. Leaving a signed-in
   // account (A → B, A → signed-out/loading) starts a new turn synchronously,
   // so A's timer or A's 401 can never end B's wait.
   const [turn, setTurn] = useState<{ owner: string | null; epoch: number }>({ owner: accountId, epoch: 0 });
@@ -103,20 +122,32 @@ export function useLearnerV2HintWait(forceClassic: boolean): {
   const [blockedTurn, setBlockedTurn] = useState<number | null>(null);
   const timedOut = timedOutTurn === epoch;
   const authBlocked = blockedTurn === epoch;
+  const [retry, setRetry] = useState({ epoch: 0, count: 0 });
+  const retries = retry.epoch === epoch ? retry.count : 0;
 
   const shouldWait = state === 'pending' && hint === 'on' && !forceClassic && (Boolean(accountId) || status === 'initial-loading');
 
   useEffect(() => {
     if (!shouldWait || authBlocked) return undefined;
-    const timer = window.setTimeout(() => setTimedOutTurn(epoch), LEARNER_V2_HINT_WAIT_MS);
+    const timer = window.setTimeout(() => setTimedOutTurn(epoch), accountId ? LEARNER_V2_HINT_WAIT_MS : LEARNER_V2_ACCOUNT_WAIT_MS);
     return () => window.clearTimeout(timer);
-  }, [shouldWait, authBlocked, epoch]);
+  }, [shouldWait, authBlocked, epoch, accountId]);
 
   useEffect(() => {
     if (!shouldWait || !accountId) return undefined;
     const abort = new AbortController();
-    const fallBackClassic = () => {
-      if (!abort.signal.aborted) setTimedOutTurn(epoch);
+    let retryTimer: number | undefined;
+    const readAgain = () => setRetry({ epoch, count: retries + 1 });
+    const stopRetry = () => {
+      window.clearTimeout(retryTimer);
+      window.removeEventListener('online', readAgain);
+    };
+    const profileFailed = () => {
+      if (abort.signal.aborted) return;
+      setTimedOutTurn(epoch);
+      if (!mountEarly) return;
+      retryTimer = window.setTimeout(readAgain, Math.min(PROFILE_RETRY_MS * 2 ** retries, PROFILE_RETRY_MAX_MS));
+      window.addEventListener('online', readAgain);
     };
     void (async () => {
       const ready = await whenGlobalReady(
@@ -125,43 +156,16 @@ export function useLearnerV2HintWait(forceClassic: boolean): {
       );
       if (abort.signal.aborted) return;
       if (!ready) {
-        fallBackClassic();
+        profileFailed();
         return;
       }
-      const sb = window.getSupabase?.() as
-        | { auth?: { getSession?: () => Promise<{ data?: { session?: { access_token?: string } } }> } }
-        | undefined;
-      const token = (await sb?.auth?.getSession?.())?.data?.session?.access_token;
+      const token = await currentAccessToken();
       if (abort.signal.aborted) return;
       if (!token) {
-        fallBackClassic();
+        profileFailed();
         return;
       }
-      const record = await sharedAuthMe(
-        token,
-        async (signal) => {
-          try {
-            const profile = await getCurrentUser(signal);
-            const serialized = JSON.stringify(profile);
-            return {
-              ok: true,
-              status: 200,
-              text: async () => serialized,
-            } as unknown as Response;
-          } catch (err) {
-            const status = (err as { status?: unknown } | null)?.status;
-            if (status === 401 || status === 403) {
-              return {
-                ok: false,
-                status,
-                text: async () => '',
-              } as unknown as Response;
-            }
-            throw err;
-          }
-        },
-        { signal: abort.signal },
-      );
+      const record = await readSharedAuthMe(token, abort.signal);
       if (abort.signal.aborted) return;
       // 401/403 rejections already triggered api.js/AuthProvider redirect or displacement notice:
       // keep the loading screen instead of flashing the classic page.
@@ -170,7 +174,7 @@ export function useLearnerV2HintWait(forceClassic: boolean): {
         return;
       }
       if (!record?.ok || !record.payload || typeof record.payload !== 'object') {
-        fallBackClassic();
+        profileFailed();
         return;
       }
       writeLearnerV2Hint(accountId, learnerV2Enabled(record.payload) ? 'on' : 'off');
@@ -180,12 +184,17 @@ export function useLearnerV2HintWait(forceClassic: boolean): {
         if (!abort.signal.aborted) setBlockedTurn(epoch);
         return;
       }
-      fallBackClassic();
+      profileFailed();
     });
-    return () => abort.abort();
-  }, [shouldWait, accountId, epoch]);
+    return () => { stopRetry(); abort.abort(); };
+  }, [shouldWait, accountId, epoch, mountEarly, retries]);
 
-  return { state, accountId, waiting: shouldWait && (!timedOut || authBlocked) };
+  return {
+    state,
+    accountId,
+    waiting: shouldWait && (!timedOut || authBlocked),
+    early: mountEarly && shouldWait && Boolean(accountId) && !authBlocked,
+  };
 }
 
 /** `window.location.search` without useSearchParams (no Suspense boundary needed). */

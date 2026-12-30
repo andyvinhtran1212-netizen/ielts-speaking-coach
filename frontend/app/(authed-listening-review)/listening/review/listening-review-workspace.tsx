@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { WebExplanationPanel } from '@/components/web-explanation-panel';
 import {
@@ -56,10 +57,12 @@ import {
   ReviewQuestionContext,
   reviewExplanationUnavailableReason,
 } from '@/components/review-attempt-context';
+import { isReviewCaptureRequired, reviewCaptureEnvelope } from '@/lib/review-capture-model.mjs';
+import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
-import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
+import { ReviewNote, ReviewNotesLeaveGuard, useReviewNotes } from '@/components/review-v2/review-note';
 import { measureStrip } from '@/components/review-v2/measure-strip';
 import { scrollToSource, sourceToTop } from '@/components/review-v2/scroll-to-source';
 import { ReviewPaneSwitch, ReviewV2Head, type ReviewPane } from '@/components/review-v2/review-v2-head';
@@ -75,7 +78,7 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { postBrowserJsonAtWith } from '@/lib/browser-api';
 
-type Phase = 'loading' | 'ready' | 'empty' | 'error';
+type Phase = 'loading' | 'ready' | 'capture' | 'empty' | 'error';
 
 const NOT_FOUND_MESSAGE = 'Không tìm thấy bài làm để chữa.';
 const NO_QUESTION_MESSAGE = 'Bài làm này chưa có câu nào để chữa.';
@@ -341,12 +344,22 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
       {!preview ? <div className="lr-card__ans is-user"><span>Bạn:</span> <code>{item.user_answer || '—'}</code>
         <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context} answer={item.user_answer} /></div> : null}
       {retryHidden ? null : <div className={`lr-card__ans${neutral ? '' : ' is-correct'}`}><span>{neutral ? 'Đáp án tham khảo:' : 'Đáp án:'}</span> <code>{webExplanation ? 'Mở theo các bước sửa bài bên dưới' : item.unordered_answer_group ? `{${item.unordered_answer_group.accepted_answers.join(', ')}}` : item.expected || '—'}</code>
-        {neutral && item.alternatives?.length ? <small>{item.alternatives.join(' / ')}</small> : null}
+        {(() => {
+          if (!neutral || webExplanation || item.unordered_answer_group || !item.expected) return null;
+          const alts = [...new Set<string>((item.alternatives ?? []).filter((alt: string) => Boolean(alt) && alt !== item.expected))];
+          return alts.length ? <>{' hoặc '}<small>{alts.join(' hoặc ')}</small></> : null;
+        })()}
         {!webExplanation ? <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context}
           answer={item.unordered_answer_group ? item.unordered_answer_group.accepted_answers.join(', ') : item.expected} /> : null}</div>}
     </div>
     {retryHidden && onRecheck ? <RetryForm qNum={item.q_num} onRecheck={onRecheck} /> : null}
     {retryResult ? <p className={`lr-retry__result is-${retryResult}`} role="status">{RETRY_RESULT_COPY[retryResult]}</p> : null}
+    {!preview && answerState === 'correct' && item.accepted_form === true ? <p className="lr-card__accepted-form" role="note" style={{
+      margin: 'var(--av-space-2) 0 0',
+      color: 'var(--av-text-secondary)',
+      fontSize: 'var(--av-fs-xs)',
+      lineHeight: 'var(--av-lh-normal)',
+    }}>Cách viết của bạn khác đáp án mẫu nhưng vẫn được tính đúng.</p> : null}
     {nearMiss ? <p className="lr-card__near-miss" role="note" style={{
       margin: 'var(--av-space-2) 0 0',
       padding: 'var(--av-space-2) var(--av-space-3)',
@@ -496,6 +509,8 @@ export function ListeningReviewWorkspace() {
   // New tree, phone only: which column shows (CSS ignores it from 768px).
   const [pane, setPane] = useState<ReviewPane>('questions');
   const [reloadToken, setReloadToken] = useState(0);
+  /** The confidence step this attempt still owes, bound to the account it was sent to. */
+  const [capture, setCapture] = useState<{ ownerKey: string; envelope: CaptureEnvelope } | null>(null);
   const [params, setParams] = useState<ReturnType<typeof listeningReviewParams> | null>(null);
   const [explicitOrigin, setExplicitOrigin] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
@@ -564,6 +579,7 @@ export function ListeningReviewWorkspace() {
     setRetryOn(false);
     setRetryStore({ owner: null, results: new Map() });
     setActiveAnchor(null);
+    setCapture(null);
     setError('');
     setPhase('loading');
     void (async () => {
@@ -601,11 +617,15 @@ export function ListeningReviewWorkspace() {
         const code = statusOf(caught);
         if (code === 401) { window.location.replace('/login'); return; }
         if (code === 404) { setEmptyMessage(NOT_FOUND_MESSAGE); setPhase('empty'); return; }
+        const envelope = reviewCaptureEnvelope(caught, params.attemptId);
+        if (envelope) { setCapture({ ownerKey: ownerKey!, envelope }); setPhase('capture'); return; }
+        // The step is owed but its question list is unusable: not "chưa nộp".
+        const brokenCapture = isReviewCaptureRequired(caught);
         const mismatch = listeningReviewDataMismatchMessage(caught, {
           staff: Boolean(params.adminTestId) || params.from === 'admin',
         });
-        setCanRetry(!mismatch && code !== 403 && code !== 409);
-        if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
+        setCanRetry(!mismatch && code !== 403 && (code !== 409 || brokenCapture));
+        if (code === 409 && !brokenCapture) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 403) setError('Bài làm này không thuộc tài khoản của bạn hoặc kết quả vẫn đang chờ duyệt.');
         else setError(mismatch || 'Không tải được chữa bài. Vui lòng thử lại.');
         setPhase('error');
@@ -653,7 +673,8 @@ export function ListeningReviewWorkspace() {
   }, [data?.preview, filter, phase, v2]);
 
   const notesEnabled = v2 && phase === 'ready' && Boolean(data?.attemptId) && !data?.preview;
-  const notes = useReviewNotes('listening', notesEnabled ? data!.attemptId : null, notesEnabled);
+  const notes = useReviewNotes('listening', notesEnabled ? data!.attemptId : null, notesEnabled,
+    user?.id ? ownerKey : null);
   const flaggedSet = useMemo(() => new Set<number>(data?.myFlaggedQNums || []), [data]);
   const hasVocab = useMemo(() => hasAnyReviewVocab(data?.review), [data?.review]);
   const vocabBank = useReviewVocabBank(
@@ -789,9 +810,11 @@ export function ListeningReviewWorkspace() {
     setCurrentQuestion(item.q_num);
     setPane('questions');
     setExpanded((previous) => new Set(previous).add(item.q_num));
+    // An open card is taller than the screen can spare: centred, its number and
+    // result end up above the top edge. The v2 page leaves room for `start`.
     requestAnimationFrame(() => document.getElementById(`listening-review-q-${item.q_num}`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
-  }, [filter]);
+      ?.scrollIntoView({ behavior: 'smooth', block: v2 ? 'start' : 'center' }));
+  }, [filter, v2]);
 
   const filterGroup = data && !data.preview ? <div className="lr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
             ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
@@ -809,7 +832,14 @@ export function ListeningReviewWorkspace() {
   // Clearing the error in the same step removes the button, so a second press has nothing to hit.
   const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
 
+  const lateNote = data && !data.preview ? <ClassLateNote
+    kind="listening"
+    attemptId={data.attemptId}
+    classWork={Boolean(data.classAssignmentItemId || params?.classItem) || params?.from === 'my-class'}
+  /> : null;
+
   return <>
+    <ReviewNotesLeaveGuard notes={notes} />
     {v2 ? <ReviewV2Head
       skill="Listening"
       skillHref="/listening"
@@ -825,6 +855,7 @@ export function ListeningReviewWorkspace() {
           selfCheckCount ? `${selfCheckCount} câu tự đối chiếu, không tính` : null,
         ].filter(Boolean).join(' · ')}
       caption={data && !data.preview ? listeningBandLabel(data) : null}
+      note={lateNote}
       back={back}
     /> : null}
     <header className="exam-topbar lr-topbar" role={v2 ? undefined : 'banner'}>
@@ -841,6 +872,16 @@ export function ListeningReviewWorkspace() {
       {canRetry ? <button type="button" className="lr-next__btn2" onClick={reload}>Thử lại</button> : null}
       {v2 ? null : <a href={back.href}>{back.label}</a>}</div></MainTag> : null}
 
+    {phase === 'capture' && capture?.ownerKey === ownerKey ? <MockPostTestCapture
+      key={ownerKey}
+      skill="listening"
+      envelope={capture.envelope}
+      embedded={v2}
+      completionLabel="Save and view review"
+      // Read the review again rather than trust the save's own result payload.
+      onComplete={() => { if (ownerKeyRef.current === capture.ownerKey) reload(); }}
+    /> : null}
+
     {phase === 'ready' && data ? <>
       {v2 ? <>
         <div className="rv-filters">{filterGroup}{retryToggle}</div>
@@ -856,6 +897,7 @@ export function ListeningReviewWorkspace() {
               ? `${data.review.length} câu trong đề · Xem đáp án, transcript và lời giải trước khi xuất bản.`
               : `${totals.incorrect} câu sai · ${totals.unanswered} câu bỏ trống · ${totals.correct} câu đúng.${selfCheckCount ? ` ${selfCheckCount} câu tự đối chiếu.` : ''} ${wrongScopeCopy ? wrongScopeCopy.summary : selfCheckCount ? 'Đối chiếu câu trả lời với đáp án tham khảo và lời giải.' : 'Bạn đã trả lời đúng toàn bộ bài này.'}`}
           </p></div>{filterGroup}{retryToggle}</header>}
+          {v2 ? null : <div style={{ paddingInline: 'var(--av-space-4)' }}>{lateNote}</div>}
           <div className="lr-review">
             {retrying ? <p className="lr-retry-progress" role="status">{listeningRetryProgressLabel(retryProgress)}. Nghe lại đoạn của câu sai, gõ lại một lần; đáp án và lời giải mở sau đó. Điểm bài làm không đổi.</p> : null}
             {!v2 && !data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Nghe</small>Đúng đoạn đáp án</span></span><span><b>2</b><span><small>Đối chiếu</small>Transcript và tín hiệu</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Paraphrase và bẫy</span></span></div> : null}
@@ -893,9 +935,7 @@ export function ListeningReviewWorkspace() {
               hideMarkers={retrying}
               onRecheck={(answer) => recheck(item, answer)}
               note={notesEnabled && (notes.status === 'loading' || notes.status === 'ready')
-                ? <ReviewNote skill="listening" attemptId={data.attemptId} qNum={item.q_num}
-                  stored={notes.notes.get(item.q_num) ?? null} loading={notes.status === 'loading'}
-                  onSaved={(note) => notes.remember(item.q_num, note)} />
+                ? <ReviewNote skill="listening" attemptId={data.attemptId} qNum={item.q_num} notes={notes} />
                 : null}
               onToggle={() => {
                 setCurrentQuestion(item.q_num);

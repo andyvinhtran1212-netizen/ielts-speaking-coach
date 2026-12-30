@@ -214,10 +214,63 @@ describe('flag on: personal stack', () => {
     expect(reviews[1].body).toEqual(reviews[0].body);
   });
 
+  // D-732 / FLASHCARD-ROOM-SAVE-FAILED-COPY-1
+  describe('the bar while a rating is not saved', () => {
+    const bar = () => document.querySelector('[data-tone]')!.textContent;
+    const retryButtons = () => screen.queryAllByRole('button', { name: 'Thử lưu lại' });
+    async function rateOnce(response: typeof reviewResponse) {
+      reviewResponse = response;
+      render(<FlashcardStudyPlayer />);
+      await screen.findByText(/Thẻ 1 trên 2/);
+      fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
+      fireEvent.click(rate('Khó nhớ'));
+    }
+    const down = () => new Response('{}', { status: 500 });
+
+    it('failed: "Chưa lưu được." with one retry button, on the card; the network coming back sends nothing; retry saves', async () => {
+      await rateOnce(down);
+      await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
+      expect(bar()).toBe('Chưa lưu được.');
+      expect(retryButtons()).toHaveLength(1);
+
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      await act(async () => { window.dispatchEvent(new Event('online')); });
+      expect(reviews).toHaveLength(1);
+      expect(bar()).toBe('Chưa lưu được.');
+
+      let answer!: (response: Response) => void;
+      reviewResponse = () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response;
+      fireEvent.click(retryButtons()[0]);
+      await waitFor(() => expect(reviews).toHaveLength(2));
+      expect(bar()).toBe('Đang lưu…');
+      expect(retryButtons()).toHaveLength(0);
+      await act(async () => { answer(new Response(JSON.stringify(receipt(CARD_A)))); });
+      await screen.findByText(/Thẻ 2 trên 2/);
+      expect(bar()).toBe('');
+    });
+
+    it('session expired: still "đang thử lại", because signing in sends it again', async () => {
+      await rateOnce(() => new Response('{}', { status: 401 }));
+      await waitFor(() => expect(bar()).toBe('Chưa lưu được, đang thử lại'));
+      expect(retryButtons().length).toBeLessThanOrEqual(1);
+    });
+
+    it('no save code could be made: nothing is waiting, so the bar stays empty', async () => {
+      vi.stubGlobal('crypto', {});
+      await rateOnce(down);
+      await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
+      expect(reviews).toHaveLength(0);
+      expect(bar()).toBe('');
+      expect(retryButtons()).toHaveLength(0);
+    });
+  });
+
   it('while a rating is unsaved the number keys send nothing; only the retry goes, with the same id', async () => {
     reviewResponse = () => new Response('{}', { status: 500 });
     render(<FlashcardStudyPlayer />);
     await screen.findByText(/Thẻ 1 trên 2/);
+    // The key listener is added in an effect, after the text is already on the page.
+    await act(async () => {});
     fireEvent.keyDown(document.body, { key: ' ' });
     fireEvent.keyDown(document.body, { key: '1' });
     await screen.findByRole('button', { name: 'Thử lưu lại' });
@@ -229,6 +282,7 @@ describe('flag on: personal stack', () => {
     await screen.findByText(/Thẻ 2 trên 2/);
     expect(reviews.map((r) => r.body)).toEqual([reviews[0].body, reviews[0].body]);
     // The next card is rated by key as usual.
+    await act(async () => {});
     fireEvent.keyDown(document.body, { key: ' ' });
     fireEvent.keyDown(document.body, { key: '3' });
     await screen.findByText(/Xong 2 thẻ/);
@@ -352,8 +406,9 @@ describe('flag on: a rating the server does not take', () => {
     expect(document.body.textContent).not.toMatch(/failed to fetch|not found|HTTP \d|error|daily limit|too many/i);
     expect(Boolean(screen.queryByRole('button', { name: 'Thử lưu lại' }))).toBe(retry);
     expect(Boolean(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' }))).toBe(skip);
-    // The bar says "đang thử lại" only when sending again is the way on.
-    expect(Boolean(screen.queryByText(/đang thử lại/))).toBe(retry && !skip);
+    // The bar says "Chưa lưu được." only when sending again is the way on; the room never sends again by itself here.
+    expect(document.querySelector('[data-tone]')!.textContent).toBe(retry && !skip ? 'Chưa lưu được.' : '');
+    expect(screen.queryByText(/đang thử lại/)).toBeNull();
     // Whatever the reason, neither a button nor a number key sends another rating.
     for (const name of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) expect(rate(name).disabled).toBe(true);
     for (const key of ['1', '2', '3', '4']) fireEvent.keyDown(document.body, { key });
@@ -477,19 +532,19 @@ describe('flag on: public stack', () => {
 describe('flag off: the page as today', () => {
   it('keeps its own load error: the server text, no "Tải lại"', async () => {
     setFlag(false);
-    failLoad(() => new Response(JSON.stringify({ detail: 'Stack not found.' }), { status: 404 }));
+    failLoad(() => new Response(JSON.stringify({ detail: 'Bộ thẻ này không tồn tại.' }), { status: 404 }));
     render(<FlashcardStudyPlayer />);
-    expect((await screen.findByRole('alert')).textContent).toContain('Stack not found.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Bộ thẻ này không tồn tại.');
     expect(screen.queryByRole('button', { name: 'Tải lại' })).toBeNull();
   });
 
   it('keeps its own words when the server does not take a rating, and no skip', async () => {
     setFlag(false);
-    reviewResponse = () => new Response(JSON.stringify({ detail: 'Vocabulary entry not found.' }), { status: 404 });
+    reviewResponse = () => new Response(JSON.stringify({ detail: 'Từ này không còn trong sổ từ của bạn.' }), { status: 404 });
     render(<FlashcardStudyPlayer />);
     await screen.findAllByText('resilient');
     fireEvent.keyDown(document.body, { key: '3' });
-    await screen.findByText(/Chưa lưu được đánh giá: Vocabulary entry not found\./);
+    await screen.findByText(/Chưa lưu được đánh giá: Từ này không còn trong sổ từ của bạn\./);
     expect(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' })).toBeNull();
   });
 
@@ -576,4 +631,21 @@ it.each([true, false])('manual card shows saved-word context copy in source moda
     within(dialog).getByText('Câu được lưu cùng từ này. Nếu câu đến từ bài nói của bạn, câu có thể còn lỗi ngữ pháp.'),
   ).toBeTruthy();
   expect(dialog.textContent).not.toContain('chép lại từ bài nói');
+});
+
+it.each([true, false])('an example and a saved sentence show bold words, not ** marks (drill=%s)', async (drillOn) => {
+  setFlag(drillOn);
+  const stack = { stack_id: 'auto:due', cards: [{
+    id: CARD_A, headword: 'mitigate', definition_vi: 'giảm nhẹ', example_sentence: 'Trees **mitigate** urban heat.',
+    context_sentence: 'Policies mitigate **carbon emissions**.', source_type: 'manual', review: null,
+  }] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('/api/flashcards/stacks/')
+    ? new Response(JSON.stringify(stack)) : new Response('{}', { status: 404 }))));
+  render(<FlashcardStudyPlayer />);
+  fireEvent.click(await screen.findByRole('button', { name: drillOn ? 'Lật thẻ' : 'Lật thẻ xem nghĩa' }));
+  expect(screen.getByText('mitigate', { selector: 'p strong' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Xem câu gốc' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Câu bạn đã lưu' });
+  expect(within(dialog).getByText('carbon emissions').tagName).toBe('STRONG');
+  expect(document.body.textContent).not.toContain('**');
 });

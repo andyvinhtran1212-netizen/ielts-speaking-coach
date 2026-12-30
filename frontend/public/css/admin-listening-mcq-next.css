@@ -9,7 +9,7 @@
 
 .almc-breadcrumb { display: flex; align-items: center; gap: var(--av-space-2); min-width: 0; color: var(--av-text-muted); font-size: var(--av-fs-sm); }
 .almc-breadcrumb a { color: var(--av-text-secondary); text-decoration: none; }
-.almc-breadcrumb a:hover { color: var(--av-brand-teal-700); text-decoration: underline; }
+.almc-breadcrumb a:hover { color: var(--av-primary); text-decoration: underline; }
 .almc-breadcrumb span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .almc-hero {
@@ -66,15 +66,15 @@
 .almc-options { display: grid; gap: var(--av-space-3); min-width: 0; margin: calc(var(--av-space-4) + var(--av-space-1)) 0 0; padding: 0; border: 0; }
 .almc-options legend { margin-bottom: var(--av-space-3); font-weight: var(--av-fw-bold); }
 .almc-option { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: stretch; gap: var(--av-space-3); padding: var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg); background: var(--av-surface-card); }
-.almc-option.is-answer { border-color: var(--av-brand-teal-700); background: var(--av-surface-sunken); }
+.almc-option.is-answer { border-color: var(--av-primary); background: var(--av-surface-sunken); }
 .almc-answer-pick { display: grid; grid-template-columns: auto 36px; grid-template-rows: auto auto; align-content: center; align-items: center; gap: var(--av-space-1) var(--av-space-2); min-height: 72px; padding: var(--av-space-2); border-radius: var(--av-radius-md); color: var(--av-text-secondary); cursor: pointer; }
-.almc-answer-pick input { grid-row: 1 / 3; width: 20px; height: 20px; accent-color: var(--av-brand-teal-700); }
+.almc-answer-pick input { grid-row: 1 / 3; width: 20px; height: 20px; accent-color: var(--av-primary); }
 .almc-answer-pick span { font-family: var(--av-font-mono); font-size: var(--av-fs-lg); font-weight: var(--av-fw-bold); }
 .almc-answer-pick small { color: var(--av-text-muted); }
 .almc-option.is-answer .almc-answer-pick span,
-.almc-option.is-answer .almc-answer-pick small { color: var(--av-brand-teal-700); }
+.almc-option.is-answer .almc-answer-pick small { color: var(--av-primary); }
 .almc-add { width: 100%; min-height: 44px; margin-top: var(--av-space-4); }
-.almc-score-truth { margin-top: calc(var(--av-space-4) + var(--av-space-1)); padding: var(--av-space-4); border-left: 3px solid var(--av-brand-teal-700); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); }
+.almc-score-truth { margin-top: calc(var(--av-space-4) + var(--av-space-1)); padding: var(--av-space-4); border-left: 3px solid var(--av-primary); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); }
 .almc-score-truth ol { margin: var(--av-space-3) 0 0; padding-left: calc(var(--av-space-4) + var(--av-space-1)); color: var(--av-text-secondary); }
 .almc-score-truth li + li { margin-top: var(--av-space-2); }
 
@@ -88,7 +88,7 @@
 .almc-status-options legend { margin: var(--av-space-1) 0 var(--av-space-4); padding: 0; font-size: var(--av-fs-xl); font-weight: var(--av-fw-bold); }
 .almc-radio { display: flex; align-items: flex-start; gap: var(--av-space-3); min-height: 52px; padding: var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); cursor: pointer; }
 .almc-radio + .almc-radio { margin-top: var(--av-space-2); }
-.almc-radio input { margin-top: 4px; accent-color: var(--av-brand-teal-700); }
+.almc-radio input { margin-top: 4px; accent-color: var(--av-primary); }
 .almc-radio span { display: grid; gap: 2px; }
 .almc-radio small { color: var(--av-text-muted); }
 .almc-publication-note { margin: var(--av-space-4) 0 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
@@ -113,7 +113,7 @@
 .almc-field textarea:focus-visible,
 .almc-field select:focus-visible,
 .almc-answer-pick:focus-within,
-.almc-question-head button:focus-visible { outline: 2px solid var(--av-brand-teal-700); outline-offset: 2px; }
+.almc-question-head button:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
 
 @media (max-width: 1120px) {
   .almc-option { grid-template-columns: 130px minmax(0, 1fr); }

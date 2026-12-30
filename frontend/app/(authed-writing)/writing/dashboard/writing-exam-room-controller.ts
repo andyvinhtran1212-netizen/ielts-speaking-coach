@@ -7,15 +7,25 @@
 // (FR-006) and `noRedirect` on every call (FR-011).
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { saveDraftRevision } from '@/lib/writing-draft-queue.mjs';
 import {
-  applyChoice, countWords, decideRecovery, verifyLocalCopy,
+  applyChoice, askAfterSubmit, countWords, decideRecovery, isUsableCopy, verifyLocalCopy,
   type RecoveryDecision,
 } from '@/lib/writing-draft-recovery.mjs';
 import {
   clockLabel, createSaveQueue, errorStatus, isExpiredError, readWritingCopy, recoverableWritingCopy, removeWritingCopy,
   submitOutcomeAfter, wordTargetFor, writeWritingCopy, wordsBucket,
 } from '@/lib/writing-exam-room-model.mjs';
+import {
+  clearLocalDraft, keepLocalDraft, readLocalDraft, settleSubmittedLocalDraft,
+} from '@/lib/writing-local-draft.mjs';
+import { createOwnTextMemory } from '@/lib/writing-own-text-paste.mjs';
+import { ungradedEssayWarning } from '@/lib/writing-short-essay.mjs';
 import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
+import {
+  dropRejectedReceipt, EARLIER_SUBMIT_HOLDS_CREDIT, isArchivedClassError, refusedNotice, releaseRefusedReceipt,
+  sameEssayText, writtenAfterSubmit,
+} from '@/lib/writing-submit-conflict.mjs';
 
 import { submitCreditNotice, type NoticeLink } from './writing-submit-credit-notice';
 
@@ -27,6 +37,7 @@ const COPY_COALESCE_MS = 1000;
 const AUTOSAVE_MS = 3000;
 const SYNC_MS = 30000;
 const SUBMIT_RETRY_MS = 5000;
+const ARCHIVED_CLASS = 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.';
 
 export type RoomSubmitOutcome = 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual';
 export type RoomSaveView = 'idle' | 'saving' | 'saved' | 'retrying' | 'failed';
@@ -109,6 +120,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   };
   const scope = { ownerKey: host.accountId, assignmentId };
   let text = '';
+  const ownText = createOwnTextMemory();
   let closed = false;
   let expiring = false;
   let submitAfterChoice = false;
@@ -125,6 +137,12 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   let submitting = false;
   let lastSync = 0;
   let baseSavedAt: string | null = null;
+  // The server draft this text is written over: its `updated_at` exactly as sent, null when there is none.
+  let draftRevision: string | null = null;
+  let saves = 0;
+  // This room put a copy in the tab slot, beside an unanswered submission (see keepTabCopy).
+  let tabCopyKept = false;
+  let leaving = false;
   const live = () => !closed && !host.isDead();
 
   const helper = () => (window as any).WritingSubmitReceipt;
@@ -132,17 +150,24 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   // ---- save queue (FR-007) ----------------------------------------------
   const queue = createSaveQueue({
     getText: () => text,
-    isFatal: (err) => [401, 403, 409, 410].includes(errorStatus(err) ?? 0),
+    // `draft_changed`: only this save lost its turn. The assignment is still open, so it can be tried again.
+    isFatal: (err) => (err as any)?.code !== 'draft_changed' && [401, 403, 409, 410].includes(errorStatus(err) ?? 0),
     send: async (value: string) => {
       if (!writeRight) throw Object.assign(new Error('read-only'), { status: 403 });
       const path = pathFor(assignmentId, '/draft');
-      const body = { draft_text: value };
+      const turn = ++saves;
+      const sentAt = now();
       // Success is the 2xx, as in the legacy editor: `acknowledged` only settles the correlation id.
-      await coreOperationRequest({
-        accountId: host.accountId, method: 'PATCH', path, input: body,
-        acknowledged: (r: any) => r?.assignment_id === assignmentId,
-      }, (headers: Record<string, string>) => host.api.patchWith(path, body, headers, NO_REDIRECT));
+      const reply: Any | null = await saveDraftRevision({
+        text: value, base: draftRevision,
+        patch: (body) => coreOperationRequest({
+          accountId: host.accountId, method: 'PATCH', path, input: body,
+          acknowledged: (r: any) => r?.assignment_id === assignmentId,
+        }, (headers: Record<string, string>) => host.api.patchWith(path, body, headers, NO_REDIRECT)),
+      });
+      if (turn === saves && typeof reply?.updated_at === 'string') draftRevision = reply.updated_at;
       baseSavedAt = clockLabel(now());
+      helper()?.draftSaved?.(host.accountId, assignmentId, value, sentAt);
     },
     onChange: (s) => {
       if (!live()) return;
@@ -151,7 +176,11 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     },
     onAck: (acked) => {
       // FR-008: the copy goes only when the server acked exactly the text in the box.
-      if (acked === text) removeWritingCopy(host.storage(), scope);
+      if (acked !== text) return;
+      // An unanswered submission of another text may still land and make the server drop this draft: keep the copy.
+      if (keepBesideEarlier()) return;
+      keepTabCopy();
+      removeWritingCopy(host.storage(), scope);
     },
     onFatal: (err) => {
       if (!live()) return;
@@ -177,9 +206,37 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
 
   // ---- device copy (FR-008) ---------------------------------------------
   function writeCopyNow(): boolean {
+    keepTabCopy();
     return writeWritingCopy(host.storage(), {
       ...scope, text, baseText: queue.state.ackedText, baseSavedAt, now: now(),
     });
+  }
+  /** An earlier submission of other words has no answer yet: it may still be the one accepted. */
+  function earlierUnanswered(): boolean {
+    const pending = helper()?.read(host.accountId, assignmentId);
+    return Boolean(pending) && !sameEssayText(pending.essayText, text);
+  }
+  /**
+   * If that earlier submission lands, the server drops the draft and this room
+   * can no longer open, so the room's own copy would be out of reach. The list
+   * page shows the tab copy ("Bản viết dở"), so the words are kept there too.
+   */
+  function keepTabCopy() {
+    const storage = host.tabStorage?.();
+    // A page being left never writes again for an account whose copies were cleared at sign-out.
+    if (leaving && !readLocalDraft(storage, host.accountId, assignmentId)) return;
+    if (earlierUnanswered() && text.trim()) {
+      tabCopyKept = keepLocalDraft(storage, { accountId: host.accountId, assignmentId, text, base: draftRevision, now: now() }) || tabCopyKept;
+    } else if (tabCopyKept) {
+      clearLocalDraft(storage, host.accountId, assignmentId);
+      tabCopyKept = false;
+    }
+  }
+  /** Both copies, even when the server has the same text; false when no earlier submission is open. */
+  function keepBesideEarlier(): boolean {
+    if (!earlierUnanswered()) return false;
+    writeCopyNow();
+    return true;
   }
   /** Writes at once and reads back; true only when the copy holds exactly the box (or the server does). */
   function flushCopy(): { kept: boolean; via: string } {
@@ -203,6 +260,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     const assignment = data.assignment || {};
     const prompt = assignment.writing_prompts || {};
     const draft = data.draft || {};
+    draftRevision = draft.updated_at ?? null;
     const timer = timerOverride || data.timer || {};
     const imageUrl = prompt.prompt_image_url || '';
     const timed = Boolean(!readOnly && timer.is_timed && timer.time_limit_minutes);
@@ -223,20 +281,38 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     return { serverText: typeof draft.draft_text === 'string' ? draft.draft_text : '', serverSavedAt: draft.updated_at ?? null, timer };
   }
 
+  const pendingReceipt = () => (snap.readOnly ? null : helper()?.read(host.accountId, assignmentId));
+  /** With an unanswered submission the answer is its text ('receipt') or a question, never a silent pick. */
+  function decideOpen(serverText: string, serverSavedAt: string | null): RecoveryDecision {
+    const receipt = pendingReceipt();
+    // After a refused resubmission the learner's newer words are the draft, not the receipt.
+    const unanswered = Boolean(receipt) && !receipt.textReplaced;
+    const copy = snap.readOnly ? null : recoverableWritingCopy({
+      storage: host.storage(), tabStorage: host.tabStorage?.(), scope, serverText, serverUpdatedAt: serverSavedAt,
+      now: now(), peek: unanswered,
+    });
+    let found = decideRecovery({ readOnly: snap.readOnly, serverText, serverSavedAt, copy, scope: { ...scope, now: now() } });
+    // The server still has the draft of that submit: nothing was written elsewhere, whatever base the copy remembers.
+    if (unanswered && found.action === 'ask' && receipt.baseText === serverText) {
+      found = { action: 'use-local', text: found.local.text, upload: true, clearCopy: false, reason: 'server-unchanged' };
+    }
+    if (!unanswered || found.action === 'ask' || found.action === 'receipt') return found;
+    const copySavedAt = isUsableCopy(copy, { ...scope, now: now() }) ? copy.savedAt ?? null : null;
+    if (!writtenAfterSubmit({ receipt, found: found.text, copySavedAt, serverText })) return { action: 'receipt' };
+    return askAfterSubmit({
+      found: found.text, savedAt: found.action === 'use-local' ? copySavedAt : serverSavedAt,
+      submitted: receipt.essayText, submittedAt: receipt.createdAt,
+    });
+  }
+
   async function open() {
     const result = await host.preflight(assignmentId);
     if (!live()) return;
     if (result.kind === 'done') { finish(false); return; }
     const readOnly = result.kind === 'archived';
     const { serverText, serverSavedAt, timer } = applyAssignment(result.data, result.kind === 'ready' ? result.timer : null, readOnly);
-    const receipt = readOnly ? null : helper()?.read(host.accountId, assignmentId);
-    const decision = decideRecovery({
-      receipt, readOnly, serverText, serverSavedAt,
-      copy: readOnly || receipt ? null : recoverableWritingCopy({
-        storage: host.storage(), tabStorage: host.tabStorage?.(), scope, serverText, serverUpdatedAt: serverSavedAt, now: now(),
-      }),
-      scope: { ...scope, now: now() },
-    });
+    const receipt = pendingReceipt();
+    const decision = decideOpen(serverText, serverSavedAt);
     let start = serverText;
     let upload = false;
     let recovery: RoomSnapshot['recovery'] = null;
@@ -247,6 +323,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     text = start;
     // The server text read now is the base the copy compares against; a receipt or copy restores ABOVE it.
     queueBase(serverText);
+    if (receipt && !recovery) keepBesideEarlier();
     publish({ phase: 'ready', text, recovery });
     if (readOnly) return;
     startTimerLoop(timer);
@@ -308,10 +385,15 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     submitting = true;
     if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
     const submitted = text;
-    const receipt = helper().begin(host.accountId, assignmentId, submitted);
-    publish({ outcome: 'submitting', locked: true, notice: receipt.essayText !== submitted
-      ? { kind: 'warning', text: 'Đang có một lần nộp chưa xác nhận với nội dung trước đó. Hệ thống sẽ đối chiếu lần đó trước.' } : null });
+    const earlier = helper().read(host.accountId, assignmentId);
+    // The tab copy must hold what is submitted, or an older version would be listed as not handed in.
+    if (tabCopyKept || earlier) keepTabCopy();
+    const receipt = helper().begin(host.accountId, assignmentId, submitted, queue.state.ackedText ?? '');
+    // The text changed after an unanswered submission: that one may still hold the last credit.
+    const replacesEarlier = Boolean(earlier) && earlier.requestId !== receipt.requestId && !earlier.textReplaced;
+    publish({ outcome: 'submitting', locked: true, notice: null });
     const finishWith = async (kind: 'success' | 'warning', message: string, closeRoom: boolean) => {
+      settleSubmittedLocalDraft(host.tabStorage?.(), host.accountId, assignmentId, receipt.essayText);
       helper().remove(host.accountId, assignmentId);
       removeWritingCopy(host.storage(), scope);
       queue.stop();
@@ -321,7 +403,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       host.pageNotice(kind, message);
       if (closeRoom) finish(true);
       // The frame already says a timed essay was submitted; a warning must be read here too, since closing may leave the page.
-      else publish({ outcome: 'confirmed', notice: snap.timed && kind === 'success' ? null : { kind, text: message } });
+      else publish({ outcome: 'confirmed', save: 'idle', notice: snap.timed && kind === 'success' ? null : { kind, text: message } });
       await host.refreshLists();
     };
     const finishAcknowledged = (ack: Any, successText: string) => (ack.isFlagged
@@ -354,17 +436,34 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         awaitingOnline = true;
         publish({ outcome: 'unconfirmed' });
       } else if (status === 409) {
-        helper().remove(host.accountId, assignmentId);
-        host.pageNotice('warning', 'Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.');
-        finish(true);
+        // Archived class: nothing was submitted, so the receipt stays, as when opening the assignment.
+        const archived = isArchivedClassError(err);
+        const outcome = releaseRefusedReceipt({
+          storage: host.tabStorage?.(), receipts: helper(), accountId: host.accountId, assignmentId, text, keepReceipt: archived,
+        });
+        tabCopyKept = false;
+        // The assignment may still be open: the room reads its own copy when it opens again.
+        writeCopyNow();
+        const message = archived
+          ? (err as any).detail.message || ARCHIVED_CLASS
+          : refusedNotice('Bài đã đổi trạng thái hoặc được nộp ở tab khác. Danh sách đã được đồng bộ lại.', outcome);
+        if (outcome === 'failed') {
+          // This browser could not keep the text: the box is its only place, so the room stays.
+          publish({ outcome: auto ? 'unconfirmed_manual' : 'idle', locked: auto, notice: { kind: 'warning', text: message } });
+        } else {
+          host.pageNotice('warning', message);
+          finish(true);
+        }
         await host.refreshLists();
       } else if (status === 401) {
         markSessionExpired();
         scheduleSubmitRetry(auto, submitOutcomeAfter({ acknowledged: false, retries: submitRetries }));
       } else if (status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429) {
-        helper().remove(host.accountId, assignmentId);
+        dropRejectedReceipt(helper(), receipt, earlier);
+        keepBesideEarlier();
         // D-324: credits and entitlement are told apart by error_code, not by the bare status.
-        const credit = submitCreditNotice(err, status);
+        const credit = status === 402 && replacesEarlier
+          ? { text: EARLIER_SUBMIT_HOLDS_CREDIT } : submitCreditNotice(err, status);
         const text402 = status === 402 ? 'Bạn đã hết lượt chấm. Bài và bản nháp của bạn vẫn được giữ.' : null;
         publish({
           outcome: auto ? 'unconfirmed_manual' : 'idle', locked: auto,
@@ -372,6 +471,8 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
             ? { kind: 'error', ...credit }
             : { kind: 'error', text: text402 ?? 'Chưa nộp được bài. Bài và bản nháp của bạn vẫn được giữ; hãy thử lại sau ít phút.' },
         });
+        // The submit cancelled the autosave that was due; without a new keystroke nothing else would send this text.
+        if (status === 402 && !auto && queue.isDirty()) requestSave();
       } else if (auto) {
         scheduleSubmitRetry(true, submitOutcomeAfter({ acknowledged: false, retries: submitRetries }));
       } else {
@@ -419,13 +520,13 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
   const onOnline = () => {
     publish({ online: true });
     if (awaitingOnline && live() && !submitting && snap.outcome !== 'confirmed') { awaitingOnline = false; void runSubmit(true); return; }
-    if (queue.isDirty() && writeRight) queue.retryNow();
+    if (snap.outcome !== 'confirmed' && queue.isDirty() && writeRight) queue.retryNow();
     if (submitRetries > 0 && snap.outcome !== 'confirmed' && !submitting && snap.locked && live()) {
       if (submitRetries < 3 || snap.outcome === 'unconfirmed') void runSubmit(true);
     }
   };
   const onOffline = () => publish({ online: false });
-  const onPageHide = () => { flushCopy(); };
+  const onPageHide = () => { if (snap.outcome !== 'confirmed') flushCopy(); };
   window.addEventListener('online', onOnline);
   window.addEventListener('offline', onOffline);
   window.addEventListener('pagehide', onPageHide);
@@ -474,11 +575,21 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
           return;
         }
         const server: string = data.draft === null ? '' : data.draft.draft_text;
+        draftRevision = data.draft?.updated_at ?? null;
         if (!queue.isDirty()) {
           if (server !== text) {
             text = server; queueBase(server);
             // A pending choice must offer the freshly read server text, not the one from the open.
             const pending = snap.recovery;
+            const receipt = pendingReceipt();
+            if (pending && receipt && !receipt.textReplaced) {
+              const decision = decideOpen(server, draftRevision);
+              if (decision.action === 'ask') { publish({ text, recovery: decision }); return; }
+              text = receipt.essayText;
+              publish({ text, recovery: null });
+              if (submitAfterChoice) { submitAfterChoice = false; void runSubmit(true); }
+              return;
+            }
             publish({ text, ...(pending ? { recovery: { ...pending, server: { text: server, wordCount: countWords(server), savedAt: data?.draft?.updated_at ?? pending.server.savedAt } } } : {}) });
           }
         } else if (server !== text && server !== queue.state.ackedText && !snap.readOnly && !snap.recovery) {
@@ -520,12 +631,25 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       if (!decision) return;
       const applied = applyChoice(decision, choice);
       text = applied.text;
-      if (applied.clearCopy) removeWritingCopy(host.storage(), scope);
+      if (decision.afterSubmit || pendingReceipt()?.textReplaced === false) {
+        // Either text may be on the server, on this device, or only in the receipt: keep the pick, then drop the rest.
+        applied.upload = queue.isDirty();
+        const kept = applied.upload && writeCopyNow();
+        if (!applied.upload) removeWritingCopy(host.storage(), scope);
+        if (choice === 'server' || kept || !applied.upload) clearLocalDraft(host.tabStorage?.(), host.accountId, assignmentId);
+        if (choice === 'local' || kept || !applied.upload) helper()?.remove(host.accountId, assignmentId);
+      } else if (applied.clearCopy) removeWritingCopy(host.storage(), scope);
+      keepBesideEarlier();
       publish({ text, recovery: null });
       if (submitAfterChoice) { submitAfterChoice = false; void runSubmit(true); return; }
       if (applied.upload) requestSave();
     },
-    async onPaste(length: number): Promise<'blocked' | 'allowed'> {
+    /** On `copy` and `cut` in the essay box. */
+    onCopy: ownText.remember,
+    /** Answers at once, so the box can stop the paste. The learner's own words always go through, unlogged. */
+    onPaste(pasted: string): 'blocked' | 'allowed' {
+      if (ownText.owns(pasted)) return 'allowed';
+      const { length } = pasted;
       const blocked = length > PASTE_BLOCK_THRESHOLD;
       if (blocked) publish({ notice: { kind: 'warning', text: 'Không dán được đoạn dài ' + length + ' ký tự. Bạn hãy tự gõ bài.' } });
       if ((blocked || length > PASTE_LOG_THRESHOLD) && writeRight) {
@@ -534,12 +658,13 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       }
       return blocked ? 'blocked' : 'allowed';
     },
-    /** FR-005 step 1, 2 (short or structure), and 3: which box comes next. */
+    /** FR-005 step 1, 2 (not graded, short or structure), and 3: which box comes next. */
     async beforeSubmit(
       skipSpell = false,
       skipStructure = false,
     ): Promise<
       | { next: 'spell'; issues: Any[] }
+      | { next: 'ungraded'; title: string; body: string }
       | { next: 'short'; words: number }
       | { next: 'structure'; hints: string[] }
       | { next: 'confirm' }
@@ -550,6 +675,9 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         try { issues = await host.runSpellCheck(text); } catch { issues = []; }
         if (issues.length) return { next: 'spell', issues };
       }
+      // The server's own count decides this one, so it comes before the Task minimum.
+      const ungraded = ungradedEssayWarning(text);
+      if (ungraded) return { next: 'ungraded', title: ungraded.title, body: ungraded.body };
       if (words < snap.target) return { next: 'short', words };
       if (!skipStructure && snap.allowSoftCheck) {
         const hints = writingStructureHints({ text, taskType: snap.taskType });
@@ -592,6 +720,7 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
     /** The page under the room went away (Back, another account): keep the last second of typing on this machine. */
     dispose() {
       // Not live(): by now the page has already marked itself dead.
+      leaving = true;
       if (!closed && snap.outcome !== 'confirmed') flushCopy();
       finish(false);
     },

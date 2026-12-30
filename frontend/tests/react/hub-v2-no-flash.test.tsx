@@ -17,7 +17,8 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({
   whenGlobalReady: async () => true,
 }));
 
-import { HUB_HINT_WAIT_MS, SkillHubSwitch } from '@/components/learner/skill-hub/skill-hub-switch';
+import { SkillHubSwitch } from '@/components/learner/skill-hub/skill-hub-switch';
+import { LEARNER_V2_ACCOUNT_WAIT_MS } from '@/components/learner/skill-hub/use-learner-v2';
 import { LEARNER_V2_HINT_PREFIX, useLearnerV2Hint } from '@/components/learner/skill-hub/use-learner-v2';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
@@ -347,17 +348,19 @@ it('HUB-V2-NO-FLASH-1: hard refresh via SSR + hydrateRoot holds loading shell ac
       await Promise.resolve();
     });
     await waitFor(() => expect(authMeSpy).toHaveBeenCalledTimes(1));
-    expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+    // The remembered hint opens the hub at once; its data does not wait for /auth/me.
+    await screen.findByRole('region', { name: 'Lịch sử và kết quả gần đây' });
     expect(classicRenderCount).toBe(0);
     expect(classicMountCount).toBe(0);
 
-    // Phase 4: /auth/me confirms v2 -> SkillHub renders, classic never mounted or painted.
+    // Phase 4: /auth/me confirms v2 -> the same hub stays, classic never mounted or painted.
     await act(async () => {
       resolveAuthMe(makeProfile(true));
     });
     await screen.findByRole('region', { name: 'Lịch sử và kết quả gần đây' });
     expect(classicRenderCount).toBe(0);
     expect(classicMountCount).toBe(0);
+    expect(authMeSpy).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('classic speaking')).toBeNull();
     expect(errorSpy).not.toHaveBeenCalled();
   } finally {
@@ -368,7 +371,7 @@ it('HUB-V2-NO-FLASH-1: hard refresh via SSR + hydrateRoot holds loading shell ac
   }
 });
 
-it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, preserves ?view=all, and falls back after bounded wait', async () => {
+it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, opens an address without a new screen on the old page, and falls back after bounded wait', async () => {
   // 1. Persisted Supabase token for learner-b must ignore learner-a hint during initial-loading
   window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-a`, '1');
   window.localStorage.setItem('sb-test-auth-token', JSON.stringify({ user: { id: 'learner-b' } }));
@@ -395,39 +398,40 @@ it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, preserves
   foreignView.unmount();
   window.localStorage.clear();
 
-  // 2. ?view=all ignores saved v2-on hint during initial-loading too (and hydrates SSR cleanly)
+  // 2. An address that has no new screen ignores the saved v2-on hint during initial-loading too (and hydrates SSR cleanly).
+  //    /speaking?view=all was that address until it got its own screen (item 554).
   window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
-  window.history.replaceState(null, '', '/speaking?view=all');
-  const viewAllErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const viewAllTree = (
+  window.history.replaceState(null, '', '/writing/dashboard?tab=tips');
+  const oldPageErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const oldPageTree = (
     <AuthProvider>
-      <SkillHubSwitch skill="speaking">
-        <p>classic speaking</p>
+      <SkillHubSwitch skill="writing">
+        <p>classic writing</p>
       </SkillHubSwitch>
     </AuthProvider>
   );
-  const viewAllHtml = renderToString(viewAllTree);
-  expect(viewAllHtml).not.toContain('classic speaking');
-  const viewAllContainer = document.createElement('div');
-  viewAllContainer.innerHTML = viewAllHtml;
-  document.body.appendChild(viewAllContainer);
-  let viewAllRoot: ReturnType<typeof hydrateRoot> | null = null;
+  const oldPageHtml = renderToString(oldPageTree);
+  expect(oldPageHtml).not.toContain('classic writing');
+  const oldPageContainer = document.createElement('div');
+  oldPageContainer.innerHTML = oldPageHtml;
+  document.body.appendChild(oldPageContainer);
+  let oldPageRoot: ReturnType<typeof hydrateRoot> | null = null;
   try {
     await act(async () => {
-      viewAllRoot = hydrateRoot(viewAllContainer, viewAllTree);
+      oldPageRoot = hydrateRoot(oldPageContainer, oldPageTree);
     });
-    expect(screen.getByText('classic speaking')).toBeTruthy();
-    expect(viewAllErrorSpy).not.toHaveBeenCalled();
+    expect(screen.getByText('classic writing')).toBeTruthy();
+    expect(oldPageErrorSpy).not.toHaveBeenCalled();
   } finally {
     await act(async () => {
-      viewAllRoot?.unmount();
+      oldPageRoot?.unmount();
     });
-    viewAllContainer.remove();
-    viewAllErrorSpy.mockRestore();
+    oldPageContainer.remove();
+    oldPageErrorSpy.mockRestore();
   }
   window.history.replaceState(null, '', '/speaking');
 
-  // 3. Stalled initial-loading falls back to classic after HUB_HINT_WAIT_MS
+  // 3. Stalled initial-loading falls back to classic after the longer wait for an unknown account (item 1224)
   vi.useFakeTimers();
   render(
     <AuthProvider>
@@ -439,6 +443,6 @@ it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, preserves
   expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
   expect(screen.queryByText('classic speaking')).toBeNull();
 
-  await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 10); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(LEARNER_V2_ACCOUNT_WAIT_MS + 10); });
   expect(screen.getByText('classic speaking')).toBeTruthy();
 });

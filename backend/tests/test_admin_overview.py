@@ -130,12 +130,12 @@ class _TableQuery:
             self.blackeye_filters = getattr(self, "blackeye_filters", []) + [expression]
             return self
         match = re.fullmatch(
-            r"created_at\.gt\.(.*),and\(created_at\.eq\.(.*),id\.gt\.(.*)\)",
+            r"(created_at|started_at)\.gt\.(.*),and\(\1\.eq\.(.*),id\.gt\.(.*)\)",
             expression,
         )
-        if not match or match.group(1) != match.group(2):
+        if not match or match.group(2) != match.group(3):
             raise AssertionError(f"unsupported fake cursor expression: {expression}")
-        self.cursor_after = (match.group(1), match.group(3))
+        self.cursor_after = (match.group(1), match.group(2), match.group(4))
         return self
 
     def is_(self, field, value):
@@ -183,9 +183,10 @@ class _TableQuery:
             rows = [r for r in rows if matches_blackeye_filter(r, expression)]
         matched = [r for r in rows if self._matches(r)]
         if self.cursor_after:
+            cursor_col, cursor_ts, cursor_id = self.cursor_after
             matched = [
                 row for row in matched
-                if (str(row.get("created_at") or ""), str(row.get("id") or "")) > self.cursor_after
+                if (str(row.get(cursor_col) or ""), str(row.get("id") or "")) > (cursor_ts, cursor_id)
             ]
         for field, desc in reversed(self.order_fields):
             matched.sort(key=lambda row: str(row.get(field) or ""), reverse=desc)
@@ -193,12 +194,12 @@ class _TableQuery:
         count = len(matched) if self._count_mode else None
         if self.limit_n is not None:
             matched = matched[: self.limit_n]
-        if self.fake.response_cap is not None:
-            matched = matched[: self.fake.response_cap]
-        self.fake.executions.append((self.table_name, self._head, len(matched)))
         if hasattr(self, "page_range"):
             start, end = self.page_range
             matched = matched[start:end + 1]
+        if self.fake.response_cap is not None:
+            matched = matched[: self.fake.response_cap]
+        self.fake.executions.append((self.table_name, self._head, len(matched)))
         data = [] if self._head else matched
         return _Resp(data, count)
 
@@ -426,7 +427,68 @@ class TestStudents:
         buckets = {b["cohort_name"]: b["count"] for b in r.json()["students"]["by_cohort"]}
         assert buckets["Lớp A"] == 2
         assert buckets["Lớp B"] == 1
-        assert buckets["Đại trà"] == 1
+        assert buckets["Chưa vào lớp"] == 1
+
+    def test_archived_cohorts_grouped_once_after_active_and_before_none(self):
+        from routers.admin_overview import _bucket_students_by_cohort
+
+        students = [
+            {"id": "s-active", "cohort_id": None},
+            {"id": "s-both", "cohort_id": None},
+            {"id": "s-arch-two", "cohort_id": None},
+            {"id": "s-none", "cohort_id": None},
+        ]
+        memberships = [
+            {"student_id": "s-active", "cohort_id": "c-active"},
+            {"student_id": "s-both", "cohort_id": "c-active"},
+            {"student_id": "s-both", "cohort_id": "c-arch-1"},
+            {"student_id": "s-arch-two", "cohort_id": "c-arch-1"},
+            {"student_id": "s-arch-two", "cohort_id": "c-arch-2"},
+        ]
+        out = _bucket_students_by_cohort(
+            students, {"c-active": "Lớp Đang Học"}, memberships, cohorts_ok=True
+        )
+        assert out == [
+            {"cohort_id": "c-active", "cohort_name": "Lớp Đang Học", "count": 2},
+            {"cohort_id": None, "cohort_name": "Lớp đã lưu trữ", "count": 1},
+            {"cohort_id": None, "cohort_name": "Chưa vào lớp", "count": 1},
+        ]
+
+    def test_archived_cohorts_fallback_without_memberships(self):
+        from routers.admin_overview import _bucket_students_by_cohort
+
+        students = [
+            {"id": "s1", "cohort_id": "c-active"},
+            {"id": "s2", "cohort_id": "c-arch"},
+            {"id": "s3", "cohort_id": None},
+        ]
+        out = _bucket_students_by_cohort(
+            students, {"c-active": "Lớp A"}, None, cohorts_ok=True
+        )
+        assert out == [
+            {"cohort_id": "c-active", "cohort_name": "Lớp A", "count": 1},
+            {"cohort_id": None, "cohort_name": "Lớp đã lưu trữ", "count": 1},
+            {"cohort_id": None, "cohort_name": "Chưa vào lớp", "count": 1},
+        ]
+
+    def test_zero_active_cohorts_vs_failed_cohorts_read(self):
+        from routers.admin_overview import _bucket_students_by_cohort
+
+        students = [
+            {"id": "s1", "cohort_id": "c-arch-1"},
+            {"id": "s2", "cohort_id": "c-arch-2"},
+            {"id": "s3", "cohort_id": None},
+        ]
+        # Cohorts query succeeded with zero active cohorts: archived rows collapse.
+        ok_empty = _bucket_students_by_cohort(students, {}, None, cohorts_ok=True)
+        assert ok_empty == [
+            {"cohort_id": None, "cohort_name": "Lớp đã lưu trữ", "count": 2},
+            {"cohort_id": None, "cohort_name": "Chưa vào lớp", "count": 1},
+        ]
+        # Cohorts query failed ("cohorts" in partial_failures): never mislabel as archived.
+        failed = _bucket_students_by_cohort(students, {}, None, cohorts_ok=False)
+        assert all(r["cohort_name"] != "Lớp đã lưu trữ" for r in failed)
+        assert failed[-1] == {"cohort_id": None, "cohort_name": "Chưa vào lớp", "count": 1}
 
 
 # ── Active 7d / 30d signals ──────────────────────────────────────────
@@ -886,3 +948,358 @@ def test_blackeye_admin_overview_excludes_activity_counts_and_identity(client, f
     assert r.json()["skills"]["listening"]["attempts_7d"] == 1
     for sentinel in ("private-attempt", "private-learner", "private@example.invalid"):
         assert sentinel not in r.text
+
+
+def test_get_admin_overview_runs_db_reads_off_event_loop(fake_db):
+    import asyncio
+    import json
+    import threading
+    from routers import admin_overview
+
+    loop_thread_id: list[int] = []
+    read_thread_ids: list[int] = []
+    orig_table = fake_db.table
+
+    def _recording_table(name):
+        read_thread_ids.append(threading.get_ident())
+        return orig_table(name)
+
+    fake_db.table = _recording_table
+    fake_db.failing["error_logs"] = RuntimeError("db timeout")
+
+    async def _call():
+        loop_thread_id.append(threading.get_ident())
+        return await admin_overview.get_admin_overview(authorization="Bearer test")
+
+    with patch.object(admin_overview, "require_admin", AsyncMock(return_value={"id": "admin-1"})):
+        response = asyncio.run(_call())
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "max-age=300"
+    assert loop_thread_id
+    assert read_thread_ids
+    assert all(tid != loop_thread_id[0] for tid in read_thread_ids)
+    # Single worker thread: no nested threadpool fan-out.
+    assert len(set(read_thread_ids)) == 1
+    body = json.loads(response.body)
+    assert "errors_undismissed" in body["partial_failures"]
+
+
+class TestOverviewWindowPagination655:
+    def test_1311_speaking_sessions_counted_completely_past_1000_cap(self, client, fake_db):
+        # 1,004 older sessions (8..29d ago) + 307 recent sessions (<=6d ago) across 35 users
+        now = datetime.now(timezone.utc)
+        rows = []
+        for i in range(1004):
+            ts = (now - timedelta(days=29) + timedelta(minutes=i * 25)).isoformat()
+            rows.append({
+                "id": f"old-{i:04d}",
+                "user_id": f"u-{i % 35:02d}",
+                "overall_band": 6.0,
+                "status": "completed",
+                "started_at": ts,
+                "completed_at": ts,
+            })
+        for i in range(307):
+            ts = (now - timedelta(days=6) + timedelta(minutes=i * 25)).isoformat()
+            rows.append({
+                "id": f"new-{i:04d}",
+                "user_id": f"u-{i % 35:02d}",
+                "overall_band": 7.0,
+                "status": "completed",
+                "started_at": ts,
+                "completed_at": ts,
+            })
+        fake_db.tables["sessions"] = rows
+        fake_db.response_cap = 1000
+
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+        assert body["skills"]["speaking"]["sessions_7d"] == 307
+        assert body["skills"]["speaking"]["avg_band_7d"] == 7.0
+        assert body["students"]["active_7d"] == 35
+        assert body["students"]["active_30d"] == 35
+        assert body["recent_activity"][0]["link"] == "/result?session_id=new-0306"
+
+    def test_tied_timestamps_at_page_boundary_neither_drop_nor_duplicate(self, client, fake_db):
+        now = datetime.now(timezone.utc)
+        same_ts = (now - timedelta(hours=2)).isoformat()
+        fake_db.tables["sessions"] = [
+            {
+                "id": f"tie-{i:04d}",
+                "user_id": f"tu-{i:04d}",
+                "overall_band": 7.0,
+                "status": "completed",
+                "started_at": same_ts,
+                "completed_at": same_ts,
+            }
+            for i in range(1005)
+        ]
+        fake_db.response_cap = 1000
+
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+        assert body["skills"]["speaking"]["sessions_7d"] == 1005
+        assert body["students"]["active_7d"] == 1005
+
+    def test_under_1000_rows_reads_single_page_only(self, client, fake_db):
+        fake_db.tables["sessions"] = [
+            {
+                "id": f"s-{i:03d}",
+                "user_id": "u-1",
+                "overall_band": 6.5,
+                "status": "completed",
+                "started_at": _iso(-1),
+                "completed_at": _iso(-1),
+            }
+            for i in range(5)
+        ]
+        fake_db.response_cap = 1000
+
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+        # 1 paginated window read + 1 total exact count
+        sess_execs = [e for e in fake_db.executions if e[0] == "sessions"]
+        assert len(sess_execs) == 2
+
+    def test_second_page_failure_discards_partial_rows_and_records_block(self, client, fake_db):
+        from routers import admin_overview
+
+        now = datetime.now(timezone.utc)
+        fake_db.tables["sessions"] = [
+            {
+                "id": f"s-{i:04d}",
+                "user_id": f"u-{i:04d}",
+                "overall_band": 7.0,
+                "status": "completed",
+                "started_at": (now - timedelta(days=1) + timedelta(seconds=i)).isoformat(),
+                "completed_at": (now - timedelta(days=1) + timedelta(seconds=i)).isoformat(),
+            }
+            for i in range(1005)
+        ]
+        fake_db.response_cap = 1000
+        orig_table = fake_db.table
+        calls = {"n": 0}
+
+        def _fail_second_page(name):
+            q = orig_table(name)
+            if name == "sessions":
+                orig_exec = q.execute
+
+                def _exec():
+                    if not getattr(q, "_head", False):
+                        calls["n"] += 1
+                        if calls["n"] == 2:
+                            raise RuntimeError("page 2 boom")
+                    return orig_exec()
+
+                q.execute = _exec
+            return q
+
+        with patch.object(admin_overview.supabase_admin, "table", side_effect=_fail_second_page):
+            body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+
+        assert calls["n"] == 2
+        assert "sessions_recent" in body["partial_failures"]
+        assert body["skills"]["speaking"]["sessions_7d"] == 0
+        assert body["skills"]["speaking"]["avg_band_7d"] is None
+        assert body["students"]["active_7d"] == 0
+
+    def test_listening_blackeye_hidden_ids_fetched_once_across_multiple_pages(self, client, fake_db):
+        from routers import admin_overview
+
+        now = datetime.now(timezone.utc)
+        fake_db.tables["listening_tests"] = [
+            {"id": "be-1", "programme_id": "blackeye-v5-upper-listening", "metadata": {}},
+        ]
+        fake_db.tables["listening_test_attempts"] = [
+            {
+                "id": f"la-{i:04d}",
+                "user_id": "lu-1",
+                "test_id": "plain",
+                "status": "submitted",
+                "score": 1,
+                "grading_details": [{"q_num": 1}],
+                "created_at": (now - timedelta(days=2) + timedelta(seconds=i)).isoformat(),
+                "submitted_at": (now - timedelta(days=2) + timedelta(seconds=i)).isoformat(),
+            }
+            for i in range(1005)
+        ]
+        fake_db.response_cap = 1000
+        with patch.object(
+            admin_overview.blackeye,
+            "hidden_test_ids",
+            wraps=admin_overview.blackeye.hidden_test_ids,
+        ) as spy:
+            body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+
+        assert spy.call_count == 1
+        assert body["partial_failures"] == []
+        assert body["skills"]["listening"]["attempts_7d"] == 1005
+
+    def test_real_postgrest_query_preserves_both_filter_and_cursor_or_params(self):
+        from postgrest import SyncPostgrestClient
+        from routers import admin_overview
+        from services.writing_self_practice import apply_committed_essay_filter
+
+        pg = SyncPostgrestClient("https://example.supabase.co/rest/v1")
+        q_listening = admin_overview._apply_hidden_tests(
+            pg.from_("listening_test_attempts").select("id,test_id,created_at"),
+            ["be-1"],
+        ).or_("created_at.gt.2026-12-01T00:00:00+00:00,and(created_at.eq.2026-12-01T00:00:00+00:00,id.gt.x1)")
+        listening_ors = [v for k, v in q_listening.request.params.multi_items() if k == "or"]
+        assert len(listening_ors) == 2
+        assert any("test_id.not.in.(be-1)" in expr for expr in listening_ors)
+        assert any("and(created_at.eq." in expr for expr in listening_ors)
+
+        q_writing = apply_committed_essay_filter(
+            pg.from_("writing_essays").select("id,created_at")
+        ).or_("created_at.gt.2026-12-01T00:00:00+00:00,and(created_at.eq.2026-12-01T00:00:00+00:00,id.gt.w1)")
+        writing_ors = [v for k, v in q_writing.request.params.multi_items() if k == "or"]
+        assert len(writing_ors) == 2
+        assert any("self_practice_committed" in expr for expr in writing_ors)
+        assert any("and(created_at.eq." in expr for expr in writing_ors)
+
+
+class TestAccessCodesPagination655:
+    def test_1200_access_codes_counted_past_1000_cap(self, client, fake_db):
+        rows = []
+        for i in range(1200):
+            code_type = "mass" if i < 600 else ("direct" if i < 1000 else "staff")
+            revoked = i % 10 == 0
+            rows.append({
+                "id": f"ac-{i:04d}",
+                "code_type": code_type,
+                "is_active": True,
+                "is_revoked": revoked,
+            })
+        fake_db.tables["access_codes"] = rows
+        fake_db.response_cap = 1000
+
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+        # 10% revoked across each slice -> active = 540 + 360 + 180 = 1080
+        assert body["access_codes"]["active"] == 1080
+        assert body["access_codes"]["by_type"] == {"mass": 540, "direct": 360, "staff": 180}
+
+    def test_access_codes_cap_hit_records_partial_failure(self, client, fake_db):
+        from routers import admin_overview
+
+        fake_cap = [
+            {"id": f"ac-{i:05d}", "code_type": "mass", "is_active": True, "is_revoked": False}
+            for i in range(20_000)
+        ]
+        with patch.object(admin_overview.supabase_paging, "fetch_all", return_value=fake_cap):
+            body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+
+        assert "access_codes" in body["partial_failures"]
+        assert body["access_codes"]["active"] == 0
+        assert body["access_codes"]["by_type"] == {"mass": 0, "direct": 0, "staff": 0}
+
+
+class TestPartialFailuresContract655:
+    """Behavioral replacement for the regex scraper in admin-overview-next-behavior.test.mjs."""
+
+    EXPECTED_BLOCKS = (
+        "access_codes",
+        "activity_emails",
+        "cohorts",
+        "dictation_recent",
+        "dictation_total",
+        "errors_24h",
+        "errors_7d",
+        "errors_undismissed",
+        "essays_pending",
+        "essays_recent",
+        "essays_total",
+        "grammar_recent",
+        "listening_content_count",
+        "listening_recent",
+        "listening_total",
+        "reading_recent",
+        "reading_total",
+        "sessions_recent",
+        "sessions_total",
+        "students",
+        "vocab_learning",
+        "vocab_total",
+    )
+
+    @pytest.mark.parametrize(
+        "table,expected",
+        [
+            ("students", {"students"}),
+            ("cohorts", {"cohorts"}),
+            ("sessions", {"sessions_recent", "sessions_total"}),
+            ("writing_essays", {"essays_recent", "essays_total", "essays_pending"}),
+            ("listening_test_attempts", {"listening_recent", "listening_total"}),
+            ("reading_test_attempts", {"reading_recent", "reading_total"}),
+            ("dictation_sessions", {"dictation_recent", "dictation_total"}),
+            ("listening_content", {"listening_content_count"}),
+            ("user_vocabulary", {"vocab_total", "vocab_learning"}),
+            ("flashcard_reviews", {"vocab_learning"}),
+            ("grammar_recommendations", {"grammar_recent"}),
+            ("error_logs", {"errors_undismissed", "errors_24h", "errors_7d"}),
+            ("access_codes", {"access_codes"}),
+            ("users", {"activity_emails"}),
+        ],
+    )
+    def test_each_failed_table_reports_exact_partial_failure_blocks(
+        self, client, fake_db, table, expected
+    ):
+        now = datetime.now(timezone.utc)
+        if table == "users":
+            fake_db.tables["sessions"] = [
+                {
+                    "id": "sess-1",
+                    "user_id": "u-activity-1",
+                    "overall_band": 7.0,
+                    "started_at": (now - timedelta(hours=2)).isoformat(),
+                    "completed_at": (now - timedelta(hours=1)).isoformat(),
+                    "status": "completed",
+                }
+            ]
+        fake_db.failing[table] = RuntimeError(f"boom:{table}")
+        res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+        assert res.status_code == 200
+        reported = set(res.json()["partial_failures"])
+        assert reported == expected
+
+    def test_union_of_table_failures_matches_known_contract_blocks(self, client, fake_db):
+        now = datetime.now(timezone.utc)
+        observed: set[str] = set()
+        tables = (
+            "students",
+            "cohorts",
+            "sessions",
+            "writing_essays",
+            "listening_test_attempts",
+            "reading_test_attempts",
+            "dictation_sessions",
+            "listening_content",
+            "user_vocabulary",
+            "flashcard_reviews",
+            "grammar_recommendations",
+            "error_logs",
+            "access_codes",
+            "users",
+        )
+        for table in tables:
+            fake_db.failing.clear()
+            fake_db.tables.clear()
+            if table == "users":
+                fake_db.tables["sessions"] = [
+                    {
+                        "id": "sess-1",
+                        "user_id": "u-activity-1",
+                        "overall_band": 7.0,
+                        "started_at": (now - timedelta(hours=2)).isoformat(),
+                        "completed_at": (now - timedelta(hours=1)).isoformat(),
+                        "status": "completed",
+                    }
+                ]
+            fake_db.failing[table] = RuntimeError(f"boom:{table}")
+            res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+            assert res.status_code == 200
+            observed.update(res.json()["partial_failures"])
+        assert sorted(observed) == list(self.EXPECTED_BLOCKS)

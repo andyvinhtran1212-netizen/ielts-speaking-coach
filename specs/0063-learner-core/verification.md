@@ -14,8 +14,8 @@ Mọi dòng ở trạng thái `PENDING`: spec đang `draft`, chưa có dòng mã
 | FR-024 | kind=test; ref=planned React credits one total, two rows by_kind, legacy class code hides block, null hides block (T14) | PENDING |
 | FR-025 | kind=test; ref=planned pytest new_results oldest-two-unseen, delivered-only Writing (T13); journey=staging scenario 5 | PENDING |
 | FR-026 | kind=test; ref=planned pytest one part raises -> degraded; React one block broken, others render (T13, T14) | PENDING |
-| FR-027 | kind=test; ref=planned React no_course state with fake data, trial line present/absent (T14) | PENDING |
-| FR-028 | kind=test; ref=planned pytest needs_info carries supplement_by (T13); React order_pending card (T14) | PENDING |
+| FR-027 | kind=test; ref=planned React no_course state with fake data, trial line present/absent (T14); returned results below assigned work, above the invitation (item 1180) | PENDING |
+| FR-028 | kind=test; ref=planned pytest needs_info carries supplement_by (T13); React order_pending card (T14); returned results below assigned work, above the order card (item 1180) | PENDING |
 | FR-029 | kind=test; ref=planned React three banner values, expiring hidden when renewal order open (T14) | PENDING |
 | FR-070 | kind=test; ref=planned pytest weeks_left with and without exam_date (T13); React goal line without exam date (T14) | PENDING |
 | FR-071 | kind=test; ref=planned pytest _repeat_error_for None / fake error / raises -> null and degraded unchanged (T13) | PENDING |
@@ -55,7 +55,7 @@ Mọi dòng ở trạng thái `PENDING`: spec đang `draft`, chưa có dòng mã
 | FR-090 | kind=test; ref=planned nonce and robots tests for the four new prefixes; React /profile flag off renders old tree; login-model flag on /start, off /onboarding (T17) | PENDING |
 | FR-091 | kind=test; ref=planned React auth-provider inactive_open on /home renders the page; staging scenario 16 (T26) | PENDING |
 | FR-092 | kind=test; ref=planned React auth-provider inactive_open on /course renders NeedsCourseScreen and the page never mounts (T26) | PENDING |
-| FR-093 | kind=test; ref=planned node activation-gate missing learner_v2_enabled gives inactive and /login; unknown stays open (T26) | PENDING |
+| FR-093 | kind=test; ref=planned node activation-gate missing learner_v2_enabled gives inactive and /login; unknown stays open (T26) + planned pytest runtime flags with a fake clock, sync and async: a failed read returns the last value read (on or off) for up to 600 s, off after that or when never read, and a healthy read of off still takes effect after 15 s (item 1306) | PENDING |
 | FR-094 | kind=test; ref=planned pytest activation gate inventory with exactly two new exemptions, today for inactive queries no work tables, other learner route still 403, check-active flag field in both DB branches (T26) | PENDING |
 | FR-095 | kind=test; ref=planned React assigned-v2 flag on draws new tree with course tabs, flag off draws MyClassWorkspace (T30a) | PENDING |
 | FR-096 | kind=test; ref=planned pytest student_assigned four groups; React group order, empty groups hidden, overdue banner count (T30a) + reopened failed course work (course_action retake) groups as todo (HOLD patch) | PENDING |
@@ -98,7 +98,7 @@ Tài khoản QA và dữ liệu thử; không bật cờ cho học viên thật.
 2. **Tắt khẩn.** Given cờ bật cho QA. When tắt `runtime_flags('learner_v2')`, tải lại sau 15 giây. Then giao diện cũ.
 3. **Một khối hỏng** (dữ liệu giả ở test React, không gây lỗi thật trên staging).
 4. **Chưa có khoá / đơn chờ / hết lượt** (gói 3, 3b, 3c): chỉ chạy trên staging sau G07-T26 và G04 có dữ liệu thử; trước đó là test React với dữ liệu giả.
-5. **Vừa có kết quả.** Given bài Writing thử của QA được trả. When mở `/home`, tải lại. Then lần đầu có khối, lần sau không.
+5. **Vừa có kết quả.** Given bài Writing thử của QA được trả. When mở `/home`, cuộn tới hết khối "Vừa có kết quả", rồi tải lại. Then lần đầu có khối, lần sau không.
 6. **Bật cờ theo người.** Given admin. When bật rồi tắt cờ cho QA. Then `/auth/me` đổi đúng, tài khoản khác không đổi.
 
 7. **Lộ trình** (bản sửa đổi 1). Given QA chỉ lớp, cờ bật. When mở `/course`. Then URL đổi sang trang bài được giao. Given QA chỉ online (khi G04 có dữ liệu thử). Then nhóm lớp thu gọn, dòng khoá có "còn X ngày"; ảnh 1280px và 390px.

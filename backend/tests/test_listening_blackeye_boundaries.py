@@ -276,6 +276,7 @@ GET /api/listening/source-collections/80-days/days/{day_number}
 GET /api/listening/source-collections/80-days/days/{day_number}/audio
 GET /api/listening/tests/dictation/session/by-request/{client_request_id}
 GET /api/listening/tests/dictation/session/{session_id}
+GET /api/listening/tests/dictation/session/{session_id}/practice-context
 POST /admin/listening/drills/{drill_id}/publish
 POST /admin/listening/drills/{drill_id}/sync
 POST /admin/listening/packages/{package_id}/archive
@@ -649,6 +650,7 @@ POST /admin/reading/content/tests/{test_id}/share
 POST /api/exams/{test_id}/attempts
 POST /api/exercises/d1/{exercise_id}/attempt
 POST /api/reading/test/attempts/{attempt_id}/abandon
+POST /api/reading/test/attempts/{attempt_id}/questions/{q_num}/recheck
 POST /api/reading/test/attempts/{attempt_id}/renderer-affinity
 POST /api/reading/test/attempts/{attempt_id}/submit
 POST /api/reading/test/{test_id}/attempts

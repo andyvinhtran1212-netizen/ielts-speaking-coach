@@ -16,6 +16,17 @@ beforeAll(() => {
 
 afterEach(cleanup);
 
+/**
+ * A mouse press from one element to another, as browsers report it: the click
+ * goes to the nearest common ancestor, which is the dialog when the press
+ * crosses between the panel and the backdrop (the `<dialog>` element itself).
+ */
+function press(from: Element, to: Element) {
+  fireEvent.mouseDown(from);
+  fireEvent.mouseUp(to);
+  fireEvent.click(from === to ? to : from.closest('dialog')!);
+}
+
 function Opener({ busy = false }: { busy?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
@@ -59,15 +70,40 @@ describe('Dialog', () => {
     render(<Dialog open onClose={onClose} title="Xem nhanh" closeLabel="Đóng xem nhanh" />);
     fireEvent.click(screen.getByRole('button', { name: 'Đóng xem nhanh' }));
     const dialog = screen.getByRole('dialog', { name: 'Xem nhanh' });
-    fireEvent.click(dialog);
+    press(dialog, dialog);
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays open when a press crosses the panel edge, in either direction', () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog open onClose={onClose} title="Giải thích quyết định">
+        <textarea aria-label="Giải thích" defaultValue="Giữ nguyên điểm vì bài đủ ý." />
+      </Dialog>,
+    );
+    const dialog = screen.getByRole('dialog');
+    const field = screen.getByRole('textbox', { name: 'Giải thích' });
+    press(field, dialog);
+    press(dialog, field);
+    expect(onClose).not.toHaveBeenCalled();
+    // The earlier drags leave nothing behind: the next real backdrop press closes once.
+    press(dialog, dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores the backdrop when it is not dismissible', () => {
+    const onClose = vi.fn();
+    render(<Dialog open dismissible={false} onClose={onClose} title="Phiên đăng nhập đã hết hạn" />);
+    const dialog = screen.getByRole('dialog');
+    press(dialog, dialog);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('does not close while busy', () => {
     const onClose = vi.fn();
     render(<Dialog open busy onClose={onClose} title="Đang gửi" />);
     fireEvent.keyDown(document, { key: 'Escape' });
-    fireEvent.click(screen.getByRole('dialog'));
+    press(screen.getByRole('dialog'), screen.getByRole('dialog'));
     expect(screen.getByRole('button', { name: 'Đóng' }).hasAttribute('disabled')).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
   });

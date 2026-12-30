@@ -71,10 +71,14 @@ export type HomeworkDraft = {
   kind: 'daily' | 'lesson';
   skill: 'speaking' | 'reading' | 'listening' | 'course' | 'grammar' | 'grammar_lesson';
   title: string;
+  /** Tên đang được tự điền theo đề; rỗng khi ô tên là do người dùng gõ. */
+  autoTitle?: string;
   contentId: string;
   listeningLibrary?: 'exam' | 'drill';
   drillGroup?: string;
   dictationRequired?: boolean;
+  /** Ý muốn bắt buộc chép chính tả, giữ qua các bài luyện kỹ năng thiếu transcript. */
+  dictationPreferred?: boolean;
   dictationMode?: 'none' | 'optional' | 'required';
   mode: 'practice' | 'test_part';
   part: '1' | '2' | '3';
@@ -103,7 +107,12 @@ export type DueDraft = {
   assignment: ClassAssignment;
   dueDate: string;
   dueTime: string;
-  confirmed: { date: string | null; time: string | null; flips: { to_ontime: number; to_late: number } } | null;
+  confirmed: {
+    date: string | null;
+    time: string | null;
+    flips: { to_ontime: number; to_late: number };
+    openedUnsubmitted: number;
+  } | null;
   warning: string;
   error: string;
 };
