@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -979,3 +980,69 @@ def test_replay_code_id_retries_uncertain_assignment_and_revokes_orphan_on_doubl
     row_fail = next(r for r in db.tables["access_codes"] if r["id"] == cid_fail)
     assert row_fail["is_revoked"] is True
     assert row_fail["is_active"] is False
+
+
+# ── Assignment fails twice inside one issuance (1210 + 1219 on the 916 path) ─
+
+
+class _Lost(httpx.ReadTimeout):
+    """The reply never came back, so the write may or may not have landed."""
+
+
+def _issue(req_id):
+    return _run(aca.generate_and_assign_code(
+        aca.GenerateAndAssignRequest(user_id="u-1", client_request_id=req_id), authorization="Bearer x",
+    ))
+
+
+def test_resending_after_the_assignment_failed_twice_never_reports_the_revoked_code(monkeypatch):
+    db = _setup(monkeypatch)
+    req_id = str(uuid.uuid4())
+
+    def _fail(_query):
+        raise _Lost("timed out")
+
+    db.hooks[("user_code_assignments", "insert")] = _fail
+    with pytest.raises(_Lost):
+        _issue(req_id)
+    assert db.tables["access_codes"][0]["is_revoked"] is True
+
+    db.hooks.clear()
+    with pytest.raises(HTTPException) as exc:
+        _issue(req_id)
+    assert exc.value.status_code == 409
+    assert exc.value.detail["error_code"] == "client_request_id_revoked"
+    assert db.tables["user_code_assignments"] == []
+    assert db.tables["users"][0]["is_active"] is False
+
+    fresh = _issue(str(uuid.uuid4()))
+    assert not fresh.get("replayed")
+    assert [r["is_revoked"] for r in db.tables["access_codes"]] == [True, False]
+
+
+@pytest.mark.parametrize("already_active", [False, True])
+def test_a_slow_first_send_does_not_revoke_the_code_its_resend_already_delivered(monkeypatch, already_active):
+    """The browser gave up on the first send and sent it again; the second one finished first."""
+    db = _setup(monkeypatch)
+    db.tables["users"][0]["is_active"] = already_active
+    req_id = str(uuid.uuid4())
+    seen: list = []
+
+    def _slow_first_send(_query):
+        if len(seen) >= 2:
+            return None
+        seen.append(None)
+        if len(seen) == 2:
+            seen.append(None)
+            seen.append(_issue(req_id))
+        raise _Lost("timed out")
+
+    db.hooks[("user_code_assignments", "insert")] = _slow_first_send
+    first = _issue(req_id)
+
+    assert seen[-1]["replayed"] is True
+    assert first["code_id"] == seen[-1]["code_id"]
+    assert len(db.tables["access_codes"]) == 1
+    assert db.tables["access_codes"][0]["is_revoked"] is False
+    assert db.tables["user_code_assignments"][0]["is_active"] is True
+    assert db.tables["users"][0]["is_active"] is True

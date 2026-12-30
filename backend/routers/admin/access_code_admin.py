@@ -849,6 +849,19 @@ def _assign_user_to_code(code_id: str, user_id: str, admin_id: str | None, reaso
     }, on_conflict="user_id,code_id").execute()
 
 
+def _has_active_assignment(code_id: str, user_id: str) -> bool:
+    """Re-read after a failed assignment; an unreadable table counts as no assignment."""
+    try:
+        rows = (
+            supabase_admin.table("user_code_assignments").select("id, is_active")
+            .eq("code_id", code_id).eq("user_id", user_id).limit(1).execute().data
+        ) or []
+    except Exception as exc:
+        logger.warning("[admin] assignment re-read failed code=%s: %s", code_id, exc)
+        return False
+    return bool(rows) and rows[0].get("is_active") is True
+
+
 def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | None,
                            code_type: str = "direct", cohort_id: str | None = None,
                            permissions: list | None = None, session_limit=None,
@@ -897,6 +910,10 @@ def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | 
             )
             _assign()
     except Exception:
+        # A request that can be resent (916) may already have been: the resend found this code,
+        # assigned it and told the admin it is issued. Revoking it now would take it away.
+        if code_id and _has_active_assignment(new_code["id"], user_id):
+            return new_code
         # Mục 1210 (D-1576): compensate ONLY this issuance so a failed/timed-out
         # assignment never leaves an active orphaned access code behind (mirrors
         # _activate_with_issued_code). Revoke the code first so even a later
