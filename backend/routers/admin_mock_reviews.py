@@ -38,6 +38,7 @@ class FinalBandsBody(BaseModel):
     examiner_comment_vi: str | None = None
     per_skill_notes: dict | None = None
     retest_flags: dict | None = None          # {listening, reading, writing, speaking}: bool
+    decision_version: str | None = None
 
 
 class SpeakingAssessmentBody(BaseModel):
@@ -50,6 +51,7 @@ class SpeakingAssessmentBody(BaseModel):
 
 class ReleaseBody(BaseModel):
     channel: str = "in_app"                  # in_app | email | manual
+    decision_version: str | None = None
 
 
 def _raise_for(e: Exception):
@@ -63,6 +65,8 @@ def _raise_for(e: Exception):
         })
     if isinstance(e, wf.ValidationError):
         raise HTTPException(400, str(e))
+    if isinstance(e, wf.ReviewChangedError):
+        raise HTTPException(409, detail={"code": e.code, "message": e.default_message})
     if isinstance(e, wf.ConflictError):
         raise HTTPException(409, str(e))
     if isinstance(e, PermissionError):
@@ -112,6 +116,7 @@ async def get_review(review_id: UUID, authorization: str | None = Header(default
     writing_labels = await asyncio.to_thread(wf.sitting_writing_labels, review["sitting_id"])
     return {
         "review": review,
+        "decision_version": wf.compute_decision_version(review),
         "sitting": sitting,
         "release_incomplete": await run_in_threadpool(wf.release_incomplete, review, sitting),
         "required_skills": required_skills,
@@ -157,6 +162,7 @@ async def save_final_bands(
             examiner_comment_vi=body.examiner_comment_vi,
             per_skill_notes=body.per_skill_notes,
             retest_flags=body.retest_flags,
+            decision_version=body.decision_version,
         ))
     except Exception as e:  # noqa: BLE001
         _raise_for(e)
@@ -182,6 +188,9 @@ async def release(
 ):
     admin = await require_admin(authorization)
     try:
-        return await asyncio.to_thread(lambda: wf.release_results(review_id, admin["id"], channel=body.channel))
+        return await asyncio.to_thread(lambda: wf.release_results(
+            review_id, admin["id"], channel=body.channel,
+            decision_version=body.decision_version,
+        ))
     except Exception as e:  # noqa: BLE001
         _raise_for(e)

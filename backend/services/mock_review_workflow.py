@@ -25,6 +25,8 @@ between them is a free human-vs-AI gold-set data point.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
 from datetime import datetime, timezone
@@ -56,6 +58,16 @@ class MockReviewError(Exception):
 
 class ConflictError(MockReviewError):
     """Atomic claim lost the race (or status didn't allow the transition)."""
+
+
+class ReviewChangedError(ConflictError):
+    """Stale decision_version — another tab/action changed the saved decision."""
+
+    code = "review_changed"
+    default_message = "Hồ sơ này vừa được lưu ở một tab khác."
+
+    def __init__(self, message: Optional[str] = None):
+        super().__init__(message or self.default_message)
 
 
 class NotFoundError(MockReviewError):
@@ -101,6 +113,46 @@ class SkillNotInSittingError(ValidationError):
 
 
 # ── Helpers ───────────────────────────────────────────────────────────
+
+
+def _normalize_bands_for_version(raw) -> dict[str, float]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for k, v in raw.items():
+        if v is None or isinstance(v, bool):
+            continue
+        try:
+            num = float(v)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(num):
+            out[str(k)] = num
+    return out
+
+
+def _normalize_comment_for_version(raw) -> str:
+    return raw if isinstance(raw, str) else ""
+
+
+def _normalize_retest_flags_for_version(raw) -> dict[str, bool]:
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): True for k, v in sorted(raw.items()) if bool(v)}
+
+
+def compute_decision_version(review: Optional[dict]) -> str:
+    """Hash ONLY the 3 examiner-decision fields: final_bands, examiner_comment_vi,
+    retest_flags. Excludes updated_at, required/blankable skills, and drafts so
+    background draft syncs or Writing reviews never cause false 409 conflicts."""
+    src = review if isinstance(review, dict) else {}
+    payload = {
+        "final_bands": _normalize_bands_for_version(src.get("final_bands")),
+        "examiner_comment_vi": _normalize_comment_for_version(src.get("examiner_comment_vi")),
+        "retest_flags": _normalize_retest_flags_for_version(src.get("retest_flags")),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _now_iso() -> str:
@@ -690,33 +742,24 @@ def save_speaking_assessment(review_id: UUID, admin_id: UUID, payload: dict) -> 
     return {"review_id": str(review_id), "overall": overall}
 
 
-def save_final_bands(
+def _save_final_bands_once(
+    review: dict,
     review_id: UUID,
     admin_id: UUID,
     final_bands: dict,
-    examiner_comment_vi: Optional[str] = None,
-    per_skill_notes: Optional[dict] = None,
-    retest_flags: Optional[dict] = None,
-) -> dict:
-    """Persist the admin's 4 skill bands + computed overall. Status → 'reviewed'.
-
-    The overall is ALWAYS recomputed here (verified mean), never trusted from
-    the client — same posture as writing overall bands. Required skills come from
-    the exam config (Speaking optional for LRW-only exams). Auth: only the
-    current claimant may save, from 'claimed' or 'reviewed' only (filters inside
-    the UPDATE, so a concurrent release cannot be overwritten).
-
-    retest_flags (2026-07-12, mig 152) is the admin's independent PASS/FAIL
-    judgment per skill — {skill: bool} — separate from the score. Only keys
-    for the sitting's required or canonically live-assessed skills are kept;
-    an unset/False flag means "no retest needed" for that skill. Ticking
-    (true) any other or unknown skill raises SkillNotInSittingError before
-    anything is written — the same rule as set_retest_flags_for_sitting
-    (PC-J213); a false flag for such a skill is still ignored.
-    """
-    review = get_review(review_id)
-    if not review:
-        raise NotFoundError(f"Review {review_id} not found")
+    examiner_comment_vi: Optional[str],
+    per_skill_notes: Optional[dict],
+    retest_flags: Optional[dict],
+    decision_version: Optional[str],
+) -> Optional[dict]:
+    """Validate and attempt one conditional UPDATE for save_final_bands.
+    Returns the updated (or idempotently matched) review row, or None on 0-row CAS miss."""
+    if decision_version is not None:
+        if review.get("claimed_by") != str(admin_id):
+            raise PermissionError(
+                f"Review {review_id} is not claimed by admin {admin_id}; "
+                f"cannot save final bands."
+            )
     if review["status"] == "released":
         # Results are already published — a stale admin tab must not silently
         # rewrite the released bands (which would change what the student sees
@@ -724,6 +767,11 @@ def save_final_bands(
         raise ConflictError(
             f"Review {review_id} đã công bố — không thể sửa band. "
             "Kết quả đã công bố nên không đổi được nữa."
+        )
+    if decision_version is not None and review.get("status") not in ("claimed", "reviewed"):
+        raise ConflictError(
+            f"Review {review_id} is in status={review['status']!r}; "
+            f"must be 'claimed' or 'reviewed' before saving final bands."
         )
     skills = _required_skills(review["sitting_id"])
     # A skill whose raw score falls below the published Cambridge table has NO
@@ -774,6 +822,29 @@ def save_final_bands(
         if refused:
             raise SkillNotInSittingError(refused)
 
+    next_flags = (
+        {s: bool(retest_flags.get(s)) for s in banded if s in retest_flags}
+        if retest_flags is not None
+        else None
+    )
+    if decision_version is not None:
+        current_version = compute_decision_version(review)
+        if current_version != decision_version:
+            # Idempotent retry after lost response: identical content already saved as reviewed -> 200.
+            effective_comment = (
+                examiner_comment_vi if examiner_comment_vi is not None else review.get("examiner_comment_vi")
+            )
+            effective_flags = next_flags if next_flags is not None else review.get("retest_flags")
+            submitted_version = compute_decision_version({
+                "final_bands": stored,
+                "examiner_comment_vi": effective_comment,
+                "retest_flags": effective_flags,
+            })
+            if review.get("status") == "reviewed" and submitted_version == current_version:
+                logger.info("[mock-review] idempotent save_final_bands retry review=%s", review_id)
+                return review
+            raise ReviewChangedError("Hồ sơ này vừa được lưu ở một tab khác.")
+
     update: dict = {
         "status":      "reviewed",
         "final_bands": stored,
@@ -782,37 +853,25 @@ def save_final_bands(
         update["examiner_comment_vi"] = examiner_comment_vi
     if per_skill_notes is not None:
         update["per_skill_notes"] = per_skill_notes
-    if retest_flags is not None:
-        update["retest_flags"] = {
-            s: bool(retest_flags.get(s)) for s in banded if s in retest_flags
-        }
+    if next_flags is not None:
+        update["retest_flags"] = next_flags
 
-    response = supabase_admin.table("mock_exam_reviews").update(update).eq(
+    q = supabase_admin.table("mock_exam_reviews").update(update).eq(
         "id", str(review_id),
-    ).eq("claimed_by", str(admin_id)).in_("status", ["claimed", "reviewed"]).execute()
+    ).eq("claimed_by", str(admin_id)).in_("status", ["claimed", "reviewed"])
+    read_updated_at = review.get("updated_at")
+    if decision_version is not None and read_updated_at is not None:
+        q = q.eq("updated_at", read_updated_at)
+    response = q.execute()
     if not response.data:
-        existing = supabase_admin.table("mock_exam_reviews").select(
-            "id, status, claimed_by",
-        ).eq("id", str(review_id)).limit(1).execute()
-        if not existing.data:
-            raise NotFoundError(f"Review {review_id} not found")
-        cur = existing.data[0]
-        if cur.get("claimed_by") != str(admin_id):
-            raise PermissionError(
-                f"Review {review_id} is not claimed by admin {admin_id}; "
-                f"cannot save final bands."
-            )
-        raise ConflictError(
-            f"Review {review_id} is in status={cur['status']!r}; "
-            f"must be 'claimed' or 'reviewed' before saving final bands."
-        )
+        return None
     # Sync the sitting-level needs_retest flag (mig 153) UP from the final
     # per-skill decision — but only ever SET it true, never clear it here. The
     # review form always posts a full retest_flags object (unchecked boxes =
     # false), so clearing on "no skill flagged" would silently wipe an EARLIER
     # early-toggle retake decision the admin never revoked. Clearing is the
     # explicit /sittings/{id}/retest toggle's job alone.
-    if retest_flags is not None and any(update["retest_flags"].values()):
+    if next_flags is not None and any(next_flags.values()):
         supabase_admin.table("mock_exam_sittings").update({
             "needs_retest": True,
         }).eq("id", str(response.data[0]["sitting_id"])).execute()
@@ -821,6 +880,62 @@ def save_final_bands(
         "[mock-review] saved final bands review=%s overall=%s", review_id, overall,
     )
     return response.data[0]
+
+
+def save_final_bands(
+    review_id: UUID,
+    admin_id: UUID,
+    final_bands: dict,
+    examiner_comment_vi: Optional[str] = None,
+    per_skill_notes: Optional[dict] = None,
+    retest_flags: Optional[dict] = None,
+    decision_version: Optional[str] = None,
+) -> dict:
+    """Persist the admin's 4 skill bands + computed overall. Status → 'reviewed'.
+
+    The overall is ALWAYS recomputed here (verified mean), never trusted from
+    the client — same posture as writing overall bands. Required skills come from
+    the exam config (Speaking optional for LRW-only exams). Auth: only the
+    current claimant may save, from 'claimed' or 'reviewed' only (filters inside
+    the UPDATE, so a concurrent release cannot be overwritten).
+
+    When ``decision_version`` is provided, checks the hash of (final_bands,
+    examiner_comment_vi, retest_flags) and guards the UPDATE with the exact raw
+    ``updated_at`` string just read, retrying up to 3 times on 0-row CAS misses.
+    Omitting ``decision_version`` preserves the legacy single-pass behavior.
+    """
+    max_attempts = _CAS_MAX_ATTEMPTS if decision_version is not None else 1
+    for attempt in range(max_attempts):
+        review = get_review(review_id)
+        if not review:
+            raise NotFoundError(f"Review {review_id} not found")
+        saved = _save_final_bands_once(
+            review, review_id, admin_id, final_bands,
+            examiner_comment_vi, per_skill_notes, retest_flags, decision_version,
+        )
+        if saved is not None:
+            return saved
+        if decision_version is None:
+            existing = supabase_admin.table("mock_exam_reviews").select(
+                "id, status, claimed_by",
+            ).eq("id", str(review_id)).limit(1).execute()
+            if not existing.data:
+                raise NotFoundError(f"Review {review_id} not found")
+            cur = existing.data[0]
+            if cur.get("claimed_by") != str(admin_id):
+                raise PermissionError(
+                    f"Review {review_id} is not claimed by admin {admin_id}; "
+                    f"cannot save final bands."
+                )
+            raise ConflictError(
+                f"Review {review_id} is in status={cur['status']!r}; "
+                f"must be 'claimed' or 'reviewed' before saving final bands."
+            )
+        logger.info(
+            "[mock-review] save_final_bands CAS retry %d/%d review=%s",
+            attempt + 1, max_attempts, review_id,
+        )
+    raise ReviewChangedError("Hồ sơ vừa thay đổi liên tục khi đang lưu. Tải lại hồ sơ rồi thử lại.")
 
 
 _STATUS_VI = {
@@ -1263,8 +1378,58 @@ def _writing_unfinished_tasks(
     return {"unreviewed": unreviewed, "unpromoted": unpromoted}
 
 
+def _resume_released_review(cur: dict, review_id: UUID, admin_id: UUID) -> Optional[dict]:
+    """874 Nhánh 2: resume half-finished release without overwriting original
+    released_at / released_by / release_channel / delivered_at."""
+    from services import mock_exam_service as _mes
+    _sit = _mes.get_sitting(cur["sitting_id"]) or {}
+    if _sit.get("status") == "void":
+        raise ConflictError("Lượt thi đã bị huỷ — không thể công bố kết quả.")
+    has_writing_band = (cur.get("final_bands") or {}).get("writing") is not None
+    pending = _writing_pending_tasks(cur["sitting_id"]) if has_writing_band else []
+    if pending:
+        raise ConflictError(
+            "Chưa thể công bố: bài Writing chưa được chấm & duyệt ("
+            + ", ".join(pending)
+            + "). Hãy chấm từng bài rồi bấm 'Lưu & duyệt' trước khi công bố."
+        )
+    needs_unseal = _sitting_still_locked(_sit)
+    needs_deliver = _has_undelivered_reviewed_writing(_sit)
+    if needs_unseal or needs_deliver:
+        if needs_unseal:
+            unsealed_retry = supabase_admin.table("mock_exam_sittings").update({
+                "status": "released",
+                "sealed": False,
+            }).eq("id", str(cur["sitting_id"])).neq("status", "void").execute()
+            if not unsealed_retry.data:
+                try:
+                    supabase_admin.table("mock_exam_reviews").update({
+                        "status":          "void",
+                        "released_at":     None,
+                        "released_by":     None,
+                        "release_channel": None,
+                        "delivered_at":    None,
+                    }).eq("id", str(review_id)).eq("status", "released").execute()
+                except Exception:  # noqa: BLE001
+                    logger.exception(
+                        "[mock-review] release-resume: review void-back failed review=%s sitting=%s",
+                        review_id, cur["sitting_id"],
+                    )
+                raise ConflictError("Lượt thi đã bị huỷ — không thể công bố kết quả.")
+        _deliver_writing_for_sitting(cur["sitting_id"])
+        logger.info(
+            "[mock-review] RELEASE-RESUMED review=%s sitting=%s by admin=%s (needs_unseal=%s needs_deliver=%s)",
+            review_id, cur["sitting_id"], admin_id, needs_unseal, needs_deliver,
+        )
+        return cur
+    return None
+
+
 def release_results(
-    review_id: UUID, admin_id: UUID, channel: str = "in_app",
+    review_id: UUID,
+    admin_id: UUID,
+    channel: str = "in_app",
+    decision_version: Optional[str] = None,
 ) -> dict:
     """Release results to the student — the single moment the seal is lifted.
 
@@ -1274,126 +1439,102 @@ def release_results(
     review to 'released' with a full audit stamp AND flips the sitting to
     status='released' + sealed=False. After this, the domain review/result
     endpoints (which check sitting.sealed) start returning scores.
+
+    When ``decision_version`` is provided, checks the hash of (final_bands,
+    examiner_comment_vi, retest_flags) and guards the UPDATE with the exact raw
+    ``updated_at`` string just read, retrying up to 3 times on 0-row CAS misses.
+    Each retry recomputes ``_writing_pending_tasks``; an already-'released' but
+    incomplete sitting (874) bypasses the hash check so resume still works.
     """
     if channel not in ("in_app", "email", "manual"):
         raise ValidationError(f"unknown release channel {clip_user_value(channel)!r}")
 
-    # Hard block: gate for ANY existing review, NOT only one this pre-read sees as
-    # 'reviewed'. Gating on the pre-read status would race the atomic UPDATE below
-    # — a concurrent save_final_bands could flip claimed→reviewed between this
-    # check and the UPDATE, letting a sitting publish with pending/graded Writing.
-    # Writing essays never regress reviewed→pending, so checking unconditionally
-    # here + the status-guarded UPDATE below is race-free.
-    review = get_review(review_id)
-    if review:
-        # A VOIDED sitting must never publish. void_sitting() cancels the exam
-        # but leaves the review row alone, so an admin holding an already-open
-        # review page could still release it — and release flips the sitting
-        # back to 'released' with sealed=False, publishing results that were
-        # explicitly cancelled (Codex review, PR #840).
-        from services import mock_exam_service as _mes
-        _sitting = _mes.get_sitting(review["sitting_id"]) or {}
-        if _sitting.get("status") == "void":
-            raise ConflictError(
-                "Lượt thi đã bị huỷ — không thể công bố kết quả."
-            )
-        # The gate exists to stop a Writing BAND reaching the student with no
-        # chữa bài behind it. With the band blank (2026-07-15: an uncomputable
-        # Writing may be left empty) there is no band to mismatch, so the gate has
-        # nothing to protect — and blocking anyway stranded the whole result over a
-        # skill that was never scored. The student is still told what happened to
-        # each task (writing_task_states → the TRF's reason cards).
-        #
-        # RACE, narrowed but not eliminated: the check above is unconditional
-        # precisely because essays never regress reviewed→pending, so a pre-read
-        # cannot go stale in the unsafe direction. final_bands CAN — a concurrent
-        # save_final_bands could add a Writing band between this read and the
-        # UPDATE, publishing a band whose essay is still pending. It needs the
-        # SAME admin saving and releasing at once (both calls filter on
-        # claimed_by), and since 2026-07-15 the TRF explains a task with no
-        # feedback instead of leaving a silent hole — so the worst case is a band
-        # beside "Chưa có nhận xét", not an unexplained gap. Accepted knowingly;
-        # revisit if release ever stops being claimant-scoped.
-        has_writing_band = (review.get("final_bands") or {}).get("writing") is not None
-        pending = _writing_pending_tasks(review["sitting_id"]) if has_writing_band else []
-        if pending:
-            raise ConflictError(
-                "Chưa thể công bố: bài Writing chưa được chấm & duyệt ("
-                + ", ".join(pending)
-                + "). Hãy chấm từng bài rồi bấm 'Lưu & duyệt' trước khi công bố."
-            )
+    from services import mock_exam_service as _mes
 
-    response = supabase_admin.table("mock_exam_reviews").update({
-        "status":          "released",
-        "released_at":     _now_iso(),
-        "released_by":     str(admin_id),
-        "release_channel": channel,
-        "delivered_at":    _now_iso(),
-    }).eq("id", str(review_id)).eq("claimed_by", str(admin_id)).eq(
-        "status", "reviewed",
-    ).execute()
-
-    if not response.data:
-        existing = supabase_admin.table("mock_exam_reviews").select(
-            "id, status, claimed_by, sitting_id, final_bands, released_at, released_by, release_channel, delivered_at",
-        ).eq("id", str(review_id)).limit(1).execute()
-        if not existing.data:
-            raise NotFoundError(f"Review {review_id} not found")
-        cur = existing.data[0]
-        if cur.get("claimed_by") != str(admin_id):
-            raise PermissionError(
-                f"Review {review_id} not claimed by admin {admin_id}; cannot release."
-            )
-        # 874 Nhánh 2: resume half-finished release without overwriting original
-        # released_at / released_by / release_channel / delivered_at.
-        if cur.get("status") == "released":
-            from services import mock_exam_service as _mes
-            _sit = _mes.get_sitting(cur["sitting_id"]) or {}
-            if _sit.get("status") == "void":
-                raise ConflictError("Lượt thi đã bị huỷ — không thể công bố kết quả.")
-            has_writing_band = (cur.get("final_bands") or {}).get("writing") is not None
-            pending = _writing_pending_tasks(cur["sitting_id"]) if has_writing_band else []
+    released_row: Optional[dict] = None
+    max_attempts = _CAS_MAX_ATTEMPTS if decision_version is not None else 1
+    for attempt in range(max_attempts):
+        review = get_review(review_id)
+        if decision_version is not None:
+            if not review:
+                raise NotFoundError(f"Review {review_id} not found")
+            if review.get("claimed_by") != str(admin_id):
+                raise PermissionError(
+                    f"Review {review_id} not claimed by admin {admin_id}; cannot release."
+                )
+            if review.get("status") == "released":
+                resumed = _resume_released_review(review, review_id, admin_id)
+                if resumed is not None:
+                    return resumed
+                raise ConflictError(
+                    f"Review {review_id} is in status={review['status']!r}; must be 'reviewed' "
+                    f"(final bands entered) before release."
+                )
+            if review.get("status") != "reviewed":
+                raise ConflictError(
+                    f"Review {review_id} is in status={review['status']!r}; must be 'reviewed' "
+                    f"(final bands entered) before release."
+                )
+        if review:
+            _sitting = _mes.get_sitting(review["sitting_id"]) or {}
+            if _sitting.get("status") == "void":
+                raise ConflictError(
+                    "Lượt thi đã bị huỷ — không thể công bố kết quả."
+                )
+            has_writing_band = (review.get("final_bands") or {}).get("writing") is not None
+            pending = _writing_pending_tasks(review["sitting_id"]) if has_writing_band else []
             if pending:
                 raise ConflictError(
                     "Chưa thể công bố: bài Writing chưa được chấm & duyệt ("
                     + ", ".join(pending)
                     + "). Hãy chấm từng bài rồi bấm 'Lưu & duyệt' trước khi công bố."
                 )
-            needs_unseal = _sitting_still_locked(_sit)
-            needs_deliver = _has_undelivered_reviewed_writing(_sit)
-            if needs_unseal or needs_deliver:
-                if needs_unseal:
-                    unsealed_retry = supabase_admin.table("mock_exam_sittings").update({
-                        "status": "released",
-                        "sealed": False,
-                    }).eq("id", str(cur["sitting_id"])).neq("status", "void").execute()
-                    if not unsealed_retry.data:
-                        try:
-                            supabase_admin.table("mock_exam_reviews").update({
-                                "status":          "void",
-                                "released_at":     None,
-                                "released_by":     None,
-                                "release_channel": None,
-                                "delivered_at":    None,
-                            }).eq("id", str(review_id)).eq("status", "released").execute()
-                        except Exception:  # noqa: BLE001
-                            logger.exception(
-                                "[mock-review] release-resume: review void-back failed review=%s sitting=%s",
-                                review_id, cur["sitting_id"],
-                            )
-                        raise ConflictError("Lượt thi đã bị huỷ — không thể công bố kết quả.")
-                _deliver_writing_for_sitting(cur["sitting_id"])
-                logger.info(
-                    "[mock-review] RELEASE-RESUMED review=%s sitting=%s by admin=%s (needs_unseal=%s needs_deliver=%s)",
-                    review_id, cur["sitting_id"], admin_id, needs_unseal, needs_deliver,
+            if decision_version is not None and compute_decision_version(review) != decision_version:
+                raise ReviewChangedError("Hồ sơ này vừa được lưu ở một tab khác.")
+
+        q = supabase_admin.table("mock_exam_reviews").update({
+            "status":          "released",
+            "released_at":     _now_iso(),
+            "released_by":     str(admin_id),
+            "release_channel": channel,
+            "delivered_at":    _now_iso(),
+        }).eq("id", str(review_id)).eq("claimed_by", str(admin_id)).eq(
+            "status", "reviewed",
+        )
+        if decision_version is not None and review is not None and review.get("updated_at") is not None:
+            q = q.eq("updated_at", review["updated_at"])
+        response = q.execute()
+        if response.data:
+            released_row = response.data[0]
+            break
+        if decision_version is None:
+            existing = supabase_admin.table("mock_exam_reviews").select(
+                "id, status, claimed_by, sitting_id, final_bands, released_at, released_by, release_channel, delivered_at",
+            ).eq("id", str(review_id)).limit(1).execute()
+            if not existing.data:
+                raise NotFoundError(f"Review {review_id} not found")
+            cur = existing.data[0]
+            if cur.get("claimed_by") != str(admin_id):
+                raise PermissionError(
+                    f"Review {review_id} not claimed by admin {admin_id}; cannot release."
                 )
-                return cur
-        raise ConflictError(
-            f"Review {review_id} is in status={cur['status']!r}; must be 'reviewed' "
-            f"(final bands entered) before release."
+            if cur.get("status") == "released":
+                resumed = _resume_released_review(cur, review_id, admin_id)
+                if resumed is not None:
+                    return resumed
+            raise ConflictError(
+                f"Review {review_id} is in status={cur['status']!r}; must be 'reviewed' "
+                f"(final bands entered) before release."
+            )
+        logger.info(
+            "[mock-review] release_results CAS retry %d/%d review=%s",
+            attempt + 1, max_attempts, review_id,
         )
 
-    review = response.data[0]
+    if released_row is None:
+        raise ReviewChangedError("Hồ sơ vừa thay đổi liên tục khi đang công bố. Tải lại hồ sơ rồi thử lại.")
+
+    review = released_row
     # Lift the seal on the sitting — scores become visible from here. The void
     # check above is a pre-read: a void committing after it (and after the
     # review flip, which void_sitting then leaves alone) must not be unsealed,
