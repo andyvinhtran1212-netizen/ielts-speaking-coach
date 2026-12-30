@@ -37,7 +37,7 @@ from urllib.parse import parse_qs, urlparse
 
 from services import listening_convert as lc
 from services.listening_grader import build_turn_segments
-from services.listening_test_grader import _optional_paren_variants
+from services.listening_test_grader import _expected_letters, _letter_set, _optional_paren_variants
 from services.mock_response_policy import authored_response_policies
 
 # Tolerance for the audio:// ↔ timings cross-check (seconds). Generous enough
@@ -601,6 +601,87 @@ def answer_outside_options(
     return invalid
 
 
+def _mcq_multi_range_label(rows: list[dict[str, Any]]) -> str:
+    q_nums = sorted(int(r["q_num"]) for r in rows if isinstance(r.get("q_num"), int))
+    if not q_nums:
+        return "?"
+    if q_nums[0] == q_nums[-1]:
+        return str(q_nums[0])
+    return f"{q_nums[0]}-{q_nums[-1]}"
+
+
+def _is_single_ascii_letter(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 1 and value.isascii() and value.isalpha()
+
+
+def _alternatives_match_letter_set(answer: Any, alternatives: Any) -> bool:
+    ans_set = _letter_set(answer) if isinstance(answer, str) else None
+    if not isinstance(alternatives, list) or ans_set is None:
+        return False
+    target = sorted(ans_set)
+    for alt in alternatives:
+        alt_set = _letter_set(alt) if isinstance(alt, str) else None
+        if alt_set is None or sorted(alt_set) != target:
+            return False
+    return True
+
+
+def mcq_multi_key_issue(rows: list[dict[str, Any]]) -> str | None:
+    """Validate that the grader's ``_expected_letters`` can score an mcq_multi group.
+
+    Skips empty groups, groups containing ``self_check`` rows, and groups that
+    still have a blank answer (reported separately). Returns one Vietnamese
+    error message for the whole group, or ``None`` when valid.
+    """
+    if not rows:
+        return None
+    if any(r.get("scoring") == "self_check" for r in rows):
+        return None
+    if any(not str(r.get("answer") or "").strip() for r in rows):
+        return None
+
+    label = _mcq_multi_range_label(rows)
+    scope = "cả hai câu" if len(rows) == 2 else f"tất cả {len(rows)} câu"
+    for row in rows:
+        alts = row.get("alternatives") or []
+        if alts and not _alternatives_match_letter_set(row.get("answer"), alts):
+            return (
+                f"Câu {label}: khoá mcq_multi có cách viết khác (alternatives) mà máy chấm nhóm không đọc. "
+                f"Ghi khoá 'A, D' ở {scope}, hoặc mỗi câu một chữ khác nhau, và bỏ cách viết khác khác bộ chữ."
+            )
+
+    expected = _expected_letters(rows)
+    if (
+        len(expected) != len(rows)
+        or not all(_is_single_ascii_letter(item) for item in expected)
+        or len(set(expected)) != len(expected)
+    ):
+        return (
+            f"Câu {label}: khoá mcq_multi chưa đọc được bởi máy chấm nhóm — "
+            f"ghi khoá 'A, D' ở {scope}, hoặc mỗi câu một chữ khác nhau."
+        )
+    return None
+
+
+def mcq_multi_answer_form_error(answer: Any, alternatives: Any, group_size: int) -> str | None:
+    """Validate a single mcq_multi row edited in the admin audit editor."""
+    text = answer.strip() if isinstance(answer, str) else ""
+    if not _is_single_ascii_letter(text):
+        ans_set = _letter_set(text)
+        if not ans_set or len(ans_set) != group_size or len(set(ans_set)) != group_size:
+            return (
+                f"Câu mcq_multi: ghi một chữ cái (vd 'A') hoặc bộ {group_size} chữ cái khác nhau "
+                f"cách nhau bằng dấu phẩy (vd 'A, D')."
+            )
+    alts = alternatives or []
+    if alts and not _alternatives_match_letter_set(text, alts):
+        return (
+            "Câu mcq_multi: máy chấm nhóm không đọc ô cách viết khác (Alternatives) khác bộ chữ đáp án. "
+            "Xoá ô cách viết khác (Alternatives) rồi lưu lại."
+        )
+    return None
+
+
 _CHOOSE_LETTERS_QUOTE_RE = re.compile(
     r"\bchoose\s+(?:two|three|2|3)\s+letters?\b",
     re.IGNORECASE,
@@ -743,6 +824,7 @@ def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestP
                     f"(thiếu marker <!-- qtype --> và không khớp regex) — "
                     f"web sẽ render fallback, cần kiểm tra."
                 )
+            block_rows: list[dict[str, Any]] = []
             for q in block.get("questions", []):
                 q_num = q["q_num"]
                 seen_q.add(q_num)
@@ -809,7 +891,12 @@ def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestP
                     {"start": win["start"], "end": win["end"], "section": win.get("section") or sec_id}
                     if win else None
                 )
+                block_rows.append(merged)
                 res.questions.append(merged)
+            if block.get("q_type") == "mcq_multi":
+                multi_err = mcq_multi_key_issue(block_rows)
+                if multi_err:
+                    res.errors.append(multi_err)
         res.sections.append({"id": sec_id, "section_num": section_num, "question_count": sec_qcount})
 
     res.questions.sort(key=lambda x: x["q_num"])

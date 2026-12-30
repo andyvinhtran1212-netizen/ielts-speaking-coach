@@ -26,7 +26,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import listening_convert as lc
-from .listening_fulltest_import import answer_outside_options, parse_solution_blocks, split_slash_parts
+from .listening_fulltest_import import (
+    answer_outside_options,
+    mcq_multi_key_issue,
+    parse_solution_blocks,
+    split_slash_parts,
+)
 from .listening_grader import build_turn_segments
 from .listening_test_grader import normalize_answer
 
@@ -503,6 +508,18 @@ def _validate_drill_keys(
             )
             if outside:
                 res.errors.append(f"Q{qn}: đáp án nằm ngoài danh sách lựa chọn.")
+
+    # 3b. Group-level mcq_multi key readability check (matches grader _expected_letters).
+    for ib in internal_blocks:
+        if ib.get("template_kind") != "mcq_multi":
+            continue
+        ib_qnums = [q.get("q_num") for q in (ib.get("questions") or []) if isinstance(q.get("q_num"), int)]
+        if not ib_qnums or any(qn not in ans_by_q for qn in ib_qnums):
+            continue
+        group_rows = [ans_by_q[qn] for qn in ib_qnums]
+        multi_err = mcq_multi_key_issue(group_rows)
+        if multi_err:
+            res.errors.append(multi_err)
 
     # 4. Non-blocking slot warnings for table and summary templates.
     for ib in internal_blocks:
