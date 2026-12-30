@@ -287,3 +287,27 @@ def test_bulk_unknown_error_does_not_leak_secret(monkeypatch):
 def test_compute_overall_missing_skill_vietnamese():
     with pytest.raises(wf.ValidationError, match="Còn thiếu band Đọc"):
         wf.compute_overall({"listening": 6, "writing": 6}, ("listening", "reading", "writing"))
+
+
+@pytest.mark.parametrize("path,body,code", [
+    ("claim", None, 409),
+    ("release-claim", None, 403),
+    ("final-bands", {"final_bands": {"listening": 6, "reading": 6, "writing": 6}}, 409),
+    ("final-bands", {"final_bands": {"listening": 6, "reading": 6, "writing": 6}, "decision_version": "0" * 64}, 409),
+    ("release", {"channel": "in_app"}, 409),
+    ("release", {"channel": "in_app", "decision_version": "0" * 64}, 409),
+])
+def test_voided_review_says_the_sitting_was_cancelled_on_every_path(monkeypatch, path, body, code):
+    """void_sitting() marks BOTH rows void and keeps claimed_by, so a stale tab meets this state."""
+    db = _DB(review_status="void", claimed_by=ADMIN_1, sitting_status="void")
+    before = deepcopy(db.tables)
+    r = _client(monkeypatch, db).post(f"/admin/mock-reviews/{REVIEW_ID}/{path}", json=body)
+    assert (r.status_code, r.json()["detail"]) == (code, "Lượt thi đã bị huỷ.")
+    assert db.tables == before
+
+
+def test_bulk_claim_names_a_cancelled_sitting(monkeypatch):
+    db = _DB(review_status="void", claimed_by=ADMIN_1, sitting_status="void")
+    monkeypatch.setattr(wf, "supabase_admin", db)
+    out = wf.bulk_claim_sittings([SITTING_ID], ADMIN_2)
+    assert out == {"claimed": [], "skipped": [{"sitting_id": SITTING_ID, "reason": "Lượt thi đã bị huỷ."}]}

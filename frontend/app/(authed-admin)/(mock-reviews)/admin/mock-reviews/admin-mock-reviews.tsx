@@ -543,7 +543,9 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
         pendingSettleRef.current = null;
         if (check(value)) {
           applyDetailDrafts(value, draftScope, sent);
-          if (draftScope !== 'none' || key === 'claim' || key === 'unclaim') {
+          // Saving Speaking does not touch the decision. Adopting the version read back here
+          // would let the next band save overwrite another tab's decision without asking.
+          if (draftScope === 'all' || draftScope === 'bands' || key === 'claim' || key === 'unclaim') {
             decisionVersionRef.current = value.decisionVersion ?? null;
           }
           setReviewConflict(null);
@@ -561,7 +563,8 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
           } else {
             closeReleaseDialog();
             setReviewConflict({ kind: 'release', canonical: value, message: conflictMsg });
-            setNotice({ kind: 'warning', message: conflictMsg });
+            // The held version only moves on open/save, so releasing again from here keeps being refused.
+            setNotice({ kind: 'warning', message: `${conflictMsg} Bấm "← Bảng lớp" rồi mở lại hồ sơ để xem bản đang lưu trước khi công bố.` });
           }
           return false;
         }

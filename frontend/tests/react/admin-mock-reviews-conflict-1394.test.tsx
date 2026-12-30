@@ -182,9 +182,42 @@ describe('item 1394: /admin/mock-reviews decision_version conflict UI', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận công bố' }));
 
     await screen.findByText(/Hồ sơ này vừa được lưu ở một tab khác\./);
+    // Releasing again keeps being refused until the review is reopened, so say how.
+    expect(screen.getByText(/mở lại hồ sơ để xem bản đang lưu trước khi công bố/)).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Lưu bản đang hiện trên màn hình' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Dùng bản đang lưu' })).toBeNull();
     expect(post.mock.calls[0][1].decision_version).toBe(V1);
+  });
+
+  it('saving Speaking does not adopt the decision another tab saved, so the next band save still asks', async () => {
+    await openReview();
+    fireEvent.change(screen.getByRole('spinbutton', { name: /Listening/ }), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Speaking' }));
+    fireEvent.change(await screen.findByLabelText('Nhận xét chung'), { target: { value: 'Intro mới' } });
+
+    // Another tab saved Listening 7 and Reading 7 before this tab saves Speaking.
+    currentDetail = makeDetail(V2, {
+      final_bands: { listening: 7, reading: 7, writing: 6.5 },
+      ai_draft: { speaking: { band: 6 } },
+      per_skill_notes: {
+        speaking: {
+          intro: 'Intro mới',
+          bands: { fc: 6, lr: 6, gra: 6, p: 6 },
+          sections: [{ title: '1. Fluency & Coherence', body: 'FC ban đầu', advice: null }],
+        },
+      },
+    });
+    post.mockResolvedValueOnce({});
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bài chấm Speaking' }));
+    await screen.findByText(/Đã lưu bài chấm Speaking/);
+
+    post.mockRejectedValueOnce(Object.assign(new Error('changed'), {
+      status: 409,
+      detail: { code: 'review_changed', message: 'changed' },
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu & chốt band' }));
+    await screen.findByText(/Band đang lưu: Nghe 7, Đọc 7, Viết 6\.5\. Ô khác với màn này: Nghe, Nói\./);
+    expect(post.mock.calls[1][1].decision_version).toBe(V1);
   });
 });

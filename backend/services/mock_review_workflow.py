@@ -661,6 +661,8 @@ def create_review(sitting_id: UUID, ai_draft: Optional[dict] = None) -> dict:
 def _claim_refusal_message(cur: dict, admin_id: UUID | str) -> str:
     st = cur.get("status")
     holder = cur.get("claimed_by")
+    if st == "void":
+        return _MSG_SITTING_VOID
     if st == "claimed":
         if holder is not None and str(holder) == str(admin_id):
             return "Bạn đã nhận hồ sơ này rồi. Tải lại bảng để chấm tiếp."
@@ -671,11 +673,19 @@ def _claim_refusal_message(cur: dict, admin_id: UUID | str) -> str:
 def _ownership_refusal_message(cur: dict, admin_id: UUID | str) -> str:
     st = cur.get("status")
     holder = cur.get("claimed_by")
+    if st == "void":
+        return _MSG_SITTING_VOID
     if st == "queued" or holder is None:
         return _MSG_NOT_CLAIMED_BY_SELF
     if str(holder) != str(admin_id):
         return _MSG_OTHER_ADMIN
     return _MSG_NOT_CLAIMED_BY_SELF
+
+
+def _save_status_refusal_message(status: Optional[str]) -> str:
+    if status == "void":
+        return _MSG_SITTING_VOID
+    return "Hồ sơ không ở trạng thái cho phép lưu band. Tải lại bảng rồi thử lại."
 
 
 def claim(review_id: UUID, admin_id: UUID) -> dict:
@@ -734,6 +744,8 @@ def release(review_id: UUID, admin_id: UUID) -> dict:
             review_id, cur.get("status"), cur.get("claimed_by"), admin_id,
         )
         st = cur.get("status")
+        if st == "void":
+            raise PermissionError(_MSG_SITTING_VOID)
         if st == "released":
             raise PermissionError("Kết quả đã công bố nên không đổi được nữa.")
         if st == "queued":
@@ -823,9 +835,7 @@ def _save_final_bands_once(
         )
     if decision_version is not None and review.get("status") not in ("claimed", "reviewed"):
         logger.info("[mock-review] save_final_bands refused status review=%s status=%s admin=%s", review_id, review.get("status"), admin_id)
-        raise ConflictError(
-            "Hồ sơ không ở trạng thái cho phép lưu band. Tải lại bảng rồi thử lại."
-        )
+        raise ConflictError(_save_status_refusal_message(review.get("status")))
     skills = _required_skills(review["sitting_id"])
     # A skill whose raw score falls below the published Cambridge table has NO
     # band — demanding one would make the examiner invent a number. Those may be
@@ -988,9 +998,7 @@ def save_final_bands(
             )
             if cur.get("status") == "released":
                 raise ConflictError("Đã công bố — không thể sửa band. Kết quả đã công bố nên không đổi được nữa.")
-            raise ConflictError(
-                "Hồ sơ không ở trạng thái cho phép lưu band. Tải lại bảng rồi thử lại."
-            )
+            raise ConflictError(_save_status_refusal_message(cur.get("status")))
         logger.info(
             "[mock-review] save_final_bands CAS retry %d/%d review=%s",
             attempt + 1, max_attempts, review_id,
@@ -1055,6 +1063,9 @@ def bulk_claim_sittings(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                 skipped.append({"sitting_id": sid, "reason": "Chưa có hồ sơ duyệt."})
                 continue
             st = review.get("status")
+            if st == "void":
+                skipped.append({"sitting_id": sid, "reason": _MSG_SITTING_VOID})
+                continue
             if st != "queued":
                 # Pre-checked for a readable reason only; claim()'s WHERE clause
                 # is still the gate (same posture as bulk_release's 'released'
@@ -1443,6 +1454,8 @@ def _writing_unfinished_tasks(
 
 
 def _release_status_refusal_message(status: Optional[str]) -> str:
+    if status == "void":
+        return _MSG_SITTING_VOID
     if status == "released":
         return "Hồ sơ này đã được công bố trước đó. Tải lại bảng để xem."
     return "Chưa chốt band nên chưa công bố được. Bấm Lưu & chốt band trước."
