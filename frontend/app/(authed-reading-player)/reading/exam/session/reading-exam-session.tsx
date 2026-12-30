@@ -1727,14 +1727,7 @@ export function ReadingExamSession() {
   const clockRetryRef = useRef({ wanted: false, at: 0, delay: CLOCK_READ_LIMIT_MS });
   const readClock = useCallback((): Promise<AttemptReading> => {
     if (clockReadRef.current) return clockReadRef.current;
-    let limit = 0;
-    const reading = Promise.race([
-      readAttemptState(),
-      new Promise<AttemptReading>((resolve) => {
-        limit = window.setTimeout(() => resolve({ state: 'unknown', sampled: false }), CLOCK_READ_LIMIT_MS);
-      }),
-    ]).then((value) => {
-      window.clearTimeout(limit);
+    const reading = readAttemptState(CLOCK_READ_LIMIT_MS).then((value) => {
       clockReadRef.current = null;
       const retry = clockRetryRef.current;
       retry.wanted = retry.wanted && !value.sampled;
