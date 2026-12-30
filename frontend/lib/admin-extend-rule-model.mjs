@@ -81,7 +81,7 @@ export function extendCreditNote(days, carryBalance) {
  * does not prove the first try failed. The entitlement stays "unconfirmed"
  * until a read shows the write landed (one more extend event, or a new expiry).
  */
-export function unconfirmedExtend({ entitlementId, days, history, expiresAt, token = null }) {
+export function unconfirmedExtend({ entitlementId, days, history, expiresAt, token = null, requestKey = null, reason = null }) {
   return {
     entitlementId: String(entitlementId),
     days: Number(days) || null,
@@ -89,12 +89,33 @@ export function unconfirmedExtend({ entitlementId, days, history, expiresAt, tok
     expiresAt: typeof expiresAt === 'string' ? expiresAt : null,
     // The send that holds it now: only that send's answer may release it.
     token: typeof token === 'string' && token ? token : null,
+    // Idempotency key and submitted reason for retrying this uncertain extend safely.
+    requestKey: typeof requestKey === 'string' && requestKey ? requestKey : null,
+    reason: typeof reason === 'string' ? reason : null,
   };
 }
 
-/** 'landed' once the access read shows the write; otherwise still 'unconfirmed'. */
-export function reconcileExtend(pending, { history, expiresAt }) {
+/**
+ * 'landed' once the access read proves the write landed; otherwise 'unconfirmed'.
+ * A keyed hold (requestKey set) is NEVER cleared by an unrelated count bump or
+ * expiry change: it clears only when the server confirms/replays that exact key
+ * (via onRelease) or an event in `events` carries the matching `request_key`.
+ * Legacy holds without a requestKey keep the existing heuristic.
+ */
+export function reconcileExtend(pending, { history, expiresAt, events } = {}) {
   if (!pending) return 'landed';
+  const key = typeof pending.requestKey === 'string' && pending.requestKey.trim() ? pending.requestKey.trim() : null;
+  if (key) {
+    const id = String(pending.entitlementId);
+    const matched = Array.isArray(events) && events.some(
+      (e) => e && typeof e === 'object'
+        && e.action === 'extend'
+        && String(e.entitlement_id ?? '') === id
+        && typeof e.request_key === 'string'
+        && e.request_key.trim() === key,
+    );
+    return matched ? 'landed' : 'unconfirmed';
+  }
   if ((Number(history?.count) || 0) > pending.count) return 'landed';
   const now = typeof expiresAt === 'string' ? expiresAt : null;
   if (now !== null && pending.expiresAt !== null && Date.parse(now) !== Date.parse(pending.expiresAt)) return 'landed';
@@ -130,7 +151,9 @@ export function loadUnconfirmedExtends(storage, userId) {
     for (const [id, pending] of Object.entries(value)) {
       if (validPending(pending, id)) {
         out[id] = { entitlementId: id, days: Number(pending.days) || null, count: Number(pending.count), expiresAt: pending.expiresAt,
-          token: typeof pending.token === 'string' && pending.token ? pending.token : null };
+          token: typeof pending.token === 'string' && pending.token ? pending.token : null,
+          requestKey: typeof pending.requestKey === 'string' && pending.requestKey ? pending.requestKey : null,
+          reason: typeof pending.reason === 'string' ? pending.reason : null };
       }
     }
     return out;

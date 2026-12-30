@@ -131,13 +131,60 @@ def world(monkeypatch):
         return {"status": "revoked", "entitlement_id": row["id"]}
 
     def extend(params):
+        key = params.get("p_request_key")
+        if not key:
+            return _api_error("22023", "entitlement_extend_invalid_argument")
+        prior = next(
+            (ev for ev in db.tables["entitlement_events"]
+             if ev.get("action") == "extend" and ev.get("request_key") == key),
+            None,
+        )
+        if prior is not None:
+            after = prior.get("after") or {}
+            if (prior.get("entitlement_id") == params["p_entitlement_id"]
+                    and prior.get("actor_id") == params["p_admin_id"]
+                    and after.get("days") == params["p_days"]
+                    and prior.get("reason") == params["p_reason"]):
+                return {
+                    "status": "replay",
+                    "entitlement_id": prior["entitlement_id"],
+                    "expires_at": after.get("expires_at"),
+                    "credits_expire_at": after.get("credits_expire_at"),
+                }
+            return {"status": "request_key_conflict"}
         row = next((e for e in db.tables["entitlements"] if e["id"] == params["p_entitlement_id"]), None)
         if row is None:
             return {"status": "not_found"}
         if row["expires_at"] is None:
             return {"status": "no_expiry", "entitlement_id": row["id"]}
+        before = {"expires_at": row["expires_at"], "credits_expire_at": row["credits_expire_at"]}
         row["expires_at"] = (datetime.fromisoformat(row["expires_at"]) + timedelta(days=params["p_days"])).isoformat()
-        return {"status": "extended", "entitlement_id": row["id"]}
+        if row["credits_expire_at"] is not None:
+            row["credits_expire_at"] = (
+                datetime.fromisoformat(row["credits_expire_at"]) + timedelta(days=params["p_days"])
+            ).isoformat()
+        db.tables["entitlement_events"].append({
+            "id": len(db.tables["entitlement_events"]) + 1,
+            "entitlement_id": row["id"],
+            "action": "extend",
+            "actor_id": params["p_admin_id"],
+            "actor_kind": "admin",
+            "before": before,
+            "after": {
+                "expires_at": row["expires_at"],
+                "credits_expire_at": row["credits_expire_at"],
+                "days": params["p_days"],
+            },
+            "reason": params["p_reason"],
+            "request_key": key,
+            "created_at": NOW.isoformat(),
+        })
+        return {
+            "status": "extended",
+            "entitlement_id": row["id"],
+            "expires_at": row["expires_at"],
+            "credits_expire_at": row["credits_expire_at"],
+        }
 
     def archive(params):
         active = [e for e in db.tables["entitlements"] if e["product_id"] == params["p_product_id"]
@@ -186,6 +233,7 @@ def world(monkeypatch):
 
 
 GRANT = {"user_id": UID, "product_id": PID, "credits": 10, "reason": "Cấp quyền luyện lại", "request_key": KEY}
+EXTEND = {"days": 30, "reason": "Gia hạn bù", "request_key": KEY}
 ADJUST = {"entitlement_id": EID, "delta": 5, "reason": "Bù lượt chấm bị lỗi", "request_key": KEY}
 
 
@@ -197,7 +245,7 @@ def _calls():
             ("get", f"/admin/users/{UID}/access", None), ("get", f"/admin/users/{UID}/credits", None),
             ("post", "/admin/entitlements", GRANT),
             ("post", f"/admin/entitlements/{EID}/revoke", {"reason": "Học viên xin dừng"}),
-            ("post", f"/admin/entitlements/{EID}/extend", {"days": 30, "reason": "Gia hạn bù"}),
+            ("post", f"/admin/entitlements/{EID}/extend", EXTEND),
             ("post", "/admin/credits/adjust", ADJUST)]
 
 
@@ -369,7 +417,7 @@ def test_a_grant_key_reused_with_another_length_amount_mode_or_admin_is_a_confli
 
 
 def test_revoke_and_extend(client, world):
-    res = client.post(f"/admin/entitlements/{EID}/extend", headers=AUTH, json={"days": 30, "reason": "Gia hạn bù"})
+    res = client.post(f"/admin/entitlements/{EID}/extend", headers=AUTH, json=EXTEND)
     assert res.status_code == 200 and res.json()["status"] == "extended"
     res = client.post(f"/admin/entitlements/{EID}/revoke", headers=AUTH, json={"reason": "Học viên xin dừng"})
     assert res.json()["status"] == "revoked" and res.json()["entitlement"]["status"] == "revoked"
@@ -377,11 +425,60 @@ def test_revoke_and_extend(client, world):
                        json={"reason": "Học viên xin dừng"}).json()["status"] == "already_revoked"
     world["db"].tables["entitlements"].append(_ent("e0000000-0000-4000-8000-000000000002", expires=None))
     res = client.post("/admin/entitlements/e0000000-0000-4000-8000-000000000002/extend", headers=AUTH,
-                      json={"days": 30, "reason": "Gia hạn bù"})
+                      json={**EXTEND, "request_key": "f0000000-0000-4000-8000-000000000002"})
     assert res.status_code == 409 and res.json()["detail"]["error_code"] == "entitlement_no_expiry"
     res = client.post("/admin/entitlements/e0000000-0000-4000-8000-0000000000ff/revoke", headers=AUTH,
                       json={"reason": "Không có"})
     assert res.status_code == 404
+
+
+def test_extend_requires_uuid_request_key(client, world):
+    for bad_body in ({"days": 30, "reason": "Gia hạn bù"}, {**EXTEND, "request_key": "not-a-uuid"}):
+        res = client.post(f"/admin/entitlements/{EID}/extend", headers=AUTH, json=bad_body)
+        assert res.status_code == 422, bad_body
+    assert world["db"].rpcs == []
+
+
+def test_extend_replays_original_timestamps_and_conflicts_on_mismatch(client, world):
+    other_ent = "e0000000-0000-4000-8000-000000000002"
+    world["db"].tables["entitlements"].append(_ent(other_ent))
+    world["db"].tables["entitlements"][0]["credits_expire_at"] = (NOW + timedelta(days=60)).isoformat()
+
+    first = client.post(f"/admin/entitlements/{EID}/extend", headers=AUTH, json=EXTEND)
+    assert first.status_code == 200 and first.json()["status"] == "extended"
+    first_expires = first.json()["entitlement"]["expires_at"]
+    first_credits_expires = first.json()["entitlement"]["credits_expire_at"]
+
+    # A different request_key extends normally a second time.
+    second = client.post(
+        f"/admin/entitlements/{EID}/extend",
+        headers=AUTH,
+        json={**EXTEND, "days": 7, "reason": "Gia hạn lần hai", "request_key": "f0000000-0000-4000-8000-000000000002"},
+    )
+    assert second.status_code == 200 and second.json()["status"] == "extended"
+    assert second.json()["entitlement"]["expires_at"] != first_expires
+
+    # Replaying the first key returns original timestamps, never the second extension's.
+    replay = client.post(f"/admin/entitlements/{EID}/extend", headers=AUTH, json=EXTEND)
+    assert replay.status_code == 200
+    assert replay.json()["status"] == "replay"
+    assert replay.json()["entitlement"]["expires_at"] == first_expires
+    assert replay.json()["entitlement"]["credits_expire_at"] == first_credits_expires
+
+    # Reusing the same key for another entitlement, days, or reason is a 409 conflict.
+    for path, body in (
+        (f"/admin/entitlements/{other_ent}/extend", EXTEND),
+        (f"/admin/entitlements/{EID}/extend", {**EXTEND, "days": 14}),
+        (f"/admin/entitlements/{EID}/extend", {**EXTEND, "reason": "Lý do khác"}),
+    ):
+        res = client.post(path, headers=AUTH, json=body)
+        assert res.status_code == 409 and res.json()["detail"]["error_code"] == "request_key_conflict", (path, body)
+
+    # Same key from another admin is also a conflict.
+    first_event = next(ev for ev in world["db"].tables["entitlement_events"] if ev.get("request_key") == KEY)
+    first_event["actor_id"] = "admin-2"
+    res = client.post(f"/admin/entitlements/{EID}/extend", headers=AUTH, json=EXTEND)
+    assert res.status_code == 409 and res.json()["detail"]["error_code"] == "request_key_conflict"
 
 
 def test_adjust_replays_and_never_goes_negative(client, world):

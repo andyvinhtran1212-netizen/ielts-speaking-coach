@@ -21,6 +21,8 @@ const E_EXPIRED = 'e9000000-0000-4000-8000-000000000009';
 const U = `u-${UID}`;
 const U2 = `u-${UID2}`;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 const summary = {
   name: 'Nguyễn Minh Anh',
   cohorts: [],
@@ -194,6 +196,7 @@ describe('ADMIN-EXTEND-GRANT-EXTRA-1 part 1: nút "Gia hạn {khoá}" (D-278)', 
     expect(api.post).toHaveBeenCalledWith(`/admin/entitlements/${E1}/extend`, {
       days: 14,
       reason: 'Gia hạn chuyển khoản trực tiếp',
+      request_key: expect.stringMatching(UUID_RE),
     });
 
     // Banner includes BOTH expires_at (18/01/2099 VN, NOT 17/01 UTC) and credits_expire_at (10/01/2099 VN, NOT 09/01 UTC)
@@ -319,6 +322,7 @@ describe('ADMIN-EXTEND-GRANT-EXTRA-1 part 1: nút "Gia hạn {khoá}" (D-278)', 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`/admin/entitlements/${E1}/extend`, {
       days: 30,
       reason: 'Gia hạn cho Minh Anh',
+      request_key: expect.stringMatching(UUID_RE),
     }));
 
     // Switch to learner B while A's extend request is still in-flight
@@ -343,5 +347,140 @@ describe('ADMIN-EXTEND-GRANT-EXTRA-1 part 1: nút "Gia hạn {khoá}" (D-278)', 
     });
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByText(/Đã gia hạn Course 1/)).toBeNull();
+  });
+
+  it('reuses the same request_key on retry after a network error, locks double-click while busy, treats replay as success, and generates a new key after reopening', async () => {
+    window.sessionStorage.clear();
+    let resolveFirst: (val: unknown) => void = () => {};
+    api.post.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveFirst = resolve; }),
+    );
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    fireEvent.click(await within(zone).findByRole('button', { name: 'Gia hạn Course 1' }));
+
+    let dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), {
+      target: { value: 'Thử gửi lại' },
+    });
+    const submitBtn = within(dialog).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement;
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(submitBtn.disabled).toBe(true);
+    fireEvent.click(submitBtn);
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    const firstKey = api.post.mock.calls[0][1].request_key as string;
+    expect(firstKey).toMatch(UUID_RE);
+
+    // Reject attempt 1 with a network error -> dialog closes with unconfirmed hold carrying firstKey
+    resolveFirst(Promise.reject(new TypeError('Failed to fetch')));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    await within(zone).findByText(/vừa gửi chưa rõ kết quả/);
+
+    // Reopen and deliberately resend -> MUST reuse exact firstKey and treat 'replay' as success
+    api.post.mockResolvedValueOnce({
+      status: 'replay',
+      entitlement: {
+        id: E1,
+        user_id: UID,
+        product_id: 'p1',
+        course_id: 'c1',
+        source: 'admin_grant',
+        status: 'active',
+        expires_at: '2099-01-17T18:30:00Z',
+        credits_expire_at: '2099-01-17T18:30:00Z',
+        review_mode: 'ai_instant',
+        revoked_at: null,
+      },
+    });
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn Course 1' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    fireEvent.click(within(within(dialog).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).getByRole('checkbox'));
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), {
+      target: { value: 'Thử gửi lại' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    expect(api.post.mock.calls[1][1].request_key).toBe(firstKey);
+    await screen.findByText(/Đã gia hạn Course 1 thêm 30 ngày/);
+
+    // Reopening after confirmed replay generates a fresh UUID request_key
+    api.post.mockResolvedValueOnce({
+      status: 'extended',
+      entitlement: {
+        id: E1,
+        user_id: UID,
+        product_id: 'p1',
+        course_id: 'c1',
+        source: 'admin_grant',
+        status: 'active',
+        expires_at: '2099-02-16T18:30:00Z',
+        credits_expire_at: '2099-02-16T18:30:00Z',
+        review_mode: 'ai_instant',
+        revoked_at: null,
+      },
+    });
+    fireEvent.click(await within(zone).findByRole('button', { name: 'Gia hạn Course 1' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), {
+      target: { value: 'Gia hạn mới' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(3));
+    const thirdKey = api.post.mock.calls[2][1].request_key as string;
+    expect(thirdKey).toMatch(UUID_RE);
+    expect(thirdKey).not.toBe(firstKey);
+  });
+
+  it('prefills submitted days and reason when reopening an unconfirmed hold, and keeps the hold on 409 request_key_conflict instead of generating a new key', async () => {
+    window.sessionStorage.clear();
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    fireEvent.click(await within(zone).findByRole('button', { name: 'Gia hạn Course 1' }));
+
+    let dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Số ngày gia hạn/ }), {
+      target: { value: '21' },
+    });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), {
+      target: { value: 'Lý do ban đầu' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    await within(zone).findByText(/vừa gửi chưa rõ kết quả/);
+    const firstKey = api.post.mock.calls[0][1].request_key as string;
+
+    // Reopen: days and reason are restored verbatim from the uncertain send.
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn Course 1' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    const daysInput = within(dialog).getByRole('textbox', { name: /Số ngày gia hạn/ }) as HTMLInputElement;
+    const reasonInput = within(dialog).getByRole('textbox', { name: /Lý do/ }) as HTMLTextAreaElement;
+    expect(daysInput.value).toBe('21');
+    expect(reasonInput.value).toBe('Lý do ban đầu');
+
+    // Edit reason and hit 409 request_key_conflict -> hold must stay, key must NOT reset, access reloads.
+    api.post.mockRejectedValueOnce(makeHttpError(409, 'request_key_conflict', 'Mã yêu cầu này đã dùng cho một thao tác khác.'));
+    const readsBefore = api.getWith.mock.calls.filter(([p]) => p === `/admin/users/${UID}/access`).length;
+    fireEvent.click(within(within(dialog).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).getByRole('checkbox'));
+    fireEvent.change(reasonInput, { target: { value: 'Lý do đã sửa' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    expect(await screen.findByText('Yêu cầu trước đã được ghi nhận, vui lòng tải lại.')).toBeTruthy();
+    expect(api.post.mock.calls[1][1].request_key).toBe(firstKey);
+    await waitFor(() =>
+      expect(api.getWith.mock.calls.filter(([p]) => p === `/admin/users/${UID}/access`).length).toBeGreaterThan(readsBefore),
+    );
+    // Hold is still active after reopening, keeping firstKey and the original payload.
+    expect(await within(zone).findByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
+    expect(window.sessionStorage.length).toBeGreaterThan(0);
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn Course 1' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect((within(dialog).getByRole('textbox', { name: /Số ngày gia hạn/ }) as HTMLInputElement).value).toBe('21');
+    expect((within(dialog).getByRole('textbox', { name: /Lý do/ }) as HTMLTextAreaElement).value).toBe('Lý do ban đầu');
   });
 });

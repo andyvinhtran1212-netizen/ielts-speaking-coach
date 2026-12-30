@@ -106,7 +106,7 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     fireEvent.change(reason, { target: { value: 'Học viên ốm, có giấy' } });
     fireEvent.click(submit);
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`/admin/entitlements/${E_ONLINE}/extend`,
-      { days: 15, reason: 'Học viên ốm, có giấy' }));
+      { days: 15, reason: 'Học viên ốm, có giấy', request_key: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i) }));
   });
 
   it('already extended once: the tab says so, the dialog warns with date and reason and still sends', async () => {
@@ -162,14 +162,14 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     expect(warning(dialog)).toBeNull();
   });
 
-  it('a network error closes the dialog and reads access again before "Gia hạn" can be pressed again', async () => {
+  it('a network error closes the dialog, reads access again, and keeps the keyed hold on an unrelated change until replay confirms the same key', async () => {
     const { zone, reason, submit } = await openDialog();
     expect(accessReads()).toBe(1);
     let release: () => void = () => {};
     accessGate = new Promise<void>((resolve) => { release = resolve; });
-    // The first try committed on the server but its answer was lost.
-    accessBody = { items: [onlineItem], events: [{ entitlement_id: E_ONLINE, action: 'extend', actor_id: 'admin-1',
-      actor_kind: 'admin', before: null, after: null, reason: 'Ốm', at: '2026-12-20T03:00:00Z' }] };
+    // Another change landed on the server (no matching request_key in /access events).
+    accessBody = { items: [{ ...onlineItem, expires_at: '2027-02-28T10:00:00Z' }], events: [{ entitlement_id: E_ONLINE, action: 'extend', actor_id: 'admin-2',
+      actor_kind: 'admin', before: null, after: null, reason: 'Thay đổi khác', at: '2026-12-20T03:00:00Z' }] };
     api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     fireEvent.change(reason, { target: { value: 'Học viên ốm' } });
     fireEvent.click(submit);
@@ -186,9 +186,20 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     fireEvent.click(again);
     const dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
     expect(warning(dialog)!.textContent).toContain('Khoá này đã gia hạn 1 lần');
-    // The read showed the write landed: no unconfirmed hold.
-    expect(within(dialog).queryByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).toBeNull();
-    expect(api.post).toHaveBeenCalledTimes(1);
+    // Unrelated change without matching request_key MUST keep the hold and original payload of A.
+    const hold = within(dialog).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' });
+    const firstCall = api.post.mock.calls[0][1] as { days: number; reason: string; request_key: string };
+    expect((within(dialog).getByRole('textbox', { name: /Số ngày gia hạn/ }) as HTMLInputElement).value).toBe(String(firstCall.days));
+    expect((within(dialog).getByRole('textbox', { name: /Lý do/ }) as HTMLTextAreaElement).value).toBe(firstCall.reason);
+
+    // Replaying the same request_key clears the hold.
+    api.post.mockResolvedValueOnce({ status: 'replay', entitlement: { id: E_ONLINE, expires_at: '2027-02-13T10:00:00Z',
+      credits_expire_at: '2027-02-13T10:00:00Z' } });
+    fireEvent.click(within(hold).getByRole('checkbox'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    expect(api.post.mock.calls[1][1]).toEqual(firstCall);
+    await waitFor(() => expect(window.sessionStorage.length).toBe(0));
   });
 
   it('a lost answer followed by a read that still shows the old state is held as unconfirmed, not offered as a plain retry', async () => {
@@ -217,12 +228,20 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     expect(again.disabled).toBe(false);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
 
-    // A later read shows the first write landed: the hold clears and the count shows it.
+    // A later read with an unrelated change (no request_key) keeps the hold; matching request_key clears it.
+    const firstKey = (api.post.mock.calls[0][1] as { request_key: string }).request_key;
     accessBody = { items: [{ ...onlineItem, expires_at: '2027-02-13T10:00:00Z' }], events: [{ entitlement_id: E_ONLINE,
-      action: 'extend', actor_id: 'admin-1', actor_kind: 'admin', before: null, after: null, reason: 'Học viên ốm',
+      action: 'extend', actor_id: 'admin-1', actor_kind: 'admin', before: null, after: null, reason: 'Khác',
       at: '2026-12-20T03:00:00Z' }] };
     fireEvent.click(within(zone).getByRole('button', { name: 'Kiểm tra lại' }));
     await waitFor(() => expect(accessReads()).toBe(3));
+    expect(within(zone).getByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
+
+    accessBody = { items: [{ ...onlineItem, expires_at: '2027-02-13T10:00:00Z' }], events: [{ entitlement_id: E_ONLINE,
+      action: 'extend', actor_id: 'admin-1', actor_kind: 'admin', before: null, after: null, reason: 'Học viên ốm',
+      at: '2026-12-20T03:00:00Z', request_key: firstKey }] };
+    fireEvent.click(within(zone).getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => expect(accessReads()).toBe(4));
     expect(await within(zone).findByText('IELTS 6.5: Đã gia hạn 1 lần')).toBeTruthy();
     expect(within(zone).queryByText(/vừa gửi chưa rõ kết quả/)).toBeNull();
     fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));

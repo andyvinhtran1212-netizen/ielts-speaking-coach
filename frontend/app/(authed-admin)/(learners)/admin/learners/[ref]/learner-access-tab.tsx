@@ -194,7 +194,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged,
         const byId: Record<string, UnconfirmedExtend> = {};
         for (const [id, pending] of Object.entries(held)) {
           const now = nextEntitlements.find((e) => e.entitlementId === id);
-          const state = reconcileExtend(pending, { history: extendHistory(nextEvents, id), expiresAt: now?.expiresAt ?? null });
+          const state = reconcileExtend(pending, { history: extendHistory(nextEvents, id), expiresAt: now?.expiresAt ?? null, events: nextEvents });
           if (state === 'unconfirmed') byId[id] = pending;
         }
         putUnconfirmed(userId, byId);
@@ -369,15 +369,22 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged,
           history={extendHistory(events, extending.entitlementId)}
           unconfirmed={pendingById[extending.entitlementId] ?? null}
           onClose={() => setExtending(null)}
-          onHold={(entitlementId, days, token) => {
-            // No request key on the route: hold against the state the dialog was
-            // opened on. An older hold for the same entitlement keeps its
-            // baseline (stricter) and now belongs to this send.
+          onHold={(entitlementId, days, token, requestKey, reason) => {
+            // Keep `token` per HTTP send so a late answer never clears a newer
+            // send's hold, while `requestKey` + original payload persist across retries.
             const uid = extending.userId;
             const byId = { ...readUnconfirmedExtends(storage(), uid) };
-            byId[entitlementId] = byId[entitlementId]
-              ? { ...byId[entitlementId], days, token }
-              : unconfirmedExtend({ entitlementId, days, token,
+            const existing = byId[entitlementId];
+            const keepPayload = Boolean(existing?.requestKey && requestKey && existing.requestKey === requestKey);
+            byId[entitlementId] = existing
+              ? {
+                ...existing,
+                days: keepPayload ? existing.days : days,
+                token,
+                requestKey: requestKey ?? null,
+                reason: keepPayload ? existing.reason : (reason ?? null),
+              }
+              : unconfirmedExtend({ entitlementId, days, token, requestKey: requestKey ?? null, reason: reason ?? null,
                 history: extendHistory(events, entitlementId), expiresAt: extending.expiresAt });
             putUnconfirmed(uid, byId);
           }}
