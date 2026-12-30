@@ -271,7 +271,9 @@ export async function mount(container, opts = {}) {
     const manuals = stacks.filter(s => s.type === 'manual');
 
     const allStack = autos.find(s => s.id === 'auto:all_vocab');
-    if (allStack && allStack.card_count === 0) {
+    const allCountFailed = !allStack || allStack.count_failed === true || allStack.card_count === null || allStack.card_count === undefined;
+    // F-1 (mục 849 · D-1079): show empty state ONLY when count is literally 0.
+    if (!allCountFailed && allStack.card_count === 0) {
       setFcContainerHtml(`
         <div class="state-msg">
           <p class="text-base mb-2 text-white">Bạn chưa có thẻ flashcard nào.</p>
@@ -281,6 +283,11 @@ export async function mount(container, opts = {}) {
       `);
       return;
     }
+
+    const anyCountFailed = stacks.some(s => s.count_failed === true || s.card_count === null || s.card_count === undefined);
+    const countWarnHtml = anyCountFailed
+      ? `<p class="text-sm text-amber-400 mb-3" role="status">Chưa đọc được số này. Tải lại trang để thử lại.</p>`
+      : '';
 
     const cardsHtml =
       `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">` +
@@ -296,6 +303,7 @@ export async function mount(container, opts = {}) {
         </div>
         <button data-action="open-stack-modal" class="btn-primary">+ Tạo nhóm mới</button>
       </div>
+      ${countWarnHtml}
       ${cardsHtml}
     `);
   }
@@ -313,8 +321,10 @@ export async function mount(container, opts = {}) {
   function autoCard(s) {
     const iconName = s.id === 'auto:all_vocab' ? 'library'  :
                      s.id === 'auto:recent'    ? 'sparkles' : 'target';
-    const disabled = s.card_count === 0 ? 'disabled' : '';
-    const countAttr = s.card_count == null ? '' : String(s.card_count);
+    const failed = s.count_failed === true || s.card_count === null || s.card_count === undefined;
+    const disabled = !failed && s.card_count === 0 ? 'disabled' : '';
+    const countAttr = failed ? '' : String(s.card_count);
+    const countLabel = failed ? 'Chưa đếm được' : `${s.card_count} thẻ`;
     return `
       <article class="mode-card ${disabled}"
 
@@ -327,7 +337,7 @@ export async function mount(container, opts = {}) {
           <a class="fc-stack-link" href="/vocabulary/flashcards/study?stack=${encodeURIComponent(s.id)}" data-action="open-stack" data-stack-id="${esc(s.id)}" data-card-count="${countAttr}">${esc(s.name)}</a>
           <span class="mode-card__badge">Tự động</span>
         </h3>
-        <p class="lede">${cardCountLabel(s.card_count)}</p>
+        <p class="lede">${countLabel}</p>
       </article>
     `;
   }
@@ -338,8 +348,10 @@ export async function mount(container, opts = {}) {
   // hover-revealed .delete-btn for removal). Lucide `folder` replaces
   // the pre-9.3 📂 emoji.
   function manualCard(s) {
-    const disabled = s.card_count === 0 ? 'disabled' : '';
-    const countAttr = s.card_count == null ? '' : String(s.card_count);
+    const failed = s.count_failed === true || s.card_count === null || s.card_count === undefined;
+    const disabled = !failed && s.card_count === 0 ? 'disabled' : '';
+    const countAttr = failed ? '' : String(s.card_count);
+    const countLabel = failed ? 'Chưa đếm được' : `${s.card_count} thẻ`;
     return `
       <article class="mode-card ${disabled}"
 
@@ -352,7 +364,7 @@ export async function mount(container, opts = {}) {
           <span class="arrow" aria-hidden="true">→</span>
         </div>
         <h3><a class="fc-stack-link" href="/vocabulary/flashcards/study?stack=${encodeURIComponent(s.id)}" data-action="open-stack" data-stack-id="${esc(s.id)}" data-card-count="${countAttr}">${esc(s.name)}</a></h3>
-        <p class="lede">${cardCountLabel(s.card_count)}</p>
+        <p class="lede">${countLabel}</p>
       </article>
     `;
   }

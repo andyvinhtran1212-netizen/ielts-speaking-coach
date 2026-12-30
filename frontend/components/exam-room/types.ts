@@ -15,8 +15,11 @@ export type ExamRoomSaveStatus =
   | { state: 'saving'; lastSavedAt?: Date }
   | { state: 'saved'; lastSavedAt: Date }
   | { state: 'retrying'; lastSavedAt?: Date; unsaved: number }
-  /** `stopped: false`: the room is still re-sending by itself, and the text says so. */
-  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; stopped?: boolean; onRetry(): void };
+  /**
+   * `stopped: false`: the room is still re-sending by itself, and the text says so.
+   * Without `onRetry` the bar shows no button: the surface has its own next to what failed.
+   */
+  | { state: 'failed'; lastSavedAt?: Date; unsaved: number; stopped?: boolean; onRetry?(): void };
 
 export type ExamRoomSubmitOutcome =
   | 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual' | 'closed_unconfirmed'
@@ -100,7 +103,7 @@ export interface ExamRoomTabGuardOptions {
   /** Told whenever this tab may or may not save or submit. */
   onWriteRightChange?(canWrite: boolean): void;
   /** Told the guard state itself, so a host can tell "still deciding" from "another tab holds it". */
-  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported'): void;
+  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'load-failed' | 'unsupported'): void;
 }
 
 export interface ExamRoomShellProps {
@@ -114,6 +117,13 @@ export interface ExamRoomShellProps {
   embeddedNavigator?: boolean;
   /** The room in this page's iframe is on screen and draws the connection strip, so this one leaves it out. */
   connectionShownInFrame?: boolean;
+  /** Words of the connection strip where the shared ones would be untrue; the rest keep the shared ones. */
+  connectionCopy?: {
+    offline?: string;
+    /** The network is back but work is still unsaved; `offline` when absent. */
+    syncing?: string;
+    online?: string;
+  };
   /**
    * The host page keeps its own top bar (e.g. the Listening 80-day page, 0069 FR-011):
    * no FocusShell bar, leave box or abandon button; the host owns navigation. Banners,

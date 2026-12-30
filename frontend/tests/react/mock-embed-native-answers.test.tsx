@@ -197,8 +197,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'MockHook', { configurable: true, value: undefined });
   Object.defineProperty(window, 'renderMarkdown', { configurable: true, value: (src: string) => src });
   const request = vi.fn((_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => {
-    cb({ name: 'exam-room:mock:sit-1' });
-    return new Promise(() => {});
+    return Promise.resolve(cb({ name: 'exam-room:mock:sit-1' }));
   });
   vi.stubGlobal('navigator', { ...navigator, onLine: true, locks: { request } });
 });

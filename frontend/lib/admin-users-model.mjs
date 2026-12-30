@@ -134,9 +134,11 @@ export function normalizeUser(value) {
     is_active: row.is_active !== false,
     role: ROLES.has(role) ? role : 'student',
     sessions_today: (() => {
+      if (row.sessions_today_lookup_failed || row.sessions_today == null) return null;
       const count = optionalFinite(row.sessions_today);
       return count == null ? null : Math.max(0, count);
     })(),
+    sessions_today_lookup_failed: Boolean(row.sessions_today_lookup_failed),
     cohort_name: text(row.cohort_name) || null,
     cohort_names: cohortNames,
     cohort_lookup_failed: Boolean(row.cohort_lookup_failed),

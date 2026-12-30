@@ -91,12 +91,15 @@ const finish = () => document.getElementById('btn-finish')!;
 const finishNote = () => document.querySelector('[data-finish-note]')?.textContent ?? '';
 const SAVE_NOTE = 'Bấm nút này để lưu bài vào Lịch sử và Tiến độ. Quá 24 giờ kể từ lúc bắt đầu bài thì không lưu được nữa.';
 
-function mount(sessionData: any, room = false, count = 3) {
+const FOLLOWUP = { id: 'f1', question_text: 'Invented follow-up?', question_type: 'followup' };
+const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
+
+function mount(sessionData: any, room = false, count = 3, extra: any[] = []) {
   win().__AVER_RUNTIME_CONFIG__ = { examRoomSurfaces: room ? ['speaking'] : [] };
   runtime.bootstrap = {
     source: 'next-native-bootstrap-v1', rendererAffinity: 'next', sessionId: 'session-one', userId: 'owner-A',
     sessionData: { mode: 'practice', part: 1, responses: [], ...sessionData },
-    questions: Array.from({ length: count }, (_, i) => ({ id: `q${i + 1}`, question_text: `Invented question ${i + 1}?` })),
+    questions: [...Array.from({ length: count }, (_, i) => ({ id: `q${i + 1}`, question_text: `Invented question ${i + 1}?` })), ...extra],
   };
   render(<AuthProvider><PracticePageShell player={player.controller} /><PracticeFullTestBridge /><PracticeSessionBoot /></AuthProvider>);
 }
@@ -278,4 +281,55 @@ it('Theo Part keeps its own rule: an answer that failed still counts as given', 
   expect(document.getElementById('prep-q-text')!.textContent).toBe('Invented question 3?');
   expect(noteText()).toBe('');
   expect(visible(finishGraded())).toBe(false);
+});
+
+describe('Part 3 with its optional follow-up question', () => {
+  const PART3 = { part: 3, followup_enabled: true };
+
+  it('all three graded, follow-up not answered: opens it, counts it apart, and "Bỏ qua" finishes', async () => {
+    mount({ ...PART3, responses: ['q1', 'q2', 'q3'].map((id) => row(id)) }, false, 3, [FOLLOWUP]);
+    await prep();
+    expect(counter()).toBe('Câu hỏi nối tiếp');
+    expect(noteText()).toBe('Bạn đã trả lời đủ 3 câu. Còn câu hỏi nối tiếp, bạn có thể bỏ qua.');
+    expect([visible(button('btn-skip-followup')), visible(finishGraded())]).toEqual([true, false]);
+    fireEvent.click(button('btn-skip-followup'));
+    await waitFor(() => expect(runtime.router.replace).toHaveBeenCalledWith(RESULT));
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('follow-up failed: opens it again and it can still be skipped', async () => {
+    mount({ ...PART3, responses: [row('q1'), row('q2'), row('q3'), row('f1', 'failed')] }, false, 3, [FOLLOWUP]);
+    await prep();
+    expect(noteText()).toBe('Câu hỏi nối tiếp chưa chấm được, bạn có thể nói lại hoặc bỏ qua.');
+    expect([visible(button('btn-skip-followup')), visible(finishGraded())]).toEqual([true, false]);
+  });
+
+  it('question 2 failed, follow-up not answered: opens 2, with the way out, and the follow-up comes after', async () => {
+    mount({ ...PART3, responses: [row('q1'), row('q2', 'failed'), row('q3')] }, false, 3, [FOLLOWUP]);
+    await prep();
+    expect(counter()).toBe('Câu 2 / 3');
+    expect(noteText()).toBe('Bạn đã xong 2 trên 3 câu. Còn câu 2 chưa chấm được, mời bạn nói lại.');
+    expect(visible(finishGraded())).toBe(true);
+    await answer();
+    fireEvent.click(next());
+    await prep();
+    expect(counter()).toBe('Câu hỏi nối tiếp');
+    expect(noteText()).toBe('');
+  });
+
+  it('follow-up graded as well: one completion, then the result', async () => {
+    mount({ ...PART3, responses: ['q1', 'q2', 'q3', 'f1'].map((id) => row(id)) }, false, 3, [FOLLOWUP]);
+    await waitFor(() => expect(runtime.router.replace).toHaveBeenCalledWith(RESULT));
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['the last question', ['q1', 'q2'], []], ['a failed one in the middle', ['q1', 'q3'], ['q2']]])('reopened on %s: the follow-up is offered and the save line names "Xong phiên"', async (_what, graded, failed) => {
+    mount({ ...PART3, responses: [...graded.map((id) => row(id)), ...failed.map((id) => row(id, 'failed'))] });
+    await prep();
+    await answer();
+    expect([visible(button('btn-followup')), visible(next()), visible(finish())]).toEqual([true, false, true]);
+    expect(finish().textContent).toBe('Xong phiên');
+    expect(finishNote()).toBe(SAVE_NOTE.replace('nút này', '“Xong phiên”'));
+  });
 });

@@ -149,7 +149,7 @@ describe('native Speaking session bootstrap contract', () => {
   });
 
   // SPEAKING-ROOM-REENTRY-1: the claim answers 404 for a finished session too.
-  function closedApi({ session, list = [] }) {
+  function closedApi({ session }) {
     const calls = [];
     const answer = (value) => { if (value instanceof Error) throw value; return value; };
     const status = (code) => Object.assign(new Error('Session không tồn tại'), { status: code });
@@ -161,7 +161,7 @@ describe('native Speaking session bootstrap contract', () => {
       getWith: async (url, _headers, opts) => {
         calls.push('GET ' + url);
         assert.equal(opts?.noRedirect, true);
-        return answer(url.startsWith('/sessions?') ? list : session);
+        return answer(session);
       },
     };
   }
@@ -171,23 +171,21 @@ describe('native Speaking session bootstrap contract', () => {
   );
 
   test('a finished session leads to the page that shows its answers, without a write', async () => {
-    const fullList = [{ id: 'other', full_test_p1_id: 'wrong' }, { id: 's 1', full_test_p1_id: 'p 1' }];
     for (const status of ['completed', 'submitted', 'analysis_failed']) {
-      for (const [session, list, destination] of [
-        [{ mode: 'test_part', part: 1 }, [], '/result?id=s%201'],
-        [{ mode: 'practice', part: 2 }, [], '/result?id=s%201'],
-        [{ mode: 'test_full', part: 3, sitting_id: 'sit 1' }, fullList, '/mock-exam?sitting=sit%201'],
-        [{ mode: 'test_full', part: 3 }, fullList, '/speaking/full-test/result?p1=p%201'],
-        [{ mode: 'test_full', part: 3 }, [{ id: 's 1' }], '/result?id=s%201'],
-        [{ mode: 'test_full', part: 3 }, new Error('offline'), '/result?id=s%201'],
+      for (const [session, destination] of [
+        [{ mode: 'test_part', part: 1 }, '/result?id=s%201'],
+        [{ mode: 'practice', part: 2 }, '/result?id=s%201'],
+        [{ mode: 'test_full', part: 3, sitting_id: 'sit 1', full_test_p1_id: 'p 1' }, '/mock-exam?sitting=sit%201'],
+        [{ mode: 'test_full', part: 3, full_test_p1_id: 'p 1' }, '/speaking/full-test/result?p1=p%201'],
+        [{ mode: 'test_full', part: 3, full_test_p1_id: null }, '/result?id=s%201'],
+        [{ mode: 'test_full', part: 3 }, '/result?id=s%201'],
       ]) {
-        const api = closedApi({ session: { id: 's 1', status, ...session }, list });
+        const api = closedApi({ session: { id: 's 1', status, ...session } });
         const error = await rejection(api);
         assert.equal(error.code, 'session_closed');
         assert.equal(error.destination, destination);
-        const reads = ['POST /sessions/s%201/renderer-affinity', 'GET /sessions/s%201'];
-        if (session.mode === 'test_full' && !session.sitting_id) reads.push('GET /sessions?part=3&limit=50');
-        assert.deepEqual(api.calls, reads);
+        // The session names Part 1 itself, however old it is: no list is read.
+        assert.deepEqual(api.calls, ['POST /sessions/s%201/renderer-affinity', 'GET /sessions/s%201']);
       }
     }
   });

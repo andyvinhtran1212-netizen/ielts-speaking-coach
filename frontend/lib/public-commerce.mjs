@@ -42,6 +42,20 @@ export function courseEnrollHref(slug, opts = {}) {
   return base ? `${base}/enroll` : null;
 }
 
+/**
+ * Where "Đăng ký lại" goes: the enroll page of the course, else the course list
+ * (no slug, or the enroll page is not live). `null` when the list is not live.
+ * @param {string | null | undefined} slug
+ * @param {(href: string) => string | null} resolve planned path → live href or null (`liveHref`)
+ * @returns {string | null}
+ */
+export function courseRenewTarget(slug, resolve) {
+  const list = resolve('/courses');
+  if (!list) return null;
+  const enroll = courseEnrollHref(slug);
+  return (enroll ? resolve(enroll) : null) ?? list;
+}
+
 /** @param {string} slug */
 export function courseHubHref(slug) {
   return `/course?product=${encodeURIComponent(slug)}`;

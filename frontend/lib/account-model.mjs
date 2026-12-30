@@ -115,6 +115,7 @@ function normalizeCourse(row) {
   const title = rawTitle || (row.source === 'legacy_access_code' ? legacyCodeTitle(row.features) : 'Khoá học');
   return {
     code: typeof row.course_code === 'string' ? row.course_code : '',
+    slug: typeof row.product_slug === 'string' && row.product_slug.trim() ? row.product_slug.trim() : null,
     title,
     kind: row.kind ?? null,
     state: row.state,

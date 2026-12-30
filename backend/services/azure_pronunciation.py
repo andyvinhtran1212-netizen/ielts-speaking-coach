@@ -29,6 +29,7 @@ import asyncio
 import base64
 import json
 import logging
+import struct
 import subprocess
 import time
 from typing import Optional
@@ -44,6 +45,37 @@ _API_TIMEOUT = 90  # generous — 2-3 min audio can take ~30 s to process
 
 
 # ── Audio conversion ───────────────────────────────────────────────────────────
+
+def has_wav_audio_samples(wav_bytes: bytes) -> bool:
+    """Return True iff `wav_bytes` is a RIFF/WAVE stream containing >=1 byte
+    of actual audio payload after the ``data`` chunk header.
+
+    When ffmpeg writes WAV to a pipe, the ``data`` chunk's declared size field
+    is often ``0xFFFFFFFF`` (unknown length). We therefore count actual bytes
+    remaining in ``wav_bytes`` instead of trusting the header field alone, so
+    a 78-byte header-only WAV is rejected while very short real clips pass.
+    """
+    if not wav_bytes or len(wav_bytes) < 12:
+        return False
+    if wav_bytes[:4] != b"RIFF" or wav_bytes[8:12] != b"WAVE":
+        return False
+    pos = 12
+    total = len(wav_bytes)
+    while pos + 8 <= total:
+        chunk_id = wav_bytes[pos : pos + 4]
+        chunk_size = struct.unpack_from("<I", wav_bytes, pos + 4)[0]
+        data_start = pos + 8
+        if chunk_id == b"data":
+            if chunk_size == 0xFFFFFFFF:
+                actual_bytes = total - data_start
+            else:
+                actual_bytes = min(chunk_size, total - data_start)
+            return actual_bytes > 0
+        if chunk_size == 0xFFFFFFFF:
+            return False
+        pos = data_start + chunk_size + (chunk_size & 1)
+    return False
+
 
 def _convert_to_wav(audio_bytes: bytes) -> bytes | None:
     """
@@ -72,7 +104,7 @@ def _convert_to_wav(audio_bytes: bytes) -> bytes | None:
             capture_output=True,
             timeout=30,
         )
-        if proc.returncode == 0 and len(proc.stdout) > 44:   # 44 = WAV header size
+        if proc.returncode == 0 and has_wav_audio_samples(proc.stdout):
             logger.info(
                 "[azure_pron] ffmpeg WAV conversion OK: %d B → %d B",
                 len(audio_bytes), len(proc.stdout),
@@ -80,8 +112,9 @@ def _convert_to_wav(audio_bytes: bytes) -> bytes | None:
             return proc.stdout
         else:
             logger.warning(
-                "[azure_pron] ffmpeg returned code %d  stderr=%s",
+                "[azure_pron] ffmpeg returned code %d (bytes=%d)  stderr=%s",
                 proc.returncode,
+                len(proc.stdout),
                 proc.stderr.decode(errors="replace")[:300],
             )
             return None
