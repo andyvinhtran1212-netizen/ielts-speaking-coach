@@ -198,6 +198,22 @@ describe.each([
     expect(second.container.textContent).toContain(SUBMITTED);
   });
 
+  it('the other tab submitted and was closed: "Use this tab" says so, and so does "Reload" after a failed read', async () => {
+    const { first, second } = await behind();
+    open = false; truth = 'submitted';
+    first.unmount();
+    await wait(100);
+    resumeFails = true;
+    await press(second, EN.useThisTab);
+    expect(second.container.textContent).not.toContain(SUBMITTED);
+    expect(field(second).disabled).toBe(true);
+    resumeFails = false;
+    await press(second, EN.reload);
+    expect(second.container.textContent).toContain(SUBMITTED);
+    expect(second.tab.getByRole('link', { name: 'View results' }).getAttribute('href')).toContain('att-1');
+    expect(second.tab.queryByRole('button', { name: EN.reload })).toBeNull();
+  });
+
   it('a lost connection keeps "Reload", which then opens the test', async () => {
     const { second } = await behind();
     resumeFails = true;
