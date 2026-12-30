@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import sys
 import time
 from pathlib import Path
@@ -18,9 +19,24 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import httpx
+import pytest
 
 import main as app_main
 from routers import tts as tts_router
+
+
+@pytest.fixture(autouse=True)
+def _no_gc_pause():
+    """A full (gen 2) collection can pause the loop ~0.4 s late in a long run. It is
+    not sync I/O, so keep the collector out of the /health timing."""
+    was_enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
 
 
 class _SlowTopicsQuery:

@@ -12,6 +12,7 @@ import {
   type AiCostWindowDays,
   type LearnerAiCostWire,
 } from '@/lib/admin-learners-api';
+import { aiFeatureLabel } from '@/lib/admin-overview-model.mjs';
 
 const WINDOWS: readonly AiCostWindowDays[] = [7, 30, 90];
 const UNKNOWN_FEATURE = 'Không rõ tính năng';
@@ -62,7 +63,7 @@ function buildRows(byFeature: LearnerAiCostWire['by_feature']): AiCostRow[] {
   return byFeature
     .map((item, idx) => {
       const rawName = typeof item.feature === 'string' ? item.feature.trim() : '';
-      const label = rawName || UNKNOWN_FEATURE;
+      const label = rawName ? aiFeatureLabel(rawName) : UNKNOWN_FEATURE;
       const calls = Number.isFinite(item.calls) ? item.calls : 0;
       const unpricedCalls = Number.isFinite(item.unpriced_calls) ? item.unpriced_calls : 0;
       const costUsd = Number.isFinite(item.cost_usd) ? item.cost_usd : 0;

@@ -15,6 +15,7 @@ Verifies:
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -23,6 +24,20 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi import HTTPException
+
+
+@pytest.fixture(autouse=True)
+def _no_gc_pause():
+    """A full (gen 2) collection can pause the loop ~0.4 s late in a long run. It is
+    not sync I/O, so keep the collector out of the /health timing."""
+    was_enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
 
 ADMIN_ID = "00000000-0000-0000-0000-000000000001"
 TARGET_ID = "00000000-0000-0000-0000-000000000002"
@@ -412,3 +427,108 @@ async def test_staff_security_and_role_offloop_preserve_order(monkeypatch, fake_
     assert role_resp.json()["sessions_revoked"] is True
     assert events == ["set_staff_privilege", "revoke_and_record"]
     assert threads["set_staff_privilege"] != main_tid
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancels", [1, 2])
+async def test_cancelled_reactivation_finishes_before_the_opposite_request(monkeypatch, fake_admin, cancels):
+    """A thread cannot be interrupted: a cancelled request keeps the account's
+    lock until its own writes end, so a suspension sent next is applied last."""
+    import routers.admin_staff_security as staff_sec
+    from fastapi import BackgroundTasks
+    from models.staff_security import StaffActiveIn
+    from services import staff_security
+
+    lock = asyncio.Lock()
+    events: list[str] = []
+    entered, release = threading.Event(), threading.Event()
+
+    @asynccontextmanager
+    async def _lock(_engine, _target):
+        async with lock:
+            yield
+
+    def _read_row(_db, _target):
+        return {"id": TARGET_ID, "role": "instructor", "is_active": False,
+                "suspended_at": "2026-12-20T00:00:00Z"}
+
+    async def _revoke(_db, *, ban, **_kw):
+        events.append("ban" if ban else "revoke")
+        return staff_security.RevokeOutcome(sessions_revoked=True, revoke_error=None, ban=True), "aud-rev"
+
+    def _restore(_auth_admin, _target):
+        entered.set()
+        assert release.wait(10)
+        events.append("unban")
+        return True
+
+    def _set_priv(_db, *, is_active=None, **_kw):
+        events.append(f"active={is_active}")
+        return staff_security.PrivilegeChange(
+            changed=True, audit_id="aud", before={"role": "instructor"},
+            after={"role": "instructor", "is_active": is_active,
+                   "suspended_at": None if is_active else "2026-12-30T00:00:00Z"})
+
+    monkeypatch.setattr(staff_security, "target_lock", _lock)
+    monkeypatch.setattr(staff_security, "schedule_owner_alerts", lambda *_a, **_kw: None)
+    monkeypatch.setattr(staff_security, "read_privilege_row", _read_row)
+    monkeypatch.setattr(staff_security, "revoke_and_record", _revoke)
+    monkeypatch.setattr(staff_security, "restore_sign_in", _restore)
+    monkeypatch.setattr(staff_security, "set_staff_privilege", _set_priv)
+
+    def _call(active):
+        return asyncio.create_task(staff_sec.admin_set_staff_active(
+            TARGET_ID, StaffActiveIn(is_active=active, reason="kiểm thử"),
+            BackgroundTasks(), authorization="Bearer test"))
+
+    first = _call(True)
+    assert await asyncio.to_thread(entered.wait, 10)
+    for _ in range(cancels):
+        first.cancel()
+        await asyncio.sleep(0.02)
+    second = _call(False)
+    await asyncio.sleep(0.1)
+    before_release = list(events)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(first, 10)
+    await asyncio.wait_for(second, 10)
+
+    assert "active=False" not in before_release      # the second request waited
+    assert events.index("unban") < events.index("active=True") < events.index("active=False")
+    assert events[-1] == "ban"                       # the suspension wins
+
+
+@pytest.mark.asyncio
+async def test_cancelled_demotion_still_revokes_sessions(monkeypatch, fake_admin):
+    import routers.admin.users_stats as users_stats
+    from fastapi import BackgroundTasks
+    from services import staff_security
+
+    entered, release = threading.Event(), threading.Event()
+    revoked: list[str] = []
+
+    def _set_priv(_db, **_kw):
+        entered.set()
+        assert release.wait(10)
+        return staff_security.PrivilegeChange(
+            changed=True, audit_id="aud", before={"role": "admin"}, after={"role": "student"})
+
+    async def _revoke(_db, *, target_id, **_kw):
+        revoked.append(target_id)
+        return staff_security.RevokeOutcome(sessions_revoked=True, revoke_error=None, ban=None), "aud-rev"
+
+    monkeypatch.setattr(staff_security, "set_staff_privilege", _set_priv)
+    monkeypatch.setattr(staff_security, "revoke_and_record", _revoke)
+    monkeypatch.setattr(staff_security, "schedule_owner_alerts", lambda *_a, **_kw: None)
+
+    task = asyncio.create_task(users_stats.admin_set_user_role(
+        TARGET_ID, users_stats.UserRolePayload(role="student"),
+        BackgroundTasks(), authorization="Bearer test"))
+    assert await asyncio.to_thread(entered.wait, 10)
+    task.cancel()
+    await asyncio.sleep(0.02)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+    assert revoked == [TARGET_ID]
