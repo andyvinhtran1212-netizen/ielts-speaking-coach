@@ -262,3 +262,36 @@ def test_works_with_real_listening_drill_fixtures():
         assert any(u.rule == "L3-L6" for u in rep.unchecked)
         checked += 1
     assert checked >= 10
+
+
+def _choose_two(solutions: dict) -> list[dict]:
+    options = [{"label": c, "text": f"Text {c}"} for c in "ABCDE"]
+    return _fake_section(
+        segments=[{"idx": 0, "start": 0.0, "end": 10.0, "text": "Something is said here."}],
+        exercises=[_ex(
+            kind="mcq_multi", instruction="Choose TWO letters, A-E.", solutions=solutions,
+            questions=[{"q_num": n, "prompt": "Which TWO?", "group": "g", "options": options} for n in (21, 22)],
+            answers=[{"q_num": 21, "answer": "B"}, {"q_num": 22, "answer": "D"}],
+        )],
+    )
+
+
+@pytest.mark.parametrize("first, second, flagged", [
+    ("D", "B", []), ("B, D", "B và D", []), ("B", "C", [22]), ("B, C", "D", [21]),
+])
+def test_l1_accepts_either_letter_or_the_whole_pair_of_choose_two(first, second, flagged):
+    rep = check_listening_sections(_choose_two({"21": {"answer": first}, "22": {"answer": second}}))
+    assert [f.q_num for f in rep.by_rule("L1")] == flagged
+
+
+def test_l2_uses_the_same_reading_of_a_conclusion_as_r4():
+    rep = check_listening_sections(_choose_two({
+        "21": {"why_correct": "Đáp án là B, D."}, "22": {"why_correct": "Chốt: **C**."},
+    }))
+    assert [(f.q_num, f.detail["claimed"]) for f in rep.by_rule("L2")] == [(22, "C")]
+
+
+def test_report_names_the_number_rule_that_was_really_used():
+    rows = _choose_two({})
+    off, on = (check_listening_sections(rows, number_forms=flag).policy_label for flag in (False, True))
+    assert "không đổi giữa số và chữ" in off and "có nhận số" in on

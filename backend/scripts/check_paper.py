@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,8 +44,11 @@ from services.paper_check.writing_speaking import (
     load_structured_file,
     split_frontmatter,
 )
+from services.reading_drill_import import build_parsed_reading_test_from_drill
 from services.reading_prose_import import build_parsed_reading_test_from_prose
 
+# Read from the environment, not from ``config``: loading the web settings prints to stderr.
+_NUMBER_FORMS = os.environ.get("LISTENING_ANSWER_NUMBER_FORMS_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 _AUDIO_EXTS = frozenset({".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"})
 _IGNORED_NAMES = frozenset({".DS_Store", "Thumbs.db"})
 _WRITING_TASK_TYPES = frozenset({"task1", "task1_academic", "task1_general", "task_1", "task2", "task_2"})
@@ -127,6 +132,17 @@ def _find_audio_file(files: list[Path]) -> Path | None:
 def _is_listening_paper(text: str) -> bool:
     head = text[:800].lower()
     return "ielts listening" in head or "listen to the instructions" in head
+
+
+def _is_reading_drill(text: str) -> bool:
+    return bool(re.search(r"\bILR-RDG-DRL-", text[:2000]))
+
+
+def _check_reading(parsed: Any, location: str) -> CheckReport:
+    """A paper no question was read from must not look like a clean one."""
+    if not any(p.get("questions") for p in (getattr(parsed, "passages", None) or [])):
+        return _error_report("reading", location)
+    return check_reading_test(parsed)
 
 
 def _is_listening_drill_dict(data: dict[str, Any]) -> bool:
@@ -237,6 +253,7 @@ def check_folder(paper_dir: Path) -> tuple[list[CheckReport], list[str], int]:
                 reports.append(check_listening_sections(
                     sections,
                     audio_duration_seconds=audio_dur,
+                    number_forms=_NUMBER_FORMS,
                 ))
             except Exception:
                 reports.append(_error_report("listening", f.name))
@@ -244,8 +261,9 @@ def check_folder(paper_dir: Path) -> tuple[list[CheckReport], list[str], int]:
             consumed.add(f)
             consumed.add(sol)
             try:
-                parsed_r = build_parsed_reading_test_from_prose(q_text, s_text)
-                reports.append(check_reading_test(parsed_r))
+                build = (build_parsed_reading_test_from_drill if _is_reading_drill(q_text)
+                         else build_parsed_reading_test_from_prose)
+                reports.append(_check_reading(build(q_text, s_text), f.name))
             except Exception:
                 reports.append(_error_report("reading", f.name))
 
@@ -268,7 +286,7 @@ def check_folder(paper_dir: Path) -> tuple[list[CheckReport], list[str], int]:
             if ct == "reading_full_test":
                 consumed.add(f)
                 try:
-                    reports.append(check_reading_test(parse_reading_test(raw)))
+                    reports.append(_check_reading(parse_reading_test(raw), f.name))
                 except Exception:
                     reports.append(_error_report("reading", f.name))
             elif ct in ("reading_passage_l1", "reading_skill_exercise"):
@@ -312,7 +330,11 @@ def check_folder(paper_dir: Path) -> tuple[list[CheckReport], list[str], int]:
                     if audio_file is not None and audio_file not in consumed:
                         consumed.add(audio_file)
                         audio_dur = _measure_audio_duration(audio_file)
-                    reports.append(check_listening_drill(drill, audio_duration_seconds=audio_dur))
+                    reports.append(check_listening_drill(
+                        drill,
+                        audio_duration_seconds=audio_dur,
+                        number_forms=_NUMBER_FORMS,
+                    ))
                 except Exception:
                     reports.append(_error_report("listening", f.name))
             elif _is_writing_dict(data):
@@ -325,6 +347,8 @@ def check_folder(paper_dir: Path) -> tuple[list[CheckReport], list[str], int]:
                 reports.append(check_speaking_topic(data, location=f.name))
 
     unknown_files = [f.name for f in files if f not in consumed]
+    # Only the top level is read, so name every folder that was left out.
+    unknown_files += sorted(f"{p.name}/" for p in paper_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
     return reports, unknown_files, len(files)
 
 
@@ -360,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
         html_out = render_html_report(payload)
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "bao-cao.json").write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
             encoding="utf-8",
         )
         (out_dir / "bao-cao.html").write_text(html_out, encoding="utf-8")

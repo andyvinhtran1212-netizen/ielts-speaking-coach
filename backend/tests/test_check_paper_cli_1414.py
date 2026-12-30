@@ -340,3 +340,62 @@ def test_real_reading_and_listening_template_dirs_zero_must_fix(tmp_path: Path) 
         assert (out_dir / "bao-cao.html").is_file()
         assert payload["summary"]["counts"]["phải sửa"] == 0, payload["phải sửa"]
         assert payload["summary"]["unknown_file_count"] == 0, payload["unknown_files"]
+
+
+def _report(paper: Path, out: Path) -> dict[str, Any]:
+    proc = _run_cli(paper, out)
+    assert (proc.returncode, proc.stderr) == (0, "")
+    return json.loads((out / "bao-cao.json").read_text(encoding="utf-8"))
+
+
+def test_subfolders_are_named_instead_of_skipped(tmp_path: Path) -> None:
+    paper = tmp_path / "paper"
+    (paper / "Listening").mkdir(parents=True)
+    (paper / "Listening" / "bai.md").write_text("x", encoding="utf-8")
+    assert _report(paper, tmp_path / "out")["unknown_files"] == ["Listening/"]
+
+
+def test_reading_drill_is_read_and_a_paper_without_questions_is_not_clean(tmp_path: Path) -> None:
+    drill = tmp_path / "drill"
+    drill.mkdir()
+    (drill / "D.md").write_text("""# ILR-RDG-DRL-SENT-L2-T9 — Fake
+
+| Field | Value |
+| --- | --- |
+| Test ID | ILR-RDG-DRL-SENT-L2-T9 |
+| Dạng | Sentence Completion |
+
+## Passage — Fake
+
+**A.** The old lamp stood near the door.
+
+## Questions 1–1
+
+*Complete the sentence below. Choose ONE WORD ONLY.*
+
+1. The old ____ stood near the door.
+""", encoding="utf-8")
+    (drill / "D_Solution.md").write_text("""# Đáp án
+
+## Bảng đáp án nhanh
+| Q | Type | Answer | Band | Skill |
+| --- | --- | --- | --- | --- |
+| 1 | Sentence Completion | table | 6.0 | SCAN |
+""", encoding="utf-8")
+    report = _report(drill, tmp_path / "out1")
+    assert report["reports"][0]["stats"]["question_count"] == 1
+    assert [row["rule"] for row in report["nên sửa"]] == ["R2"]
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "P.md").write_text("# Reading\n\nNo question here.\n", encoding="utf-8")
+    (empty / "P_Solution.md").write_text("# Đáp án\n", encoding="utf-8")
+    assert "PARSE_ERROR" in [row["rule"] for row in _report(empty, tmp_path / "out2")["không kiểm được"]]
+
+
+def test_a_yaml_date_does_not_lose_the_whole_report(tmp_path: Path) -> None:
+    paper = tmp_path / "paper"
+    paper.mkdir()
+    (paper / "w.yaml").write_text(
+        "content_type: writing_task\ntask_type: task2\nprompt: abc\nmin_words: 2026-01-01\n", encoding="utf-8")
+    assert [row["rule"] for row in _report(paper, tmp_path / "out")["phải sửa"]] == ["W3"]

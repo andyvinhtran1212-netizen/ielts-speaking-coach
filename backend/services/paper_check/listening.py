@@ -13,16 +13,17 @@ from typing import Any
 
 from services import content_duplicate_check
 from services.listening_fulltest_import import _spoken_tokens
-from services.listening_test_grader import answer_matches, check_answer, normalize_answer
+from services.listening_test_grader import check_answer, normalize_answer
 from services.paper_check.limits import count_words, exceeds_word_limit, parse_word_limit
 from services.paper_check.models import CheckReport, Finding, UncheckedItem
 from services.paper_check.reading import (
     _BLANK_RE,
     _CHOOSE_TWO_RE,
-    _R4_CONCLUSION_RE,
-    _R4_NEGATION_BEFORE_RE,
     _option_map,
     _walk_strings,
+    conclusion_claims,
+    contradicts_key,
+    is_label_key,
 )
 from services.paper_check.variants import (
     expand_key_variants,
@@ -35,10 +36,13 @@ from services.paper_check.variants import (
 WPM_WARN_THRESHOLD: int = 170
 WPM_SHOULD_FIX_THRESHOLD: int = 180
 
-DEFAULT_LISTENING_POLICY_LABEL = (
-    "kỳ thi thử (mặc định: đổi số theo cờ LISTENING_ANSWER_NUMBER_FORMS_ENABLED; "
-    "không bật luật ngày/giờ/tiền)"
-)
+
+def listening_policy_label(number_forms: bool, answer_forms: int) -> str:
+    """Say which marking rules this run really used."""
+    numbers = "có nhận số viết bằng chữ và bằng số như nhau" if number_forms else "không đổi giữa số và chữ"
+    forms = "có luật ngày/giờ/tiền" if answer_forms else "không có luật ngày/giờ/tiền"
+    return f"{'tự luyện' if answer_forms else 'kỳ thi thử'} ({numbers}; {forms})"
+
 
 _COMPLETION_KINDS = frozenset({
     "notes_completion",
@@ -183,7 +187,7 @@ def check_listening_sections(
     report = CheckReport(
         skill="listening",
         test_id=test_id,
-        policy_label=policy_label or DEFAULT_LISTENING_POLICY_LABEL,
+        policy_label=policy_label or listening_policy_label(number_forms, answer_forms),
     )
     findings = report.findings
     unchecked = report.unchecked
@@ -372,7 +376,12 @@ def check_listening_sections(
                 sol_ans = sol.get("answer")
                 if sol_ans is not None and str(sol_ans).strip() and expected:
                     sol_parts = split_slash_parts(str(sol_ans))
-                    if not any(
+                    # A Choose TWO row may name the other half of the pair, or both letters.
+                    pair = choose_two_keys.get(str(q.get("group") or ex.get("order_num") or kind), set())
+                    named = set(re.split(r"[\s,&/]+|\bvà\b|\band\b", str(sol_ans).strip())) - {""}
+                    if len(pair) >= 2 and named <= pair:
+                        pass
+                    elif not any(
                         _grader_accepts(
                             ans_entry, part,
                             max_words=max_words,
@@ -396,58 +405,43 @@ def check_listening_sections(
 
                 # L2 (nên sửa): conclusion sentence in solution disagrees with key (same as R4).
                 if expected:
-                    opts = _option_map({"options": q.get("options") or (payload.get("metadata") or {}).get("letter_options")})
                     is_c2 = _is_choose_two(kind, payload, q)
                     gk = str(q.get("group") or ex.get("order_num") or kind)
                     group_keys = choose_two_keys.get(gk, set()) if is_c2 else set()
-                    accepted_texts = {
-                        normalize_answer(opts[k])
-                        for k in (group_keys if is_c2 and len(group_keys) >= 2 else {expected.upper()})
-                        if k in opts
-                    }
-                    found_l2 = False
-                    for sub_path, text in _walk_strings(sol, "solution"):
-                        if sub_path == "solution.answer" or sub_path == "solution.script":
+                    keys = sorted(group_keys) if len(group_keys) >= 2 else [expected]
+                    opts = _option_map({"options": q.get("options") or (payload.get("metadata") or {}).get("letter_options")})
+                    label_key = is_label_key(kind, keys, opts)
+                    variants = [] if label_key else expand_key_variants(expected, alts)
+                    claims = [
+                        (sub_path, claimed, is_label)
+                        for sub_path, text in _walk_strings(sol, "solution")
+                        if sub_path not in ("solution.answer", "solution.script")
+                        for claimed, is_label in conclusion_claims(text, label_key=label_key, known_text=sec_text)
+                    ]
+                    for sub_path, claimed, is_label in claims:
+                        if label_key:
+                            if not contradicts_key(claimed, is_label, keys, opts):
+                                continue
+                        elif any(norm_contains_word_boundary(claimed, v) for v in variants) or _grader_accepts(
+                            ans_entry, claimed,
+                            max_words=max_words,
+                            number_forms=number_forms,
+                            answer_forms=answer_forms,
+                        ):
                             continue
-                        for m in _R4_CONCLUSION_RE.finditer(text):
-                            before = text[max(0, m.start() - 24):m.start()]
-                            if _R4_NEGATION_BEFORE_RE.search(before):
-                                continue
-                            claimed = _SPACE_RE.sub(" ", m.group(1)).strip(" \t.,;:\"'“”‘’()[]{}")
-                            if not claimed:
-                                continue
-                            if not re.fullmatch(r"NOT\s+GIVEN|TRUE|FALSE|YES|NO|[A-Z]|[ivx]{1,4}", claimed, re.IGNORECASE):
-                                if len(claimed.split()) > 6:
-                                    continue
-                            norm_claimed = normalize_answer(claimed)
-                            if not norm_claimed or norm_claimed in accepted_texts:
-                                continue
-                            if is_c2 and len(group_keys) >= 2:
-                                if any(answer_matches(claimed, k, alts) for k in group_keys):
-                                    continue
-                            elif _grader_accepts(
-                                ans_entry, claimed,
-                                max_words=max_words,
-                                number_forms=number_forms,
-                                answer_forms=answer_forms,
-                            ):
-                                continue
-                            findings.append(Finding(
-                                rule="L2",
-                                severity="nên sửa",
-                                skill="listening",
-                                q_num=q_num,
-                                message=(
-                                    f"Lời giải chốt “{claimed}” nhưng khoá là “{expected}”; "
-                                    f"kiểm tra lại câu chốt trong lời giải."
-                                ),
-                                location=f"{loc}.{sub_path}",
-                                detail={"claimed": claimed, "expected": expected},
-                            ))
-                            found_l2 = True
-                            break
-                        if found_l2:
-                            break
+                        findings.append(Finding(
+                            rule="L2",
+                            severity="nên sửa",
+                            skill="listening",
+                            q_num=q_num,
+                            message=(
+                                f"Lời giải chốt “{claimed}” nhưng khoá là “{', '.join(keys)}”; "
+                                f"kiểm tra lại câu chốt trong lời giải."
+                            ),
+                            location=f"{loc}.{sub_path}",
+                            detail={"claimed": claimed, "expected": expected},
+                        ))
+                        break
 
                 # L3 (nên sửa): solution.script quote not verbatim in section transcript.
                 if not unusable_reason:
