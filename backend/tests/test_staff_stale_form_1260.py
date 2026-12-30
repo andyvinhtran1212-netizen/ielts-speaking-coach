@@ -48,6 +48,17 @@ class _FakeQuery:
         self.db.filter_log.append((self.table, self.mode, "is", col, val))
         return self
 
+    def in_(self, col: str, vals):
+        self.filters.append(("in", col, list(vals)))
+        self.db.filter_log.append((self.table, self.mode, "in", col, list(vals)))
+        return self
+
+    def order(self, *_a, **_kw):
+        return self
+
+    def range(self, *_a, **_kw):
+        return self
+
     def limit(self, _n: int):
         return self
 
@@ -57,10 +68,12 @@ class _FakeQuery:
                 return False
             if op == "is" and val == "null" and row.get(col) is not None:
                 return False
+            if op == "in" and row.get(col) not in val:
+                return False
         return True
 
     def execute(self):
-        rows = self.db.rows[self.table]
+        rows = self.db.rows.get(self.table, [])
         if self.mode == "select":
             matched = [deepcopy(r) for r in rows if self._matches(r)]
             return SimpleNamespace(data=matched)

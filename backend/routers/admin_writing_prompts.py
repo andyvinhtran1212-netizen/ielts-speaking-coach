@@ -109,6 +109,7 @@ class PromptUpdate(BaseModel):
     difficulty:             Optional[str]       = Field(None, pattern=_DIFFICULTY_PATTERN)
     tags:                   Optional[list[str]] = Field(None, max_length=20)
     is_active:              Optional[bool]      = None
+    confirm_in_progress:    Optional[bool]      = None
     prompt_image_url:       Optional[str]       = Field(None, max_length=2048)
     prompt_image_public_id: Optional[str]       = Field(None, max_length=300)
     exam_only:              Optional[bool]      = Field(
@@ -468,6 +469,7 @@ def _update_prompt_sync(
     patch = body.model_dump(exclude_unset=True)
     has_expected_text = "expected_prompt_text" in patch
     expected_prompt_text = patch.pop("expected_prompt_text", None)
+    confirm_in_progress = bool(patch.pop("confirm_in_progress", False))
     if not patch:
         raise HTTPException(400, "No fields to update")
     check_prompt_text = has_expected_text and "prompt_text" in patch and expected_prompt_text is not None
@@ -496,6 +498,7 @@ def _update_prompt_sync(
     image_contract_touched = bool({
         "task_type", "prompt_image_url", "prompt_image_public_id",
     } & base_patch.keys())
+    content_touched = bool(image_contract_touched or "prompt_text" in base_patch)
     max_attempts = 2 if check_prompt_text else 1
     r = None
     image_changed = False
@@ -505,10 +508,10 @@ def _update_prompt_sync(
         old_public_id = None
         current = None
         server_updated_at = None
-        if image_contract_touched or check_prompt_text:
-            cols = "id, task_type, prompt_image_url, prompt_image_public_id, prompt_image_analysis_public_id"
+        if content_touched or check_prompt_text:
+            cols = "id, task_type, prompt_text, prompt_image_url, prompt_image_public_id, prompt_image_analysis_public_id"
             if check_prompt_text:
-                cols += ", prompt_text, updated_at"
+                cols += ", updated_at"
             existing = (
                 supabase_admin.table("writing_prompts")
                 .select(cols)
@@ -524,6 +527,15 @@ def _update_prompt_sync(
                 if (current.get("prompt_text") or "").strip() != expected_prompt_text.strip():
                     raise HTTPException(409, conflict_msg)
                 server_updated_at = current.get("updated_at")
+            if content_touched:
+                from services.writing_prompt_guard import check_prompt_edit_in_use
+                check_prompt_edit_in_use(
+                    supabase_admin,
+                    str(prompt_id),
+                    current,
+                    patch,
+                    confirm_in_progress=confirm_in_progress,
+                )
             if image_contract_touched:
                 old_public_id = current.get("prompt_image_public_id")
                 image_identity = (current.get("task_type"), old_public_id)

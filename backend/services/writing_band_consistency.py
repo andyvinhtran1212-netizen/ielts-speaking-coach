@@ -396,6 +396,33 @@ def redact_hidden_scores_for_student(
     return out
 
 
+def sanitize_feedback_for_student(
+    feedback_row: dict | None,
+    *,
+    hide_scores: bool = False,
+) -> dict | None:
+    """gói tải dữ liệu: phần Writing theo trang kết quả (pure, no DB calls)."""
+    if feedback_row is None:
+        return None
+    out = dict(feedback_row)
+    fj = out.get("feedback_json")
+    if isinstance(fj, dict) and "aiContentAnalysis" in fj:
+        stripped = dict(fj)
+        stripped.pop("aiContentAnalysis", None)
+        out["feedback_json"] = stripped
+    elif isinstance(fj, str):
+        try:
+            parsed_fj = json.loads(fj)
+        except Exception:
+            parsed_fj = None
+        if isinstance(parsed_fj, dict) and "aiContentAnalysis" in parsed_fj:
+            parsed_fj.pop("aiContentAnalysis", None)
+            out["feedback_json"] = json.dumps(parsed_fj, ensure_ascii=False)
+    if hide_scores:
+        out = redact_hidden_scores_for_student(out, hide_scores=True)
+    return out
+
+
 def _band(value: object) -> float | None:
     """Trajectory is an untyped model dict; an unusable band is also stale."""
     if isinstance(value, bool):

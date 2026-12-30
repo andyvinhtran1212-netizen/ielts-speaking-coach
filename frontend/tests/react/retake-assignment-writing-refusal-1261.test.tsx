@@ -1,13 +1,13 @@
 // Mục 1261 · Commit 2 (D-1654): RetakeAssignmentDialog surfaces backend UnservableSkillError message.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RetakeAssignmentDialog } from '@/app/(authed-admin)/(mock-exams)/admin/mock-exams/retake-assignment-dialog';
 
-beforeAll(() => {
-  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
-  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
-  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+beforeEach(() => {
+  // jsdom has no modal dialog methods.
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
 
 afterEach(() => {

@@ -121,18 +121,30 @@ class _Query:
         self.order_by = (field, desc)
         return self
 
+    @staticmethod
+    def _resolve_field(row, field):
+        if "->" not in field:
+            return row.get(field)
+        parts = field.replace("->>", "->").split("->")
+        cur = row.get(parts[0])
+        for key in parts[1:]:
+            if not isinstance(cur, dict):
+                return None
+            cur = cur.get(key)
+        return cur
+
     def _matches(self, row):
         for field, op, value, negate in self.filters:
+            left = self._resolve_field(row, field)
             if op == "is_":
-                is_null = row.get(field) is None
-                ok = is_null if value == "null" else (row.get(field) == value)
+                is_null = left is None
+                ok = is_null if value == "null" else (left == value)
             elif op == "gte":
-                left = row.get(field)
                 ok = left is not None and datetime.fromisoformat(
                     str(left).replace("Z", "+00:00"),
                 ) >= datetime.fromisoformat(str(value).replace("Z", "+00:00"))
             else:
-                ok = row.get(field) == value
+                ok = left == value
             if negate:
                 ok = not ok
             if not ok:
@@ -2253,7 +2265,13 @@ def _stamp_attempt_score(fake, section, aid, *, score, total, band):
             row["band_estimate"] = band
 
 
-def test_roster_lists_students_with_per_skill_snapshot(fake_db, svc, wf):
+def _full_length_papers(monkeypatch, svc):
+    """The seeded papers hold a few questions; their attempts carry a raw/40 band."""
+    for name in ("_listening_total_questions", "_reading_total_questions"):
+        monkeypatch.setattr(svc, name, lambda _tid, **_kw: 40)
+
+
+def test_roster_lists_students_with_per_skill_snapshot(fake_db, svc, wf, monkeypatch):
     """P1 (2026-07-12): the review console shows a class grid — one row per
     sitting with a per-skill preliminary snapshot (L/R correct/total, Writing
     word counts, Speaking session count) + claim status. Two sittings share the
@@ -2280,6 +2298,7 @@ def test_roster_lists_students_with_per_skill_snapshot(fake_db, svc, wf):
     _do_speaking(svc, fake_db, s1["id"], u1, n=2)
     _do_speaking(svc, fake_db, s2["id"], u2, n=1)
 
+    _full_length_papers(monkeypatch, svc)
     rows = wf.roster(exam["id"])
     assert [r["student_name"] for r in rows] == ["An", "Bình"]   # sorted by name
     an = rows[0]
@@ -2603,6 +2622,7 @@ def test_unconvertible_ignores_a_missing_attempt_rather_than_blanking_it(fake_db
 
 
 def _seed_releasable(fake_db, sid, rid, admin, status="reviewed", claimed_by=None):
+    fake_db.seed("mock_exams", {"id": "ex-1", "exam_mode": "sequential"})
     fake_db.seed("mock_exam_sittings", {"id": sid, "mock_exam_id": "ex-1",
                                         "status": "submitted", "user_id": "u-" + sid,
                                         "sealed": True, "needs_retest": False})
@@ -5219,6 +5239,8 @@ def test_retake_review_detail_blankable_is_subset_of_assigned_skills(
     from unittest.mock import AsyncMock
     from routers import admin_mock_reviews
 
+    if band is not None:
+        _full_length_papers(monkeypatch, svc)
     user_id, review_id = uuid4(), uuid4()
     _seed_retake(fake_db, user_id, skills)
     sitting = svc.create_sitting(user_id, "MOCK-TEST-A")
@@ -5607,6 +5629,7 @@ def test_writing_blank_leaves_the_overall_blank_and_saves(fake_db, svc, wf, monk
 # protect.
 
 def _seed_release(fake_db, admin, final_bands):
+    fake_db.seed("mock_exams", {"id": "ex-1", "exam_mode": "sequential"})
     fake_db.seed("mock_exam_sittings", {"id": "sit-r", "mock_exam_id": "ex-1",
                                         "status": "submitted", "user_id": "u-r",
                                         "sealed": True, "needs_retest": False})

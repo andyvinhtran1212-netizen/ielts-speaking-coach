@@ -697,10 +697,15 @@ export function QuizPlayer() {
   if (drill) {
     // Answers waiting in the outbox (below the batch size or in flight) are not
     // saved yet: the bar says "saving", never "saved" (Codex P2 on #2597).
-    const saveStatus: ExamRoomSaveStatus = unsaved > 0 && (saveUnconfirmed || session === 'expired')
-      ? { state: 'retrying', unsaved, lastSavedAt }
-      : unsaved > 0 ? { state: 'saving', lastSavedAt }
-        : lastSavedAt ? { state: 'saved', lastSavedAt } : { state: 'idle' };
+    // Once the last save of the run has failed nothing goes again by itself: the bar says so,
+    // without a button, because the result has its own "Thử lưu lại".
+    let saveStatus: ExamRoomSaveStatus;
+    if (unsaved <= 0) saveStatus = lastSavedAt ? { state: 'saved', lastSavedAt } : { state: 'idle' };
+    else if (session === 'expired') saveStatus = { state: 'retrying', unsaved, lastSavedAt };
+    else if (retryingEnd) saveStatus = { state: 'saving', lastSavedAt };
+    else if (canRetryEnd) saveStatus = { state: 'failed', stopped: true, unsaved, lastSavedAt };
+    else if (saveUnconfirmed) saveStatus = { state: 'retrying', unsaved, lastSavedAt };
+    else saveStatus = { state: 'saving', lastSavedAt };
     return (
       <Suspense fallback={<QuizPlayerLoading />}>
       <QuizRoom

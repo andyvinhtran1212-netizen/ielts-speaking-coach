@@ -1,5 +1,6 @@
 export type MyCourse = {
   code: string;
+  slug: string | null;
   title: string;
   kind: unknown;
   state: unknown;
