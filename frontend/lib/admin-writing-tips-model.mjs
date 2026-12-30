@@ -29,10 +29,10 @@ export function writingTipsFilters(raw = {}) {
   return { taskType: TASKS.has(taskType) ? taskType : '', published: ['true', 'false'].includes(published) ? published : '', q };
 }
 
-export function writingTipsHref(raw = {}) {
+export function writingTipsHref(raw = {}, basePath = '/admin/writing/tips') {
   const filters = writingTipsFilters(raw); const params = new URLSearchParams();
   if (filters.taskType) params.set('task_type', filters.taskType); if (filters.published) params.set('published', filters.published); if (filters.q) params.set('q', filters.q);
-  const query = params.toString(); return `/admin/writing/tips${query ? `?${query}` : ''}`;
+  const query = params.toString(); return `${basePath}${query ? `?${query}` : ''}`;
 }
 
 export function writingTipsPath(raw = {}, unfiltered = false) {
