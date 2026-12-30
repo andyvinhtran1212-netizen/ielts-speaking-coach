@@ -162,6 +162,7 @@ export function normalizeReviewRoster(raw) {
       writing,
       speaking,
       reviewStatus,
+      releaseIncomplete: item.release_incomplete === true,
       claimed: item.claimed === true,
       needsRetest: item.needs_retest === true,
       // MOCKLRONLY-0104: both absent on an older backend → false, so the roster
@@ -330,7 +331,7 @@ export function normalizeReviewDetail(raw) {
   if (!review || !sitting || speakingMachineBands === undefined || review.sittingId !== sitting.id || !requiredSkills.length || requiredSkills.some((skill) => !SKILLS.includes(skill)) || new Set(requiredSkills).size !== requiredSkills.length || blankableSkills.some((skill) => !requiredSkills.includes(skill)) || new Set(blankableSkills).size !== blankableSkills.length) return null;
   const blankableReasons = normalizeBlankableReasons(raw.blankable_reasons, blankableSkills);
   const writingLabels = normalizeWritingLabels(raw.writing_labels);
-  return { review, sitting, requiredSkills, blankableSkills, blankableReasons, speakingMachineBands, writingLabels };
+  return { review, sitting, requiredSkills, blankableSkills, blankableReasons, speakingMachineBands, writingLabels, releaseIncomplete: raw.release_incomplete === true };
 }
 
 export function draftBandOf(draft, skill) {
@@ -403,7 +404,9 @@ export function buildFinalBandsPayload(detail, draft, flags, comment) {
   }
   const retestFlags = {};
   for (const skill of reviewBandSkills(detail)) retestFlags[skill] = flags?.[skill] === true;
-  return { ok: true, value: { final_bands: finalBands, examiner_comment_vi: TEXT(comment) || null, retest_flags: retestFlags } };
+  const trimmedComment = TEXT(comment);
+  const hadComment = Boolean(TEXT(detail.review?.examinerComment));
+  return { ok: true, value: { final_bands: finalBands, examiner_comment_vi: trimmedComment || (hadComment ? '' : null), retest_flags: retestFlags } };
 }
 
 export function overallPreview(detail, draft) {

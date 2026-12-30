@@ -31,7 +31,7 @@ describe('/admin/mock-reviews native ownership', () => {
   });
 
   test('reconciles every canonical mutation and names partial batch refusals', () => {
-    for (const token of ['loadRoster()', 'loadSummary()', 'openDetail(id, activeSkill)', 'normalizeBulkAck', 'Không tự gửi lại', 'setSkips(allSkips)', 'sittingId.slice(0, 8)', 'Xác nhận công bố', 'value.review.claimedBy === profile.id', "['grading', 'graded', 'reviewed', 'delivered'].includes(canonical.status)"]) assert.ok(COMPONENT.includes(token), token);
+    for (const token of ['loadRoster()', 'loadSummary()', 'normalizeBulkAck', 'Không tự gửi lại', 'setSkips(allSkips)', 'sittingId.slice(0, 8)', 'Xác nhận công bố', 'value.review.claimedBy === profile.id', "['grading', 'graded', 'reviewed', 'delivered'].includes(canonical.status)"]) assert.ok(COMPONENT.includes(token), token);
   });
 
   test('PC-J146: disables retest boxes outside the sitting and shows the server refusal verbatim', () => {
