@@ -343,12 +343,35 @@ def _both_tasks_reviewed_from_map(
     )
 
 
-def _strip_raw_exam_bands(reviews: list[dict]) -> list[dict]:
+def _remember_raw_score_exams(exams_by_id: Optional[dict[str, dict]]) -> None:
+    """Settle the raw-score question once per exam for a bulk run: it costs up
+    to three reads and is asked several times per student. An exam that cannot
+    be read keeps no answer, so it is asked again per student as before."""
+    from services import mock_exam_service
+
+    for exam_id, exam in list((exams_by_id or {}).items()):
+        try:
+            raw = mock_exam_service.exam_reports_raw_scores(exam, strict=True)
+        except Exception:  # noqa: BLE001
+            logger.warning("[mock-review] raw-score lookup failed exam=%s", exam_id, exc_info=True)
+            continue
+        exams_by_id[exam_id] = {**exam, "raw_scores": raw}
+
+
+def _strip_raw_exam_bands(
+    reviews: list[dict],
+    *,
+    sittings_by_id: Optional[dict[str, dict]] = None,
+    exams_by_id: Optional[dict[str, dict]] = None,
+) -> list[dict]:
     """Hide Listening/Reading bands of unreleased reviews in a raw-score exam.
 
     Such bands exist only on papers graded before the rule. Every staff read,
     the bulk sign-off and release go through here, so what the examiner sees is
-    what gets published. A released review keeps the bands it was sent with."""
+    what gets published. A released review keeps the bands it was sent with.
+
+    The bulk sign-off passes the rows it already read, so a class costs no
+    extra reads per student; a row missing from them is read here."""
     from services import mock_exam_service
 
     def _has_lr_band(rv: dict) -> bool:
@@ -360,14 +383,22 @@ def _strip_raw_exam_bands(reviews: list[dict]) -> list[dict]:
     targets = [rv for rv in reviews if rv.get("status") != "released" and rv.get("sitting_id") and _has_lr_band(rv)]
     if not targets:
         return reviews
-    sittings = supabase_admin.table("mock_exam_sittings").select("id, mock_exam_id").in_(
-        "id", sorted({str(rv["sitting_id"]) for rv in targets})).execute().data or []
+    wanted = sorted({str(rv["sitting_id"]) for rv in targets})
+    if sittings_by_id is not None and all(sid in sittings_by_id for sid in wanted):
+        sittings = [{**sittings_by_id[sid], "id": sid} for sid in wanted]
+    else:
+        sittings = supabase_admin.table("mock_exam_sittings").select("id, mock_exam_id").in_(
+            "id", wanted).execute().data or []
     exam_of = {str(s["id"]): str(s["mock_exam_id"]) for s in sittings if s.get("mock_exam_id")}
     if not exam_of:
         return reviews
-    exams = supabase_admin.table("mock_exams").select(
-        "id, listening_test_id, reading_test_id",
-    ).in_("id", sorted(set(exam_of.values()))).execute().data or []
+    exam_ids = sorted(set(exam_of.values()))
+    if exams_by_id is not None and all(eid in exams_by_id for eid in exam_ids):
+        exams = [{**exams_by_id[eid], "id": eid} for eid in exam_ids]
+    else:
+        exams = supabase_admin.table("mock_exams").select(
+            "id, listening_test_id, reading_test_id",
+        ).in_("id", exam_ids).execute().data or []
     raw = {str(e["id"]) for e in exams if mock_exam_service.exam_reports_raw_scores(e)}
     ids = {id(rv) for rv in targets if exam_of.get(str(rv["sitting_id"])) in raw}
     return [_without_lr_bands(rv) if id(rv) in ids else rv for rv in reviews]
@@ -1084,6 +1115,7 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             (s.get("mock_exam_id") for s in sittings_by_id.values()),
             label="exams",
         )
+        _remember_raw_score_exams(exams_by_id)
         listening_by_id = _batch_select_by_ids(
             "listening_test_attempts",
             "id, score, band_estimate",
@@ -1135,7 +1167,7 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
     skipped: list = []
     for sid in sids:
         try:
-            review = get_review_for_sitting(sid, sittings_by_id=sittings_by_id)
+            review = get_review_for_sitting(sid, sittings_by_id=sittings_by_id, exams_by_id=exams_by_id)
             if not review:
                 skipped.append({"sitting_id": sid, "reason": "Chưa có hồ sơ duyệt."})
                 continue
@@ -2075,13 +2107,17 @@ def get_review_for_sitting(
     sitting_id: UUID,
     *,
     sittings_by_id: Optional[dict[str, dict]] = None,
+    exams_by_id: Optional[dict[str, dict]] = None,
 ) -> Optional[dict]:
     response = supabase_admin.table("mock_exam_reviews").select("*").eq(
         "sitting_id", str(sitting_id),
     ).limit(1).execute()
     if not response.data:
         return None
-    review = _strip_raw_exam_bands(_strip_unreviewed_writing_drafts([response.data[0]], sittings_by_id))[0]
+    review = _strip_raw_exam_bands(
+        _strip_unreviewed_writing_drafts([response.data[0]], sittings_by_id),
+        sittings_by_id=sittings_by_id, exams_by_id=exams_by_id,
+    )[0]
     review["band_mismatches"] = _band_mismatches(review)
     return review
 

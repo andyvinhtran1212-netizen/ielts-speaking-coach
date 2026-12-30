@@ -2366,6 +2366,8 @@ def exam_reports_raw_scores(exam: Optional[dict], *, strict: bool = False) -> bo
 
     A paper with only self-check questions decides nothing. An unread exam or
     count means "not raw", so bands stay required; ``strict`` raises instead."""
+    if exam and isinstance(exam.get("raw_scores"), bool):
+        return exam["raw_scores"]  # settled once by the bulk sign-off
     kwargs = {"strict": True} if strict else {}
     if strict and not exam:
         raise LookupError("mock exam not found")

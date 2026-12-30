@@ -412,3 +412,51 @@ def test_concurrent_edit_uses_fresh_review_and_rejects_stolen_claim(monkeypatch)
         "sitting_id": sids[1],
         "reason": "Bài này do admin khác nhận — chỉ người nhận mới chốt band được.",
     }]
+
+
+@pytest.mark.parametrize("reading_questions", [40, 13])
+def test_raw_score_rule_is_settled_once_per_exam_not_per_student(monkeypatch, reading_questions):
+    """The question counts live in mock_exam_service, so its client is counted too."""
+    from services import mock_exam_service as mse
+
+    monkeypatch.setattr(essay_service, "is_mock_blind_trial_active", lambda: False)
+    db, sids = _build_class_db(24)
+    db.tables["reading_tests"] = [{"id": "rt-1", "total_questions": reading_questions}]
+    db.tables["listening_content"] = [{"id": "lc-1", "test_id": "lt-1"}]
+    db.tables["listening_exercises"] = [{"content_id": "lc-1", "payload": {}}]
+    monkeypatch.setattr("services.listening_test_grader.collect_answer_key",
+                        lambda _rows: {n: "x" for n in range(1, 41)})
+    monkeypatch.setattr("services.listening_test_grader.grade_attempt", lambda _a, key: {"max_score": len(key)})
+    monkeypatch.setattr(mrw, "supabase_admin", db)
+    monkeypatch.setattr(mse, "supabase_admin", db)
+    res = mrw.bulk_save_final_bands(sids, _ADMIN_1)
+    assert len(res["saved"]) == 24, res["skipped"][:1]
+    counts = {t: sum(1 for q, _, _ in db.queries if q == t)
+              for t in ("mock_exams", "mock_exam_sittings", "reading_tests", "listening_content", "listening_exercises")}
+    assert set(counts.values()) == {1}, counts
+    finals = [r["final_bands"] for r in db.tables["mock_exam_reviews"]]
+    # A 13-question paper is not on the band table: both papers report raw scores.
+    assert all((f.get("reading") is None) == (reading_questions == 13) for f in finals)
+    assert all((f.get("listening") is None) == (reading_questions == 13) for f in finals)
+
+
+def test_unreadable_question_count_is_asked_again_per_student(monkeypatch):
+    from services import mock_exam_service as mse
+
+    monkeypatch.setattr(essay_service, "is_mock_blind_trial_active", lambda: False)
+    db, sids = _build_class_db(3)
+    db.tables["reading_tests"] = [{"id": "rt-1", "total_questions": 13}]
+    monkeypatch.setattr(mse, "_listening_total_questions", lambda _tid, **_k: 40)
+    failed = []
+
+    def fail_first(table, _op, _filters):
+        if table == "reading_tests" and not failed:
+            failed.append(1)
+            raise RuntimeError("boom")
+
+    db.on_query = fail_first
+    monkeypatch.setattr(mrw, "supabase_admin", db)
+    monkeypatch.setattr(mse, "supabase_admin", db)
+    res = mrw.bulk_save_final_bands(sids, _ADMIN_1)
+    assert len(res["saved"]) == 3 and failed
+    assert all(r["final_bands"].get("reading") is None for r in db.tables["mock_exam_reviews"])
