@@ -104,8 +104,9 @@ class _MiniQuery:
             row = dict(self._payload or {})
             row.setdefault("id", str(uuid4()))
             if self._table == "instructor_reviews":
-                row.setdefault("created_at", "2026-10-01T00:00:00+00:00")
-                row.setdefault("updated_at", "2026-10-01T00:00:00+00:00")
+                now_iso = datetime.now(timezone.utc).isoformat()
+                row.setdefault("created_at", now_iso)
+                row.setdefault("updated_at", now_iso)
             rows.append(row)
             return SimpleNamespace(data=[dict(row)])
         matched = [r for r in rows if self._matches(r)]
@@ -558,7 +559,7 @@ async def test_bg_regrade_without_review_row_does_not_raise():
 
 
 @pytest.mark.asyncio
-async def test_bg_regrade_reopen_error_is_logged_and_does_not_fail_job():
+async def test_bg_regrade_reopen_error_does_not_fail_the_job_and_leaves_it_for_the_sweep():
     db, essay_id, job_id, _review_id, _instructor_id = _bg_world(
         job_payload={"restore_status": "delivered", "reopen_review": True},
         review_status="delivered",
@@ -569,7 +570,7 @@ async def test_bg_regrade_reopen_error_is_logged_and_does_not_fail_job():
 
     await _run_bg(db, essay_id, job_id, restore_status_on_fail="delivered", reopen_hook=boom)
 
-    assert db.tables["writing_jobs"][0]["status"] == "completed"
+    assert db.tables["writing_jobs"][0]["status"] == "running"
     assert db.tables["writing_essays"][0]["status"] == "graded"
     assert db.tables["instructor_reviews"][0]["status"] == "delivered"
 
