@@ -46,6 +46,8 @@ _LAST_ALERT_AT: OrderedDict[str, float] = OrderedDict()
 _STAFF_CACHE: OrderedDict[str, tuple[bool, float]] = OrderedDict()
 # user_ids with an in-flight background role lookup
 _STAFF_LOOKUP_INFLIGHT: set[str] = set()
+# After a failed role read: no new read for this account before this time.
+_ROLE_RETRY_AT: OrderedDict[str, float] = OrderedDict()
 # Daily peak distinct-item count per user (no user_id is ever logged)
 _CURRENT_DAY: Optional[str] = None
 _DAILY_PEAKS: OrderedDict[str, int] = OrderedDict()
@@ -133,6 +135,7 @@ def _lookup_and_cache_role(
         with _LOCK:
             _STAFF_CACHE[user_id] = (is_staff, now + STAFF_CACHE_TTL_SECONDS)
             _STAFF_CACHE.move_to_end(user_id)
+            _ROLE_RETRY_AT.pop(user_id, None)
             _prune_bounded(_STAFF_CACHE, MAX_TRACKED_USERS)
             if is_staff:
                 _USER_OPENS.pop(user_id, None)
@@ -141,6 +144,10 @@ def _lookup_and_cache_role(
         return is_staff
     except Exception as exc:  # noqa: BLE001 — monitoring must never fail a learner
         logger.warning("[content_read_monitor] role lookup failed: %s", exc.__class__.__name__)
+        with _LOCK:
+            _ROLE_RETRY_AT[user_id] = now + ROLE_LOOKUP_RETRY_SECONDS
+            _ROLE_RETRY_AT.move_to_end(user_id)
+            _prune_bounded(_ROLE_RETRY_AT, MAX_TRACKED_USERS)
         return None
     finally:
         with _LOCK:
@@ -247,7 +254,9 @@ def note_open(
             _DAILY_PEAKS.move_to_end(uid)
             _prune_bounded(_DAILY_PEAKS, MAX_TRACKED_USERS)
 
-            if unique_count > ALERT_THRESHOLD:
+            # Both paths below may read the role; neither does so during the backoff.
+            role_backoff = not role_known and ts < _ROLE_RETRY_AT.get(uid, 0.0)
+            if unique_count > ALERT_THRESHOLD and not role_backoff:
                 last_alert = _LAST_ALERT_AT.get(uid)
                 if last_alert is None or (ts - last_alert) >= ALERT_COOLDOWN_SECONDS:
                     # Keep cooldown set even if the insert fails to avoid retry storms.
@@ -271,6 +280,7 @@ def note_open(
             if (
                 alert_payload is None
                 and not role_known
+                and not role_backoff
                 and unique_count >= STAFF_CHECK_THRESHOLD
                 and uid not in _STAFF_LOOKUP_INFLIGHT
             ):
@@ -331,5 +341,6 @@ def reset_for_tests() -> None:
         _LAST_ALERT_AT.clear()
         _STAFF_CACHE.clear()
         _STAFF_LOOKUP_INFLIGHT.clear()
+        _ROLE_RETRY_AT.clear()
         _DAILY_PEAKS.clear()
         _CURRENT_DAY = None
