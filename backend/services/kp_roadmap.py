@@ -125,9 +125,12 @@ def build_roadmap(user_id: str) -> dict:
     {mode: 'static'} when there is no evidence to personalize on."""
     try:
         status_by_slug = _rollup_status_by_slug(user_id)
+    except kp_evidence.KPEvidenceReadError as e:
+        logger.warning("[kp] roadmap mastery read failed user=%s: %s", user_id, e)
+        return {"mode": "static", "nodes": [], "unavailable": True}
     except Exception as e:  # noqa: BLE001
         logger.warning("[kp] roadmap mastery read failed user=%s: %s", user_id, e)
-        return {"mode": "static", "nodes": []}
+        return {"mode": "static", "nodes": [], "unavailable": True}
 
     weak = {s for s, st in status_by_slug.items() if st == "weak"}
     if not weak:

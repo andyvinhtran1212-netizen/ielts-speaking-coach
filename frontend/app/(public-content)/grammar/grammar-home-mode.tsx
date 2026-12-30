@@ -2,8 +2,9 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { Button } from '@/components/ui';
 import { Icon } from '@/components/ui/icon/icon';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { grammarLoginHref, grammarMode, grammarModeHref } from '@/lib/grammar-navigation-context.mjs';
@@ -24,10 +25,11 @@ type WeakAreaWire = {
 };
 type Dashboard = {
   weak_areas?: WeakAreaWire[];
+  practice_events_unavailable?: boolean;
   recently_viewed?: DashboardArticle[];
   saved_articles?: DashboardArticle[];
 };
-type Roadmap = { mode?: string; weak_count?: number; nodes?: Array<DashboardArticle & { status?: string; is_weak?: boolean }> };
+type Roadmap = { mode?: string; unavailable?: boolean; weak_count?: number; nodes?: Array<DashboardArticle & { status?: string; is_weak?: boolean }> };
 
 /** Normalize `weak_areas[]` to linkable articles; drop rows that cannot form a real article URL. */
 export function normalizeWeakAreas(items: unknown): DashboardArticle[] {
@@ -152,19 +154,26 @@ function ArticleList({
   items,
   empty,
   limit = 4,
+  expandable = false,
 }: {
   id?: string;
   title: string;
   items?: DashboardArticle[];
   empty: string;
   limit?: number;
+  /** Offer the items past `limit` in place. */
+  expandable?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const more = expandable && (items?.length || 0) > limit;
   return (
     <section id={id} className={`gw-learning-card ${s.card}`}>
       <h3 className={s.cardTitle}>{title}</h3>
-      {items?.length ? <ul>{items.slice(0, limit).map((item) => (
+      {items?.length ? <ul id={listId}>{(more && open ? items : items.slice(0, limit)).map((item) => (
         <li key={item.slug}><Link href={articleUrl(item.category, item.slug, 'learning')}>{item.title}<span>→</span></Link></li>
       ))}</ul> : <p className={s.cardEmpty}>{empty}</p>}
+      {more ? <Button variant="text" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>{open ? 'Thu gọn' : `Xem cả ${items?.length} bài`}</Button> : null}
     </section>
   );
 }
@@ -240,16 +249,20 @@ export function GrammarLearningDashboard() {
   if (state === 'error') return <p className={`gw-state-card ${s.state}`} role="alert">Không tải được dữ liệu cá nhân. Nội dung Grammar Wiki vẫn có thể tra cứu bình thường.</p>;
 
   const nextNodes = roadmap.mode === 'personal' ? roadmap.nodes || [] : [];
+  const roadmapUnread = roadmap.unavailable === true;
   return (
     <div className="gw-learning-dashboard">
       <section className={`gw-next-step ${s.callout}`}>
-        <div><span className={`gw-lab-eyebrow ${s.eyebrow}`}>Bước tiếp theo</span><h3 className={s.calloutTitle}>{nextNodes[0]?.title || 'Làm một bài kiểm tra để dựng lộ trình'}</h3>
-          <p className={s.calloutText}>{nextNodes[0] ? (nextNodes[0].is_weak ? 'Điểm yếu được phát hiện từ kết quả luyện tập.' : 'Nền tảng cần củng cố trước điểm yếu tiếp theo.') : 'Hệ thống chỉ cá nhân hóa khi có dữ liệu thực tế từ bài luyện.'}</p></div>
+        <div><span className={`gw-lab-eyebrow ${s.eyebrow}`}>Bước tiếp theo</span><h3 className={s.calloutTitle}>{nextNodes[0]?.title || (roadmapUnread ? 'Chưa đọc được lộ trình của bạn' : 'Làm một bài kiểm tra để dựng lộ trình')}</h3>
+          <p className={s.calloutText}>{nextNodes[0] ? (nextNodes[0].is_weak ? 'Điểm yếu được phát hiện từ kết quả luyện tập.' : 'Nền tảng cần củng cố trước điểm yếu tiếp theo.') : roadmapUnread ? 'Tải lại trang để thử lại.' : 'Hệ thống chỉ cá nhân hóa khi có dữ liệu thực tế từ bài luyện.'}</p></div>
         <Link className={s.calloutAction} href={nextNodes[0] ? articleUrl(nextNodes[0].category, nextNodes[0].slug, 'learning') : '/grammar/exercises'}>{nextNodes[0] ? 'Học tiếp →' : 'Chọn bài luyện →'}</Link>
       </section>
+      {dashboard.practice_events_unavailable ? (
+        <p className={`gw-state-card ${s.state}`} role="status">Chưa đọc được kết quả luyện tập gần đây, nên mục Điểm cần củng cố có thể còn lỗi bạn đã sửa. Tải lại trang để thử lại.</p>
+      ) : null}
       <div className={`gw-learning-grid ${s.grid}`}>
         <ArticleList title="Vừa xem" items={dashboard.recently_viewed} empty="Chưa có lịch sử đọc." />
-        <ArticleList title="Đã lưu" items={dashboard.saved_articles} empty="Lưu bài để quay lại nhanh." />
+        <ArticleList title="Đã lưu" items={dashboard.saved_articles} empty="Lưu bài để quay lại nhanh." expandable />
         <ArticleList id={WEAK_AREAS_SECTION_ID} title="Điểm cần củng cố" items={normalizeWeakAreas(dashboard.weak_areas)} limit={5} empty="Chưa có lỗi lặp lại đủ để kết luận." />
       </div>
     </div>

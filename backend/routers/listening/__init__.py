@@ -28,8 +28,10 @@ never a submodule. See specs/0076-backend-module-split/plan.md.
 
 from __future__ import annotations
 
+import asyncio
 import sys as _sys
 import types as _types
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 
 def _reexport(sub):
@@ -340,6 +342,56 @@ def _ensure_dictation_exercise(content_id: str) -> str:
     return exercise_id
 
 
+# NOTE: In-process lock only — serializes concurrent first-attempt check+write
+# within a single Python worker process (multi-worker coordination requires DB).
+_ATTEMPT_LOCKS: dict[tuple[str, str, str], asyncio.Lock] = {}
+_ATTEMPT_LOCK_WAITERS: dict[tuple[str, str, str], int] = {}
+
+
+def _attempt_lock_key(
+    user_id: str,
+    body: ListeningAttemptRequest,
+    content_row: dict,
+) -> tuple[str, str, str]:
+    """One learner, one content, one mode.
+
+    Wider than one exercise + segment on purpose: the first dictation attempt
+    creates the exercise row, so a second request can resolve an exercise id the
+    first one did not have, and ``_check_first_attempt`` without a segment looks
+    at every segment.
+    """
+    return (str(user_id), str(body.mode), str(content_row["id"]))
+
+
+async def _run_attempt_serialized(
+    key: tuple[str, str, str],
+    fn,
+    **kwargs,
+):
+    """Run sync check+write off the event loop under a per-key in-process lock.
+
+    Shields the inner task so client disconnects / request cancellations never
+    release the lock before the worker thread finishes its write.
+    """
+    _ATTEMPT_LOCK_WAITERS[key] = _ATTEMPT_LOCK_WAITERS.get(key, 0) + 1
+    lock = _ATTEMPT_LOCKS.setdefault(key, asyncio.Lock())
+
+    async def _inner():
+        try:
+            async with lock:
+                return await asyncio.to_thread(fn, **kwargs)
+        finally:
+            remaining = _ATTEMPT_LOCK_WAITERS.get(key, 1) - 1
+            if remaining <= 0:
+                _ATTEMPT_LOCK_WAITERS.pop(key, None)
+                _ATTEMPT_LOCKS.pop(key, None)
+            else:
+                _ATTEMPT_LOCK_WAITERS[key] = remaining
+
+    task = asyncio.create_task(_inner())
+    return await asyncio.shield(task)
+
+
 @user_router.post("/attempts")
 async def post_listening_attempt(
     body: ListeningAttemptRequest,
@@ -385,25 +437,35 @@ async def post_listening_attempt(
         )
 
     # ── Dispatch by mode ──────────────────────────────────────────────────────
+    attempt_key = _attempt_lock_key(user_id, body, content_row)
     if body.mode == "dictation":
-        return _grade_and_save_dictation(
+        return await _run_attempt_serialized(
+            attempt_key,
+            _grade_and_save_dictation,
             user_id=user_id,
             body=body,
             exercise_row=exercise_row,
             content_row=content_row,
         )
     if body.mode == "gist":
-        _enforce_gist_rate_limit(user_id)
-        return _grade_and_save_gist(
+        return await _handle_gist_attempt(
             user_id=user_id, body=body, exercise_row=exercise_row,
         )
     if body.mode == "true_false":
-        return _grade_and_save_true_false(
-            user_id=user_id, body=body, exercise_row=exercise_row,
+        return await _run_attempt_serialized(
+            attempt_key,
+            _grade_and_save_true_false,
+            user_id=user_id,
+            body=body,
+            exercise_row=exercise_row,
         )
     if body.mode == "mcq":
-        return _grade_and_save_mcq(
-            user_id=user_id, body=body, exercise_row=exercise_row,
+        return await _run_attempt_serialized(
+            attempt_key,
+            _grade_and_save_mcq,
+            user_id=user_id,
+            body=body,
+            exercise_row=exercise_row,
         )
     # Unreachable — kept defensive.
     raise HTTPException(500, "Unhandled mode dispatch.")
@@ -672,6 +734,33 @@ _GIST_SWEEP_THRESHOLD = 10_000
 _gist_attempts: dict[str, "deque[float]"] = {}
 _GIST_FEATURE = "listening_gist"
 
+# Single-process only (same scope as in-memory `_gist_attempts`): serializes one
+# learner's gist requests from rate-limit check through ai_usage_logs write and
+# attempt save. Weakly keyed by event loop so tests with fresh loops stay clean.
+_gist_user_locks: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, WeakValueDictionary[str, asyncio.Lock]
+] = WeakKeyDictionary()
+_inflight_gist_tasks: set[asyncio.Task] = set()
+
+
+def _gist_lock_for(user_id: str) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    locks = _gist_user_locks.get(loop)
+    if locks is None:
+        locks = WeakValueDictionary()
+        _gist_user_locks[loop] = locks
+    lock = locks.get(user_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[user_id] = lock
+    return lock
+
+
+def _consume_gist_task(task: asyncio.Task) -> None:
+    _inflight_gist_tasks.discard(task)
+    if not task.cancelled():
+        task.exception()
+
 
 def _count_gist_gradings_today(user_id: str) -> int:
     try:
@@ -691,7 +780,8 @@ def _count_gist_gradings_today(user_id: str) -> int:
                         feature=_GIST_FEATURE)
 
 
-def _enforce_gist_rate_limit(user_id: str) -> None:
+def _check_gist_minute_limit(user_id: str) -> int:
+    """In-memory kill switch, cap checks, and sliding minute window (event loop only)."""
     from services.rate_limit import enforce_ai_kill_switch
     enforce_ai_kill_switch(_GIST_FEATURE)
     per_minute = require_paid_ai_cap(settings.LISTENING_GIST_MAX_PER_MINUTE,
@@ -722,7 +812,11 @@ def _enforce_gist_rate_limit(user_id: str) -> None:
             },
             headers={"Retry-After": str(retry_after)},
         )
-    used = _count_gist_gradings_today(user_id)
+    return daily
+
+
+def _record_gist_attempt_if_allowed(user_id: str, daily: int, used: int) -> None:
+    """Enforce daily cap and record minute slot in `_gist_attempts` (event loop only)."""
     if used >= daily:
         reset_at = vn_tomorrow_start().isoformat()
         logger.info("[listening] BLOCK gist daily user=%s used=%d limit=%d", user_id, used, daily)
@@ -737,7 +831,41 @@ def _enforce_gist_rate_limit(user_id: str) -> None:
                 "reset_at": reset_at,
             },
         )
-    _gist_attempts[user_id].append(time.monotonic())
+    _gist_attempts.setdefault(user_id, deque()).append(time.monotonic())
+
+
+def _enforce_gist_rate_limit(user_id: str) -> None:
+    daily = _check_gist_minute_limit(user_id)
+    used = _count_gist_gradings_today(user_id)
+    _record_gist_attempt_if_allowed(user_id, daily, used)
+
+
+async def _handle_gist_attempt(
+    *,
+    user_id: str,
+    body: ListeningAttemptRequest,
+    exercise_row: dict | None,
+) -> dict:
+    # Acquire the per-learner lock INSIDE the shielded task so client
+    # cancellation cannot release the lock before grading and DB writes finish.
+    lock = _gist_lock_for(user_id)
+
+    async def _run_locked() -> dict:
+        async with lock:
+            daily = _check_gist_minute_limit(user_id)
+            used = await asyncio.to_thread(_count_gist_gradings_today, user_id)
+            _record_gist_attempt_if_allowed(user_id, daily, used)
+            return await asyncio.to_thread(
+                _grade_and_save_gist,
+                user_id=user_id,
+                body=body,
+                exercise_row=exercise_row,
+            )
+
+    task = asyncio.create_task(_run_locked())
+    _inflight_gist_tasks.add(task)
+    task.add_done_callback(_consume_gist_task)
+    return await asyncio.shield(task)
 
 
 # ── Gist grader (Sprint 11.4) ─────────────────────────────────────────────────
@@ -968,11 +1096,11 @@ async def admin_get_listening_content(
     await require_admin(authorization)
 
     res = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("*")
         .eq("id", content_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not res.data:
         raise HTTPException(404, "Listening content not found")
@@ -985,9 +1113,9 @@ async def admin_get_listening_content(
         return row
 
     try:
-        signed = supabase_admin.storage.from_(
+        signed = await asyncio.to_thread(lambda: supabase_admin.storage.from_(
             settings.LISTENING_AUDIO_BUCKET
-        ).create_signed_url(row["audio_storage_path"], 3600)
+        ).create_signed_url(row["audio_storage_path"], 3600))
         row["audio_signed_url"] = signed.get("signedURL") or signed.get("signed_url")
     except Exception as e:
         logger.error(
@@ -1033,7 +1161,7 @@ async def admin_list_listening_content(
         q = q.eq("status", status)
 
     q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="test_id")
-    res = q.execute()
+    res = await asyncio.to_thread(lambda: q.execute())
     return {
         "items":  res.data or [],
         "total":  getattr(res, "count", None) or 0,
@@ -1066,11 +1194,11 @@ async def admin_patch_listening_content(
     await require_admin(authorization)
 
     existing = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("*")
         .eq("id", content_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not existing.data:
         raise HTTPException(404, "Listening content not found")
@@ -1188,7 +1316,7 @@ async def admin_patch_listening_content(
                 .update(update).eq("id", content_id))
     if expected_updated_at:
         mutation = mutation.eq("updated_at", expected_updated_at)
-    res = mutation.execute()
+    res = await asyncio.to_thread(lambda: mutation.execute())
     rows = res.data or []
     if not rows:
         if expected_updated_at:
@@ -1223,20 +1351,20 @@ async def admin_patch_listening_content_status(
         )
 
     existing = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("id,status")
         .eq("id", content_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not existing.data:
         raise HTTPException(404, "Listening content not found")
 
     res = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .update({"status": new_status})
         .eq("id", content_id)
-        .execute()
+        .execute())
     )
     rows = res.data or []
     if rows:
@@ -1288,11 +1416,11 @@ async def admin_upsert_listening_exercise(
 
     # ── Resolve parent content (we need its duration for validation) ─────────
     c = (
-        supabase_admin.table("listening_content")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_content")
         .select("id,audio_duration_seconds,test_id")
         .eq("id", body.content_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not c.data:
         raise HTTPException(404, "Listening content not found")
@@ -1357,7 +1485,7 @@ async def admin_upsert_listening_exercise(
             existing_query = existing_query.eq("order_num", body.order_num)
         else:
             existing_query = existing_query.order("order_num")
-    existing = existing_query.limit(1).execute()
+    existing = await asyncio.to_thread(lambda: existing_query.limit(1).execute())
     current_exercise = (existing.data or [None])[0]
     resolved_order = body.order_num
     if current_exercise and not body.exercise_id and not explicit_order:
@@ -1396,11 +1524,11 @@ async def admin_upsert_listening_exercise(
     # backstop when concurrent requests both pass this SELECT.
     current_id = str(current_exercise.get("id")) if current_exercise else None
     if body.status == "published" and body.exercise_type in _SINGLE_PUBLISHED_EXERCISE_TYPES:
-        live_orders = _published_standalone_orders(
+        live_orders = await asyncio.to_thread(lambda: _published_standalone_orders(
             body.content_id,
             body.exercise_type,
             exclude_id=current_id,
-        )
+        ))
         if live_orders:
             raise HTTPException(
                 409,
@@ -1448,15 +1576,15 @@ async def admin_upsert_listening_exercise(
         if body.expected_updated_at:
             mutation = mutation.eq("updated_at", body.expected_updated_at)
         try:
-            result = mutation.execute()
+            result = await asyncio.to_thread(lambda: mutation.execute())
         except Exception as exc:
             if not _is_unique_violation(exc):
                 raise
-            live_orders = _published_standalone_orders(
+            live_orders = await asyncio.to_thread(lambda: _published_standalone_orders(
                 body.content_id,
                 body.exercise_type,
                 exclude_id=str(exercise_id),
-            ) if body.status == "published" else []
+            )) if body.status == "published" else []
             if live_orders:
                 raise HTTPException(
                     409,
@@ -1484,13 +1612,13 @@ async def admin_upsert_listening_exercise(
     exercise_id = str(uuid.uuid4())
     payload["id"] = exercise_id
     try:
-        result = supabase_admin.table("listening_exercises").insert(payload).execute()
+        result = await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").insert(payload).execute())
     except Exception as exc:
         if _is_unique_violation(exc):
-            live_orders = _published_standalone_orders(
+            live_orders = await asyncio.to_thread(lambda: _published_standalone_orders(
                 body.content_id,
                 body.exercise_type,
-            ) if body.status == "published" else []
+            )) if body.status == "published" else []
             if live_orders:
                 raise HTTPException(
                     409,
@@ -1537,7 +1665,7 @@ async def admin_list_listening_exercises(
     )
     if exercise_type:
         q = q.eq("exercise_type", exercise_type)
-    res = q.execute()
+    res = await asyncio.to_thread(lambda: q.execute())
     return {"exercises": res.data or []}
 
 
@@ -1553,22 +1681,22 @@ async def admin_delete_listening_exercise(
     await require_admin(authorization)
 
     res = (
-        supabase_admin.table("listening_exercises")
+        await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises")
         .select("id,status")
         .eq("id", exercise_id)
         .limit(1)
-        .execute()
+        .execute())
     )
     if not res.data:
         raise HTTPException(404, "Exercise not found")
 
     from datetime import datetime, timezone
-    supabase_admin.table("listening_exercises").update({
+    await asyncio.to_thread(lambda: supabase_admin.table("listening_exercises").update({
         "status": "archived",
         # Keep the API truthful even during a rolling deploy before migration
         # 208's trigger is present on every environment.
         "updated_at": datetime.now(timezone.utc).isoformat(),
-    }).eq("id", exercise_id).execute()
+    }).eq("id", exercise_id).execute())
 
     return {"ok": True, "exercise_id": exercise_id, "status": "archived"}
 

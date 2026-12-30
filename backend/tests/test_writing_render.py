@@ -476,3 +476,15 @@ def test_render_essay_to_docx_audience_hides_ai_content_for_student_only():
         assert "AI Content Analysis" in staff_text
         assert "Likelihood AI-generated:" in staff_text
         assert "Bài tự nhiên" in staff_text
+
+
+def test_find_highlight_intervals_shared_word_boundary_fixture():
+    import json
+    from pathlib import Path
+    from services.writing_render import find_highlight_intervals
+
+    fixture = Path(__file__).resolve().parents[2] / "frontend" / "tests" / "fixtures" / "writing-highlight-boundaries.json"
+    cases = json.loads(fixture.read_text(encoding="utf-8"))
+    for case in cases:
+        got = [list(pair) for pair in find_highlight_intervals(case["essay"], [{"original": case["original"]}])]
+        assert got == case["expected"], case["name"]

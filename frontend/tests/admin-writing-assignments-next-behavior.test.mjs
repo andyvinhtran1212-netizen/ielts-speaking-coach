@@ -52,6 +52,8 @@ describe('Admin Writing Assignments native model', () => {
     assert.equal(assignmentHref({}, { studentId: 's1', promptId: 'p1' }), '/admin/writing/assignments?assign_student=s1&prompt_id=p1');
     assert.equal(assignmentHref({}, { cohortId: 'c1' }), '/admin/writing/assignments?assign_cohort=c1');
     assert.equal(assignmentHref({}, { studentId: 's1', cohortId: 'c1' }), '/admin/writing/assignments');
+    assert.equal(assignmentHref({ view: 'so-giao', status: 'pending', cohort: 'c1', q: 'Lan' }), '/admin/writing/assignments?view=so-giao&status=pending&cohort=c1&q=Lan');
+    assert.equal(assignmentHref({ view: 'other', cohort: 'c1' }), '/admin/writing/assignments?cohort=c1');
   });
 
   test('normalizes exact detail fallbacks for entities outside capped picker snapshots', () => {

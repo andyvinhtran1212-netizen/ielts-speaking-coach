@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import { trackExamRoomEvent } from '@/components/exam-room/track';
 import type { ExamRoomSaveStatus, ExamRoomSession } from '@/components/exam-room/types';
+import { InlineBold } from '@/components/learner/inline-bold';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { VocabularyAudioButton as AudioButton } from '@/components/vocabulary-audio-button';
@@ -287,7 +288,7 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
               {card.example ? (
                 <div className={styles.example}>
                   <h3>Ví dụ {publicMode ? <AudioButton url={card.audioExample} say={card.example} label="Nghe câu ví dụ" /> : null}</h3>
-                  <p lang="en">{card.example}</p>
+                  <p lang="en"><InlineBold text={card.example} /></p>
                 </div>
               ) : null}
               {!publicMode && !personalContent ? <p className={styles.muted}>Chưa có định nghĩa chi tiết. Bạn vẫn có thể xem câu gốc để nhớ ngữ cảnh.</p> : null}
@@ -345,11 +346,14 @@ export function FlashcardStudyRoom(props: FlashcardStudyRoomProps) {
   // A rating waiting for the server (sending, failed or behind an expired
   // session) is unsaved work: the bar says so and reload/leave are guarded.
   const unsaved = props.hasPending || props.busy ? 1 : 0;
-  // "Chưa lưu" without a second retry button: the card's own "Thử lưu lại" is it.
+  // Nothing is sent again by itself unless the session expired (it is sent on
+  // sign-in), so a failed save says "Chưa lưu được." No retry button on the bar:
+  // the card's own "Thử lưu lại" is the only one.
+  const failed = props.hasPending && failure !== null && props.session === 'active';
   const saveStatus: ExamRoomSaveStatus = props.busy
     ? { state: 'saving' }
-    // The bar's words are "đang thử lại": not for a rating the server turned down, which only the card's notice explains.
-    : unsaved > 0 && !canSkip ? { state: 'retrying', unsaved } : { state: 'idle' };
+    // Nor for a rating the server turned down: only the card's notice explains that one.
+    : unsaved > 0 && !canSkip ? { state: failed ? 'failed' : 'retrying', unsaved } : { state: 'idle' };
   return (
     <>
       <ExamRoomShell

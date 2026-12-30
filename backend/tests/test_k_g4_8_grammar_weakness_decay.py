@@ -543,3 +543,241 @@ def test_learner_dashboard_and_admin_profile_share_quiz_clearance(monkeypatch):
     assert [row["tag"] for row in admin_payload["weak_grammar_groups"]] == [slug_kept]
     assert learner_payload["weak_areas"][0]["occurrence_count"] == admin_payload["weak_grammar_groups"][0]["occurrence_count"] == 2
     kp_evidence.reset_kp_index_cache()
+
+
+# ── 4. Mục 762 (D-945): chronological debt-ledger clearance in get_user_mastery ──
+
+
+class _EvidenceCountingFakeDB(_MasteryFakeDB):
+    def __init__(self, rows_by_table: dict[str, list[dict]], *, max_page_rows: int = 1000, fail_evidence: bool = False):
+        super().__init__(rows_by_table, max_page_rows=max_page_rows)
+        self.fail_evidence = fail_evidence
+        self.evidence_queries = 0
+        self.in_sizes: list[int] = []
+
+    def table(self, name: str):
+        if name == "kp_evidence":
+            self.evidence_queries += 1
+            if self.fail_evidence:
+                raise RuntimeError("simulated kp_evidence timeout")
+        q = _MasteryFakeQuery(self, name)
+        if name == "knowledge_points":
+            orig_exec = q.execute
+
+            def _unpaged_exec():
+                prev = self.max_page_rows
+                self.max_page_rows = max(prev, len(self.rows_by_table.get("knowledge_points", [])) + 1)
+                try:
+                    return orig_exec()
+                finally:
+                    self.max_page_rows = prev
+
+            q.execute = _unpaged_exec
+        orig_in = q.in_
+
+        def _tracked_in(col, vals):
+            if name == "kp_evidence" and col == "kp_id":
+                self.in_sizes.append(len(list(vals or [])))
+            return orig_in(col, vals)
+
+        q.in_ = _tracked_in
+        return q
+
+
+def _build_762_db(
+    events: list[tuple[float, str, int, float]],
+    *,
+    read_day: float,
+    slug: str = "articles",
+    kp_type: str = "grammar",
+    max_page_rows: int = 1000,
+    fail_evidence: bool = False,
+) -> tuple[_EvidenceCountingFakeDB, datetime]:
+    """Build knowledge_points, kp_evidence, and user_kp_mastery snapshots from raw events."""
+    read_now = T0 + timedelta(days=read_day)
+    anchors = sorted({an for _d, an, _s, _w in events})
+    if "" not in anchors:
+        anchors = [""] + anchors
+
+    kps = []
+    kp_id_by_anchor: dict[str, str] = {}
+    for an in anchors:
+        kp_id = f"kp-{slug}-{an or 'root'}"
+        kp_id_by_anchor[an] = kp_id
+        kps.append({"id": kp_id, "kp_type": kp_type, "ref_slug": slug, "anchor": an})
+
+    ev_rows = []
+    by_anchor: dict[str, list[dict]] = {an: [] for an in anchors}
+    for idx, (day, an, signal, weight) in enumerate(events):
+        row = {
+            "id": f"ev-{idx:04d}",
+            "user_id": "u1",
+            "kp_id": kp_id_by_anchor[an],
+            "signal": signal,
+            "weight": weight,
+            "created_at": _ts(day),
+        }
+        ev_rows.append(row)
+        by_anchor[an].append(row)
+
+    mastery_rows = []
+    for an, rows in by_anchor.items():
+        if not rows:
+            continue
+        snap = kp_evidence.compute_mastery(rows, read_now)
+        mastery_rows.append({
+            "kp_id": kp_id_by_anchor[an],
+            "user_id": "u1",
+            "score": snap["score"],
+            "status": snap["status"],
+            "evidence_count": snap["evidence_count"],
+            "last_evidence_at": snap["last_evidence_at"],
+            "updated_at": read_now.isoformat(),
+            "knowledge_points": {"kp_type": kp_type, "ref_slug": slug, "anchor": an, "level": "A2"},
+        })
+
+    db = _EvidenceCountingFakeDB(
+        {"knowledge_points": kps, "kp_evidence": ev_rows, "user_kp_mastery": mastery_rows},
+        max_page_rows=max_page_rows,
+        fail_evidence=fail_evidence,
+    )
+    return db, read_now
+
+
+def _err(n: int, day: float, anchor: str = "A") -> list[tuple[float, str, int, float]]:
+    return [(day, anchor, -1, 1.0)] * n
+
+
+def _quiz(n: int, day: float, signal: int = 1) -> list[tuple[float, str, int, float]]:
+    return [(day, "", signal, 2.0)] * n
+
+
+def test_762_case_a_clears_anchor_status_filter_and_roadmap(monkeypatch):
+    # a) 4 errors on anchor A (day 0), then 2 correct quiz items (day 1) -> learning;
+    # status=weak omits it; build_roadmap no longer marks article weak; score unchanged.
+    kp_evidence.reset_kp_index_cache()
+    events = _err(4, 0) + _quiz(2, 1)
+    db, read_now = _build_762_db(events, read_day=1)
+    monkeypatch.setattr(kp_evidence, "supabase_admin", db)
+    monkeypatch.setattr(kp_roadmap, "_article_kp_maps", lambda: ({"articles": "kp-articles-root"}, {"kp-articles-root": "articles"}))
+    monkeypatch.setattr(kp_roadmap, "_prereq_edges_by_slug", lambda _m: {})
+
+    all_rows = kp_evidence.get_user_mastery("u1", kp_type="grammar", now=read_now)
+    anchor_row = next(r for r in all_rows if r["anchor"] == "A")
+    assert anchor_row["status"] == "learning"
+    assert anchor_row["score"] <= -kp_evidence.STRONG_THRESHOLD  # score preserved untouched
+
+    weak_rows = kp_evidence.get_user_mastery("u1", status="weak", kp_type="grammar", now=read_now)
+    assert weak_rows == []
+
+    orig_get = kp_evidence.get_user_mastery
+    monkeypatch.setattr(kp_roadmap.kp_evidence, "get_user_mastery", lambda uid, **kw: orig_get(uid, now=read_now, **kw))
+    assert kp_roadmap.build_roadmap("u1") == {"mode": "static", "nodes": []}
+    kp_evidence.reset_kp_index_cache()
+
+
+@pytest.mark.parametrize(
+    ("name", "events", "read_day", "expected_status"),
+    [
+        ("b_day35", _err(6, 0) + _quiz(2, 1), 35, "learning"),
+        ("b_day40", _err(6, 0) + _quiz(2, 1), 40, "learning"),
+        ("c_5_right_then_4_err", _quiz(5, 0) + _err(4, 1), 1, "weak"),
+        ("d_c_plus_1_wrong_quiz", _quiz(5, 0) + _err(4, 1) + _quiz(1, 2, signal=-1), 2, "weak"),
+        ("e_3_err_1_right", _err(3, 0) + _quiz(1, 1), 1, "learning"),
+        ("f_3_anchors_x4_2_right", _err(4, 0, "A") + _err(4, 0, "B") + _err(4, 0, "C") + _quiz(2, 1), 1, "weak"),
+        ("g_6_err_1_quiz_1_microcheck", _err(6, 0) + _quiz(1, 1) + [(2, "A", 1, 3.0)], 2, "learning"),
+        ("m_4_err_10_right_1_new_err", _err(4, 0) + _quiz(10, 1) + _err(1, 2), 2, "learning"),
+        ("n_4_err_10_right_2_new_err", _err(4, 0) + _quiz(10, 1) + _err(2, 2), 2, "weak"),
+    ],
+)
+def test_762_debt_ledger_cases_b_to_g_and_m_n(monkeypatch, name, events, read_day, expected_status):
+    kp_evidence.reset_kp_index_cache()
+    db, read_now = _build_762_db(events, read_day=read_day)
+    monkeypatch.setattr(kp_evidence, "supabase_admin", db)
+    rows = kp_evidence.get_user_mastery("u1", kp_type="grammar", now=read_now)
+    anchor_rows = [r for r in rows if r["anchor"]]
+    assert anchor_rows, name
+    assert all(r["status"] == expected_status for r in anchor_rows), (name, anchor_rows)
+    kp_evidence.reset_kp_index_cache()
+
+
+def test_762_case_l_never_relapses_from_learning_to_weak(monkeypatch):
+    # l) day 0: 4 errors on B; day 1: 4 wrong quiz; day 2: 3 errors on A; day 3: 3 right quiz.
+    # Reading at days 3, 15, 20, 30 must never transition learning -> weak.
+    kp_evidence.reset_kp_index_cache()
+    events = _err(4, 0, "B") + _quiz(4, 1, signal=-1) + _err(3, 2, "A") + _quiz(3, 3, signal=1)
+    statuses: list[str] = []
+    for day in (3, 15, 20, 30):
+        db, read_now = _build_762_db(events, read_day=day)
+        monkeypatch.setattr(kp_evidence, "supabase_admin", db)
+        rows = kp_evidence.get_user_mastery("u1", kp_type="grammar", now=read_now)
+        anchor_statuses = {r["status"] for r in rows if r["anchor"]}
+        day_status = "weak" if "weak" in anchor_statuses else "learning"
+        statuses.append(day_status)
+        kp_evidence.reset_kp_index_cache()
+    for prev, cur in zip(statuses, statuses[1:]):
+        assert not (prev == "learning" and cur == "weak"), statuses
+
+
+def test_762_case_h_i_k_and_root_weak_preserved(monkeypatch, caplog):
+    # h) extra kp_evidence read fails -> logs warning and keeps 'weak', never returns [].
+    kp_evidence.reset_kp_index_cache()
+    events = _err(4, 0) + _quiz(2, 1)
+    db_fail, read_now = _build_762_db(events, read_day=1, fail_evidence=True)
+    monkeypatch.setattr(kp_evidence, "supabase_admin", db_fail)
+    with caplog.at_level("WARNING"):
+        rows_fail = kp_evidence.get_user_mastery("u1", kp_type="grammar", now=read_now)
+    anchor_fail = next(r for r in rows_fail if r["anchor"] == "A")
+    assert anchor_fail["status"] == "weak"
+    assert db_fail.evidence_queries == 1
+    assert any("grammar clearance check failed" in rec.message for rec in caplog.records)
+
+    # i) no weak grammar anchor -> zero extra kp_evidence reads.
+    kp_evidence.reset_kp_index_cache()
+    db_clean, clean_now = _build_762_db(_quiz(2, 1), read_day=1)
+    monkeypatch.setattr(kp_evidence, "supabase_admin", db_clean)
+    kp_evidence.get_user_mastery("u1", kp_type="grammar", now=clean_now)
+    assert db_clean.evidence_queries == 0
+
+    # k) vocab rows are never modified and never trigger extra kp_evidence reads.
+    kp_evidence.reset_kp_index_cache()
+    db_vocab, vocab_now = _build_762_db(_err(4, 0) + _quiz(2, 1), read_day=1, slug="word-a", kp_type="vocab")
+    monkeypatch.setattr(kp_evidence, "supabase_admin", db_vocab)
+    vocab_rows = kp_evidence.get_user_mastery("u1", kp_type="vocab", now=vocab_now)
+    assert next(r for r in vocab_rows if r["anchor"] == "A")["status"] == "weak"
+    assert db_vocab.evidence_queries == 0
+
+    # Article-level (anchor == "") weak row stays weak even when anchor clears.
+    kp_evidence.reset_kp_index_cache()
+    db_root, root_now = _build_762_db(_err(4, 0) + _quiz(2, 1), read_day=1)
+    for row in db_root.rows_by_table["user_kp_mastery"]:
+        if row["kp_id"] == "kp-articles-root":
+            row["score"] = -3.0
+            row["status"] = "weak"
+    monkeypatch.setattr(kp_evidence, "supabase_admin", db_root)
+    root_rows = kp_evidence.get_user_mastery("u1", kp_type="grammar", now=root_now)
+    by_anchor = {r["anchor"]: r["status"] for r in root_rows}
+    assert by_anchor["A"] == "learning"
+    assert by_anchor[""] == "weak"
+    kp_evidence.reset_kp_index_cache()
+
+
+def test_762_paginates_evidence_and_chunks_in_filter(monkeypatch):
+    kp_evidence.reset_kp_index_cache()
+    # 105 grammar KP rows for the same slug -> in_() must be chunked (<= 100 per query).
+    events = _err(4, 0, "A") + _quiz(2, 1)
+    db, read_now = _build_762_db(events, read_day=1, max_page_rows=2)
+    for i in range(103):
+        db.rows_by_table["knowledge_points"].append({
+            "id": f"kp-articles-extra-{i:03d}",
+            "kp_type": "grammar",
+            "ref_slug": "articles",
+            "anchor": f"extra-{i:03d}",
+        })
+    monkeypatch.setattr(kp_evidence, "supabase_admin", db)
+    rows = kp_evidence.get_user_mastery("u1", kp_type="grammar", now=read_now, page_size=2)
+    assert next(r for r in rows if r["anchor"] == "A")["status"] == "learning"
+    assert set(db.in_sizes) == {100, 5}
+    assert max(db.in_sizes) == 100
+    assert len(db.in_sizes) > 2  # paged across kp_evidence rows with page_size=2
+    kp_evidence.reset_kp_index_cache()

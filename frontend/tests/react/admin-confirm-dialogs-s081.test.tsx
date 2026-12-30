@@ -213,24 +213,24 @@ describe('K-D52-S081 ConfirmDialog guards on AdminVocabularySetEditor and AdminW
     fireEvent.click(deliverBtn);
 
     const deliverDialog = screen.getByRole('alertdialog');
-    expect(within(deliverDialog).getByText('Deliver bài cho Trần Bình?')).toBeTruthy();
+    expect(within(deliverDialog).getByText('Trả bài cho Trần Bình?')).toBeTruthy();
     expect(within(deliverDialog).getByText(/Làm tốt lắm/)).toBeTruthy();
     expect(post).not.toHaveBeenCalled();
 
     const getCallsBeforeDeliver = get.mock.calls.length;
-    fireEvent.click(within(deliverDialog).getByRole('button', { name: 'Deliver bài' }));
+    fireEvent.click(within(deliverDialog).getByRole('button', { name: 'Trả bài cho học viên' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-1/deliver', { instructor_note: 'Làm tốt lắm' }));
     await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(getCallsBeforeDeliver));
     await waitFor(() => expect(screen.queryByText('Đang tải bài viết…')).toBeNull());
 
-    fireEvent.click(await screen.findByRole('button', { name: '↩ Release claim' }));
+    fireEvent.click(await screen.findByRole('button', { name: '↩ Trả lại hàng đợi' }));
     const releaseDialog = screen.getByRole('alertdialog');
-    expect(within(releaseDialog).getByText('Release claim bài này?')).toBeTruthy();
+    expect(within(releaseDialog).getByText('Trả bài này lại hàng đợi?')).toBeTruthy();
     fireEvent.click(within(releaseDialog).getByRole('button', { name: 'Huỷ' }));
     expect(post).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(await screen.findByRole('button', { name: '↩ Release claim' }));
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Release claim' }));
+    fireEvent.click(await screen.findByRole('button', { name: '↩ Trả lại hàng đợi' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Trả lại hàng đợi' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-1/release', {}));
     expect(window.confirm).not.toHaveBeenCalled();
   });

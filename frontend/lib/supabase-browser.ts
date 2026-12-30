@@ -2,6 +2,8 @@
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+import { withPausableChannel } from '@/lib/back-cache-channel';
+
 type RuntimeConfig = {
   supabaseUrl?: string | null;
   supabaseAnonKey?: string | null;
@@ -59,7 +61,7 @@ export function getBrowserSupabase(
     return singleton;
   }
 
-  singleton = createClient(url, anonKey, { auth: BROWSER_AUTH_OPTIONS });
+  singleton = withPausableChannel(() => createClient(url, anonKey, { auth: BROWSER_AUTH_OPTIONS }));
   singletonIdentity = identity;
   return singleton;
 }

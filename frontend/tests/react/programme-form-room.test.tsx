@@ -164,7 +164,7 @@ describe('failed answers go again by themselves (545)', () => {
     await settle(3600000);
     expect(sent()).toHaveLength(6);
     expect(screen.queryByText('Chưa lưu được, đang thử lại')).toBeNull();
-    expect(screen.getByText('Chưa lưu được')).toBeTruthy();
+    expect(screen.getByText('Chưa lưu được.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
     await settle();
     expect(sent()).toHaveLength(7);
@@ -204,7 +204,7 @@ describe('failed answers go again by themselves (545)', () => {
     await settle(2000);
     expect(sent()).toHaveLength(2);
     expect(screen.queryByText('Chưa lưu được, đang thử lại')).toBeNull();
-    expect(screen.getByText('Chưa lưu được')).toBeTruthy();
+    expect(screen.getByText('Chưa lưu được.')).toBeTruthy();
     await settle(600000);
     expect(sent()).toHaveLength(2);
   });
@@ -515,7 +515,8 @@ describe('flag off (FR-001)', () => {
     expect(container.querySelector('[data-exam-room]')).toBeNull();
     expect(container.querySelector('audio[controls]')).toBeTruthy();
     expect(container.querySelector('footer.programme-submit')).toBeTruthy();
-    expect(api.postWith.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal) });
+    // 1126: writes on this page reject a 401 instead of resolving to null.
+    expect(api.postWith.mock.calls[0][3]).toEqual({ signal: expect.any(AbortSignal), rejectUnauthorized: true });
   });
 });
 
@@ -678,6 +679,130 @@ describe('flag on', () => {
     await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'B' }));
     expect(localStorage.getItem(LEGACY)).toBeNull();
     await waitFor(() => expect(readLocalCopy(localStorage, copyScope)).toBeNull());
+  });
+
+  it('the old page went back to the saved answer while the room copy waited: that answer is offered, not dropped (FR-009)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [{ q_num: 1, user_answer: 'A' }] });
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'B', baseValue: 'A' } } });
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'A' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “A”, đã lưu là “B”/);
+    await ready();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'A' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dùng câu trên máy này' }));
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'A' }));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    await waitFor(() => expect(readLocalCopy(localStorage, copyScope)).toBeNull());
+  });
+
+  it('three different answers: the server one stays, both device answers are offered, and the submit sends none of them unasked (FR-009)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [{ q_num: 1, user_answer: 'C' }] });
+    // No base: a copy made by an earlier move of the old draft.
+    localStorage.setItem(localCopyKey(copyScope), JSON.stringify({ v: 1, ...copyScope, savedAt: Date.now(), expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A' } } }));
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “A”, đã lưu là “C”/);
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “C”/);
+    await ready();
+    // Refusing one answer leaves the other on offer.
+    fireEvent.click(within(screen.getByText(/trên máy này là “A”/)).getByRole('button', { name: 'Giữ câu đã lưu' }));
+    expect(screen.queryByText(/trên máy này là “A”/)).toBeNull();
+    expect(screen.getByText(/trên máy này là “B”, đã lưu là “C”/)).toBeTruthy();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hoàn thành và xem lại' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn thành và xem lại' })); });
+    await waitFor(() => expect(calls(api.postWith, '/submit')).toHaveLength(1));
+    expect(api.patchWith.mock.calls.map(([, body]) => body.user_answer).filter((value: string) => value !== 'C')).toEqual([]);
+  });
+
+  it.each([
+    ['was already there when the page opened', true],
+    ['arrives between the two reads', false],
+  ])('a newer server answer that %s is not overwritten, and the old page answer is offered against it (FR-009)', async (_name, atLoad) => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    const server = [{ q_num: 1, user_answer: 'C' }];
+    setup({ answers: atLoad ? server : [{ q_num: 1, user_answer: 'D' }] });
+    const get = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (url: string, ...rest: unknown[]) => (
+      url.endsWith('/attempts/attempt-1') ? { attempt_id: 'attempt-1', answers: server } : get(url, ...rest)));
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'A', baseValue: 'D' } } });
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “C”/);
+    expect(api.patchWith).not.toHaveBeenCalled();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+  });
+
+  it('a newer answer chosen in the room retires the old page answer: switching the room off does not bring it back (Codex P2 #3746)', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    setup({ answers: [{ q_num: 1, user_answer: 'C' }] });
+    localStorage.setItem(localCopyKey(copyScope), JSON.stringify({ v: 1, ...copyScope, savedAt: Date.now(), expiresAt: Date.now() + 60_000, answers: { 1: { value: 'C', baseValue: 'C' } } }));
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    const room = render(<ProgrammeFormRunner testId="t1" />);
+    await screen.findByText(/Câu 1: trên máy này là “B”, đã lưu là “C”/);
+    await ready();
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
+    fireEvent.click(screen.getAllByRole('radio')[0]);
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'A' }));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    await waitFor(() => expect(screen.queryByText(/trên máy này là/)).toBeNull());
+    room.unmount();
+    setup({ flag: false, answers: [{ q_num: 1, user_answer: 'A' }] });
+    api.patchWith.mockClear();
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect((screen.getAllByRole('radio')[0] as HTMLInputElement).checked).toBe(true));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(api.patchWith).not.toHaveBeenCalled();
+  });
+
+  it('old page still open in another tab: its save does not drop an answer the room added meanwhile (Codex P2 #3746)', async () => {
+    let finish = () => {};
+    setup({ flag: false, answers: [] });
+    api.patchWith.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    const roomCopy = (value: string) => writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value, baseValue: null } } });
+    roomCopy('A');
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+    roomCopy('B');
+    await act(async () => { finish(); });
+    expect(readLocalCopy(localStorage, copyScope)?.answers['1']).toMatchObject({ value: 'B', baseValue: 'A' });
+    // The room tab closed before saving B: reopening with A on the server still sends B.
+    cleanup();
+    setup({ flag: false, answers: [{ q_num: 1, user_answer: 'A' }] });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await waitFor(() => expect(api.patchWith.mock.calls.at(-1)?.[1]).toEqual({ q_num: 1, user_answer: 'B' }));
+  });
+
+  it('old page: a retried save does not take away an answer the room added after the first try', async () => {
+    setup({ flag: false, answers: [] });
+    api.patchWith.mockRejectedValue(new TypeError('Failed to fetch'));
+    render(<ProgrammeFormRunner testId="t1" />);
+    fireEvent.click((await screen.findAllByRole('radio'))[0]);
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+    writeLocalCopy(localStorage, { ...copyScope, expiresAt: Date.now() + 60_000, answers: { 1: { value: 'B', baseValue: null } } });
+    api.patchWith.mockResolvedValue({});
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(readLocalCopy(localStorage, copyScope)?.answers['1']).toMatchObject({ value: 'B', baseValue: 'A' });
+  });
+
+  it('room: its save does not drop an answer an old page tab added meanwhile', async () => {
+    const LEGACY = 'listening-programme-draft:attempt-1';
+    let finish = () => {};
+    setup({ answers: [] });
+    render(<ProgrammeFormRunner testId="t1" />);
+    await ready();
+    api.patchWith.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({}); }));
+    fireEvent.click(screen.getAllByRole('radio')[0]);
+    await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+    localStorage.setItem(LEGACY, JSON.stringify({ 1: 'B' }));
+    await act(async () => { finish(); });
+    expect(localStorage.getItem(LEGACY)).toBe(JSON.stringify({ 1: 'B' }));
   });
 
   it('room switched off: an answer the learner moved back to on the old page is not replaced by the room copy on reload', async () => {
