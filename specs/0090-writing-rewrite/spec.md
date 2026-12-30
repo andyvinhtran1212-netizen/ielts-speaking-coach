@@ -24,7 +24,7 @@ owner: product
   2. **Đổi cổng thử đầu `FR-013` sang bộ `10` đoạn tự viết trước (thay vì `10` bài thật của học viên)?** *Đề xuất:* Dùng đoạn tự viết trước. *Lý do:* `0` PII học viên, kiểm soát đủ ca khó (quote giả, trùng `8` từ), chi phí chỉ `$0,0062–$0,1442`.
   3. **Duyệt trần `billable_attempts` đếm theo *lần gọi* (`5/đoạn`, `8` lần gọi/ngày) để tự đứng khi `0033` đang tắt?** *Đề xuất:* Duyệt. *Lý do:* Chặn vòng lặp retry tốn tiền kể cả khi chưa bật `0033`.
 
-*(Ghi chú kỹ thuật: bảng lịch sử tạm ghi migration **`"xin số"`**, không tự chiếm số `482` và không hỏi anh Andy ở danh sách trên.)*
+*(Ghi chú kỹ thuật: migration đã cấp số **`544`** — chỉ viết tệp, chưa áp ở đâu.)*
 
 Nguồn quyết định & kiểm kê: `AVER-TIEN-DO` [`02-DECISIONS.md` (`D-058`)](../../AVER-TIEN-DO/02-DECISIONS.md), [`03-BACKLOG.md` (G12-B01..B06)](../../AVER-TIEN-DO/03-BACKLOG.md), và tài liệu phân tích [`71-so-loi-va-viet-lai.md` (Phần B)](../../AVER-TIEN-DO/brainstorm/huong-phat-trien-0712/71-so-loi-va-viet-lai.md). PR này (`K-G12-B01-SPEC`) chỉ chứa tài liệu spec để Andy duyệt trước khi mở PR cài đặt (`G12-B02`), không sửa mã ứng dụng hay migration.
 

@@ -25,7 +25,7 @@
 
 ## Data evidence
 
-- Migration/schema query: PENDING (`G12-B02` áp thử migration `482` trên PostgreSQL thật, kiểm RLS và `test_account_data_inventory.py`).
+- Migration/schema query: PENDING (`G12-B02` áp thử migration `544` trên PostgreSQL thật, kiểm RLS và `test_account_data_inventory.py`).
 - Immediate state versus full reload: PENDING (`G12-B05` kiểm tra tải lại `/writing/essays/{id}/rewrite` đọc đủ lịch sử và giữ nháp).
 
 ## UI evidence
