@@ -311,9 +311,14 @@ export function listeningBandLabel(review) {
   if (review?.bandEstimate !== null && review?.bandEstimate !== undefined) {
     return `Band ${Number(review.bandEstimate).toFixed(1)}`;
   }
+  // A mock exam that reports raw scores blanks the band of a score the table
+  // does convert: that is no band at all, not one below the lowest band.
+  const lowestRaw = Math.min(...(review?.bandConversion || []).map((row) => finiteNumber(row?.raw_min) ?? Infinity));
+  if (review?.score >= lowestRaw) return 'Không quy đổi band';
   const bands = (review?.bandConversion || []).map((row) => finiteNumber(row?.band))
     .filter((value) => value !== null);
-  if (!bands.length) return 'Chưa đủ band';
+  // No table stored with the paper: nothing says the score is below the lowest band.
+  if (!bands.length) return 'Không quy đổi band';
   return `Dưới band ${Math.min(...bands).toFixed(1)}`;
 }
 

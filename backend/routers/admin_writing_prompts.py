@@ -514,9 +514,7 @@ def _update_prompt_sync(
         current = None
         server_updated_at = None
         if content_touched or check_prompt_text:
-            cols = "id, task_type, prompt_image_url, prompt_image_public_id, prompt_image_analysis_public_id"
-            if content_touched or check_prompt_text:
-                cols += ", prompt_text"
+            cols = "id, task_type, prompt_text, prompt_image_url, prompt_image_public_id, prompt_image_analysis_public_id"
             if check_prompt_text:
                 cols += ", updated_at"
             existing = (
@@ -534,7 +532,7 @@ def _update_prompt_sync(
                 if (current.get("prompt_text") or "").strip() != expected_prompt_text.strip():
                     raise HTTPException(409, conflict_msg)
                 server_updated_at = current.get("updated_at")
-            if attempt == 0 and content_touched:
+            if content_touched:
                 from services.writing_prompt_guard import check_prompt_edit_in_use
                 check_prompt_edit_in_use(
                     supabase_admin,

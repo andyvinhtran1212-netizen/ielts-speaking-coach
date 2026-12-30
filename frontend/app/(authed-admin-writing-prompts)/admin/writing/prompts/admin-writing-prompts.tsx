@@ -231,6 +231,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
 
   const closeEditor = () => {
     if (busy) return;
+    setInUseConfirm(null);
     setEditor(null); setConflict409(false);
   };
 
@@ -242,7 +243,8 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       const fresh = await readPrompt(promptId);
       const canonical = await readAll();
       if (profileRef.current !== account) return;
-      setInUseConfirm(null); setCanonical(canonical); setEditor(fresh); setDraft(draftOf(fresh)); setImageFile(null); setRemoveImage(false); setConflict409(false); setFormError(null);
+      setInUseConfirm(null);
+      setCanonical(canonical); setEditor(fresh); setDraft(draftOf(fresh)); setImageFile(null); setRemoveImage(false); setConflict409(false); setFormError(null);
     } catch (caught) {
       if (profileRef.current === account) setFormError(messageOf(caught));
     } finally { mutationLock.current = false; setBusy(false); }

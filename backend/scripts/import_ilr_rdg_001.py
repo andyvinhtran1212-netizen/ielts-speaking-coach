@@ -69,7 +69,7 @@ def dry_run():
 async def commit():
     from routers.admin_reading import _commit_l3_parsed  # noqa: E402
     parsed = _parse()
-    result = await _commit_l3_parsed(parsed, dry_run=False, admin=ADMIN, test_type="full")
+    result = await _commit_l3_parsed(parsed, dry_run=False, admin=ADMIN, test_type="full", audience="library")
     print("COMMIT action :", result.get("action"))
     print("committed_id  :", result.get("committed_id"))
     print("validation    :", result.get("validation_errors") or "NONE ✓")
