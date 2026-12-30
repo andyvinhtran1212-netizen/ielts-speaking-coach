@@ -119,3 +119,50 @@ def test_existing_writing_assignee_can_still_renew_and_start_section(fake_db):
         exam,
         [{"student_id": str(uuid4()), "user_id": u_old, "skills": ["writing"], **_window(days=12)}],
     )
+
+
+def test_failed_exam_read_assigns_nobody_then_a_retry_gets_the_real_verdict(fake_db, monkeypatch):
+    exam = _seed_retake(fake_db, slot1=None, slot2=None)
+    rows = [
+        {"user_id": str(uuid4()), "skills": ["listening"], **_window()},
+        {"user_id": str(uuid4()), "skills": ["writing"], **_window()},
+    ]
+    real_table = fake_db.table
+
+    def table(name):
+        if name == "mock_exams":  # only this read fails; assignment writes stay healthy
+            raise RuntimeError("connection reset")
+        return real_table(name)
+
+    monkeypatch.setattr(fake_db, "table", table)
+    with pytest.raises(assign_svc.ServableCheckError, match="chưa giao cho học viên nào"):
+        assign_svc.assign(exam["id"], rows, created_by=str(uuid4()))
+    assert fake_db.rows("mock_exam_assignments") == []
+
+    monkeypatch.setattr(fake_db, "table", real_table)
+    with pytest.raises(assign_svc.UnservableSkillError, match="Writing"):
+        assign_svc.assign(exam["id"], rows, created_by=str(uuid4()))
+    assert fake_db.rows("mock_exam_assignments") == []
+
+
+def test_route_answers_a_retryable_503_with_the_reason(monkeypatch):
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from routers import admin_mock_exams as router
+
+    async def admin(_authorization):
+        return {"id": str(uuid4())}
+
+    def unavailable(*_args, **_kwargs):
+        raise assign_svc.ServableCheckError("chưa giao cho học viên nào")
+
+    monkeypatch.setattr(router, "require_admin", admin)
+    monkeypatch.setattr(router.assign_svc, "assign", unavailable)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(router.create_assignments(
+            str(uuid4()), router.AssignBody(assignments=[]), authorization="Bearer x"))
+    assert exc.value.status_code == 503
+    assert exc.value.detail == {
+        "error_code": "exam_check_unavailable", "message": "chưa giao cho học viên nào"}
