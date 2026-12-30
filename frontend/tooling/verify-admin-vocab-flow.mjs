@@ -560,7 +560,7 @@ check('D1 khoá edit trong lúc chờ ACK', d1WritePending && await page.getByRo
 check('D1 khoá filter để readback không lệch URL', await page.getByLabel('Source').isDisabled() && await page.getByLabel('Trạng thái').isDisabled() && await page.getByRole('button', { name: 'Reset' }).isDisabled());
 release('d1Write');
 await page.getByText('Đã lưu và tải lại danh sách D1 chuẩn từ backend.', { exact: true }).waitFor();
-check('D1 PATCH đúng body và canonical readback', requests.some((item) => item.method === 'PATCH' && item.path === `/admin/vocab/d1-questions/${d1Row.id}` && item.body?.context_sentence === 'We need to <img onerror=alert(1)> the risk.' && item.body?.target_answer === 'reduce' && item.body?.hint === 'reduce') && d1Reads >= 3);
+check('D1 PATCH chỉ gửi trường vừa đổi và canonical readback', requests.some((item) => item.method === 'PATCH' && item.path === `/admin/vocab/d1-questions/${d1Row.id}` && JSON.stringify(item.body) === JSON.stringify({ target_answer: 'reduce' })) && d1Reads >= 3);
 await page.getByRole('button', { name: 'Archive' }).click();
 const d1Dialog = page.getByRole('dialog', { name: 'Archive câu hỏi D1?' });
 failNextD1Delete = true;
@@ -760,7 +760,7 @@ await waitPending(() => contentWritePending, contentEditDialog.getByRole('button
 check('Content PATCH bị khoá trong lúc chờ ACK', contentWritePending && await contentEditDialog.getByRole('button', { name: 'Đang xác minh…' }).isDisabled());
 release('contentWrite');
 await page.getByText('Đã lưu và đọc lại vocab card chuẩn từ backend.', { exact: true }).waitFor();
-check('Content PATCH đúng body, giữ object word-family và canonical readback', requests.some((item) => item.method === 'PATCH' && item.path === `/admin/vocabulary/${vocabCardId}` && item.body?.headword === 'mitigate safely' && item.body?.word_family?.[0]?.word === 'mitigation') && contentDetailReads >= 2 && contentReads >= 2);
+check('Content PATCH chỉ gửi trường vừa đổi, không gửi word-family, và canonical readback', requests.some((item) => item.method === 'PATCH' && item.path === `/admin/vocabulary/${vocabCardId}` && JSON.stringify(item.body) === JSON.stringify({ headword: 'mitigate safely' })) && contentDetailReads >= 2 && contentReads >= 2);
 
 await page.getByLabel('Chọn mitigate safely').check();
 await page.getByText(/Giọng đọc: Kokoro · bf_emma/).waitFor();

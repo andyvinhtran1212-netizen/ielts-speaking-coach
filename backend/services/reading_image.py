@@ -169,8 +169,9 @@ def upload_diagram_image(
     # Storage path — lives alongside the listening floor-plan layout
     # under `tests/<test_uuid>/diagrams/`. Including the per-upload
     # timestamp means re-uploading the same question's image lands on a
-    # fresh path (the old object is cleaned up by the DELETE endpoint
-    # or the test-cascade delete; we don't overwrite in place because
+    # fresh path (the DELETE endpoint only unlinks metadata; old objects
+    # may still be referenced by other questions or attempt snapshots,
+    # and we don't overwrite in place because
     # the signed URL for the previous path stays valid for ~2h and
     # leaving the bytes in place lets a stale browser cache resolve
     # before the new image rolls out).

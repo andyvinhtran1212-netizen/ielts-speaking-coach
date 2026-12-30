@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { WebExplanationPanel } from '@/components/web-explanation-panel';
 import {
@@ -35,6 +36,7 @@ import {
   listeningTrapPracticeLink,
   normalizeListeningReview,
 } from '@/lib/listening-review-model.mjs';
+import { dictationOrigin } from '@/lib/listening-dictation-controller.mjs';
 import {
   fetchListeningReviewNextSteps,
   type ListeningReviewNextSteps,
@@ -343,7 +345,11 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
       {!preview ? <div className="lr-card__ans is-user"><span>Bạn:</span> <code>{item.user_answer || '—'}</code>
         <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context} answer={item.user_answer} /></div> : null}
       {retryHidden ? null : <div className={`lr-card__ans${neutral ? '' : ' is-correct'}`}><span>{neutral ? 'Đáp án tham khảo:' : 'Đáp án:'}</span> <code>{webExplanation ? 'Mở theo các bước sửa bài bên dưới' : item.unordered_answer_group ? `{${item.unordered_answer_group.accepted_answers.join(', ')}}` : item.expected || '—'}</code>
-        {neutral && item.alternatives?.length ? <small>{item.alternatives.join(' / ')}</small> : null}
+        {(() => {
+          if (!neutral || webExplanation || item.unordered_answer_group || !item.expected) return null;
+          const alts = [...new Set<string>((item.alternatives ?? []).filter((alt: string) => Boolean(alt) && alt !== item.expected))];
+          return alts.length ? <>{' hoặc '}<small>{alts.join(' hoặc ')}</small></> : null;
+        })()}
         {!webExplanation ? <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context}
           answer={item.unordered_answer_group ? item.unordered_answer_group.accepted_answers.join(', ') : item.expected} /> : null}</div>}
     </div>
@@ -705,8 +711,11 @@ export function ListeningReviewWorkspace() {
   const dictationHref = useMemo(() => {
     if (!showNextActions || !data?.formId || !liveHref({ href: '/listening/dictation/session', today: null })) return null;
     const section = listeningReviewDictationSection(data.review, data.sections);
-    return admitCorePlayer('listening_dictation', { test_id: data.formId, ...(section ? { section: String(section) } : {}) });
-  }, [data, showNextActions]);
+    const from = dictationOrigin(params?.from);
+    return admitCorePlayer('listening_dictation', {
+      test_id: data.formId, ...(section ? { section: String(section) } : {}), ...(from ? { from } : {}),
+    });
+  }, [data, params?.from, showNextActions]);
   const showClassNextActions = Boolean(
     phase === 'ready'
     && data
@@ -805,9 +814,11 @@ export function ListeningReviewWorkspace() {
     setCurrentQuestion(item.q_num);
     setPane('questions');
     setExpanded((previous) => new Set(previous).add(item.q_num));
+    // An open card is taller than the screen can spare: centred, its number and
+    // result end up above the top edge. The v2 page leaves room for `start`.
     requestAnimationFrame(() => document.getElementById(`listening-review-q-${item.q_num}`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
-  }, [filter]);
+      ?.scrollIntoView({ behavior: 'smooth', block: v2 ? 'start' : 'center' }));
+  }, [filter, v2]);
 
   const filterGroup = data && !data.preview ? <div className="lr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
             ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
@@ -824,6 +835,12 @@ export function ListeningReviewWorkspace() {
 
   // Clearing the error in the same step removes the button, so a second press has nothing to hit.
   const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
+
+  const lateNote = data && !data.preview ? <ClassLateNote
+    kind="listening"
+    attemptId={data.attemptId}
+    classWork={Boolean(data.classAssignmentItemId || params?.classItem) || params?.from === 'my-class'}
+  /> : null;
 
   return <>
     <ReviewNotesLeaveGuard notes={notes} />
@@ -842,6 +859,7 @@ export function ListeningReviewWorkspace() {
           selfCheckCount ? `${selfCheckCount} câu tự đối chiếu, không tính` : null,
         ].filter(Boolean).join(' · ')}
       caption={data && !data.preview ? listeningBandLabel(data) : null}
+      note={lateNote}
       back={back}
     /> : null}
     <header className="exam-topbar lr-topbar" role={v2 ? undefined : 'banner'}>
@@ -883,6 +901,7 @@ export function ListeningReviewWorkspace() {
               ? `${data.review.length} câu trong đề · Xem đáp án, transcript và lời giải trước khi xuất bản.`
               : `${totals.incorrect} câu sai · ${totals.unanswered} câu bỏ trống · ${totals.correct} câu đúng.${selfCheckCount ? ` ${selfCheckCount} câu tự đối chiếu.` : ''} ${wrongScopeCopy ? wrongScopeCopy.summary : selfCheckCount ? 'Đối chiếu câu trả lời với đáp án tham khảo và lời giải.' : 'Bạn đã trả lời đúng toàn bộ bài này.'}`}
           </p></div>{filterGroup}{retryToggle}</header>}
+          {v2 ? null : <div style={{ paddingInline: 'var(--av-space-4)' }}>{lateNote}</div>}
           <div className="lr-review">
             {retrying ? <p className="lr-retry-progress" role="status">{listeningRetryProgressLabel(retryProgress)}. Nghe lại đoạn của câu sai, gõ lại một lần; đáp án và lời giải mở sau đó. Điểm bài làm không đổi.</p> : null}
             {!v2 && !data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Nghe</small>Đúng đoạn đáp án</span></span><span><b>2</b><span><small>Đối chiếu</small>Transcript và tín hiệu</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Paraphrase và bẫy</span></span></div> : null}

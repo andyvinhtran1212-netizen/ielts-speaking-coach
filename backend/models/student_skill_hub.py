@@ -25,6 +25,8 @@ class SkillHubResumeItem(BaseModel):
     state: Literal["in_progress", "draft"]
     href: str
     updated_at: Optional[str] = None
+    class_due_at: Optional[str] = None
+    class_closed: Optional[bool] = None
 
 
 class SkillHubStarterSession(BaseModel):
@@ -66,6 +68,9 @@ class SkillHubResult(BaseModel):
     correct: Optional[int] = None
     total: Optional[int] = None
     pending: bool = False
+    # Writing: `failed` = the grading run broke; `not_graded` = the hand-in was
+    # blocked before grading (is_flagged). Neither will turn into a band.
+    state: Optional[Literal["failed", "not_graded"]] = None
 
 
 class SkillHubHistoryItem(BaseModel):

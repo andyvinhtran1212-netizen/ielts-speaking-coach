@@ -36,6 +36,7 @@ from services.class_assignment_service import (
     validate_class_item_for_test,
 )
 from services import cambridge_access_gate
+from services import content_read_monitor
 from services import test_data_visibility
 from services.supabase_paging import fetch_all
 from services.active_player_lifecycle import (
@@ -702,24 +703,13 @@ async def listening_overview(authorization: str | None = Header(default=None)):
     }
 
 
-@user_router.get(
-    "/programmes/{programme_id}/lessons",
-    response_model=ListeningLessonListResponse,
-)
-async def list_listening_programme_lessons(
+def _list_listening_programme_lessons_sync(
+    user_id: str,
     programme_id: str,
-    progress: str = Query(default="all"),
-    limit: int = Query(default=24, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    authorization: str | None = Header(default=None),
-):
-    user = await _require_auth(authorization)
-    if programme_id == blackeye.PROGRAMME:
-        blackeye.unavailable()
-    if programme_id not in _PROGRAMME_COPY:
-        raise HTTPException(404, "Listening programme not found")
-    if progress not in {"all", "new", "in_progress", "completed"}:
-        raise HTTPException(422, "progress must be all, new, in_progress or completed")
+    progress: str,
+    limit: int,
+    offset: int,
+) -> dict[str, Any]:
     lessons_response = (
         supabase_admin.table("listening_lessons")
         .select("id,source_lesson_id,title,instructions,outcomes,sequence_num", count="exact")
@@ -739,7 +729,7 @@ async def list_listening_programme_lessons(
         .eq("scoring_policy", "report_only")
         .execute().data or []
     )
-    attempt_states, partial = _programme_attempt_state(user["id"], forms)
+    attempt_states, partial = _programme_attempt_state(user_id, forms)
     by_lesson: dict[str, list[dict]] = {lesson_id: [] for lesson_id in lesson_ids}
     for form in forms:
         lesson_id = str(form.get("listening_lesson_id") or "")
@@ -787,18 +777,38 @@ async def list_listening_programme_lessons(
 
 
 @user_router.get(
-    "/lessons/{lesson_id}",
-    response_model=ListeningLessonDetailResponse,
+    "/programmes/{programme_id}/lessons",
+    response_model=ListeningLessonListResponse,
 )
-async def get_listening_programme_lesson(
-    lesson_id: uuid.UUID,
+async def list_listening_programme_lessons(
+    programme_id: str,
+    progress: str = Query(default="all"),
+    limit: int = Query(default=24, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     authorization: str | None = Header(default=None),
 ):
     user = await _require_auth(authorization)
+    if programme_id == blackeye.PROGRAMME:
+        blackeye.unavailable()
+    if programme_id not in _PROGRAMME_COPY:
+        raise HTTPException(404, "Listening programme not found")
+    if progress not in {"all", "new", "in_progress", "completed"}:
+        raise HTTPException(422, "progress must be all, new, in_progress or completed")
+    return await asyncio.to_thread(
+        _list_listening_programme_lessons_sync,
+        user["id"],
+        programme_id,
+        progress,
+        limit,
+        offset,
+    )
+
+
+def _get_listening_programme_lesson_sync(lesson_id: str, user_id: str) -> dict[str, Any]:
     rows = (
         supabase_admin.table("listening_lessons")
         .select("id,programme_id,source_lesson_id,title,instructions,outcomes")
-        .eq("id", str(lesson_id))
+        .eq("id", lesson_id)
         .eq("status", "published")
         .limit(1)
         .execute().data or []
@@ -815,13 +825,13 @@ async def get_listening_programme_lesson(
             "support_policy,scoring_policy,source_item_count,"
             "full_audio_duration_seconds,metadata,created_at"
         )
-        .eq("listening_lesson_id", str(lesson_id))
+        .eq("listening_lesson_id", lesson_id)
         .eq("status", "published")
         .eq("is_public", True)
         .order("created_at")
         .execute().data or []
     )
-    attempt_states, partial = _programme_attempt_state(user["id"], forms)
+    attempt_states, partial = _programme_attempt_state(user_id, forms)
     form_cards = []
     for form in forms:
         attempt_state = attempt_states.get(str(form["id"]), {})
@@ -849,6 +859,22 @@ async def get_listening_programme_lesson(
             "attempt_id": str(attempt["id"]) if attempt else None,
         })
     return {**lesson, "forms": form_cards, "partial_data": partial}
+
+
+@user_router.get(
+    "/lessons/{lesson_id}",
+    response_model=ListeningLessonDetailResponse,
+)
+async def get_listening_programme_lesson(
+    lesson_id: uuid.UUID,
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _get_listening_programme_lesson_sync,
+        str(lesson_id),
+        user["id"],
+    )
 
 
 async def _change_listening_package_status(
@@ -908,6 +934,10 @@ async def archive_listening_package(
     return await _change_listening_package_status(package_id, "archive", body, authorization)
 
 
+from services.library_attempt_visibility import (
+    latest_reviewable_attempt_id_by_test,
+    select_reviewable_attempt_ids,
+)
 from services.mock_exam_service import (
     is_sitting_result_visible,
     load_sitting_visibility_by_id,
@@ -921,229 +951,26 @@ def _select_reviewable_latest_attempt_ids(
 ) -> dict[str, str]:
     """Return newest review-eligible submitted attempt ID per test, failing closed.
 
-    Excludes still-sealed or voided mock sittings, sittings whose status cannot
-    be read, and attempts still pending post-test confidence capture (409 on
-    /review) so library CTAs never send learners to a blocked screen when an
-    older reviewable attempt exists (or hide the CTA otherwise).
+    Delegates to the shared library_attempt_visibility gate (Mục 922 · D-1194).
     """
-    if not submitted_candidates_by_test:
-        return {}
+    reviewable_ids = select_reviewable_attempt_ids(
+        submitted_candidates_by_test,
+        skill="listening",
+        db=supabase_admin,
+        sittings_by_id=sittings_by_id,
+    )
+    return latest_reviewable_attempt_id_by_test(submitted_candidates_by_test, reviewable_ids)
 
-    sitting_ids = sorted({
-        str(att["sitting_id"]).strip()
-        for items in submitted_candidates_by_test.values()
-        for _, att in items
-        if att.get("sitting_id") is not None and str(att.get("sitting_id")).strip()
-    })
-    resolved_sittings: dict[str, dict] = dict(sittings_by_id) if sittings_by_id is not None else {}
-    if sitting_ids and sittings_by_id is None:
-        try:
-            resolved_sittings = load_sitting_visibility_by_id(sitting_ids, db=supabase_admin)
-        except Exception as exc:
-            logger.warning("[listening] mock_exam_sittings check failed (fail-closed): %s", exc)
-            resolved_sittings = {}
-
-    unsealed_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]] = {}
-    for tid, items in submitted_candidates_by_test.items():
-        valid = []
-        for rank, att in items:
-            sid = att.get("sitting_id")
-            if sid is not None and str(sid).strip():
-                if not is_sitting_result_visible(resolved_sittings.get(str(sid).strip())):
-                    continue
-            valid.append((rank, att))
-        if valid:
-            unsealed_by_test[tid] = valid
-
-    if not unsealed_by_test:
-        return {}
-
-    explanation_test_ids: set[str] = set()
-    try:
-        exp_rows = (
-            supabase_admin.table("web_explanation_objects")
-            .select("listening_test_id")
-            .in_("listening_test_id", sorted(unsealed_by_test.keys()))
-            .eq("is_current", True)
-            .execute().data
-        ) or []
-        explanation_test_ids = {str(r["listening_test_id"]) for r in exp_rows if r.get("listening_test_id")}
-    except Exception as exc:
-        logger.warning("[listening] explanation objects lookup unavailable: %s", exc)
-        explanation_test_ids = set()
-
-    captured_ids: set[str] = set()
-    capture_lookup_failed = False
-    test_modes: dict[str, str] = {}
-    mock_exams_by_id: dict[str, dict] = {}
-    class_policies: dict[str, dict] = {}
-    test_policy_failed = False
-    mock_policy_failed = False
-    class_policy_failed = False
-
-    if explanation_test_ids:
-        exp_attempts = [
-            att
-            for tid in explanation_test_ids
-            for _, att in unsealed_by_test.get(tid, ())
-        ]
-        exp_attempt_ids = sorted({str(att["id"]).strip() for att in exp_attempts})
-        if exp_attempt_ids:
-            try:
-                for batch_start in range(0, len(exp_attempt_ids), 200):
-                    batch = exp_attempt_ids[batch_start:batch_start + 200]
-                    cap_rows = (
-                        supabase_admin.table("mock_post_test_captures")
-                        .select("listening_attempt_id")
-                        .in_("listening_attempt_id", batch)
-                        .execute().data
-                    ) or []
-                    captured_ids.update(
-                        str(r["listening_attempt_id"])
-                        for r in cap_rows
-                        if r.get("listening_attempt_id")
-                    )
-            except Exception as exc:
-                logger.warning("[listening] captures check failed (fail-closed): %s", exc)
-                captured_ids = set()
-                capture_lookup_failed = True
-
-        try:
-            t_rows = (
-                supabase_admin.table("listening_tests")
-                .select("id,web_explanation_mode")
-                .in_("id", sorted(explanation_test_ids))
-                .execute().data
-            ) or []
-            test_modes = {str(r["id"]): str(r.get("web_explanation_mode") or "disabled") for r in t_rows if r.get("id")}
-        except Exception as exc:
-            logger.warning("[listening] listening_tests policy check failed (fail-closed): %s", exc)
-            test_policy_failed = True
-
-        exp_exam_ids = sorted({
-            str(sittings_by_id[str(att["sitting_id"])]["mock_exam_id"])
-            for att in exp_attempts
-            if att.get("sitting_id") and sittings_by_id.get(str(att["sitting_id"]), {}).get("mock_exam_id")
-        })
-        if exp_exam_ids:
-            try:
-                e_rows = (
-                    supabase_admin.table("mock_exams")
-                    .select("id,web_explanation_mode,post_test_capture_required")
-                    .in_("id", exp_exam_ids)
-                    .execute().data
-                ) or []
-                mock_exams_by_id = {str(r["id"]): r for r in e_rows if r.get("id")}
-            except Exception as exc:
-                logger.warning("[listening] mock_exams policy check failed (fail-closed): %s", exc)
-                mock_policy_failed = True
-
-        exp_item_ids = sorted({
-            str(att["class_assignment_item_id"])
-            for att in exp_attempts
-            if not att.get("sitting_id") and att.get("class_assignment_item_id")
-        })
-        if exp_item_ids:
-            try:
-                item_rows: list[dict] = []
-                for batch_start in range(0, len(exp_item_ids), 200):
-                    batch = exp_item_ids[batch_start:batch_start + 200]
-                    item_rows.extend((
-                        supabase_admin.table("class_assignment_items")
-                        .select("id,assignment_id")
-                        .in_("id", batch)
-                        .execute().data
-                    ) or [])
-                assignment_ids = sorted({str(r["assignment_id"]) for r in item_rows if r.get("assignment_id")})
-                assignments_by_id: dict[str, dict] = {}
-                if assignment_ids:
-                    a_rows = (
-                        supabase_admin.table("class_assignments")
-                        .select("id,content_config")
-                        .in_("id", assignment_ids)
-                        .execute().data
-                    ) or []
-                    assignments_by_id = {str(r["id"]): r for r in a_rows if r.get("id")}
-                for item in item_rows:
-                    assign = assignments_by_id.get(str(item.get("assignment_id") or "")) or {}
-                    policy = (assign.get("content_config") or {}).get("correction_policy") or {}
-                    if policy:
-                        class_policies[str(item["id"])] = policy
-            except Exception as exc:
-                logger.warning("[listening] class assignment policy check failed (fail-closed): %s", exc)
-                class_policy_failed = True
-
-    def _capture_blocked(tid: str, att: dict) -> bool:
-        if tid not in explanation_test_ids:
-            return False
-        aid = str(att["id"]).strip()
-        if not capture_lookup_failed and aid in captured_ids:
-            return False
-        sid = att.get("sitting_id")
-        if sid:
-            if capture_lookup_failed or mock_policy_failed:
-                return True
-            exam_id = str(sittings_by_id.get(str(sid), {}).get("mock_exam_id") or "")
-            exam = mock_exams_by_id.get(exam_id) or {}
-            mode = exam.get("web_explanation_mode") or "disabled"
-            return bool(exam.get("post_test_capture_required")) and mode != "disabled"
-        item_id = att.get("class_assignment_item_id")
-        if item_id:
-            if capture_lookup_failed or class_policy_failed:
-                return True
-            class_policy = class_policies.get(str(item_id))
-            if class_policy:
-                mode = class_policy.get("web_explanation_mode") or "disabled"
-                return bool(class_policy.get("post_test_capture_required", True)) and mode != "disabled"
-        if capture_lookup_failed or test_policy_failed:
-            return True
-        return (test_modes.get(tid) or "disabled") != "disabled"
-
-    selected: dict[str, str] = {}
-    for tid, items in unsealed_by_test.items():
-        for _, att in sorted(items, key=lambda pair: pair[0], reverse=True):
-            if _capture_blocked(tid, att):
-                continue
-            selected[tid] = str(att["id"]).strip()
-            break
-    return selected
-
-
-@user_router.get("/tests", response_model=ListeningTestListResponse)
-async def list_published_listening_tests(
-    test_type: str | None = Query(default=None),
-    programme_id: str | None = Query(default=None),
-    practice_group: str | None = Query(default=None),
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    authorization: str | None = Header(default=None),
-):
-    """Student-facing list of published Cambridge IELTS test bundles.
-
-    Hard-filters ``status='published'`` AND audio satisfied (full or
-    assembled present). Each row carries the calling user's best score
-    + total/submitted attempt counts so the tests list can render truthful
-    "Bắt đầu" vs "Làm lại" CTAs without a follow-up round-trip.
-
-    test_type segregates the full-test, mini-test and skill-drill libraries,
-    reading the real ``test_type`` column (mig 157 — NOT NULL, CHECK
-    full|mini|drill; legacy NULL-metadata rows were backfilled to 'full'):
-      - "mini"  → ONLY mini tests.
-      - "drill" → ONLY skill drills (listening Skills Practice).
-      - "full" / omitted (default) → ONLY full tests.
-    """
-    user = await _require_auth(authorization)
-    # Validate only a real string value. When the handler is called directly
-    # (unit tests), an omitted Query() param arrives as its FieldInfo sentinel,
-    # not None — `isinstance str` keeps that from tripping a false 422.
-    if isinstance(test_type, str) and test_type not in ("mini", "full", "drill", "practice"):
-        raise HTTPException(422, "test_type must be 'mini', 'full', 'drill' or 'practice'")
-    explicit_programme = programme_id if isinstance(programme_id, str) else None
-    if explicit_programme not in {None, "ielts", *_PROGRAMME_COPY}:
-        raise HTTPException(422, "programme_id is not supported")
-    hidden_test_ids = set((await run_in_threadpool(_hidden_listening_ids, user))[0])
-    cam_hidden = await run_in_threadpool(
-        cambridge_access_gate.hidden_cambridge_ids,
+def _list_published_listening_tests_sync(
+    user: dict,
+    selected_type: str | None,
+    explicit_programme: str | None,
+    practice_group: str | None,
+    limit: int,
+    offset: int,
+) -> dict[str, Any]:
+    hidden_test_ids = set(_hidden_listening_ids(user)[0])
+    cam_hidden = cambridge_access_gate.hidden_cambridge_ids(
         supabase_admin,
         "listening_public_practice_catalog",
         user["id"],
@@ -1177,7 +1004,6 @@ async def list_published_listening_tests(
         if explicit_programme:
             q = q.eq("programme_id", explicit_programme)
 
-    selected_type = test_type if isinstance(test_type, str) else None
     if selected_type in ("mini", "drill", "practice"):
         q = q.eq("test_type", selected_type)
     elif explicit_programme in _PROGRAMME_COPY:
@@ -1217,7 +1043,7 @@ async def list_published_listening_tests(
     if test_ids:
         try:
             def _build_user_attempts_query():
-                q = (
+                q_att = (
                     supabase_admin.table("listening_test_attempts")
                     .select(
                         "id,test_id,score,status,grading_details,"
@@ -1229,11 +1055,10 @@ async def list_published_listening_tests(
                     .order("id")
                 )
                 if selected_type == "drill":
-                    q = q.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
-                return q
+                    q_att = q_att.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+                return q_att
 
-            att_rows = await run_in_threadpool(
-                fetch_all,
+            att_rows = fetch_all(
                 _build_user_attempts_query,
                 label="listening_tests_user_attempts",
             )
@@ -1243,8 +1068,7 @@ async def list_published_listening_tests(
                 if att.get("sitting_id") is not None and str(att.get("sitting_id")).strip()
             })
             if sitting_ids:
-                sittings_by_id = await run_in_threadpool(
-                    load_sitting_visibility_by_id,
+                sittings_by_id = load_sitting_visibility_by_id(
                     sitting_ids,
                     db=supabase_admin,
                 )
@@ -1261,7 +1085,7 @@ async def list_published_listening_tests(
                 if (
                     status == "in_progress"
                     and att.get("sitting_id") is None
-                    and (selected_type != "drill" or att.get("class_assignment_item_id") is None)
+                    and (selected_type not in ("drill", "practice") or att.get("class_assignment_item_id") is None)
                 ):
                     rank = (_programme_attempt_time(att, "created_at"), idx)
                     prev_in_progress = in_progress_latest_by_test.get(tid)
@@ -1277,14 +1101,6 @@ async def list_published_listening_tests(
                             idx,
                         )
                         submitted_candidates_by_test.setdefault(tid, []).append((rank, att))
-                    fields = listening_score_fields(att.get("score"), att.get("grading_details") or [])
-                    if tid not in user_score_fields:
-                        user_score_fields[tid] = fields
-                    if fields["score"] is not None:
-                        prev = user_best.get(tid)
-                        if prev is None or att["score"] > prev:
-                            user_best[tid] = att["score"]
-                            user_score_fields[tid] = fields
         except Exception as exc:
             logger.warning("[listening] attempts lookup failed: %s", exc)
             # A failure part-way through must not leave half-counted numbers that look real.
@@ -1296,10 +1112,31 @@ async def list_published_listening_tests(
             submitted_candidates_by_test.clear()
             in_progress_latest_by_test.clear()
 
-    user_latest_attempt_ids = await run_in_threadpool(
-        _select_reviewable_latest_attempt_ids,
+    reviewable_ids = select_reviewable_attempt_ids(
         submitted_candidates_by_test,
+        skill="listening",
+        db=supabase_admin,
         sittings_by_id=sittings_by_id,
+    )
+    # Mục 922 · D-1194: evaluate EVERY submitted attempt against reviewable_ids
+    # (never stopping at the first passing attempt). Blocked attempts never set
+    # user_best or user_score_fields (so max_score / score_mode do not leak).
+    for tid, items in submitted_candidates_by_test.items():
+        for _, att in items:
+            aid = str(att.get("id") or "").strip()
+            if not aid or aid not in reviewable_ids:
+                continue
+            fields = listening_score_fields(att.get("score"), att.get("grading_details") or [])
+            if tid not in user_score_fields:
+                user_score_fields[tid] = fields
+            if fields["score"] is not None:
+                prev = user_best.get(tid)
+                if prev is None or att["score"] > prev:
+                    user_best[tid] = att["score"]
+                    user_score_fields[tid] = fields
+    user_latest_attempt_ids = latest_reviewable_attempt_id_by_test(
+        submitted_candidates_by_test,
+        reviewable_ids,
     )
 
     out_items: list[dict] = []
@@ -1348,6 +1185,50 @@ async def list_published_listening_tests(
         "offset": offset,
         "attempts_lookup_failed": attempts_lookup_failed,
     }
+
+
+@user_router.get("/tests", response_model=ListeningTestListResponse)
+async def list_published_listening_tests(
+    test_type: str | None = Query(default=None),
+    programme_id: str | None = Query(default=None),
+    practice_group: str | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    authorization: str | None = Header(default=None),
+):
+    """Student-facing list of published Cambridge IELTS test bundles.
+
+    Hard-filters ``status='published'`` AND audio satisfied (full or
+    assembled present). Each row carries the calling user's best score
+    + total/submitted attempt counts so the tests list can render truthful
+    "Bắt đầu" vs "Làm lại" CTAs without a follow-up round-trip.
+
+    test_type segregates the full-test, mini-test and skill-drill libraries,
+    reading the real ``test_type`` column (mig 157 — NOT NULL, CHECK
+    full|mini|drill; legacy NULL-metadata rows were backfilled to 'full'):
+      - "mini"  → ONLY mini tests.
+      - "drill" → ONLY skill drills (listening Skills Practice).
+      - "full" / omitted (default) → ONLY full tests.
+    """
+    user = await _require_auth(authorization)
+    # Validate only a real string value. When the handler is called directly
+    # (unit tests), an omitted Query() param arrives as its FieldInfo sentinel,
+    # not None — `isinstance str` keeps that from tripping a false 422.
+    if isinstance(test_type, str) and test_type not in ("mini", "full", "drill", "practice"):
+        raise HTTPException(422, "test_type must be 'mini', 'full', 'drill' or 'practice'")
+    explicit_programme = programme_id if isinstance(programme_id, str) else None
+    if explicit_programme not in {None, "ielts", *_PROGRAMME_COPY}:
+        raise HTTPException(422, "programme_id is not supported")
+    selected_type = test_type if isinstance(test_type, str) else None
+    return await asyncio.to_thread(
+        _list_published_listening_tests_sync,
+        user,
+        selected_type,
+        explicit_programme,
+        practice_group,
+        limit,
+        offset,
+    )
 
 
 def _listening_test_is_public(test: dict) -> bool:
@@ -1562,6 +1443,120 @@ async def admin_listening_player_preview(
     return _assemble_listening_player_payload(rows[0])
 
 
+def _get_published_listening_test_sync(
+    test_id: str,
+    user: dict,
+    class_item: str | None,
+    attempt_id: uuid.UUID | None,
+    sitting_id: uuid.UUID | None,
+) -> dict[str, Any]:
+    res = (
+        supabase_admin.table("listening_tests")
+        .select("*")
+        .eq("id", test_id)
+        .eq("status", "published")
+        .limit(1)
+        .execute()
+    )
+    if not res.data:
+        raise HTTPException(404, "Bài này hiện không mở.")
+    test = res.data[0]
+    if blackeye.is_blackeye(test):
+        blackeye.require_published(supabase_admin, test)
+        raise HTTPException(503, "Black Eye player contract unavailable.")
+    free_drill = test.get("test_type") == "drill" and test.get("is_public") and not class_item and not sitting_id
+    # The generic delivery resolver considers all open class and public
+    # attempts when no class_item is passed. Select the public scope
+    # explicitly so a simultaneous homework attempt is never ambiguous.
+    decision = _assert_listening_exam_content_allowed(
+        test, user.get("id"), class_item, sitting_id=sitting_id,
+        purpose="practice" if free_drill else "delivery")
+    if free_drill and not attempt_id:
+        free_query = (supabase_admin.table("listening_test_attempts").select("id")
+                      .eq("user_id", user["id"]).eq("test_id", test_id).eq("status", "in_progress")
+                      .is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+                      .gt("resume_expires_at", datetime.now(timezone.utc).isoformat())
+                      .order("created_at", desc=True).limit(1))
+        free_attempts = free_query.execute().data or []
+        if free_attempts:
+            decision["attempt_id"] = free_attempts[0]["id"]
+    from services.mock_paper_policy import owned_delivery_snapshot, attempt_receipt
+    attempt, snapshot = owned_delivery_snapshot(supabase_admin, "listening", test_id, user["id"], decision,
+                                               attempt_id=attempt_id)
+    if attempt is None:
+        cambridge_access_gate.require_active_cohort_for_cambridge(
+            supabase_admin,
+            test,
+            user.get("id"),
+        )
+    if (attempt is not None and test.get("test_type") == "drill" and not sitting_id
+            and decision["attempt_purpose"] != "mock_delivery"
+            and attempt.get("class_assignment_item_id") != class_item):
+        raise HTTPException(404, "Lượt làm không thuộc ngữ cảnh bài nghe này.")
+    if snapshot is not None:
+        test = snapshot["paper_row"]
+    include_audio = True
+    if test.get("replay_policy") == "once":
+        if attempt_id is None:
+            raise HTTPException(409, "Bài nghe một lượt cần một attempt đang hoạt động.")
+        attempt = attempt or _fetch_attempt_or_404(str(attempt_id), user["id"])
+        if str(attempt.get("test_id")) != test_id:
+            raise HTTPException(422, "Attempt không thuộc bài nghe này.")
+        if attempt.get("status") != "in_progress":
+            raise HTTPException(422, "Attempt không còn hoạt động.")
+        require_resume_active(attempt)
+        include_audio = not bool(attempt.get("playback_started_at"))
+    payload = _assemble_listening_player_payload(test, include_audio=include_audio, snapshot=snapshot)
+    if attempt is not None:
+        from services.mock_attempt_flags import review_flag_state
+        payload.update(attempt_receipt(attempt))
+        payload.update(review_flag_state(supabase_admin, "listening", attempt))
+    if class_item:
+        from services.class_assignment_service import (
+            is_accepting_submissions,
+            is_assignment_open,
+            student_is_active_in_cohort,
+        )
+        from services.listening_drill_homework import drill_config
+        resuming = (
+            attempt is not None
+            and attempt.get("status") == "in_progress"
+            and str(attempt.get("class_assignment_item_id") or "") == class_item
+        )
+        try:
+            assignment = validate_class_item_for_test(
+                supabase_admin, user["id"], class_item,
+                skill="listening", test_id=test_id, resuming=resuming,
+            )
+        except (ItemNotFoundError, TaskMismatchError) as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except DeadlinePassedError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        config = drill_config(assignment)
+        if config and is_assignment_open(assignment) and is_accepting_submissions(assignment):
+            def _still_in_cohort() -> bool:
+                rows = (
+                    supabase_admin.table("students")
+                    .select("id, cohort_id")
+                    .eq("user_id", user["id"])
+                    .limit(1)
+                    .execute()
+                    .data
+                ) or []
+                if not rows:
+                    return False
+                return student_is_active_in_cohort(
+                    supabase_admin,
+                    rows[0]["id"],
+                    str(assignment.get("cohort_id") or ""),
+                    rows[0].get("cohort_id"),
+                )
+
+            if not resuming or _still_in_cohort():
+                payload["skill_drill_homework"] = config
+    return payload
+
+
 @user_router.get("/tests/{test_id}", response_model=ListeningPlayerResponse)
 async def get_published_listening_test(
     test_id: uuid.UUID,
@@ -1579,83 +1574,13 @@ async def get_published_listening_test(
     returned without another audio URL.
     """
     _user = await _require_auth(authorization)
-    test_id = str(test_id)
-
-    res = (
-        supabase_admin.table("listening_tests")
-        .select("*")
-        .eq("id", test_id)
-        .eq("status", "published")
-        .limit(1)
-        .execute()
+    payload = await asyncio.to_thread(
+        _get_published_listening_test_sync,
+        str(test_id),
+        _user,
+        class_item,
+        attempt_id,
+        sitting_id,
     )
-    if not res.data:
-        raise HTTPException(404, "Test bundle not found or not published")
-    test = res.data[0]
-    if blackeye.is_blackeye(test):
-        await run_in_threadpool(blackeye.require_published, supabase_admin, test)
-        raise HTTPException(503, "Black Eye player contract unavailable.")
-    free_drill = test.get("test_type") == "drill" and test.get("is_public") and not class_item and not sitting_id
-    # The generic delivery resolver considers all open class and public
-    # attempts when no class_item is passed. Select the public scope
-    # explicitly so a simultaneous homework attempt is never ambiguous.
-    decision = _assert_listening_exam_content_allowed(
-        test, _user.get("id"), class_item, sitting_id=sitting_id,
-        purpose="practice" if free_drill else "delivery")
-    if free_drill and not attempt_id:
-        free_query = (supabase_admin.table("listening_test_attempts").select("id")
-                      .eq("user_id", _user["id"]).eq("test_id", test_id).eq("status", "in_progress")
-                      .is_("class_assignment_item_id", "null").is_("sitting_id", "null")
-                      .gt("resume_expires_at", datetime.now(timezone.utc).isoformat())
-                      .order("created_at", desc=True).limit(1))
-        free_attempts = (await run_in_threadpool(free_query.execute)).data or []
-        if free_attempts:
-            decision["attempt_id"] = free_attempts[0]["id"]
-    from services.mock_paper_policy import owned_delivery_snapshot, attempt_receipt
-    attempt, snapshot = owned_delivery_snapshot(supabase_admin, "listening", test_id, _user["id"], decision,
-                                               attempt_id=attempt_id)
-    if attempt is None:
-        await run_in_threadpool(
-            cambridge_access_gate.require_active_cohort_for_cambridge,
-            supabase_admin,
-            test,
-            _user.get("id"),
-        )
-    if (attempt is not None and test.get("test_type") == "drill" and not sitting_id
-            and decision["attempt_purpose"] != "mock_delivery"
-            and attempt.get("class_assignment_item_id") != class_item):
-        raise HTTPException(404, "Lượt làm không thuộc ngữ cảnh bài nghe này.")
-    if snapshot is not None:
-        test = snapshot["paper_row"]
-    include_audio = True
-    if test.get("replay_policy") == "once":
-        if attempt_id is None:
-            raise HTTPException(409, "Bài nghe một lượt cần một attempt đang hoạt động.")
-        attempt = attempt or _fetch_attempt_or_404(str(attempt_id), _user["id"])
-        if str(attempt.get("test_id")) != test_id:
-            raise HTTPException(422, "Attempt không thuộc bài nghe này.")
-        if attempt.get("status") != "in_progress":
-            raise HTTPException(422, "Attempt không còn hoạt động.")
-        require_resume_active(attempt)
-        include_audio = not bool(attempt.get("playback_started_at"))
-    payload = _assemble_listening_player_payload(test, include_audio=include_audio, snapshot=snapshot)
-    if attempt is not None:
-        from services.mock_attempt_flags import review_flag_state
-        payload.update(attempt_receipt(attempt))
-        payload.update(review_flag_state(supabase_admin, "listening", attempt))
-    if class_item:
-        from services.class_assignment_service import is_accepting_submissions
-        from services.listening_drill_homework import drill_config
-        resuming = (attempt is not None and attempt.get("status") == "in_progress"
-                    and str(attempt.get("class_assignment_item_id") or "") == class_item)
-        try:
-            assignment = await run_in_threadpool(
-                validate_class_item_for_test, supabase_admin, _user["id"], class_item,
-                skill="listening", test_id=test_id, past_due_ok=resuming)
-        except (ItemNotFoundError, TaskMismatchError) as exc:
-            raise HTTPException(404, str(exc)) from exc
-        except DeadlinePassedError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        if (config := drill_config(assignment)) and is_accepting_submissions(assignment):
-            payload["skill_drill_homework"] = config
+    content_read_monitor.note_open(_user["id"], "listening_test", str(test_id))
     return payload

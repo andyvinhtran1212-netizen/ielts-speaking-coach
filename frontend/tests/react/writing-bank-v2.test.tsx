@@ -151,6 +151,24 @@ it('a choice with no prompt is dimmed, and an empty mix offers to drop topic and
   expect(option('Chủ đề', 'Giáo dục').disabled).toBe(true);
 });
 
+it('a prompt opened the moment the list appears is still closed with Back', async () => {
+  // Clicks right after React puts the row on the page, before its effects have run.
+  const clicked = new MutationObserver(() => {
+    const link = screen.queryByRole('link', { name: 'Coal Use' });
+    if (!link) return;
+    clicked.disconnect();
+    link.click();
+  });
+  clicked.observe(document.body, { childList: true, subtree: true });
+  open('?tab=prompt-bank&task=task1_academic');
+  const dialog = await screen.findByRole('dialog', { name: 'Coal Use' });
+  const back = vi.spyOn(window.history, 'back');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
+  expect(back).toHaveBeenCalledTimes(1);
+  back.mockRestore();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
 it('the title opens the prompt, keeps the list, and closing goes back', async () => {
   open('?tab=prompt-bank&task=task1_academic');
   await table();
@@ -204,7 +222,7 @@ it.each([
 
 it.each([
   ['not eligible', { ...ELIGIBLE, eligible: false }, /cần có quyền Writing/],
-  ['no turn left today', { ...ELIGIBLE, used: 3, remaining: 0 }, /đã viết đủ 3 bài/],
+  ['no turn left today and no draft', { ...ELIGIBLE, used: 3, remaining: 0, active_sessions: [] }, /đã nộp đủ 3 bài/],
   ['the turns could not be read', new Error('down'), /Chưa kiểm tra được lượt/],
 ])('%s: prompts are readable, nothing to write, one reason', async (_name, reply, reason) => {
   replies['/api/writing/self-practice/eligibility'] = reply;
@@ -214,6 +232,17 @@ it.each([
   expect(screen.queryByRole('link', { name: /^Viết/ })).toBeNull();
   fireEvent.click(screen.getByRole('link', { name: 'Coal Use' }));
   expect(within(await screen.findByRole('dialog')).queryByRole('link', { name: /^Viết/ })).toBeNull();
+});
+
+it('no turn left today: an open draft can still be written on, nothing else', async () => {
+  replies['/api/writing/self-practice/eligibility'] = { ...ELIGIBLE, limit: 5, used: 5, remaining: 0 };
+  open('?tab=prompt-bank');
+  await table();
+  expect(screen.getByText(/Bạn đã nộp đủ 5 bài hôm nay\. Mở lại lúc 00:00\. Bài đang viết dở vẫn mở và lưu được\./)).toBeTruthy();
+  const writes = screen.getAllByRole('link', { name: /^Viết (tiếp|bài|lại)/ });
+  expect(writes.map((a) => a.getAttribute('href'))).toEqual(['/writing/dashboard?self_practice_prompt_id=p-open']);
+  fireEvent.click(screen.getByRole('link', { name: 'Coal Use' }));
+  expect(within(await screen.findByRole('dialog')).getByRole('link', { name: /^Viết tiếp/ })).toBeTruthy();
 });
 
 it('an account without metering reads nothing about credits', async () => {
@@ -331,4 +360,47 @@ it('phone: no status when the history is unknown; turning to a wider screen puts
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(group('Task').getByRole('button', { name: 'Task 2' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Bộ lọc' })).toBeNull();
+});
+
+// The turns come back at `reset_at`; the list must not wait for a reload (item 961).
+const RESET = '2026-12-31T00:00:00+07:00';
+const usedUp = { ...ELIGIBLE, used: 3, remaining: 0, reset_at: RESET };
+const turnsBack = { ...ELIGIBLE, used: 0, remaining: 3, reset_at: '2027-01-01T00:00:00+07:00' };
+const canWrite = () => Boolean(within(row('Old Letters')).queryByRole('link', { name: /^Viết bài/ }));
+const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+it('left open past 00:00 with no turn left, the list opens by itself and keeps the open prompt', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse(RESET) - 60_000 });
+  try {
+    replies['/api/writing/self-practice/eligibility'] = usedUp;
+    open('?tab=prompt-bank&prompt=p-new');
+    await table();
+    expect(canWrite()).toBe(false);
+    await settle(30_000);
+    replies['/api/writing/self-practice/eligibility'] = turnsBack;
+    expect(canWrite()).toBe(false);
+    await settle(32_000);
+    expect(canWrite()).toBe(true);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'Viết bài' })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/đã nộp đủ 3 bài/);
+  } finally { vi.useRealTimers(); }
+});
+
+it('a tab that slept through 00:00 reads on return; a failed read keeps the lock and the next return tries again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse(RESET) + 5_000 });
+  try {
+    replies['/api/writing/self-practice/eligibility'] = usedUp;
+    open('?tab=prompt-bank');
+    await table();
+    replies['/api/writing/self-practice/eligibility'] = new Error('offline');
+    fireEvent(document, new Event('visibilitychange'));
+    await settle(50);
+    expect(canWrite()).toBe(false);
+    expect(document.body.textContent).toMatch(/đã nộp đủ 3 bài/);
+    replies['/api/writing/self-practice/eligibility'] = turnsBack;
+    fireEvent(document, new Event('visibilitychange'));
+    await settle(50);
+    expect(canWrite()).toBe(true);
+  } finally { vi.useRealTimers(); }
 });

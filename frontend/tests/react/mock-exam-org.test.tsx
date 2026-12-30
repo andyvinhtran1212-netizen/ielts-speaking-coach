@@ -71,6 +71,14 @@ describe('Kỳ thi list (FR-140)', () => {
     expect(screen.getByRole('link', { name: 'Đang mở' })).toBeTruthy();
   });
 
+  it('opens the paper library and the setup page from the header', async () => {
+    routes({ '/admin/mock-exams': { exams: [exam()] } });
+    render(<MockExamList />);
+    await screen.findByRole('link', { name: 'Thi thử cuối khoá' });
+    expect(screen.getByRole('link', { name: 'Kho đề' }).getAttribute('href')).toBe('/admin/mock-exams#test-library');
+    expect(screen.getByRole('link', { name: 'Tổ chức kỳ thi' }).getAttribute('href')).toBe('/admin/mock-tests/new');
+  });
+
   it('empty and error states', async () => {
     routes({ '/admin/mock-exams': { exams: [] } });
     render(<MockExamList />);
@@ -230,16 +238,16 @@ describe('Tổ chức kỳ thi (FR-141…FR-144)', () => {
       '/admin/mock-exams': { exams: [exam({ skills: ['writing'], writing_task1_prompt_id: 'W1', writing_task2_prompt_id: 'W2' })] },
     });
     render(<MockExamSetup examId="e1" />);
-    const prompt = await screen.findByLabelText(/Đề Writing Task 1/) as HTMLSelectElement;
+    const prompt = await screen.findByLabelText(/Đề Writing 1/) as HTMLSelectElement;
     expect(prompt.value).toBe('W1');
     fireEvent.change(prompt, { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
-    expect(await screen.findByText(/Không thể bỏ đề Writing Task 1 đã lưu/)).toBeTruthy();
+    expect(await screen.findByText(/Không thể bỏ đề Writing 1 đã lưu/)).toBeTruthy();
     expect(screen.queryByText(/đã lưu lúc/i)).toBeNull();
     expect(patch).not.toHaveBeenCalled();
     cleanup();
     render(<MockExamSetup examId="e1" />);
-    expect((await screen.findByLabelText(/Đề Writing Task 1/) as HTMLSelectElement).value).toBe('W1');
+    expect((await screen.findByLabelText(/Đề Writing 1/) as HTMLSelectElement).value).toBe('W1');
   });
 
   it('people: a row edit goes to the API and the list is read back, a person without an account cannot be selected', async () => {

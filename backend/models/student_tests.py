@@ -19,6 +19,10 @@ class AssignedExamRow(BaseModel):
     skills: Optional[list[Skill]] = None
     total_minutes: Optional[int] = None
     has_sitting_in_progress: bool = False
+    is_retake: bool = False
+    # Handed in and waiting: "results usually in about N days from the exam day".
+    # Null when the exam sets no N or N days have already passed.
+    result_wait_days: Optional[int] = None
     href: str
 
 
@@ -28,8 +32,9 @@ class ExamResultRow(BaseModel):
     id: str
     title: str
     submitted_at: str
-    # Mock sittings only: `released` carries scores; every other state carries none.
-    state: Optional[Literal["submitted", "grading", "reviewing", "released"]] = None
+    # Mock sittings: `released` carries scores; every other state carries none.
+    # `failed`: a Speaking Full Test with a Part whose grading failed.
+    state: Optional[Literal["submitted", "grading", "reviewing", "released", "failed"]] = None
     band: Optional[float] = None
     correct: Optional[int] = None
     total: Optional[int] = None

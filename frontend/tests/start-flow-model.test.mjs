@@ -8,6 +8,8 @@ import {
   goalPayload,
   hasActiveOnlineCourse,
   hasClass,
+  isGoalDate,
+  shownGoalDate,
   startRedirect,
   startingPoint,
 } from '../lib/start-flow-model.mjs';
@@ -65,6 +67,17 @@ describe('start flow model', () => {
     assert.deepEqual(goalPayload({ band: '', examDate: '2027-03-20' }, saved), {});
     assert.deepEqual(goalPayload({ band: '9.0', examDate: '' }, { band: '9.0', examDate: '' }), {});
     assert.deepEqual(goalPayload({ band: '6.5', examDate: '12027-03-20' }, saved), {});
+  });
+
+  test('a goal date is in the years from 2020 to ten after this one, counted in Vietnam (item 1154)', () => {
+    const now = Date.parse('2026-12-31T16:59:00Z'); // 23:59 on 31/12/2026 in Vietnam
+    const allowed = (value, at = now) => isGoalDate(value, at);
+    for (const bad of ['0026-12-30', '0202-12-30', '2005-06-01', '2019-12-31', '2037-01-01']) assert.equal(allowed(bad), false, bad);
+    for (const good of ['2020-01-01', '2026-01-05', '2027-12-30', '2036-12-31']) assert.equal(allowed(good), true, good);
+    assert.equal(allowed('2037-01-01', now + 60_000), true);
+    assert.equal(shownGoalDate('0026-12-30', now), '');
+    assert.equal(shownGoalDate(null, now), '');
+    assert.equal(shownGoalDate('2027-03-20', now), '2027-03-20');
   });
 
   test('band choices: a saved band outside them joins in order; null leaves the blank out', () => {

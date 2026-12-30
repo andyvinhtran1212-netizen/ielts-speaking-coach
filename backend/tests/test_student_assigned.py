@@ -254,7 +254,7 @@ def test_homework_stale_is_passed_through(monkeypatch):
 
 def test_no_class(monkeypatch):
     out = _get(monkeypatch, [], has_class=False)
-    assert out == {"has_class": False, "items": [], "repractice": [],
+    assert out == {"has_class": False, "items": [], "assigned_total_open": 0, "repractice": [],
                    "homework_stale": False, "degraded": []}
 
 
@@ -265,6 +265,35 @@ def test_a_failed_list_read_is_degraded_not_empty(monkeypatch):
     out = sa.get_assigned("u-1", "A", NOW)
     assert out["degraded"] == ["items"]
     assert out["items"] == []
+    assert out["assigned_total_open"] is None
+
+
+def _old_writing():
+    return [_writing("soon", due=NOW + timedelta(days=2)),
+            *(_writing(f"late{days}", due=NOW - timedelta(days=days)) for days in (3, 20, 40))]
+
+
+def test_card_number_leaves_out_old_overdue_work_the_list_keeps(monkeypatch):
+    # Item 1268: the same number as /course, which counts by the 14-day rule.
+    from services import student_course as sc
+    out = _get(monkeypatch, _old_writing())
+    assert out["assigned_total_open"] == 2
+    assert out["assigned_total_open"] == sc._assigned_open_for("u-1", "A", NOW)[0]
+    assert {row["item_id"] for row in out["items"]} == {"soon", "late3", "late20", "late40"}
+
+
+def test_card_number_is_zero_when_only_old_overdue_work_is_left(monkeypatch):
+    out = _get(monkeypatch, _old_writing()[2:])
+    assert out["assigned_total_open"] == 0 and len(out["items"]) == 2
+
+
+def test_a_failed_count_costs_the_number_not_the_list(monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("bad row")
+    monkeypatch.setattr(st, "build_assigned", boom)
+    out = _get(monkeypatch, _old_writing())
+    assert out["assigned_total_open"] is None
+    assert out["degraded"] == [] and len(out["items"]) == 4
 
 
 def test_reads_only_the_callers_rows(monkeypatch):
@@ -388,7 +417,7 @@ def _two_student_ledger_db():
         ],
         "course_writing_submissions": [
             {"id": f"essay-{student}", "class_assignment_item_id": f"course-{student}",
-             "graded_at": finished, "total": 8, "clean": True}
+             "graded_at": finished, "total": 8, "clean": 8}
             for student in students
         ],
         "quiz_questions": [{"id": "prompt", "bank_id": "bank", "qid": "prompt", "type": "writing"}],
@@ -417,14 +446,17 @@ def test_assigned_reconciles_only_the_callers_reading_and_course_ledgers():
     assert replay == out
     assert db.writes == [
         ("class_assignment_items", "reading-s1"),
+        # Writing-only: the verdict first, then the hand-in receipt (1170).
+        ("class_assignment_items", "course-s1"),
         ("class_assignment_items", "course-s1"),
     ]
 
     # Teacher-style batch calls still repair the other learner's pending items.
     assert class_student.reconcile_test_attempts(db, db.tables["class_assignments"]) == 1
     assert class_student.reconcile_course_items(db, ["course"]) == 1
-    assert db.writes[-2:] == [
+    assert db.writes[-3:] == [
         ("class_assignment_items", "reading-s2"),
+        ("class_assignment_items", "course-s2"),
         ("class_assignment_items", "course-s2"),
     ]
 
@@ -533,6 +565,7 @@ def test_route_matches_response_model(monkeypatch, api):
     assert item["assignment"]["title"] == "Bài x", "the base element survives the model"
     assert item["lesson_id"] == "lesson-1"
     assert item["assignment"]["cohort_name"] == "Lớp tối"
+    assert body["assigned_total_open"] == 1
 
 
 def test_route_requires_sign_in():
@@ -734,7 +767,7 @@ def test_route_gate_denies_on_flag_lookup_error(monkeypatch, api):
     monkeypatch.setattr(feature_flags, "_per_user_flag", lambda *_a: True)
     # Opted in, but the runtime-flag read fails: is_enabled answers its on_error.
     monkeypatch.setattr(runtime_flags, "is_enabled",
-                        lambda key, default=False, on_error=False: on_error)
+                        lambda key, default=False, on_error=False, **_kw: on_error)
     monkeypatch.setattr(st, "_visible_assignments_for", _never)
     res = api.get("/api/student/assigned", headers={"Authorization": "Bearer x"})
     assert res.status_code == 404, res.text
@@ -745,3 +778,240 @@ def test_course_work_actions_match_the_router_set():
     from routers.class_student import _COURSE_WORK_ACTIONS
 
     assert sa.COURSE_WORK_ACTIONS == frozenset(_COURSE_WORK_ACTIONS)
+
+
+# ── item 1022 (D-1324): dictation_left on assigned listening drills ───────────
+
+
+class _PagedDictationQ(_Q):
+    def __init__(self, db, table):
+        super().__init__(db, table)
+        self._range = None
+        self._order = None
+
+    def order(self, col, *_a, **_k):
+        self._order = col
+        return self
+
+    def range(self, start, end):
+        self._range = (start, end)
+        return self
+
+    def execute(self):
+        if self.table in self.db.fail_tables:
+            raise RuntimeError(f"{self.table} down")
+        rows = [r for r in self.db.tables.get(self.table, []) if all(f(r) for f in self.filters)]
+        if self._order:
+            rows = sorted(rows, key=lambda r: str(r.get(self._order) or ""))
+        if self._range is not None:
+            start, end = self._range
+            rows = rows[start:end + 1]
+        return _Res([dict(row) for row in rows])
+
+
+class _DictationDB(_DB):
+    def __init__(self, tables, fail_tables=()):
+        super().__init__(tables)
+        self.fail_tables = set(fail_tables)
+        self.reads = []
+
+    def table(self, name):
+        self.reads.append(name)
+        return _PagedDictationQ(self, name)
+
+
+def _listening_item(item_id, *, due=None, submitted=None, state="opened"):
+    return _row(item_id, "listening", due=due, submitted=submitted, state=state)
+
+
+def _get_with_db(monkeypatch, rows, db):
+    monkeypatch.setattr(sa, "_self_practice_open_ids", lambda *_a, **_k: set())
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a, **_k: (True, rows, False))
+    with patch("database.supabase_admin", db):
+        return sa.get_assigned("u-1", "A", NOW)
+
+
+def test_dictation_left_matrix_and_no_config_leak(monkeypatch):
+    t_listen = "2026-11-20T09:00:00Z"
+    t_listen_late = "2026-11-20T16:30:00+07:00"  # 09:30Z, later than t_listen
+    t_dict_1 = "2026-11-20T10:00:00Z"
+    t_dict_2 = "2026-11-20T10:10:00Z"
+    t_dict_before = "2026-11-20T08:00:00Z"
+    t_retake = "2026-11-21T09:00:00Z"
+
+    due_open = NOW + timedelta(days=1)
+    due_past = NOW - timedelta(hours=2)
+    rows = [
+        _listening_item("not-listened", due=due_open),
+        _listening_item("no-dict", due=due_open),
+        _listening_item("partial-dict", due=due_past),
+        _listening_item("done-empty-ledger", due=due_open),
+        _listening_item("retaken-after-done", due=due_open),
+        _listening_item("dict-before-listen", due=due_open),
+        _listening_item("optional-dict", due=due_open),
+        _listening_item("empty-sections", due=due_open),
+        _listening_item("already-submitted", due=due_open, submitted=NOW - timedelta(hours=1), state="submitted"),
+        _listening_item("self-practice-only", due=due_open),
+    ]
+    required_2 = {"dictation_required": True, "sections": [1, 2]}
+    db = _DictationDB({
+        "class_assignments": [
+            {"id": "a-not-listened", "cohort_id": "c1", "lesson_id": None, "skill_drill": required_2},
+            {"id": "a-no-dict", "cohort_id": "c1", "lesson_id": None, "skill_drill": required_2},
+            {"id": "a-partial-dict", "cohort_id": "c1", "lesson_id": None, "skill_drill": required_2},
+            {"id": "a-done-empty-ledger", "cohort_id": "c1", "lesson_id": None, "skill_drill": required_2},
+            {"id": "a-retaken-after-done", "cohort_id": "c1", "lesson_id": None, "skill_drill": required_2},
+            {"id": "a-dict-before-listen", "cohort_id": "c1", "lesson_id": None, "skill_drill": required_2},
+            {"id": "a-optional-dict", "cohort_id": "c1", "lesson_id": None,
+             "skill_drill": {"dictation_required": False, "sections": [1]}},
+            {"id": "a-empty-sections", "cohort_id": "c1", "lesson_id": None,
+             "skill_drill": {"dictation_required": True, "sections": []}},
+            {"id": "a-already-submitted", "cohort_id": "c1", "lesson_id": None, "skill_drill": required_2},
+            {"id": "a-self-practice-only", "cohort_id": "c1", "lesson_id": None, "skill_drill": required_2},
+        ],
+        "listening_test_attempts": [
+            {"id": "att-1", "class_assignment_item_id": "no-dict", "status": "submitted", "submitted_at": t_listen},
+            {"id": "att-2", "class_assignment_item_id": "partial-dict", "status": "submitted", "submitted_at": t_listen},
+            {"id": "att-3", "class_assignment_item_id": "done-empty-ledger", "status": "submitted", "submitted_at": t_listen},
+            # Retake inserted out of order with timezone offset; earliest (09:00Z) must win.
+            {"id": "att-4b", "class_assignment_item_id": "retaken-after-done", "status": "submitted", "submitted_at": t_retake},
+            {"id": "att-4a", "class_assignment_item_id": "retaken-after-done", "status": "submitted", "submitted_at": t_listen_late},
+            {"id": "att-40", "class_assignment_item_id": "retaken-after-done", "status": "submitted", "submitted_at": t_listen},
+            {"id": "att-5", "class_assignment_item_id": "dict-before-listen", "status": "submitted", "submitted_at": t_listen},
+            # Unsubmitted draft and self-practice attempt (class_assignment_item_id=None) never count.
+            {"id": "att-draft", "class_assignment_item_id": "not-listened", "status": "in_progress", "submitted_at": None},
+            {"id": "att-self", "class_assignment_item_id": None, "status": "submitted", "submitted_at": t_listen},
+        ],
+        "dictation_sessions": [
+            {"id": "d-1", "class_assignment_item_id": "partial-dict", "section_num": 1, "completed_at": t_dict_1},
+            {"id": "d-2", "class_assignment_item_id": "done-empty-ledger", "section_num": 1, "completed_at": t_dict_1},
+            {"id": "d-3", "class_assignment_item_id": "done-empty-ledger", "section_num": 2, "completed_at": t_dict_2},
+            {"id": "d-4", "class_assignment_item_id": "retaken-after-done", "section_num": 1, "completed_at": t_dict_1},
+            {"id": "d-5", "class_assignment_item_id": "retaken-after-done", "section_num": 2, "completed_at": t_dict_2},
+            {"id": "d-6", "class_assignment_item_id": "dict-before-listen", "section_num": 1, "completed_at": t_dict_before},
+            {"id": "d-7", "class_assignment_item_id": "dict-before-listen", "section_num": 2, "completed_at": t_dict_before},
+        ],
+    })
+    out = _get_with_db(monkeypatch, rows, db)
+    assert out["degraded"] == []
+    assert db.writes == []
+    items = _by_id(out)
+    assert {k: v["dictation_left"] for k, v in items.items()} == {
+        "not-listened": False,
+        "no-dict": True,
+        "partial-dict": True,
+        "done-empty-ledger": False,
+        "retaken-after-done": False,
+        "dict-before-listen": True,
+        "optional-dict": False,
+        "empty-sections": False,
+        "already-submitted": False,
+        "self-practice-only": False,
+    }
+    for row in out["items"]:
+        assert "skill_drill" not in row
+        assert row["assignment"]["content_config"] == {}
+
+
+def test_dictation_skips_extra_reads_when_no_required_open_drill(monkeypatch):
+    rows = [
+        _listening_item("plain", due=NOW + timedelta(days=1)),
+        _listening_item("opt", due=NOW + timedelta(days=1)),
+        _listening_item("empty", due=NOW + timedelta(days=1)),
+        _listening_item("done", due=NOW + timedelta(days=1), submitted=NOW - timedelta(hours=1), state="submitted"),
+    ]
+    db = _DictationDB({
+        "class_assignments": [
+            {"id": "a-plain", "cohort_id": "c1", "lesson_id": None, "skill_drill": None},
+            {"id": "a-opt", "cohort_id": "c1", "lesson_id": None,
+             "skill_drill": {"dictation_required": False, "sections": [1]}},
+            {"id": "a-empty", "cohort_id": "c1", "lesson_id": None,
+             "skill_drill": {"dictation_required": True, "sections": []}},
+            {"id": "a-done", "cohort_id": "c1", "lesson_id": None,
+             "skill_drill": {"dictation_required": True, "sections": [1]}},
+        ],
+    })
+    out = _get_with_db(monkeypatch, rows, db)
+    assert all(row["dictation_left"] is False for row in out["items"])
+    assert "listening_test_attempts" not in db.reads
+    assert "dictation_sessions" not in db.reads
+
+
+def test_dictation_skips_evidence_read_when_no_submitted_listening_attempt(monkeypatch):
+    db = _DictationDB({
+        "class_assignments": [
+            {"id": "a-x", "cohort_id": "c1", "lesson_id": None,
+             "skill_drill": {"dictation_required": True, "sections": [1]}},
+        ],
+        "listening_test_attempts": [],
+        "dictation_sessions": [],
+    })
+    out = _get_with_db(monkeypatch, [_listening_item("x", due=NOW + timedelta(days=1))], db)
+    assert out["items"][0]["dictation_left"] is False
+    assert "listening_test_attempts" in db.reads
+    assert "dictation_sessions" not in db.reads
+
+
+@pytest.mark.parametrize("fail_table", ["listening_test_attempts", "dictation_sessions"])
+def test_dictation_read_error_keeps_list_open_and_not_degraded(monkeypatch, caplog, fail_table):
+    db = _DictationDB({
+        "class_assignments": [
+            {"id": "a-x", "cohort_id": "c1", "lesson_id": None,
+             "skill_drill": {"dictation_required": True, "sections": [1]}},
+        ],
+        "listening_test_attempts": [
+            {"id": "att-1", "class_assignment_item_id": "x", "status": "submitted",
+             "submitted_at": "2026-11-20T09:00:00Z"},
+        ],
+        "dictation_sessions": [],
+    }, fail_tables={fail_table})
+    with caplog.at_level("WARNING"):
+        out = _get_with_db(monkeypatch, [_listening_item("x", due=NOW + timedelta(days=1))], db)
+    assert out["degraded"] == []
+    assert len(out["items"]) == 1
+    assert out["items"][0]["dictation_left"] is False
+    assert "dictation check failed" in caplog.text
+
+
+@pytest.mark.parametrize("sections", [5, [{"section": 1}], [[1]]])
+def test_malformed_dictation_config_only_drops_its_own_flag(monkeypatch, sections):
+    def assignment(item_id, value):
+        return {"id": f"a-{item_id}", "cohort_id": "c1", "lesson_id": None,
+                "skill_drill": {"dictation_required": True, "sections": value}}
+
+    db = _DictationDB({
+        "class_assignments": [assignment("bad", sections), assignment("good", [1])],
+        "listening_test_attempts": [
+            {"id": f"att-{i}", "class_assignment_item_id": i, "status": "submitted",
+             "submitted_at": "2026-11-20T09:00:00Z"} for i in ("bad", "good")
+        ],
+        "dictation_sessions": [],
+    })
+    due = NOW + timedelta(days=1)
+    out = _get_with_db(monkeypatch, [_listening_item("bad", due=due), _listening_item("good", due=due)], db)
+    assert {k: v["dictation_left"] for k, v in _by_id(out).items()} == {"bad": False, "good": True}
+    assert out["degraded"] == []
+
+
+def test_route_returns_dictation_left_boolean(monkeypatch, api):
+    db = _DictationDB({
+        "class_assignments": [
+            {"id": "a-x", "cohort_id": "c1", "lesson_id": None,
+             "skill_drill": {"dictation_required": True, "sections": [1]}},
+        ],
+        "listening_test_attempts": [
+            {"id": "att-1", "class_assignment_item_id": "x", "status": "submitted",
+             "submitted_at": "2026-11-20T09:00:00Z"},
+        ],
+        "dictation_sessions": [],
+        "cohorts": [{"id": "c1", "name": "Lớp tối"}],
+    })
+    monkeypatch.setattr("database.supabase_admin", db)
+    monkeypatch.setattr(sa, "_self_practice_open_ids", lambda *_a, **_k: set())
+    monkeypatch.setattr(st, "_visible_assignments_for",
+                        lambda *_a, **_k: (True, [_listening_item("x", due=NOW + timedelta(days=365))], False))
+    res = api.get("/api/student/assigned", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    item = res.json()["items"][0]
+    assert item["dictation_left"] is True
+    assert "skill_drill" not in item
