@@ -2251,7 +2251,13 @@ def _stamp_attempt_score(fake, section, aid, *, score, total, band):
             row["band_estimate"] = band
 
 
-def test_roster_lists_students_with_per_skill_snapshot(fake_db, svc, wf):
+def _full_length_papers(monkeypatch, svc):
+    """The seeded papers hold a few questions; their attempts carry a raw/40 band."""
+    for name in ("_listening_total_questions", "_reading_total_questions"):
+        monkeypatch.setattr(svc, name, lambda _tid, **_kw: 40)
+
+
+def test_roster_lists_students_with_per_skill_snapshot(fake_db, svc, wf, monkeypatch):
     """P1 (2026-07-12): the review console shows a class grid — one row per
     sitting with a per-skill preliminary snapshot (L/R correct/total, Writing
     word counts, Speaking session count) + claim status. Two sittings share the
@@ -2278,6 +2284,7 @@ def test_roster_lists_students_with_per_skill_snapshot(fake_db, svc, wf):
     _do_speaking(svc, fake_db, s1["id"], u1, n=2)
     _do_speaking(svc, fake_db, s2["id"], u2, n=1)
 
+    _full_length_papers(monkeypatch, svc)
     rows = wf.roster(exam["id"])
     assert [r["student_name"] for r in rows] == ["An", "Bình"]   # sorted by name
     an = rows[0]
@@ -5166,6 +5173,8 @@ def test_retake_review_detail_blankable_is_subset_of_assigned_skills(
     from unittest.mock import AsyncMock
     from routers import admin_mock_reviews
 
+    if band is not None:
+        _full_length_papers(monkeypatch, svc)
     user_id, review_id = uuid4(), uuid4()
     _seed_retake(fake_db, user_id, skills)
     sitting = svc.create_sitting(user_id, "MOCK-TEST-A")

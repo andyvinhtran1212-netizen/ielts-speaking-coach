@@ -224,6 +224,14 @@ describe('Listening review native model', () => {
     assert.equal(data.review[0].transcript_anchor, null);
   });
 
+  test('a score the band table converts is never labelled below the lowest band', () => {
+    const table = [{ raw_min: 39, raw_max: 40, band: 9 }, { raw_min: 4, raw_max: 5, band: 2.5 }];
+    const label = (score) => listeningBandLabel({ score, maxScore: 40, scoreMode: 'scored', bandEstimate: null, bandConversion: table });
+    assert.equal(label(35), 'Không quy đổi band');
+    assert.equal(label(4), 'Không quy đổi band');
+    assert.equal(label(3), 'Dưới band 2.5');
+  });
+
   test('derives band floor, transcript labels, weak skills and section anchors deterministically', () => {
     const data = normalizeListeningReview(fixture({ band_estimate: null, max_score: 40 }));
     assert.equal(listeningBandLabel(data), 'Dưới band 4.0');
