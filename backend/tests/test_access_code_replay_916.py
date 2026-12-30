@@ -1074,3 +1074,41 @@ def test_a_slow_first_send_does_not_revoke_the_code_its_resend_already_delivered
     assert db.tables["access_codes"][0]["is_revoked"] is False
     assert db.tables["user_code_assignments"][0]["is_active"] is True
     assert db.tables["users"][0]["is_active"] is True
+
+
+@pytest.mark.parametrize("rival_lands", ["before_the_collision", "after_the_collision"])
+@pytest.mark.parametrize("rival_user", ["u-1", "u-2"])
+def test_a_rival_request_is_never_taken_for_our_own_row_after_a_code_collision(monkeypatch, rival_lands, rival_user):
+    """The first code is taken; before the second try a rival stores a row under our request id."""
+    db = _setup(monkeypatch)
+    db.tables["users"].append({**db.tables["users"][0], "id": "u-2"})
+    req_id, tries = str(uuid.uuid4()), []
+
+    def _rival(row):
+        db.tables["access_codes"].append({
+            **row, "code": "RIVAL-CODE", "used_by": rival_user, "is_revoked": False,
+        })
+
+    def _insert(query):
+        tries.append(dict(query.payload))
+        if len(tries) == 1:
+            if rival_lands == "before_the_collision":
+                _rival(tries[0])
+            raise _PGError('duplicate key value violates unique constraint "access_codes_code_key"',
+                           details=f"Key (code)=({query.payload['code']}) already exists.")
+        if len(tries) == 2 and rival_lands == "after_the_collision":
+            _rival(tries[0])
+        return None
+
+    db.hooks[("access_codes", "insert")] = _insert
+    if rival_user == "u-1":
+        out = _issue(req_id)
+        assert out["replayed"] is True and out["code"] == "RIVAL-CODE"
+    else:
+        with pytest.raises(HTTPException) as exc:
+            _issue(req_id)
+        assert exc.value.status_code == 409
+        assert db.tables["user_code_assignments"] == []
+    assert len(tries) == 2
+    assert [r["code"] for r in db.tables["access_codes"]] == ["RIVAL-CODE"]
+    assert db.tables["access_codes"][0]["is_revoked"] is False
