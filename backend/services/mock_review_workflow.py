@@ -2084,7 +2084,7 @@ def _build_roster(
                 _writing_pending = None
         out.append({
             "sitting_id":     s["id"],
-            "band_mismatches": _band_mismatches(rv),
+            "band_mismatches": _band_mismatches(_without_lr_bands(rv) if raw_exam else rv),
             "writing_not_applicable": _marked,
             "writing_na_eligible":    _na_eligible,
             "writing_pending":        _writing_pending,

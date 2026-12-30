@@ -102,6 +102,19 @@ def test_release_drops_a_listening_band_signed_off_earlier(fake_db, wf):
     assert attempt["band_estimate"] is None and attempt["score"] == 25
 
 
+@pytest.mark.parametrize("shape,expected", [
+    (RAW, ["writing"]), (FULL, ["listening", "writing"]),
+], ids=["raw-score", "full"])
+def test_band_mismatch_ignores_old_bands_of_a_raw_score_exam(fake_db, wf, shape, expected):
+    """All three staff reads agree: only bands that will be published can differ."""
+    exam, sitting, row = _reviewed_with_old_band(fake_db, shape, str(uuid4()))
+    row["final_bands"] = {"listening": 6.5, "writing": 7.0, "overall": 6.5}
+    row["ai_draft"]["writing"] = {"band": 5.5}
+    for shown in (wf.get_review(row["id"]), wf.get_review_for_sitting(sitting["id"]),
+                  wf.roster(exam["id"])[0]):
+        assert [m["skill"] for m in shown["band_mismatches"]] == expected
+
+
 def test_released_review_reopens_without_the_old_draft_band(fake_db, wf, monkeypatch):
     """The review page falls back to the draft band, so release must clean it on
     the row, without losing a Writing draft that is only hidden from staff."""
