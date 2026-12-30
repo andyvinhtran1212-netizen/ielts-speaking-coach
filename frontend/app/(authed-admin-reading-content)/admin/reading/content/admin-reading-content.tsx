@@ -166,7 +166,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
       const canonical = await findCanonical(targetLibrary, targetSlug);
       if (!canonical || canonical.id !== ack.committedId) throw new Error('Đã nhận phản hồi lưu nhưng dữ liệu đọc lại chưa khớp; hãy tải lại trước khi thao tác tiếp.');
       const openFailed = ack.warnings.find((w) => w.toLowerCase().includes('đã lưu, chưa mở'));
-      const visibilityLabel = canonical.isPublic ? 'đang công khai' : 'đang ẩn — chỉ dùng trong kỳ thi';
+      const visibilityLabel = canonical.status === 'draft' ? 'bản nháp, học viên chưa thấy' : canonical.isPublic ? 'đang công khai' : 'đang ẩn — chỉ dùng trong kỳ thi';
       resetImport();
       await load(library, offset, false);
       if (canonical.library === 'l3_test' && openFailed) {
@@ -285,7 +285,12 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
         {!!preview.warnings.length && <div className="arc-issues is-warning"><strong>{preview.warnings.length} cảnh báo không chặn lưu</strong><ul>{preview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
         <dl className="arc-kv">{previewRows(preview.parsed, preview.bundleSummary).map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>
         {!preview.validationErrors.length && preview.parsed?.content_type === 'reading_full_test' && (
-          !preview.existingTest || preview.existingTest.status === 'draft' ? (
+          (!preview.existingTest || preview.existingTest.status === 'draft') && importMode === 'single' && preview.parsed.published !== true ? (
+            // The server opens a paper only when the file itself says `published: true`.
+            <p className="arc-audience-note" role="status">
+              Tệp này chưa ghi <code>published: true</code>, nên lưu xong đề là bản nháp: học viên không thấy và chưa dùng trong kỳ thi được. Muốn chọn đưa ra thư viện hoặc dùng trong kỳ thi, ghi <code>published: true</code> rồi chọn lại tệp.
+            </p>
+          ) : !preview.existingTest || preview.existingTest.status === 'draft' ? (
             <fieldset className="arc-audience">
               <legend>Quyền xem sau khi lưu</legend>
               <label>
