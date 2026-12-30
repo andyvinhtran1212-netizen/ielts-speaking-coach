@@ -11,13 +11,13 @@
 ## Staging
 
 - Merge code với `WRITING_REWRITE_ENABLED=false`, xác nhận luồng bài giao và tự luyện (`WRITINGSELF-0106`) không đổi.
-- Chưa chạy migration và chưa bật cờ; mỗi việc (áp migration `"xin số"` trên staging, bật `WRITING_REWRITE_ENABLED=true` trên staging) cần dòng duyệt riêng của anh Andy (`D-013`, `D-015`).
+- Chưa chạy migration và chưa bật cờ; mỗi việc (áp migration `544` trên staging, bật `WRITING_REWRITE_ENABLED=true` trên staging) cần dòng duyệt riêng của anh Andy (`D-013`, `D-015`).
 - Lượt thử đầu chạy bộ **`10` đoạn đội tự viết (`0` PII, `FR-013`)** trên staging (`G12-B06`), kiểm tra: chia đoạn và `"nhận xét chung"`, 0 ca `đã xử lý` bịa quote, phát hiện trùng 8 từ với `improvedEssay`/`sentenceRewrites`, và chi phí đo trong `ai_usage_logger` dưới `$0.03`/lượt.
 - Bấm thử trực tiếp trên `https://staging.averlearning.com` (`D-021`, `1280px` & `390px`, light/dark): nộp thử đoạn <= 140 từ, kiểm nháp khi lỗi, kiểm chạm trần `3/đoạn` và `5/ngày` không gọi AI.
 
 ## Production
 
-- Mọi bước promote code lên `main`, áp migration (`"xin số"`), hoặc bật `WRITING_REWRITE_ENABLED=true` trên production thuộc vùng Red Zone (`D-013`, `D-015`) và mỗi việc cần dòng duyệt riêng của Andy.
+- Mọi bước promote code lên `main`, áp migration (`544`), hoặc bật `WRITING_REWRITE_ENABLED=true` trên production thuộc vùng Red Zone (`D-013`, `D-015`) và mỗi việc cần dòng duyệt riêng của Andy.
 - Khi được phép bật, theo dõi sát chi phí thực trên `ai_usage_logger`, tỷ lệ bị `quote verification` hạ nhãn (`đã xử lý -> còn`), và tỷ lệ cờ `"trùng bản sửa"` trong tuần đầu.
 
 ## Rollback and repair

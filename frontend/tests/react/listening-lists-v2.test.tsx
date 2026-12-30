@@ -339,6 +339,41 @@ it('browse: ?mode= counts the whole catalogue, not only the first page', async (
   expect(within(rowOf('Bài nghe 21')).getByRole('link', { name: 'Trắc nghiệm: Bài nghe 21' }).getAttribute('href')).toBe('/listening/mcq?content_id=a21');
 });
 
+it('browse: ?mode= with a failed mode lookup in one of the reads says so and reads again', async () => {
+  let failing = true;
+  const many = Array.from({ length: 130 }, (_, i) => ({ ...CONTENT[0], id: `b${i}`, title: `Bài dài ${i}`, available_modes: ['dictation'] }));
+  replies['/api/listening/content'] = (url: URL) => {
+    const offset = Number(url.searchParams.get('offset'));
+    const failed = failing && offset === 0;
+    return {
+      items: many.slice(offset, offset + Number(url.searchParams.get('limit'))).map((row) => (failed ? { ...row, available_modes: null } : row)),
+      total: many.length, modes_lookup_failed: failed,
+    };
+  };
+  open(ListeningBrowsePage, '/listening/browse?mode=dictation');
+  await screen.findByText('Chưa lọc được theo dạng luyện.');
+  expect(screen.queryByText('Không có bài nghe nào khớp bộ lọc.')).toBeNull();
+  expect(screen.queryByText(/bài khớp/)).toBeNull();
+  failing = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }));
+  expect(await screen.findByText('130 bài khớp')).toBeTruthy();
+  expect(screen.queryByText('Chưa lọc được theo dạng luyện.')).toBeNull();
+});
+
+it('browse: a failed mode lookup leaves the list and the title search as they are when no mode is chosen', async () => {
+  replies['/api/listening/content'] = (url: URL) => {
+    const page = contentReply(url);
+    return { ...page, items: page.items.map((row) => ({ ...row, available_modes: null })), modes_lookup_failed: true };
+  };
+  open(ListeningBrowsePage, '/listening/browse?q=nghe 21');
+  await screen.findByText('Bài nghe 21');
+  expect(screen.getByText('1 bài khớp')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Xoá bộ lọc' }));
+  await screen.findByText('Bài nghe 1');
+  expect(screen.getByText('23 bài')).toBeTruthy();
+  expect(screen.queryByText('Chưa lọc được theo dạng luyện.')).toBeNull();
+});
+
 it('browse: a page past the end opens the last page', async () => {
   replies['/api/listening/content'] = contentReply;
   open(ListeningBrowsePage, '/listening/browse?page=99');

@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -756,3 +758,146 @@ def test_flush_drops_the_knowledge_point_index(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(kp_evidence, "_kp_index", {("grammar", "x", ""): "id"})
     r1216.flush_server_caches()
     assert kp_evidence._kp_index is None
+
+
+SHELL = SCRIPTS_DIR / "run_1216_real_db.sh"
+
+
+def _fake_cluster(
+    tmp_path: Path,
+    live: str,
+    *,
+    marker: str | None = r1216.DISPOSABLE_MARKER_VALUE,
+    symlink_marker: bool = False,
+) -> tuple[Path, Path]:
+    """A psql that says which data folder it serves, records any other call, then fails."""
+    log, own = tmp_path / "psql.log", tmp_path / "own"
+    own.mkdir()
+    (tmp_path / "other").mkdir()
+    marker_path = own / r1216.DISPOSABLE_MARKER_NAME
+    if symlink_marker:
+        target = tmp_path / "marker_target"
+        target.write_text(r1216.DISPOSABLE_MARKER_VALUE + "\n", encoding="utf-8")
+        marker_path.symlink_to(target)
+    elif marker is not None:
+        marker_path.write_text(marker + "\n", encoding="utf-8")
+    fake = tmp_path / "psql"
+    fake.write_text(
+        f'#!/bin/bash\ncase "$*" in *"SHOW data_directory"*) echo "{tmp_path / live}"; '
+        f'[ -z "${{PGHOSTADDR:-}}" ]; exit;; esac\n'
+        f'echo "${{PGHOSTADDR:-none}} $*" >> "{log}"\nexit 9\n')
+    fake.chmod(0o755)
+    return log, own
+
+
+def _run_shell(
+    tmp_path: Path,
+    live: str = "own",
+    *,
+    marker: str | None = r1216.DISPOSABLE_MARKER_VALUE,
+    symlink_marker: bool = False,
+    **overrides: str,
+) -> tuple[int, str]:
+    log, own = _fake_cluster(tmp_path, live, marker=marker, symlink_marker=symlink_marker)
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin",
+        "REAL_DB_PG_URL": "postgresql://postgres@127.0.0.1:55953", "REAL_DB_PG_DATA": str(own),
+        "REAL_DB_NAME": "aver_1216_test", "REAL_DB_PGRST_BIN": "/bin/false",
+        "REAL_DB_PY": sys.executable, "REAL_DB_WORKDIR": str(tmp_path), **overrides,
+    }
+    done = subprocess.run(["bash", str(SHELL)], env=env, capture_output=True, text=True, timeout=30)
+    return done.returncode, log.read_text() if log.exists() else ""
+
+
+@pytest.mark.parametrize("bad", [
+    {"REAL_DB_PG_URL": "postgresql://postgres@db.example.invalid:5432"},
+    {"REAL_DB_PG_URL": "postgresql://postgres@db.example.invalid:5432/x?application_name=@127.0.0.1:1"},
+    {"REAL_DB_PG_URL": "postgresql://a@127.0.0.1:1@db.example.invalid:5432"},
+    {"REAL_DB_PG_URL": "postgresql://postgres@127.0.0.1:1,db.example.invalid:5432"},
+    {"REAL_DB_PG_URL": "postgresql://postgres@127.0.0.1:1/?host=db.example.invalid&x="},
+    {"REAL_DB_NAME": "postgres"},
+    {"REAL_DB_NAME": "test"},
+    {"REAL_DB_NAME": "prod_test"},
+    {"REAL_DB_NAME": "prod_test_85"},
+    {"REAL_DB_NAME": "my85db"},
+    {"REAL_DB_NAME": "aver_test"},
+    {"REAL_DB_NAME": "aver_1216"},
+    {"REAL_DB_NAME": 'x"; drop database "test'},
+    {"REAL_DB_NAME": "aver_1216_test", "REAL_DB_TEMPLATE": "aver_1216_test"},
+    {"REAL_DB_TEMPLATE": 'aver_tpl" owner "x'},
+    {"live": "other"},
+    {"live": "missing"},
+    {"marker": None},
+    {"marker": "wrong-marker"},
+    {"symlink_marker": True},
+    {"REAL_DB_PG_DATA": "/no/such/folder"},
+])
+def test_shell_refuses_before_any_database_command(tmp_path: Path, bad: dict) -> None:
+    assert _run_shell(tmp_path, **bad) == (2, "")
+
+
+@pytest.mark.parametrize("bad_name", [
+    "test", "prod_test", "prod_test_85", "my85db", "aver_test", "aver_1216", "AVER_1216_TEST", "postgres",
+])
+def test_python_refuses_loose_db_names(bad_name: str) -> None:
+    with pytest.raises(r1216.LocalOnlyError):
+        r1216.ensure_safe_test_db_name(bad_name)
+
+
+def test_shell_ignores_an_inherited_server_address(tmp_path: Path) -> None:
+    code, calls = _run_shell(tmp_path, PGHOSTADDR="203.0.113.9")
+    assert code == 9 and calls.startswith("none ") and "drop database" in calls
+
+
+@pytest.mark.parametrize("live,declared,marker,symlink_marker,reaches", [
+    ("own", True, r1216.DISPOSABLE_MARKER_VALUE, False, True),
+    ("own", True, None, False, False),
+    ("own", True, "wrong-marker", False, False),
+    ("own", True, r1216.DISPOSABLE_MARKER_VALUE, True, False),
+    ("other", True, r1216.DISPOSABLE_MARKER_VALUE, False, False),
+    ("missing", True, r1216.DISPOSABLE_MARKER_VALUE, False, False),
+    ("own", False, r1216.DISPOSABLE_MARKER_VALUE, False, False),
+])
+def test_each_rebuild_from_python_checks_the_cluster_first(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        live: str, declared: bool, marker: str | None, symlink_marker: bool, reaches: bool) -> None:
+    log, own = _fake_cluster(tmp_path, live, marker=marker, symlink_marker=symlink_marker)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    monkeypatch.setenv("PGHOSTADDR", "203.0.113.9")
+    cfg = r1216.RealDbConfig.from_env(_base_env(**({"REAL_DB_PG_DATA": str(own)} if declared else {})))
+    measure = r1216.make_reading_live_measure_fn()
+    spec = r1216.TARGET_15_REAL_DB_ROUTES[0]
+    with pytest.raises(subprocess.CalledProcessError if reaches else r1216.LocalOnlyError):
+        measure(spec, cfg, None)
+    calls = log.read_text() if log.exists() else ""
+    assert (calls.startswith("none ") and "drop database" in calls) if reaches else calls == ""
+
+
+def test_a_response_pointing_at_another_seeded_paper_is_not_a_pass() -> None:
+    paper, other, made_1, made_2 = (f"00000000-0000-4000-8000-00000000000{n}" for n in "1234")
+    seed = {"reading_tests": [{"id": paper}, {"id": other}]}
+
+    def label(fault_body: dict[str, str]) -> str:
+        return r1216.classify_real_db_fault(
+            clean_status=200, fault_status=200, replay_status=None, seed_snap=seed, clean_snap=seed,
+            fault_snap=seed, replay_snap=None, clean_body={"attempt_id": made_1, "test_id": paper},
+            fault_body=fault_body, check_response=True)[0]
+
+    assert label({"attempt_id": made_2, "test_id": paper}) == r1216.LABEL_PASS
+    assert label({"attempt_id": made_2, "test_id": other}) == r1216.LABEL_WRONG_WRITE_OK
+
+
+def test_two_measurements_that_disagree_fail_the_run() -> None:
+    key = ("/x", 1)
+    same = r1216.verify_milestones(run1_labels={key: "a"}, run2_labels={key: "a"})
+    differ = r1216.verify_milestones(run1_labels={key: "a"}, run2_labels={key: "b"})
+    assert r1216.suite_exit_code([], same) == 0
+    assert r1216.suite_exit_code([], differ) == 1
+
+
+def test_old_base_run_imports_the_old_backend_first(tmp_path: Path) -> None:
+    code = ("import sys, measure_read_fail_wrong_write_1194 as m; p = sys.path;"
+            f"print(p.index({str(tmp_path)!r}) < p.index(str(m.BACKEND_DIR)))")
+    env = {**os.environ, "PYTHONPATH": m1194.old_base_pythonpath(tmp_path)}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
+    assert done.stdout.strip().endswith("True"), done.stderr[-500:]

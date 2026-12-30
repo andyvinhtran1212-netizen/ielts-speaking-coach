@@ -142,18 +142,21 @@ def ensure_local_url(url: str, *, name: str = "URL", allowed_schemes: frozenset[
     return url.strip()
 
 
+SAFE_TEST_DB_NAME_RE = re.compile(r"^aver_1216_(?:test|tmp|probe)(?:_[a-z0-9_]+)?$")
+DISPOSABLE_MARKER_NAME = ".aver_1216_disposable_pg"
+DISPOSABLE_MARKER_VALUE = "aver-1216-disposable-cluster"
+
+
 def ensure_safe_test_db_name(db_name: str) -> str:
-    """Match `1216-dung-db-moi.txt`: refuse DB names that could be non-test DBs."""
+    """Strictly require the ``aver_1216_(test|tmp|probe)(_...)?`` namespace."""
     cleaned = (db_name or "").strip()
     if not cleaned:
         raise LocalOnlyError("REAL_DB_NAME is empty")
-    low = cleaned.lower()
-    if not any(marker in low for marker in ("1216", "85", "test")):
+    if not SAFE_TEST_DB_NAME_RE.fullmatch(cleaned):
         raise LocalOnlyError(
-            f"REAL_DB_NAME must contain '1216', '85', or 'test' because it is dropped/recreated: {cleaned!r}"
+            f"REAL_DB_NAME must match {SAFE_TEST_DB_NAME_RE.pattern!r} "
+            f"because it is dropped/recreated: {cleaned!r}"
         )
-    if not re.fullmatch(r"[A-Za-z0-9_]+", cleaned):
-        raise LocalOnlyError(f"REAL_DB_NAME contains unsafe characters: {cleaned!r}")
     return cleaned
 
 
@@ -174,6 +177,7 @@ class RealDbConfig:
     private_cases_path: Path = DEFAULT_PRIVATE_CASES_PATH
     baseline_no_1191_table: Path | None = None
     fake_db_baseline_table: Path | None = None
+    pg_data_dir: Path | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "RealDbConfig":
@@ -223,6 +227,7 @@ class RealDbConfig:
             private_cases_path=private_cases_path,
             baseline_no_1191_table=no_1191,
             fake_db_baseline_table=fake_tbl,
+            pg_data_dir=Path(e["REAL_DB_PG_DATA"]) if e.get("REAL_DB_PG_DATA") else None,
         )
 
 
@@ -235,6 +240,38 @@ def _mint_service_jwt(secret: str, *, role: str) -> str:
     signing_input = header + b"." + payload
     sig = _b64(hmac.new(secret.encode(), signing_input, hashlib.sha256).digest())
     return (signing_input + b"." + sig).decode()
+
+
+def ensure_throwaway_cluster(cfg: RealDbConfig) -> None:
+    """Refuse unless the live server is the marked disposable cluster in ``REAL_DB_PG_DATA``.
+
+    A loopback port can be a real cluster or a tunnel. libpq variables are
+    dropped first: they redirect a loopback URL to another server. The folder
+    must also carry the disposable-cluster marker file written by the harness.
+    """
+    import subprocess
+
+    for var in ("PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS"):
+        os.environ.pop(var, None)
+    if cfg.pg_data_dir is None or not cfg.pg_data_dir.is_dir():
+        raise LocalOnlyError("REAL_DB_PG_DATA must be the data folder of the throwaway cluster")
+    own = cfg.pg_data_dir.resolve()
+    marker = own / DISPOSABLE_MARKER_NAME
+    if not marker.is_file() or marker.is_symlink():
+        raise LocalOnlyError(f"missing disposable cluster marker {marker}")
+    try:
+        marker_text = marker.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise LocalOnlyError(f"cannot read disposable cluster marker {marker}: {exc}") from exc
+    if marker_text != DISPOSABLE_MARKER_VALUE:
+        raise LocalOnlyError(f"invalid disposable cluster marker in {marker}")
+    live = subprocess.run(
+        ["psql", "-XqAt", f"{cfg.pg_url.rstrip('/')}/postgres", "-c", "SHOW data_directory"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    if live.returncode or not live.stdout.strip() or (
+            Path(live.stdout.strip()).resolve() != own):
+        raise LocalOnlyError("the server on this port is not the throwaway cluster")
 
 
 def build_fresh_db_commands(cfg: RealDbConfig) -> list[list[str]]:
@@ -556,14 +593,18 @@ def diff_real_db_snapshots(
 def compare_response_bodies(
     clean_body: Any,
     fault_body: Any,
+    *,
+    keep: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[bool, str]:
     """Compare HTTP response payloads (ordinalized IDs + recursive timestamp presence).
+
+    ``keep``: seeded IDs, compared literally; only IDs the request created are numbered.
 
     Returns `(equal, summary)`. Catches HTTP 200 responses with wrong score,
     wrong correct count, or wrong paper/test ID.
     """
-    map_clean: dict[str, str] = {}
-    map_fault: dict[str, str] = {}
+    map_clean: dict[str, str] = {u: u for u in keep}
+    map_fault: dict[str, str] = {u: u for u in keep}
     nc = _ordinalize_value(clean_body, map_clean)
     nf = _ordinalize_value(fault_body, map_fault)
     if nc == nf:
@@ -627,7 +668,7 @@ def classify_real_db_fault(
     fault_is_2xx = isinstance(fault_status, int) and 200 <= fault_status < 300
     if fault_is_2xx:
         if check_response:
-            body_ok, body_note = compare_response_bodies(clean_body, fault_body)
+            body_ok, body_note = compare_response_bodies(clean_body, fault_body, keep=_uuids_in(seed_snap))
             if not body_ok:
                 detail = f"{body_note}; {summary}" if diff_vs_clean else body_note
                 return LABEL_WRONG_WRITE_OK, detail, replay_diff_s
@@ -697,6 +738,12 @@ def verify_milestones(
         two_runs_identical=identical,
         notes=merged_notes,
     )
+
+
+def suite_exit_code(rows: Sequence["RealDbRow"], milestones: MilestoneReport) -> int:
+    """Non-zero when a read was not measured or the two measurements disagree."""
+    unmeasured = any(r.label == LABEL_UNMEASURED for r in rows)
+    return 1 if unmeasured or milestones.two_runs_identical is False else 0
 
 
 async def wait_background_tasks(timeout_seconds: float = 5.0) -> None:
@@ -1388,6 +1435,7 @@ def make_reading_live_measure_fn(
     import subprocess
 
     def _default_clone_db(cfg: RealDbConfig) -> None:
+        ensure_throwaway_cluster(cfg)
         for cmd in build_fresh_db_commands(cfg):
             subprocess.run(cmd, check=True, capture_output=True, text=True)
 
@@ -1849,8 +1897,7 @@ def run_real_db_suite(
         render_real_db_table(rows, base_label=base_label, milestones=milestones),
         encoding="utf-8",
     )
-    has_unmeasured = any(r.label == LABEL_UNMEASURED for r in rows)
-    return rows, milestones, (1 if has_unmeasured else 0)
+    return rows, milestones, suite_exit_code(rows, milestones)
 
 
 def run_real_db_cli(env: Mapping[str, str] | None = None) -> int:

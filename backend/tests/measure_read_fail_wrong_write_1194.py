@@ -1536,6 +1536,12 @@ def _pick_worst_label(labels: Sequence[str]) -> str:
     return labels[0]
 
 
+def old_base_pythonpath(old_backend: Path) -> str:
+    """Old backend first. This checkout is listed last on purpose: the scripts put
+    BACKEND_DIR at the front of sys.path when it is missing from it."""
+    return os.pathsep.join(str(p) for p in (old_backend, TESTS_DIR, SCRIPTS_DIR, BACKEND_DIR))
+
+
 def parse_prev_route_labels(path: Path) -> dict[str, str]:
     """Parse worst-case label per route from a lượt 1 markdown table."""
     if not path.exists():
@@ -1718,7 +1724,7 @@ def main(argv: list[str] | None = None) -> int:
             "--anchors-only",
         ]
         env = dict(os.environ)
-        env["PYTHONPATH"] = f"{old_backend}{os.pathsep}{TESTS_DIR}{os.pathsep}{SCRIPTS_DIR}"
+        env["PYTHONPATH"] = old_base_pythonpath(old_backend)
         proc = _sp.run(cmd, env=env, capture_output=True, text=True, check=False)
         anchors_old = [
             ReadFaultResult(
