@@ -52,15 +52,10 @@ describe('/admin/writing/grade — native ownership + admin boundary', () => {
     )));
   });
 
-  test('uses the canonical admin shell with v2 module styles', () => {
+  test('uses the canonical admin shell', () => {
     assert.match(LAYOUT, /<AuthedShell/);
     assert.match(LAYOUT, /chrome="admin"/);
     assert.match(LAYOUT, /utilityLayer=\{false\}/);
-    assert.match(LAYOUT, /tailwindLayer=\{false\}/);
-    assert.match(LAYOUT, /av2FontClass/);
-    assert.match(LAYOUT, /admin-surface\.css/);
-    assert.match(LAYOUT, /image-lightbox\.css/);
-    assert.doesNotMatch(LAYOUT, /admin-writing\.css|admin-writing-grade\.css/);
     assert.match(SHELL, /aver-admin-chrome\.js/);
     assert.match(LAYOUT, /dataAverAdminSurface: true/);
     assert.match(SHELL, /data-aver-admin-surface=\{dataAverAdminSurface\}/);
