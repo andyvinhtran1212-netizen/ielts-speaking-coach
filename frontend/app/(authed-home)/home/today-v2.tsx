@@ -28,6 +28,7 @@ import { useRouter } from 'next/navigation';
 
 import { BlockError, BlockRetry } from '@/components/learner/block-retry';
 import { LearnerFrame } from '@/components/learner/learner-frame';
+import { resumeClassNote } from '@/components/learner/resume-class-due';
 import { usePhone } from '@/components/learner/practice-list/use-phone';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -250,6 +251,7 @@ function Resume({ today }: { today: Today }) {
                 {resumeKindCopy(item.kind)}
                 {item.progress ? ` · ${item.progress.done} trên ${item.progress.total} phần` : ''}
               </span>
+              {resumeClassNote(item) ? <span className={styles.meta}>{resumeClassNote(item)}</span> : null}
             </div>
             <Button href={item.href} variant="secondary">Làm tiếp</Button>
           </li>
@@ -347,6 +349,7 @@ function RepeatError({ today }: { today: Today }) {
     <Section title="Lỗi đang lặp lại">
       <p className={styles.itemTitle}>{error.label}</p>
       <p className={styles.meta}>Gặp ở {error.count} trên {error.of} bài gần đây.</p>
+      {error.practiceUnread ? <p className={styles.meta}>Chưa đọc được kết quả luyện tập gần đây, nên lỗi này có thể bạn đã sửa. Tải lại trang để thử lại.</p> : null}
       <div className={styles.actions}>
         {error.reviewHref ? <Button href={error.reviewHref} variant="secondary">Ôn 10 phút</Button> : null}
         {GRAMMAR_ERRORS ? <a className={`${styles.link} ${styles.standalone}`} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}

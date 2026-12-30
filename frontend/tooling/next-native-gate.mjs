@@ -13,11 +13,13 @@ const TOOLING = path.dirname(fileURLToPath(import.meta.url));
 export const NOT_IN_CI = {
   'verify-880-room-same-answers.mjs': 'wraps a Vitest suite that the Tests workflow already runs',
   'verify-admin-frame-print-flow.mjs': 'needs a server started with ADMIN_FRAME_V2=1',
+  'verify-admin-reports-flow.mjs': 'needs a server started with ADMIN_FRAME_V2=1',
   'verify-assigned-grammar-flow.mjs': 'manual evidence for a released Grammar content version',
   'verify-flashcard-drill-screens.mjs': 'manual screenshots of the practice room, needs its room flag on',
   'verify-grammar-article-loading-flow.mjs': 'needs an API that is unavailable or slow on purpose',
   'verify-listening-programme-guided-flow.mjs': 'manual evidence run, never wired into CI',
   'verify-mock-ui-remediation-flow.mjs': 'manual evidence run, never wired into CI',
+  'verify-v2-page-load.mjs': 'measuring tool: times old and new page loads, its numbers are not a gate',
 };
 
 // Checks without a verify-*.mjs file. Their steps add these names to the list.

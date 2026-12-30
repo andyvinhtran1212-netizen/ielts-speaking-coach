@@ -246,6 +246,7 @@ def list_open_exams_context(user_id: str) -> dict:
     # đóng: trang Thi thử báo trước giờ thi, màn vào thi không dùng.
     named_not_open: list[dict] = []
     mine_exam_id = str(live["mock_exam_id"]) if live else None
+    my_cohort_ids: set[str] | None = None
     for e in (resp.data or []):
         # A student's OWN in-progress exam always stays listed, even once it
         # fails the new-entry gates. The admin closing the live toggle to block
@@ -281,8 +282,12 @@ def list_open_exams_context(user_id: str) -> dict:
             # this stops the button from ever being shown.
             if (e.get("active_section") or "not_started") == "done":
                 continue
-            if e.get("cohort_id") and not _user_in_cohort(user_id, e["cohort_id"]):
-                continue
+            if e.get("cohort_id"):
+                # Mục 857 · D-1091: resolve the learner's active cohorts once per call.
+                if my_cohort_ids is None:
+                    my_cohort_ids = _active_cohort_ids_for_user(user_id)
+                if str(e["cohort_id"]) not in my_cohort_ids:
+                    continue
         row = {k: v for k, v in e.items()
                if k not in ("cohort_id", "is_open", "active_section")}
         blocked = bool(live and str(live.get("mock_exam_id")) != eid)
@@ -820,16 +825,20 @@ def retire_abandoned_sittings() -> dict:
 MOCK_CLASS_ENDED_MESSAGE = "Lớp của bạn đã kết thúc — kỳ thi này không còn mở."
 
 
-def _user_in_cohort(user_id: str, cohort_id: str) -> bool:
-    """Active member of an active (or legacy inactive) class; archived ones are not."""
+def _active_cohort_ids_for_user(user_id: str) -> set[str]:
+    """Active (or legacy inactive) classes the learner belongs to; archived ones are not."""
     from services.class_membership_service import active_cohort_ids_for_student
 
     students = (supabase_admin.table("students").select("id, cohort_id")
                 .eq("user_id", str(user_id)).limit(1).execute().data) or []
     if not students:
-        return False
-    return str(cohort_id) in active_cohort_ids_for_student(
-        supabase_admin, students[0])
+        return set()
+    return {str(cid) for cid in active_cohort_ids_for_student(
+        supabase_admin, students[0])}
+
+
+def _user_in_cohort(user_id: str, cohort_id: str) -> bool:
+    return str(cohort_id) in _active_cohort_ids_for_user(user_id)
 
 
 def _user_in_archived_cohort(user_id: str, cohort_id: str) -> bool:
