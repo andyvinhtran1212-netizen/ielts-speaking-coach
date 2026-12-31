@@ -289,6 +289,12 @@ class ImportGraphAnalyzer:
             for elt in node.elts:
                 out.update(self._eval_strings(mod_name, elt, depth + 1))
             return out
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get"
+                and isinstance(node.func.value, ast.Name)):
+            r = self.resolve_symbol(mod_name, node.func.value.id)  # MODULE_DICT.get(key): any of its values
+            if r and r[0] == "c" and isinstance(self.modules[r[1]].consts[r[2]], ast.Dict):
+                return self._eval_strings(mod_name, node.func.value, depth + 1)
+            return set()
         if isinstance(node, ast.IfExp):
             return self._eval_strings(mod_name, node.body, depth + 1) | self._eval_strings(mod_name, node.orelse, depth + 1)
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
@@ -326,13 +332,22 @@ class ImportGraphAnalyzer:
         refs: set[tuple[str, str]] = set()
 
         local_strs: dict[str, set[str]] = defaultdict(set)
+        # Names unpacked from a tuple hold any of its strings; only the ones naming a table count as tables.
+        unpacked: set[str] = set()
         for q in ast.walk(node):
             if isinstance(q, ast.Assign):
                 s = self._eval_strings(mod_name, q.value)
+                if not s and isinstance(q.value, ast.Name):
+                    s = set(local_strs.get(q.value.id, ()))
                 if s:
                     for tgt in q.targets:
                         if isinstance(tgt, ast.Name):
                             local_strs[tgt.id].update(s)
+                        elif isinstance(tgt, ast.Tuple):
+                            for elt in tgt.elts:
+                                if isinstance(elt, ast.Name):
+                                    local_strs[elt.id].update(s)
+                                    unpacked.add(elt.id)
             elif isinstance(q, ast.For) and isinstance(q.target, (ast.Name, ast.Tuple)):
                 s = self._eval_strings(mod_name, q.iter)
                 if s:
@@ -348,6 +363,21 @@ class ImportGraphAnalyzer:
             if isinstance(expr, ast.Name):
                 return set(local_strs.get(expr.id, ()))
             return set()
+
+        def _tables(expr: ast.AST) -> set[str]:
+            found = _strs(expr)
+            if isinstance(expr, ast.Name) and expr.id in unpacked:
+                return found & self._known_tables
+            return found
+
+        # `drafts = client.table("writing_drafts")` followed by `drafts.upsert(...)`
+        query_vars: dict[str, set[str]] = defaultdict(set)
+        for q in ast.walk(node):
+            if isinstance(q, ast.Assign) and isinstance(q.value, ast.Call) and isinstance(q.value.func, ast.Attribute):
+                if q.value.func.attr in ("table", "from_") and q.value.args:
+                    for tgt in q.targets:
+                        if isinstance(tgt, ast.Name):
+                            query_vars[tgt.id].update(_tables(q.value.args[0]))
 
         def _collect_sql(sql_txt: str) -> None:
             # INSERT/UPDATE/DELETE against known tables or unambiguous SQL statements
@@ -387,13 +417,17 @@ class ImportGraphAnalyzer:
                                     if c_str in KEY_COLUMNS:
                                         chain_keys.add(c_str)
                         cur = cur.func.value
+                    chain_tables: set[str] = set()
                     if isinstance(cur, ast.Call) and isinstance(cur.func, ast.Attribute) and cur.func.attr in ("table", "from_") and cur.args:
-                        for t in _strs(cur.args[0]):
-                            if attr == "select":
-                                reads.add(t)
-                                read_keys[t].update(chain_keys)
-                            else:
-                                write_keys.setdefault(t, set()).update(chain_keys)
+                        chain_tables = _tables(cur.args[0])
+                    elif isinstance(cur, ast.Name):
+                        chain_tables = query_vars.get(cur.id, set())
+                    for t in chain_tables:
+                        if attr == "select":
+                            reads.add(t)
+                            read_keys[t].update(chain_keys)
+                        else:
+                            write_keys.setdefault(t, set()).update(chain_keys)
 
             # Collect filter keys attached AFTER .insert/.update/.upsert/.delete/.select
             if isinstance(q, ast.Call) and isinstance(q.func, ast.Attribute) and q.func.attr in FILTER_METHODS and q.args:
@@ -411,9 +445,11 @@ class ImportGraphAnalyzer:
                             elif ca == "select":
                                 found_r = True
                             elif ca in ("table", "from_") and cur.args:
-                                found_tbls.update(_strs(cur.args[0]))
+                                found_tbls.update(_tables(cur.args[0]))
                                 break
                             cur = cur.func.value
+                        if isinstance(cur, ast.Name):
+                            found_tbls.update(query_vars.get(cur.id, ()))
                         for t in found_tbls:
                             if found_w:
                                 write_keys.setdefault(t, set()).update(col_vals)

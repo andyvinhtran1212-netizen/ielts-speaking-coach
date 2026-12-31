@@ -217,3 +217,33 @@ def test_saving_lesson_progress_counts_as_a_write_to_the_progress_table():
                          source_file="routers/course_learner.py")
     analyzer.resolve_route(route)
     assert "course_lesson_progress" in route.all_writes
+
+
+def test_a_query_kept_in_a_variable_or_a_table_from_a_lookup_counts_as_a_write(tmp_path):
+    bt = _load_builder()
+    routers = tmp_path / "routers"
+    routers.mkdir()
+    (routers / "__init__.py").write_text("", encoding="utf-8")
+    (routers / "sample_router.py").write_text(
+        "_KINDS = {'a': ('a_id', 'a_attempts'), 'b': ('b_id', 'b_attempts')}\n"
+        "def held(db):\n"
+        "    drafts = db.table('drafts')\n"
+        "    drafts.update({'x': 1}).eq('user_id', 'u').execute()\n"
+        "def looked_up(db, kind):\n"
+        "    binding = _KINDS.get(kind)\n"
+        "    col, table = binding\n"
+        "    db.table(table).update({col: 1}).execute()\n"
+        "def only_reads(db):\n"
+        "    drafts = db.table('drafts')\n"
+        "    return drafts.select('*').execute()\n", encoding="utf-8")
+    analyzer = bt.ImportGraphAnalyzer(tmp_path, rpc_table_map={"fn_x": {"a_attempts", "b_attempts"}})
+    found = {}
+    for name in ("held", "looked_up", "only_reads"):
+        route = bt.RouteInfo(method="POST", path=f"/{name}", module="routers.sample_router",
+                             endpoint_name=name, source_file="routers/sample_router.py")
+        analyzer.resolve_route(route)
+        found[name] = route
+    assert {name: route.all_writes for name, route in found.items()} == {
+        "held": {"drafts"}, "looked_up": {"a_attempts", "b_attempts"}, "only_reads": set()}
+    assert found["held"].write_keys["drafts"] == {"user_id"}
+    assert "drafts" in found["only_reads"].reads
