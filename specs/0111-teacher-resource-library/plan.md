@@ -2,7 +2,7 @@
 
 ## Architecture impact
 
-- Mới: `routers/teacher_resources.py` (`/api/teacher-resources`, sau cổng `require_active_learner`), `routers/admin_teacher_resources.py` (`/admin/teacher-resources`, `require_admin`), `services/teacher_resources.py` (quyền, kiểm tệp, khuôn gói).
+- Mới: `routers/teacher_resources.py` (`/api/teacher-resources`; hai đường được miễn cổng kích hoạt và tự kiểm khoá, chờ xoá, dòng quyền), `routers/admin_teacher_resources.py` (`/admin/teacher-resources`, `require_admin`), `services/teacher_resources.py` (quyền, kiểm tệp, khuôn gói).
 - Sửa: `config.py` (cờ), `main.py`, `services/storage_limits.py`, kiểm kê dữ liệu tài khoản, `frontend/types/api.d.ts`, sổ route.
 - Không sửa: `require_instructor`, `routers/instructor.py`, `access_codes`, `course_products`, `enrollment_orders`.
 
@@ -17,11 +17,11 @@ Bốn bảng, bật RLS, không policy cho trình duyệt, chỉ `service_role` 
 | `teacher_resource_access` | khoá chính `(user_id, source)`; `expires_at`, `revoked_at` |
 | `teacher_resource_opens` | sổ; giữ tên và mã băm tại lúc mở |
 
-Khoá chính `(resource_id, kind)` làm việc thay tệp thành một lệnh upsert, nên không có lúc gói thiếu tệp. Không có API xoá lẻ một tệp, nên điều kiện đủ bốn tệp không bị phá sau khi đăng.
+Khoá chính `(resource_id, kind)` cùng hàm SQL `replace_teacher_resource_file` (khoá dòng, trả về object bị thay, chỉ `service_role` gọi được) làm việc thay tệp thành một giao dịch, nên không có lúc gói thiếu tệp và không ai xoá nhầm object của người khác. Không có API xoá lẻ một tệp, nên điều kiện đủ bốn tệp không bị phá sau khi đăng.
 
 Bucket `teacher-resources`: riêng tư, 50 MiB, hai MIME, policy RESTRICTIVE theo mẫu migration 400.
 
-URL ký 60 giây thay vì máy chủ chuyển byte: tệp tới 50 MB và chỉ người đã được cấp quyền mới nhận URL. `library_media.py` chuyển byte vì đó là nội dung công khai có thể bị gỡ; ở đây ghi âm và ảnh Writing riêng tư đã dùng URL ký sau khi kiểm quyền.
+URL ký thay vì máy chủ chuyển byte: tệp tới 50 MiB, và người nhận URL đã được cấp quyền giữ tệp đó. `library_media.py` chuyển byte vì CDN có thể tiếp tục trả bản cache của URL ký sau khi token hết hạn. Rủi ro đó cũng có ở đây: đường dẫn bị chép cho người khác, hoặc gỡ gói mà đường cũ còn mở. Vì vậy URL ký chỉ được giữ nếu qua bước đo ở `rollout.md`; trượt thì chuyển byte theo dòng chảy.
 
 ### API người xem
 
@@ -54,3 +54,7 @@ Xem `rollout.md`.
 ## Verification strategy
 
 Test API với cơ sở dữ liệu giả cho quyền, sổ và khuôn; test Postgres thật cho migration; test React cho hai trang; một lượt bấm trên staging sau khi có duyệt.
+
+## Mã nháp đang có trên nhánh
+
+Nhánh `claude/project-thread-wx6uvq` có mã nháp tới `05251e5f4`, viết trước khi có kết luận soát và trước khi spec được duyệt. Mã đó chưa theo bản spec này ở FR-002, FR-006 (chữ), FR-009 và FR-016, và không được dùng để mở PR. Sau khi spec được duyệt và vào staging, mã được sửa theo spec và ghi thành commit mới đứng sau commit duyệt.
