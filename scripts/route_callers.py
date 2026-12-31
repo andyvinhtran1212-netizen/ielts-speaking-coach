@@ -854,7 +854,10 @@ def _scan_files_for_routes(
 
             # Expand calls to suffix-wrapper helpers (e.g. `leaseRequest(id, '/renew', ...)`)
             for sh_name, (sh_base, sh_method) in suffix_helpers.items():
-                for cm in re.finditer(rf"""\b{re.escape(sh_name)}\s*\([^,\n]+,\s*['"](/[a-z0-9_/-]+)['"]""", scan_line):
+                call_text = scan_line
+                if scan_line.rstrip().endswith(f"{sh_name}(") and ln < len(lines):
+                    call_text = scan_line.rstrip() + lines[ln].strip()  # arguments start on the next line
+                for cm in re.finditer(rf"""\b{re.escape(sh_name)}\s*\([^,\n]+,\s*['"](/[a-z0-9_/-]+)['"]""", call_text):
                     candidates.append((_normalize_path(sh_base + cm.group(1)), False, False))
                     if not method_hint and sh_method:
                         method_hint = sh_method

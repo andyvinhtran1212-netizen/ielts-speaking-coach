@@ -217,3 +217,25 @@ def test_an_explicit_method_is_evidence_for_that_method_only(tmp_path):
     static_hits, dynamic_hits = rc._scan_files_for_routes(tmp_path, [caller], routes, exact, first)
     assert set(static_hits) == {("GET", "/__selftest__/shared/path")}
     assert not dynamic_hits
+
+
+def test_a_suffix_helper_call_that_wraps_after_the_open_bracket_is_followed(tmp_path):
+    rc = _load_tool()
+    path = "/api/__selftest__/{attempt_id}/lease/renew"
+    regex, static_cnt, param_cnt, segs = rc._compile_route_pattern(path)
+    route = rc.RouteInfo(
+        method="POST", path=path, endpoint_module="selftest", endpoint_name="stub",
+        endpoint_file="", endpoint_line=0, include_in_schema=True, docstring="",
+        regex=regex, static_segments=static_cnt, param_count=param_cnt, segments=segs,
+    )
+    caller = tmp_path / "lease.ts"
+    caller.write_text(
+        "const leaseRequest = (attemptId: string, suffix = '', body?: unknown) => window.api.postWith(\n"
+        "  `/api/__selftest__/${attemptId}/lease${suffix}`, body ?? {},\n"
+        ");\n"
+        "const reply = bounded(() => leaseRequest(\n"
+        "  attempt.id, '/renew', { token },\n"
+        "));\n", encoding="utf-8")
+    exact, first = rc._build_route_indexes([route])
+    static_hits, _ = rc._scan_files_for_routes(tmp_path, [caller], [route], exact, first)
+    assert static_hits.get(("POST", path)) == ["lease.ts:4"]
