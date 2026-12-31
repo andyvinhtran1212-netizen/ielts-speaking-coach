@@ -62,7 +62,7 @@ class _Query:
         self._c, self._table = client, _ident(table)
         self._cols, self._where, self._order, self._limit = "*", [], [], None
         self._offset = 0
-        self._update, self._count = None, None
+        self._update, self._count, self._insert = None, None, None
 
     def select(self, columns, count=None):
         cols = [c.strip() for c in columns.split(",")]
@@ -72,6 +72,10 @@ class _Query:
 
     def update(self, values):
         self._update = {_ident(k): v for k, v in values.items()}
+        return self
+
+    def insert(self, values):
+        self._insert = {_ident(k): v for k, v in values.items()}
         return self
 
     def _op(self, column, op, value):
@@ -137,6 +141,12 @@ class _Query:
     async def _execute(self):
         con, args = self._c.con, []
         try:
+            if self._insert is not None:
+                args = [_value(v) for v in self._insert.values()]
+                slots = ", ".join(f"${i}" for i in range(1, len(args) + 1))
+                rows = await con.fetch(f"INSERT INTO {self._table} AS t ({', '.join(self._insert)}) VALUES ({slots}) "
+                                       f"RETURNING to_jsonb(t)::text AS j", *args)
+                return _Result([json.loads(r["j"]) for r in rows])
             if self._update is not None:
                 sets = []
                 for column, value in self._update.items():

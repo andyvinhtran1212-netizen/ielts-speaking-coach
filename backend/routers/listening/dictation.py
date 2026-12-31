@@ -858,12 +858,40 @@ async def claim_dictation_attempt_renderer_affinity(
     return {"attempt_id": str(attempt_id), "renderer_affinity": affinity}
 
 
+def _save_dictation_answer(row: dict) -> bool:
+    """Write one sentence unless a request received later is already saved; False = left alone.
+
+    `row["updated_at"]` is the time the request was received. Two saves of one sentence can
+    reach the database in the other order, so the comparison is part of the write itself.
+    """
+    answers = "dictation_attempt_answers"
+    for last_try in (False, True):
+        updated = (
+            supabase_admin.table(answers).update(row)
+            .eq("attempt_id", row["attempt_id"]).eq("sentence_idx", row["sentence_idx"])
+            .lte("updated_at", row["updated_at"]).execute()
+        )
+        if updated.data:
+            return True
+        if last_try:
+            return False
+        try:
+            supabase_admin.table(answers).insert(row).execute()
+            return True
+        except Exception as exc:
+            # The row is there: saved by a later request, or just inserted by an earlier one.
+            if not _is_unique_violation(exc):
+                raise
+    return False
+
+
 def _grade_and_save_dictation_attempt_sentence_sync(
     attempt: dict,
     user_id: str,
     attempt_id: str,
     sentence_idx: int,
     body: DictationAttemptAnswerRequest,
+    received_at: str,
 ) -> dict:
     if class_item := attempt.get("class_assignment_item_id"):
         _validate_class_dictation_section(
@@ -892,7 +920,7 @@ def _grade_and_save_dictation_attempt_sentence_sync(
         "diff": grade["diff"],
         "listen_count": body.listen_count,
         "time_seconds": body.time_seconds,
-        "updated_at": now,
+        "updated_at": received_at,
     }
     if grade["grading_version"] == LEXICAL_POLICY_VERSION:
         row.update(
@@ -902,12 +930,11 @@ def _grade_and_save_dictation_attempt_sentence_sync(
             grading_evidence=grade,
         )
     try:
-        supabase_admin.table("dictation_attempt_answers").upsert(
-            row, on_conflict="attempt_id,sentence_idx",
-        ).execute()
-        supabase_admin.table("dictation_attempts").update({"updated_at": now}) \
-            .eq("id", attempt_id).eq("user_id", user_id) \
-            .eq("status", "in_progress").execute()
+        saved = _save_dictation_answer(row)
+        if saved:
+            supabase_admin.table("dictation_attempts").update({"updated_at": now}) \
+                .eq("id", attempt_id).eq("user_id", user_id) \
+                .eq("status", "in_progress").execute()
     except Exception as exc:
         logger.error("[dictation-attempt] sentence save failed attempt=%s: %s", attempt_id, exc)
         if is_active_player_expired_error(exc):
@@ -916,6 +943,8 @@ def _grade_and_save_dictation_attempt_sentence_sync(
         if _is_dictation_attempt_conflict(exc):
             raise HTTPException(409, "Lượt làm bài đã thay đổi; hãy tải lại tiến độ.")
         raise HTTPException(500, "Không lưu được tiến độ câu này.")
+    if not saved:
+        raise HTTPException(409, "Câu này đã có câu trả lời mới hơn; hãy tải lại tiến độ.")
     return {**grade, **row}
 
 
@@ -930,6 +959,7 @@ async def grade_and_save_dictation_attempt_sentence(
     authorization: str | None = Header(default=None),
 ):
     """Grade and atomically upsert the latest canonical state of one sentence."""
+    received_at = datetime.now(timezone.utc).isoformat()
     if sentence_idx < 0:
         raise HTTPException(422, "sentence_idx phải từ 0 trở lên.")
     user = await _require_auth(authorization)
@@ -945,6 +975,7 @@ async def grade_and_save_dictation_attempt_sentence(
         attempt_id_str,
         sentence_idx,
         body,
+        received_at,
     )
 
 

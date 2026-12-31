@@ -14,6 +14,7 @@ import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '../lib/auth/lea
 import { clearUnsentGrammarAnswers } from '../lib/grammar-lesson-unsent.mjs';
 import { clearGrammarDrafts } from '../lib/auth/sign-out-state.mjs';
 import { startErrorMessage } from '../lib/class-start-error.mjs';
+import { boundedExamSave, EXAM_READ_DEADLINE_MS, EXAM_SUBMIT_DEADLINE_MS } from '../lib/exam-save-deadline.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
 const files = {
@@ -120,6 +121,7 @@ test('actual Listening submit changes hint when saved answer snapshot changes, a
   const h = harness(), calls = [], answersRef = { current: new Map([[1, 'A']]) };
   const scope = { user: h.user, attempt: h.attempt, phase: 'inprogress', params: {}, answersRef, testData: null,
     closedElsewhereRef: { current: false },
+    boundedExamSave, EXAM_SUBMIT_DEADLINE_MS,
     coreOperationRequest: h.request, coordinatorRef: { current: { flush: async () => true } },
     setSubmitOpen() {}, setSubmitBlocked() {}, setPhase() {}, setError() {}, setResult() {}, audioRef: { current: null },
     window: { api: { postWith: async (path, body, headers) => { calls.push({ path, body, headers }); throw Error('lost response'); } } },
@@ -186,6 +188,7 @@ test('actual Dictation reconciliation forwards the existing durable request ID a
   try {
     const reconcile = actualHandler('dictation', 'reconcile', {
       sectionRunRef: { current: 1 }, accountRef: { current: h.user.id }, setSaveState() {}, setPendingReceipt() {},
+      boundedExamSave, EXAM_READ_DEADLINE_MS,
       coreOperationHeaders, confirmReceipt: async () => { throw Error('missing'); }, isMissingReceipt: () => true,
       confirmAttemptReport: (_payload, actual) => assert.equal(actual, receipt),
       window: { api: { postWith: async (...args) => { calls.push(args); return { ok: true }; } } },
