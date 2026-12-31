@@ -14,8 +14,17 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
+
 from routers import grading
 from test_grading_pron_sample_window import _entitled, _route  # noqa: F401  (fixture)
+
+
+@pytest.fixture(autouse=True)
+def _azure_configured(monkeypatch):
+    # 1142 / #4080: _azure_assess_bounded runs shared Azure preflight before ffmpeg.
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_KEY", "k-test")
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_REGION", "southeastasia")
 
 
 def _old_row(question_id=None):

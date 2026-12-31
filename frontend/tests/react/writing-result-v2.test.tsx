@@ -355,10 +355,15 @@ it('D-325: class source sends the learner to the teacher, whatever the course sa
   expect(calls.includes('/api/public/site-info')).toBe(false);
 });
 
-it('D-325: online source, one course that can renew: "Đăng ký lại khoá" goes where /account sends it', async () => {
+it('D-325: online source, one course that can renew: "Đăng ký lại khoá" opens its enroll page, as on /account (1195)', async () => {
   vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
-  const view = mountEmpty('online', { items: [onlineCourse()] });
+  // Without a slug there is no enroll page to name: the course list.
+  const noSlug = mountEmpty('online', { items: [onlineCourse()] });
   expect((await screen.findByRole('link', { name: 'Đăng ký lại khoá' })).getAttribute('href')).toBe('/courses');
+  noSlug.unmount();
+
+  const view = mountEmpty('online', { items: [onlineCourse({ product_slug: 'writing-65' })] });
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại khoá' })).getAttribute('href')).toBe('/courses/writing-65/enroll');
   expect(screen.queryByRole('link', ACCOUNT_LINK)).toBeNull();
   expect(screen.queryByText(/Liên hệ Aver/)).toBeNull();
   expect(calls.includes('/api/me/courses')).toBe(true);

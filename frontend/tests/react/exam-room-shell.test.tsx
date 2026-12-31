@@ -406,6 +406,19 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
   });
 
+  it('a save still on its way when the network returns is not called saved until it has landed', async () => {
+    const props = base();
+    const { rerender } = render(<ExamRoomShell {...props} saveStatus={{ state: 'saving' }} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(screen.queryByText('Back online. Your work has been saved.')).toBeNull();
+    expect(screen.getByText(/Connection lost/)).toBeTruthy();
+    rerender(<ExamRoomShell {...props} saveStatus={{ state: 'failed', unsaved: 1 }} />);
+    expect(screen.queryByText('Back online. Your work has been saved.')).toBeNull();
+    rerender(<ExamRoomShell {...props} saveStatus={{ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) }} />);
+    expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
+  });
+
   it('the bar says "Offline" next to the clock while disconnected, without a second announcement', () => {
     render(<ExamRoomShell {...base({ saveStatus: { state: 'idle' } })} />);
     const bar = screen.getByRole('timer').closest('header') as HTMLElement;

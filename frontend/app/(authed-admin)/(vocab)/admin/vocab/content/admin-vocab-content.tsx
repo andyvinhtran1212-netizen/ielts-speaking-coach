@@ -6,6 +6,8 @@ import { useSearchParams } from 'next/navigation';
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import {
+  appendReloadWarning,
+  extractReloadWarning,
   normalizeBulkDeleteAck,
   normalizeDeleteAck,
   normalizeVocabDetail,
@@ -180,29 +182,41 @@ export function AdminVocabContent() {
     if (!draft.headword.trim() || !draft.category.trim()) { setEditError('Headword và chủ đề không được để trống.'); return; }
     const wordFamily = parseJsonList(draft.wordFamilyJson);
     if (!wordFamily) { setEditError('Word family phải là một JSON array hợp lệ.'); return; }
-    mutationLock.current = true; setBusy(true); setEditError(''); const account = profile.id; let writeAttempted = false; let writeAcked = false;
+    mutationLock.current = true; setBusy(true); setEditError(''); const account = profile.id; let writeAttempted = false; let writeAcked = false; let reloadWarning = '';
     try {
-      const body = {
-        headword: draft.headword.trim(), category: draft.category.trim(), level: draft.level.trim(), part_of_speech: draft.partOfSpeech.trim(),
-        pronunciation: draft.pronunciation.trim(), syllables: draft.syllables.trim(), definition_en: draft.definitionEn.trim(), definition_vi: draft.definitionVi.trim(),
-        gloss_vi: draft.glossVi.trim(), example: draft.example.trim(), register: draft.register.trim(), common_error: draft.commonError.trim(), memory_hook: draft.memoryHook.trim(),
-        source: draft.source.trim(), group: draft.group.trim(), body_html: draft.bodyHtml, synonyms: parseStringList(draft.synonyms), antonyms: parseStringList(draft.antonyms),
-        collocations: parseStringList(draft.collocations), related_words: parseStringList(draft.relatedWords), word_family: wordFamily,
-      };
+      const toBody = (d: typeof draft) => ({
+        headword: d.headword.trim(), category: d.category.trim(), level: d.level.trim(), part_of_speech: d.partOfSpeech.trim(),
+        pronunciation: d.pronunciation.trim(), syllables: d.syllables.trim(), definition_en: d.definitionEn.trim(), definition_vi: d.definitionVi.trim(),
+        gloss_vi: d.glossVi.trim(), example: d.example.trim(), register: d.register.trim(), common_error: d.commonError.trim(), memory_hook: d.memoryHook.trim(),
+        source: d.source.trim(), group: d.group.trim(), body_html: d.bodyHtml, synonyms: parseStringList(d.synonyms), antonyms: parseStringList(d.antonyms),
+        collocations: parseStringList(d.collocations), related_words: parseStringList(d.relatedWords), word_family: parseJsonList(d.wordFamilyJson) || [],
+      });
+      const beforeBody = toBody(toDraft(editWord));
+      const nextBody = { ...toBody(draft), word_family: wordFamily };
+      const body: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(nextBody)) {
+        const prev = (beforeBody as Record<string, unknown>)[key];
+        const same = Array.isArray(val) ? JSON.stringify(val) === JSON.stringify(prev) : val === prev;
+        if (!same) body[key] = val;
+      }
+      if (!Object.keys(body).length) { setEditWord(null); setDraft(null); setEditError(''); return; }
       writeAttempted = true;
-      const ack = normalizeVocabDetail(await window.api.patch<unknown>(`/admin/vocabulary/${encodeURIComponent(editWord.id)}`, body), editWord.id);
+      const rawAck = await window.api.patch<unknown>(`/admin/vocabulary/${encodeURIComponent(editWord.id)}`, body);
+      reloadWarning = extractReloadWarning(rawAck);
+      const ack = normalizeVocabDetail(rawAck, editWord.id);
       if (!ack) throw new Error('Backend không ACK đúng vocab card đã cập nhật.');
       writeAcked = true;
       const canonical = normalizeVocabDetail(await window.api.get<unknown>(`/admin/vocabulary/${encodeURIComponent(editWord.id)}`), editWord.id);
-      if (!canonical || canonical.headword !== body.headword || canonical.category !== body.category) throw new Error('Canonical detail chưa phản ánh thay đổi vừa lưu.');
+      if (!canonical || ('headword' in body && canonical.headword !== body.headword) || ('category' in body && canonical.category !== body.category)) throw new Error('Canonical detail chưa phản ánh thay đổi vừa lưu.');
       if (account !== accountRef.current) return;
       setEditWord(null); setDraft(null);
       const page = await loadPage(offset, category, query, false);
-      if (!page) { setNotice({ kind: 'error', message: 'Backend đã ACK và detail đã được đọc lại, nhưng trang danh sách chưa refresh được. Hãy tải lại kho; không cần gửi PATCH lần nữa.' }); return; }
-      setNotice({ kind: 'success', message: 'Đã lưu và đọc lại vocab card chuẩn từ backend.' });
+      if (!page) { setNotice({ kind: 'error', message: appendReloadWarning('Backend đã ACK và detail đã được đọc lại, nhưng trang danh sách chưa refresh được. Hãy tải lại kho; không cần gửi PATCH lần nữa.', reloadWarning) }); return; }
+      const savedMessage = 'Đã lưu và đọc lại vocab card chuẩn từ backend.';
+      setNotice(reloadWarning ? { kind: 'warning', message: appendReloadWarning(savedMessage, reloadWarning) } : { kind: 'success', message: savedMessage });
     } catch (caught) {
       if (account !== accountRef.current) return;
-      if (writeAttempted) { setEditWord(null); setDraft(null); setNotice({ kind: 'error', message: `${writeAcked ? 'Backend đã ACK write nhưng canonical readback chưa hoàn tất' : 'Không xác định PATCH đã tới backend hay chưa'}: ${messageOf(caught)} Hãy tải lại kho; không gửi PATCH lần nữa trước khi kiểm tra.` }); }
+      if (writeAttempted) { setEditWord(null); setDraft(null); setNotice({ kind: 'error', message: appendReloadWarning(`${writeAcked ? 'Backend đã ACK write nhưng canonical readback chưa hoàn tất' : 'Không xác định PATCH đã tới backend hay chưa'}: ${messageOf(caught)} Hãy tải lại kho; không gửi PATCH lần nữa trước khi kiểm tra.`, reloadWarning) }); }
       else setEditError(`Không xác nhận được thay đổi: ${messageOf(caught)}`);
     }
     finally { mutationLock.current = false; if (account === accountRef.current) setBusy(false); }
@@ -212,30 +226,39 @@ export function AdminVocabContent() {
     if (!confirmState || mutationLock.current) return;
     const target = confirmState; const account = profile.id; setConfirmError(''); setBusy(true); mutationLock.current = true;
     let partialDeleteCount = 0;
+    let reloadWarning = '';
     try {
       if (target.kind === 'single') {
         const ack = await window.api.delete<unknown>(`/admin/vocabulary/${encodeURIComponent(target.word.id)}`);
+        reloadWarning = extractReloadWarning(ack);
         if (!normalizeDeleteAck(ack, target.word.id)) throw new Error('Backend không ACK đúng vocab card đã xóa.');
       } else {
         const ids = target.words.map((word) => word.id);
-        const ack = normalizeBulkDeleteAck(await window.api.post<unknown>('/admin/vocabulary/bulk-delete', { ids }), ids);
+        const rawAck = await window.api.post<unknown>('/admin/vocabulary/bulk-delete', { ids });
+        reloadWarning = extractReloadWarning(rawAck);
+        const ack = normalizeBulkDeleteAck(rawAck, ids);
         if (!ack) throw new Error('Backend không ACK đầy đủ batch delete.');
         partialDeleteCount = ack.notFound.length;
       }
       if (account !== accountRef.current) return;
       const nextOffset = target.kind === 'bulk' && offset > 0 ? 0 : offset;
       let page = await loadPage(nextOffset, category, query, false); setConfirmState(null);
-      if (!page) { setNotice({ kind: 'error', message: 'Backend đã ACK thao tác xóa nhưng trang canonical chưa tải lại được. Hãy reload kho trước khi thao tác tiếp; không gửi lại DELETE.' }); return; }
+      if (!page) { setNotice({ kind: 'error', message: appendReloadWarning('Backend đã ACK thao tác xóa nhưng trang canonical chưa tải lại được. Hãy reload kho trước khi thao tác tiếp; không gửi lại DELETE.', reloadWarning) }); return; }
       if (nextOffset > 0 && page.words.length === 0 && page.total <= nextOffset) {
         page = await loadPage(Math.max(0, nextOffset - PAGE_SIZE), category, query, false);
-        if (!page) { setNotice({ kind: 'error', message: 'Backend đã ACK thao tác xóa nhưng trang trước chưa tải lại được. Hãy reload kho; không gửi lại DELETE.' }); return; }
+        if (!page) { setNotice({ kind: 'error', message: appendReloadWarning('Backend đã ACK thao tác xóa nhưng trang trước chưa tải lại được. Hãy reload kho; không gửi lại DELETE.', reloadWarning) }); return; }
       }
-      setNotice(partialDeleteCount ? {
-        kind: 'warning',
-        message: `Đã xóa ${target.kind === 'bulk' ? target.words.length - partialDeleteCount : 1} từ và đọc lại trang chuẩn từ backend; ${partialDeleteCount} card đã được thay đổi hoặc xóa trước thao tác này.`,
-      } : { kind: 'success', message: `Đã xóa ${target.kind === 'single' ? `“${target.word.headword}”` : `${target.words.length} từ`} và đọc lại trang chuẩn từ backend.` });
+      if (partialDeleteCount) {
+        setNotice({
+          kind: 'warning',
+          message: appendReloadWarning(`Đã xóa ${target.kind === 'bulk' ? target.words.length - partialDeleteCount : 1} từ và đọc lại trang chuẩn từ backend; ${partialDeleteCount} card đã được thay đổi hoặc xóa trước thao tác này.`, reloadWarning),
+        });
+      } else {
+        const deletedMessage = `Đã xóa ${target.kind === 'single' ? `“${target.word.headword}”` : `${target.words.length} từ`} và đọc lại trang chuẩn từ backend.`;
+        setNotice(reloadWarning ? { kind: 'warning', message: appendReloadWarning(deletedMessage, reloadWarning) } : { kind: 'success', message: deletedMessage });
+      }
     } catch (caught) {
-      if (account === accountRef.current) { setConfirmState(null); setNotice({ kind: 'error', message: `Không xác nhận được thao tác xóa: ${messageOf(caught)} Hãy tải lại kho trước khi thử lại để tránh gửi DELETE hai lần.` }); }
+      if (account === accountRef.current) { setConfirmState(null); setNotice({ kind: 'error', message: appendReloadWarning(`Không xác nhận được thao tác xóa: ${messageOf(caught)} Hãy tải lại kho trước khi thử lại để tránh gửi DELETE hai lần.`, reloadWarning) }); }
     }
     finally { mutationLock.current = false; if (account === accountRef.current) setBusy(false); }
   };
@@ -259,12 +282,14 @@ export function AdminVocabContent() {
 
   const commitImport = async () => {
     if (!importReady || mutationLock.current) return;
-    mutationLock.current = true; setBusy(true); setImportError(''); const account = profile.id; let writeAttempted = false; let writeAcked = false;
+    mutationLock.current = true; setBusy(true); setImportError(''); const account = profile.id; let writeAttempted = false; let writeAcked = false; let reloadWarning = '';
     try {
       const texts = await Promise.all(importFiles.map((file) => file.text()));
       const form = new FormData(); form.append('file', new File([texts.join('\n\n')], 'combined.md', { type: 'text/markdown' }));
       writeAttempted = true;
-      const ack = normalizeVocabImport(await window.api.upload<unknown>('/admin/vocabulary/import?dry_run=false', form), false);
+      const rawAck = await window.api.upload<unknown>('/admin/vocabulary/import?dry_run=false', form);
+      reloadWarning = extractReloadWarning(rawAck);
+      const ack = normalizeVocabImport(rawAck, false);
       if (!ack || ack.errors.length || ack.committedIds.length !== ack.summary.total) throw new Error('Backend không xác nhận trọn vẹn import commit.');
       writeAcked = true;
       if (account !== accountRef.current) return;
@@ -273,10 +298,11 @@ export function AdminVocabContent() {
       if (!page) throw new Error('Trang danh sách canonical chưa tải lại được.');
       if (account !== accountRef.current) return;
       setTopics(topicRows);
-      setNotice({ kind: 'success', message: `Đã lưu ${ack.summary.created} từ mới và cập nhật ${ack.summary.updated} từ; trang danh sách đã được đọc lại từ backend.` });
+      const importMessage = `Đã lưu ${ack.summary.created} từ mới và cập nhật ${ack.summary.updated} từ; trang danh sách đã được đọc lại từ backend.`;
+      setNotice(reloadWarning ? { kind: 'warning', message: appendReloadWarning(importMessage, reloadWarning) } : { kind: 'success', message: importMessage });
     } catch (caught) {
       if (account !== accountRef.current) return;
-      if (writeAttempted) { setImportFiles([]); setImportResults([]); setNotice({ kind: 'error', message: `${writeAcked ? 'Backend đã ACK import nhưng reconciliation chưa hoàn tất' : 'Không xác định import đã tới backend hay chưa'}: ${messageOf(caught)} Hãy tải lại kho; không upload lại file trước khi kiểm tra.` }); }
+      if (writeAttempted) { setImportFiles([]); setImportResults([]); setNotice({ kind: 'error', message: appendReloadWarning(`${writeAcked ? 'Backend đã ACK import nhưng reconciliation chưa hoàn tất' : 'Không xác định import đã tới backend hay chưa'}: ${messageOf(caught)} Hãy tải lại kho; không upload lại file trước khi kiểm tra.`, reloadWarning) }); }
       else setImportError(`Không xác nhận được import commit: ${messageOf(caught)} Không tự động retry write này; hãy chạy dry-run lại sau khi kiểm tra kho.`);
     } finally { mutationLock.current = false; if (account === accountRef.current) setBusy(false); }
   };

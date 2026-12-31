@@ -113,6 +113,7 @@ import {
   fetchSelfPracticeEligibility,
   openSelfPracticeSession,
   recordSelfPracticePaste,
+  refreshQuotaAfterReset,
   renderSelfPracticeBanner,
   saveSelfPracticeDraft,
   submitSelfPracticeFromModal,
@@ -120,6 +121,9 @@ import {
   type SelfPracticeModalSession,
   type SelfPracticeUiHooks,
 } from './writing-self-practice-behavior';
+import { canOpenSelfPractice } from '@/lib/writing-self-practice-model.mjs';
+import { removedPromptDrafts } from '@/lib/writing-removed-drafts';
+import { renderRemovedDrafts } from './writing-removed-drafts-block';
 import { loadTimedStartQuestion, timedStartQuestion } from './writing-timed-start';
 
 /** Trạng thái toàn trang — giữ trong object để cleanup dứt điểm. */
@@ -165,6 +169,8 @@ type PageState = {
   tipFilter: string;
   tipTypeFilter: string;
   allPrompts: any[];
+  /** The loaded bank says it is on; off, it lists no prompt and proves nothing about a draft. */
+  promptBankEnabled: boolean;
   pbRendered: boolean;
   pbFilter: string;
   // `task` from a hub link, held until the prompts are loaded; null once used.
@@ -173,6 +179,9 @@ type PageState = {
   pbDifficultyFilter: string;
   selfPractice: SelfPracticeEligibility | null;
   selfPracticeLoading: boolean;
+  /** Fires once when today's turns come back (`reset_at`), see `armQuotaReset`. */
+  quotaResetTimer: ReturnType<typeof setTimeout> | null;
+  onQuotaReset: (() => void) | null;
   writingPermitted: boolean;
   dead: boolean;
   generation: number;
@@ -192,8 +201,8 @@ type ListenerRegistrar = (el: Element | Document | null, ev: string, fn: any) =>
 function createPageState(): PageState {
   return {
     allEssays: [], untimedAssignmentIds: new Set<string>(), currentFilter: 'all', allTips: [], tipsLoaded: false,
-    tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', pbFilterFromUrl: null, pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
+    tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], promptBankEnabled: false, pbRendered: false,
+    pbFilter: 'all', pbFilterFromUrl: null, pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, quotaResetTimer: null, onQuotaReset: null, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
@@ -1396,12 +1405,14 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = normalizeWritingContentList('prompt', data);
     const enabled = Boolean(data && typeof data === 'object' && 'enabled' in data && data.enabled === true);
+    ps.promptBankEnabled = enabled;
     syncPromptBankEntrypoints(enabled && ps.allPrompts.length > 0);
     if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
       renderEssays(ps.allEssays, ps);
     }
     renderPromptBank(ps, ms);
-    if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
+    // An empty bank asks too: its last prompt may have left a draft behind (item 1011).
+    if (enabled && !ps.selfPractice && !ps.selfPracticeLoading) {
       void fetchSelfPracticeEligibility($, ps).then((elig) => {
         if (!ps.dead && ps.generation === generation && elig) afterEligibility(ps, ms);
       });
@@ -1413,7 +1424,8 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     return { items: ps.allPrompts, enabled };
   } catch (err) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
-    ps.allPrompts = []; ps.pbRendered = false;
+    ps.allPrompts = []; ps.promptBankEnabled = false; ps.pbRendered = false;
+    renderRemovedDrafts($('pb-removed-drafts'), []);
     syncPromptBankEntrypoints(false);
     if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
       renderEssays(ps.allEssays, ps);
@@ -1460,6 +1472,12 @@ function spHooks(): SelfPracticeUiHooks {
 function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   ps.pbRendered = true;
   renderSelfPracticeBanner($, ps.selfPractice);
+  const removedDrafts = removedPromptDrafts({
+    prompts: ps.allPrompts, enabled: ps.promptBankEnabled, eligibility: ps.selfPractice,
+  });
+  renderRemovedDrafts($('pb-removed-drafts'), removedDrafts);
+  // An empty bank keeps its tab while it still holds a draft: there is no other way to it.
+  syncPromptBankEntrypoints(ps.promptBankEnabled && (ps.allPrompts.length > 0 || removedDrafts.length > 0));
   const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
   const topics = promptBankTopics(ps.allPrompts);
   const difficulties = promptBankDifficulties(ps.allPrompts);
@@ -1596,7 +1614,7 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     const existing = activeMap.get(String(p.id));
     const writeBtn = canPractice
       ? '<button type="button" class="pb-write-btn" data-pb-write-id="' + escapeHtml(p.id) + '"' +
-          (sp!.remaining <= 0 ? ' disabled title="Hôm nay bạn đã viết đủ suất tự luyện"' : '') + '>' +
+          (!canOpenSelfPractice(sp, p.id) ? ' disabled title="Hôm nay bạn đã viết đủ suất tự luyện"' : '') + '>' +
           (existing ? 'Tiếp tục nháp' : 'Viết đề này') + '</button>'
       : '';
     return (
@@ -1705,7 +1723,7 @@ function attachPromptModalSelfPracticeAction(p: any, ms: ModalState) {
   btn.className = 'pb-write-btn';
   const existing = sp.activeSessions.some((s: any) => s.promptId === String(p.id));
   btn.textContent = existing ? 'Tiếp tục nháp' : 'Viết đề này';
-  if (sp.remaining <= 0) {
+  if (!canOpenSelfPractice(sp, p.id)) {
     btn.disabled = true;
     btn.title = 'Hôm nay bạn đã viết đủ suất tự luyện';
   }
@@ -3582,6 +3600,7 @@ export function WritingBehavior() {
     lifecycle.page.contentNavigation = null;
     hideDeliveredNotice();
     document.getElementById(RETAINED_DRAFTS_ID)?.remove();
+    $('pb-removed-drafts')?.replaceChildren();
   }, [status, user?.id, lifecycle]);
 
   // Cổng fail-closed (ADR-011) — dùng replace() để nút Back không dựng lại trang
@@ -3612,6 +3631,7 @@ export function WritingBehavior() {
     ps.allTips = [];
     ps.tipsLoaded = false;
     ps.allPrompts = [];
+    ps.promptBankEnabled = false;
     ps.pbRendered = false;
     ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.pbTopicFilter = 'all'; ps.pbDifficultyFilter = 'all'; ps.currentFilter = 'all';
     const openedWith = new URLSearchParams(window.location.search);
@@ -3634,7 +3654,7 @@ export function WritingBehavior() {
       }
     });
     ps.contentNavigation?.dispose(); ps.contentNavigation = null;
-    ['tips-list', 'pb-list', 'tip-modal-body'].forEach(id => $(id)?.replaceChildren());
+    ['tips-list', 'pb-removed-drafts', 'pb-list', 'tip-modal-body'].forEach(id => $(id)?.replaceChildren());
     hide('tip-modal');
 
     // Account switch must hide the previous learner synchronously, before the
@@ -3710,6 +3730,20 @@ export function WritingBehavior() {
     });
 
     const isCurrent = () => !ps.dead && ps.generation === generation && ms.accountId === user.id;
+    // A page left open past 00:00: read the turns again when they come back, or
+    // on return to a tab whose timer slept through it (item 961).
+    const onQuotaReset = () => {
+      void refreshQuotaAfterReset(ms, spHooks()).then((read) => { if (read && isCurrent()) afterEligibility(ps, ms); });
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') onQuotaReset(); };
+    ps.onQuotaReset = onQuotaReset;
+    document.addEventListener('visibilitychange', onVisible);
+    cleanups.push(() => {
+      document.removeEventListener('visibilitychange', onVisible);
+      if (ps.quotaResetTimer) clearTimeout(ps.quotaResetTimer);
+      ps.quotaResetTimer = null;
+      if (ps.onQuotaReset === onQuotaReset) ps.onQuotaReset = null;
+    });
     // Wired once `prepare` has the globals; `load` and the tail below reuse them.
     let api: any = null;
     let contentNavigation: ReturnType<typeof createWritingContentDialog> | null = null;

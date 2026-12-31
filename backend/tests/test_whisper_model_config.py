@@ -35,8 +35,10 @@ def test_gpt4o_transcribe_uses_plain_json():
     assert _response_format_for("gpt-4o-mini-transcribe") == "json"
 
 
-def test_gpt_transcribe_keeps_verbose_json_contract():
-    assert _response_format_for("gpt-transcribe") == "verbose_json"
+def test_gpt_transcribe_uses_plain_json_per_openai_docs():
+    # OpenAI API reference (2026-12-21) documents `json` (not `verbose_json`)
+    # and `languages` (not `language`) for `gpt-transcribe` (AUDIODEPR-0051 T002).
+    assert _response_format_for("gpt-transcribe") == "json"
 
 
 def test_probe_duration_graceful_on_garbage_bytes():

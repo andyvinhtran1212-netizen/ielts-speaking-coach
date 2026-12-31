@@ -62,12 +62,24 @@ async def _reload_safe() -> bool:
         return False
 
 
-async def _reload_and_invalidate(background_tasks: BackgroundTasks) -> None:
-    """Expose canonical DB writes locally first, then expire Next in background."""
+_RELOAD_FAILED_WARNING = (
+    "Đã lưu thay đổi nhưng trang chưa nạp lại từ mới. "
+    "Hệ thống đang giữ bản hiện tại tới lần nạp lại tiếp theo."
+)
+
+
+async def _reload_and_invalidate(background_tasks: BackgroundTasks) -> bool:
+    """Expose canonical DB writes locally first, then expire Next in background.
+
+    Returns False when reload failed so admin write endpoints can inform the
+    caller that the save succeeded even though the live index was not refreshed.
+    """
     reload_task = asyncio.create_task(_reload_safe())
     try:
-        if await asyncio.shield(reload_task):
+        reloaded = await asyncio.shield(reload_task)
+        if reloaded:
             background_tasks.add_task(invalidate_vocabulary_cache)
+        return reloaded
     except asyncio.CancelledError:
         # The DB write already committed and the reload thread cannot stop.
         # Finish independently of the cancelled response, including when reload
@@ -158,7 +170,12 @@ async def import_vocab_word(
     # G1 — after a real commit, rebuild the in-memory index so the words are live
     # immediately (no restart). reload() re-reads vocab_cards (the source of truth).
     if result["committed_ids"] and not result["dry_run"]:
-        await _reload_and_invalidate(background_tasks)
+        if not await _reload_and_invalidate(background_tasks):
+            result = {
+                **result,
+                "reload_failed": True,
+                "reload_warning": _RELOAD_FAILED_WARNING,
+            }
 
     return result
 
@@ -260,7 +277,12 @@ async def update_vocab(
         return res.data[0]
 
     row = await asyncio.to_thread(run_content_write, _update)
-    await _reload_and_invalidate(background_tasks)
+    if not await _reload_and_invalidate(background_tasks):
+        return {
+            **row,
+            "reload_failed": True,
+            "reload_warning": _RELOAD_FAILED_WARNING,
+        }
     return row
 
 
@@ -273,15 +295,17 @@ async def delete_vocab(
     """Hard delete one word. NOTE: a seed word that still exists in content_vocab/**
     will reappear if the migrate-in script is re-run — flagged for the operator."""
     await require_admin(authorization)
-
     def _delete():
         res = supabase_admin.table("vocab_cards").delete().eq("id", str(vocab_id)).execute()
         if not res.data:
             raise HTTPException(404, "Không tìm thấy từ vựng.")
 
     await asyncio.to_thread(_delete)
-    await _reload_and_invalidate(background_tasks)
-    return {"message": "Đã xóa từ vựng", "id": str(vocab_id)}
+    payload = {"message": "Đã xóa từ vựng", "id": str(vocab_id)}
+    if not await _reload_and_invalidate(background_tasks):
+        payload["reload_failed"] = True
+        payload["reload_warning"] = _RELOAD_FAILED_WARNING
+    return payload
 
 
 @router.post("/bulk-delete")
@@ -306,9 +330,11 @@ async def bulk_delete_vocab(
         return deleted_ids, not_found
 
     deleted_ids, not_found = await asyncio.to_thread(_bulk_delete)
-    if deleted_ids:
-        await _reload_and_invalidate(background_tasks)
-    return {"deleted_count": len(deleted_ids), "not_found": not_found}
+    payload = {"deleted_count": len(deleted_ids), "not_found": not_found}
+    if deleted_ids and not await _reload_and_invalidate(background_tasks):
+        payload["reload_failed"] = True
+        payload["reload_warning"] = _RELOAD_FAILED_WARNING
+    return payload
 
 
 @router.post("/generate-audio")

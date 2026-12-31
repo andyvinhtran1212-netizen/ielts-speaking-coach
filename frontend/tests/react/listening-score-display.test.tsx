@@ -133,3 +133,9 @@ it('hides the parts, not the result, when a question belongs to no part', () => 
   expect(screen.queryByText('Kết quả từng phần')).toBeNull();
   expect(view.container.querySelector('.exam-result-metrics')?.textContent).toContain('2/2');
 });
+
+it.each([[40, 'Kỳ thi này báo điểm thô'], [39, 'Bảng quy đổi chỉ áp dụng cho đề đủ 40 câu']])(
+  'mock gap says why a %s-question paper has no band', async (max, reason) => {
+    const { lrGapText } = await import('@/app/(authed-mock-result)/tests/mock/result/mock-result-behavior');
+    expect(lrGapText({ skill: 'reading', state: 'no_band', score: 30, max } as any).detail).toContain(reason);
+  });
