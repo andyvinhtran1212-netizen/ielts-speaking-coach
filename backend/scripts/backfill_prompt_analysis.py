@@ -62,12 +62,13 @@ async def run(execute: bool) -> int:
             .eq("id", t["id"]).limit(1).execute()
         ).data
         status = (row[0].get("prompt_image_analysis_status") if row else None)
+        err = (row[0].get("prompt_image_analysis_error") if row else "") or ""
         if status == "ready":
             ok += 1
-            print(f"  READY   {t['id']}  {title}")
+            suffix = f"  (WARN: {err[:200]})" if err else ""
+            print(f"  READY   {t['id']}  {title}{suffix}")
         else:
             failed += 1
-            err = (row[0].get("prompt_image_analysis_error") if row else "") or ""
             print(f"  FAILED  {t['id']}  {title}  ({err[:80]})")
 
     print("\n── Summary ─────────────────────────────")
