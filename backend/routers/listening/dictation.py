@@ -958,7 +958,7 @@ async def grade_and_save_dictation_attempt_sentence(
     body: DictationAttemptAnswerRequest,
     authorization: str | None = Header(default=None),
 ):
-    """Grade one sentence and save it as the latest canonical state."""
+    """Grade and atomically upsert the latest canonical state of one sentence."""
     received_at = datetime.now(timezone.utc).isoformat()
     if sentence_idx < 0:
         raise HTTPException(422, "sentence_idx phải từ 0 trở lên.")
