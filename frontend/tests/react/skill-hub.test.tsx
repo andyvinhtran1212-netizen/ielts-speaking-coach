@@ -128,6 +128,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   replace.mockReset();
   window.history.replaceState(null, '', '/');
@@ -1026,6 +1027,8 @@ const CLASS_LINES = [
 ] as const;
 
 it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  // Dates outside the current year carry the year, so the clock is pinned to the year of the data.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T03:00:00Z') });
   mount('listening', payload('listening', { resume: [{ kind: 'listening', title: 'Test 2', state: 'in_progress', href: '/listening/x', updated_at: '2026-12-20T03:00:00Z', ...fields }] }));
   const block = await screen.findByRole('region', { name: 'Làm tiếp' });
   const row = within(block).getByRole('listitem');

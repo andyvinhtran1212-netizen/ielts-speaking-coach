@@ -1,7 +1,7 @@
 // Mục 1248 (D-1640): behavioral tests for release dialog Writing warnings,
 // fresh roster reload on open, duplicate-name disambiguation, blank-Writing
 // notice after bulk finalize, and skipped-list names.
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/components/admin-access-gate', () => ({
@@ -264,5 +264,43 @@ describe('AdminMockReviews (1248 / D-1640)', () => {
     expect(await within(dialog).findByText('Chưa kiểm được Writing đã duyệt hết hay chưa.')).toBeTruthy();
     expect(rosterReads).toBeGreaterThan(readsBeforeOpen);
     expect((within(dialog).getByRole('button', { name: 'Xác nhận công bố' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('holds the confirm button until the reread answers, and lets it go after a deadline when it never does', async () => {
+    const row = rosterRow({ sitting_id: 'aaaa1111-0000-0000-0000-000000000001', student_name: 'Lan Anh', writing_pending: ['Task 2'] });
+    let hold = false;
+    let answer: (value: unknown) => void = () => {};
+    setupWindowApi({
+      get: async (path) => {
+        if (path.endsWith('/roster')) return hold ? new Promise((resolve) => { answer = resolve; }) : { roster: [row], writing_labels: { task2: 'Task 2' } };
+        if (path.endsWith('/retest-summary')) return { total_sittings: 1, reviewed_sittings: 1, needs_retest_count: 0, per_skill: {}, students: [] };
+        if (path === '/admin/mock-exams') return { exams: [{ id: EXAM_ID, code: 'M1', title: 'Mock 1' }] };
+        return {};
+      },
+    });
+    render(<AdminMockReviews examId={EXAM_ID} embedded={false} />);
+    await screen.findByText('Lan Anh');
+    fireEvent.click(screen.getByLabelText('Chọn tất cả'));
+    hold = true;
+    const confirm = () => within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận công bố' }) as HTMLButtonElement;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trả kết quả (1)' }));
+    await screen.findByRole('dialog');
+    expect(confirm().disabled).toBe(true);
+    await act(async () => { answer({ roster: [row], writing_labels: { task2: 'Task 2' } }); });
+    expect(await screen.findByText(/Writing chưa duyệt xong, trả bây giờ/)).toBeTruthy();
+    expect(confirm().disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rà lại' }));
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Trả kết quả (1)' }));
+      expect(confirm().disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(screen.getByText('Chưa kiểm được Writing đã duyệt hết hay chưa.')).toBeTruthy();
+      expect(confirm().disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

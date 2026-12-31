@@ -82,6 +82,7 @@ Loại: **nav** = mục sidebar · **tab** = thành thẻ của một trang khá
 | 25 | `/admin/writing` | Nội dung › Writing | nav | Hub → trang 4 thẻ. |
 | 26 | `/admin/writing/prompts` | Nội dung › Writing | tab → `/admin/writing?tab=items` | Giữ tạo/sửa lẻ. |
 | 27 | `/admin/writing/tips` | Nội dung › Writing | tab → `/admin/writing?tab=items&type=tips` | Ẩn nút nhập nhiều mẹo từ file. |
+| 27b | `/admin/writing/tips/import` | — | **hidden** (mục 1411) | Nhập mẹo Writing thủ công bằng tệp; khung mới tắt trả 404. |
 | 28 | `/admin/writing/assignments` | › Lớp | bỏ → `/admin/classes` | **Sổ giao bài Writing bị bỏ** (FR-123). |
 | 29 | `/admin/listening` | Nội dung › Listening | nav | Trang 4 thẻ. |
 | 30 | `/admin/listening/tests` | Nội dung › Listening | tab → `/admin/listening?tab=items&type=tests` | |
@@ -100,6 +101,7 @@ Loại: **nav** = mục sidebar · **tab** = thành thẻ của một trang khá
 | 43 | `/admin/listening/dictation` | Báo cáo › Hoạt động học viên | context | |
 | 44 | `/admin/reading` | Nội dung › Reading | nav | Hub → trang 4 thẻ. |
 | 45 | `/admin/reading/content` | Nội dung › Reading | tab → `/admin/reading?tab=items` | Ẩn nhập; giữ khoá/chia sẻ/đăng. |
+| 45b | `/admin/reading/import` | — | **hidden** (mục 1411) | Nhập đề/bài Reading thủ công bằng tệp (kèm lựa chọn 1251); khung mới tắt trả 404. |
 | 46 | `/admin/reading/preview` | › Reading | context | Giữ sửa ảnh lẻ. |
 | 47 | `/admin/vocab` | Nội dung › Từ vựng | nav | Hub → trang 4 thẻ. |
 | 48 | `/admin/vocab/sets` | Nội dung › Từ vựng | tab → `/admin/vocab?tab=programs` | |
@@ -131,7 +133,7 @@ Loại: **nav** = mục sidebar · **tab** = thành thẻ của một trang khá
 | 74 | `/admin/foot-traffic` | Báo cáo › Lưu lượng | context | Link từ thẻ Lưu lượng. |
 | 75 | `/admin/mfa` | Hệ thống › Bảo mật | nav | Giữ URL. |
 
-Trang ẩn khỏi sidebar so với hiện tại: #38, #39, #51, #52 (nhập nội dung) và mục "Import" của exam module cũ (không có `page.tsx` Next; đã kiểm ở `c3bc71574`: `grep -rln "exams/import" frontend/js frontend/public/js frontend/app frontend/lib frontend/components` rỗng — không còn nơi nào ở frontend gọi API này, nên không có gì phải ẩn; API `POST /admin/exams/import` giữ nguyên). Trang gộp: #11, #17, #28, #65, #67, #68, #69–72 và sáu hub/nội dung (#23–27, #29–30, #44–45, #47–48, #53–55, #60–61).
+Trang ẩn khỏi sidebar so với hiện tại: #27b, #38, #39, #45b, #51, #52 (nhập nội dung) và mục "Import" của exam module cũ (không có `page.tsx` Next; đã kiểm ở `c3bc71574`: `grep -rln "exams/import" frontend/js frontend/public/js frontend/app frontend/lib frontend/components` rỗng — không còn nơi nào ở frontend gọi API này, nên không có gì phải ẩn; API `POST /admin/exams/import` giữ nguyên). Trang gộp: #11, #17, #28, #65, #67, #68, #69–72 và sáu hub/nội dung (#23–27, #29–30, #44–45, #47–48, #53–55, #60–61).
 
 **Route mới của gói** (đều trong `(authed-admin)` của G10): `/admin/learners`, `/admin/learners/[ref]`, `/admin/classes/[cohortId]/assignments/[assignmentId]` (Kết quả một bài giao), `/admin/classes/[cohortId]/assignments/[assignmentId]/release` (bảng công bố điểm), `/admin/activation-codes`, `/admin/courses`, `/admin/courses/[id]`, `/admin/enrollments`, `/admin/enrollments/[orderCode]`, `/admin/credits`, `/admin/speaking/grading`, `/admin/mock-tests/new`, `/admin/mock-tests/[examId]`, `/admin/mock-tests/[examId]/setup`, `/admin/reports`, `/admin/incidents`, `/admin/ai-models`, `/admin/qa-tools`, `/admin/notifications` (trang "Gửi thông báo"; nội dung do GOI-11 T13 dựng), `/admin/instructors/[id]`. Route do gói khác tạo nhưng có mục sidebar ở đây: `/admin/settings` (GOI-11 T16 tạo trang; T23 thêm thẻ), `/admin/library` (G06). `/admin/courses` phía frontend không đụng API backend `/admin/courses` (khác host); chạy `node frontend/tooling/route-ownership-check.mjs`. Thao tác "Cấp lượt cho lớp cũ" (T43) là một hộp trên trang Lớp, không có route riêng.
 

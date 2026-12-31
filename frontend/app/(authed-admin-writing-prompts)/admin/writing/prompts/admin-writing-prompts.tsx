@@ -7,6 +7,8 @@ import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-direc
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 import {
+  MAX_KEY_FEATURES,
+  MAX_NOTABLE_DATA,
   normalizePromptDeactivate,
   normalizePromptReanalysis,
   normalizePromptUpload,
@@ -60,6 +62,9 @@ function draftOf(prompt: WritingPrompt | null): PromptDraft {
 }
 
 function analysisDraftOf(prompt: WritingPrompt): AnalysisDraft {
+  if (prompt.analysisStatus === 'failed' && prompt.analyzedImagePublicId !== prompt.imagePublicId) {
+    return { ...EMPTY_ANALYSIS };
+  }
   const analysis = prompt.analysis;
   if (!analysis) return { ...EMPTY_ANALYSIS };
   return {
@@ -135,6 +140,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
   const [analysisEditor, setAnalysisEditor] = useState<WritingPrompt | null>(null);
   const [analysisDraft, setAnalysisDraft] = useState<AnalysisDraft>(EMPTY_ANALYSIS);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisImageBroken, setAnalysisImageBroken] = useState(false);
   const [confirming, setConfirming] = useState<PromptAction | null>(null);
   const [inUseConfirm, setInUseConfirm] = useState<InUseConfirm | null>(null);
   const [busy, setBusy] = useState(false);
@@ -417,20 +423,23 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
     finally { mutationLock.current = false; setBusy(false); }
   };
 
-  const openAnalysis = (prompt: WritingPrompt) => { setAnalysisEditor(prompt); setAnalysisDraft(analysisDraftOf(prompt)); setAnalysisError(null); };
+  const openAnalysis = (prompt: WritingPrompt) => { setAnalysisEditor(prompt); setAnalysisDraft(analysisDraftOf(prompt)); setAnalysisError(null); setAnalysisImageBroken(false); };
   const saveAnalysis = async () => {
     if (!analysisEditor || mutationLock.current) return;
     const overview = analysisDraft.overview.trim();
     if (!overview) { setAnalysisError('Tổng quan không được để trống.'); return; }
+    const keyFeatures = analysisDraft.keyFeatures.split('\n').map((line) => line.trim()).filter(Boolean);
+    if (keyFeatures.length > MAX_KEY_FEATURES) { setAnalysisError(`Tối đa ${MAX_KEY_FEATURES} dòng, đang có ${keyFeatures.length}.`); return; }
     const notableData = analysisDraft.notableData.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
       const [label = '', value = '', unit = ''] = line.split('|').map((part) => part.trim()); return { label, value, unit: unit || null };
     });
     if (notableData.some((row) => !row.label || !row.value)) { setAnalysisError('Mỗi số liệu cần đúng dạng “Nhãn | Giá trị | Đơn vị”.'); return; }
+    if (notableData.length > MAX_NOTABLE_DATA) { setAnalysisError(`Tối đa ${MAX_NOTABLE_DATA} dòng, đang có ${notableData.length}.`); return; }
     const account = profile.id; mutationLock.current = true; setBusy(true); setAnalysisError(null);
     try {
       const body = { analysis: {
         chart_type: analysisDraft.chartType, overview,
-        key_features: analysisDraft.keyFeatures.split('\n').map((line) => line.trim()).filter(Boolean),
+        key_features: keyFeatures,
         notable_data: notableData,
         axes_or_categories: analysisDraft.axesOrCategories.trim() || null,
         grading_note: analysisDraft.gradingNote.trim() || null,
@@ -510,7 +519,7 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
         return <article className="awp-card" key={prompt.id}>
           <div className="awp-card__visual">{prompt.imageUrl ? <img src={prompt.imageUrl} alt={`Hình minh hoạ cho ${prompt.title}`} loading="lazy"/> : prompt.imageLookupFailed ? <p className="awp-card__image-failed" role="status">⚠ Không tải được hình đề. Ảnh vẫn được lưu; tải lại trang để thử lại.</p> : <div aria-hidden="true"><span>{prompt.taskType === 'task1_academic' ? 'T1A' : prompt.taskType === 'task1_general' ? 'T1G' : 'T2'}</span></div>}<span className={`awp-analysis is-${analysis.key}`}>{analysis.label}</span></div>
           <div className="awp-card__body"><div className="awp-card__meta"><span>{TASK_LABELS[prompt.taskType]}</span>{prompt.difficulty && <span>{DIFFICULTY_LABELS[prompt.difficulty]}</span>}<span className={prompt.examOnly ? 'is-exam' : 'is-student'}>{prompt.examOnly ? 'Chỉ kỳ thi' : 'Thư viện học viên'}</span></div><h3>{prompt.title}</h3><p>{prompt.promptText}</p><div className="awp-course-badges">{promptCourses(prompt.tags).length ? promptCourses(prompt.tags).map((course) => <span key={course}>Course {course}</span>) : <span className="is-unassigned">Chưa phân bổ</span>}</div><div className="awp-tags">{promptContentTags(prompt.tags).map((tag) => <span key={tag}>#{tag}</span>)}</div>{prompt.analysisError && <div className="awp-card__error">{prompt.analysisError}</div>}{prompt.malformedOptional ? <div className="awp-card__error">Dữ liệu đáp án không nhất quán; cần phân tích hoặc duyệt lại.</div> : null}</div>
-          <footer>{filters.lifecycle === 'active' ? <><a className="adm-btn-primary" href={assignmentHref({}, { promptId: prompt.id })}>Giao đề này</a><button className="adm-btn-secondary" type="button" onClick={() => openEditor(prompt)}>Sửa prompt</button><button className="adm-btn-secondary" type="button" onClick={() => openEditor(prompt)}>Phân bổ khóa học</button>{prompt.taskType === 'task1_academic' && prompt.imagePublicId ? prompt.analysisStatus === 'pending' ? <button className="adm-btn-secondary" type="button" disabled>Đang phân tích…</button> : <button className="adm-btn-secondary" type="button" onClick={() => prompt.analysisStatus === 'ready' ? openAnalysis(prompt) : setConfirming({ kind: 'reanalyze', prompt })}>{prompt.analysisStatus === 'ready' ? 'Duyệt answer key' : 'Phân tích hình'}</button> : null}<button className="adm-btn-secondary" type="button" onClick={() => setConfirming({ kind: 'visibility', prompt })}>{prompt.examOnly ? 'Trả về thư viện' : 'Dành cho kỳ thi'}</button><button className="adm-btn-danger" type="button" onClick={() => setConfirming({ kind: 'archive', prompt })}>Lưu trữ</button></> : <button className="adm-btn-primary" type="button" onClick={() => setConfirming({ kind: 'restore', prompt })}>Khôi phục prompt</button>}</footer>
+          <footer>{filters.lifecycle === 'active' ? <><a className="adm-btn-primary" href={assignmentHref({}, { promptId: prompt.id })}>Giao đề này</a><button className="adm-btn-secondary" type="button" onClick={() => openEditor(prompt)}>Sửa prompt</button><button className="adm-btn-secondary" type="button" onClick={() => openEditor(prompt)}>Phân bổ khóa học</button>{prompt.taskType === 'task1_academic' && prompt.imagePublicId ? prompt.analysisStatus === 'pending' ? <button className="adm-btn-secondary" type="button" disabled>Đang phân tích…</button> : <><button className="adm-btn-secondary" type="button" onClick={() => prompt.analysisStatus === 'ready' ? openAnalysis(prompt) : setConfirming({ kind: 'reanalyze', prompt })}>{prompt.analysisStatus === 'ready' ? 'Duyệt answer key' : 'Phân tích hình'}</button>{prompt.analysisStatus === 'failed' ? <button className="adm-btn-secondary" type="button" onClick={() => openAnalysis(prompt)}>Nhập tay answer key</button> : null}</> : null}<button className="adm-btn-secondary" type="button" onClick={() => setConfirming({ kind: 'visibility', prompt })}>{prompt.examOnly ? 'Trả về thư viện' : 'Dành cho kỳ thi'}</button><button className="adm-btn-danger" type="button" onClick={() => setConfirming({ kind: 'archive', prompt })}>Lưu trữ</button></> : <button className="adm-btn-primary" type="button" onClick={() => setConfirming({ kind: 'restore', prompt })}>Khôi phục prompt</button>}</footer>
         </article>;
       })}</div>
     </section>
@@ -522,8 +531,19 @@ export function AdminWritingPrompts({ embedded = false, secondaryCreate = false 
       </div>
     </Dialog>
 
-    <Dialog open={analysisEditor !== null} title="Duyệt answer key hình" description={analysisEditor ? `Đáp án này chỉ hợp lệ cho ảnh ${analysisEditor.imagePublicId}.` : undefined} onClose={() => !busy && setAnalysisEditor(null)} busy={busy} panelClassName="awp-dialog-analysis" actions={<><button className="adm-btn-secondary" type="button" onClick={() => setAnalysisEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void saveAnalysis()} disabled={busy}>{busy ? 'Đang đối chiếu…' : 'Lưu & duyệt'}</button></>}>
-      <div className="awp-form"><div className="awp-form-grid"><Field label="Dạng hình"><select value={analysisDraft.chartType} onChange={(event) => setAnalysisDraft({ ...analysisDraft, chartType: event.target.value as AnalysisDraft['chartType'] })}>{['line','bar','pie','table','map','process','mixed'].map((type) => <option value={type} key={type}>{type}</option>)}</select></Field><Field label="Model phân tích"><input value={analysisEditor?.analysisModel || 'Không rõ'} disabled/></Field></div><Field label="Tổng quan"><textarea rows={3} value={analysisDraft.overview} onChange={(event) => setAnalysisDraft({ ...analysisDraft, overview: event.target.value })}/></Field><Field label="Trục, danh mục hoặc khung thời gian"><textarea rows={3} value={analysisDraft.axesOrCategories} onChange={(event) => setAnalysisDraft({ ...analysisDraft, axesOrCategories: event.target.value })}/></Field><Field label="Đặc điểm chính" hint="Mỗi dòng một ý."><textarea rows={5} value={analysisDraft.keyFeatures} onChange={(event) => setAnalysisDraft({ ...analysisDraft, keyFeatures: event.target.value })}/></Field><Field label="Số liệu đáng chú ý" hint="Mỗi dòng: Nhãn | Giá trị | Đơn vị"><textarea rows={6} value={analysisDraft.notableData} onChange={(event) => setAnalysisDraft({ ...analysisDraft, notableData: event.target.value })}/></Field><Field label="Ghi chú chấm"><textarea rows={3} value={analysisDraft.gradingNote} onChange={(event) => setAnalysisDraft({ ...analysisDraft, gradingNote: event.target.value })}/></Field>{analysisError && <div className="acd-form-error" role="alert">{analysisError}</div>}</div>
+    <Dialog open={analysisEditor !== null} title="Duyệt answer key hình" description={analysisEditor ? `Đáp án này chỉ hợp lệ cho ảnh ${analysisEditor.imagePublicId}.` : undefined} onClose={() => !busy && setAnalysisEditor(null)} busy={busy} panelClassName={analysisEditor?.imagePublicId || analysisEditor?.imageUrl ? 'awp-dialog-analysis awp-dialog-analysis--split' : 'awp-dialog-analysis'} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setAnalysisEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void saveAnalysis()} disabled={busy}>{busy ? 'Đang đối chiếu…' : 'Lưu & duyệt'}</button></>}>
+      <div className={analysisEditor?.imagePublicId || analysisEditor?.imageUrl ? 'awp-analysis-layout' : 'awp-form'}>
+        {analysisEditor?.imagePublicId || analysisEditor?.imageUrl ? (
+          <div className="awp-analysis-media">
+            {analysisEditor.imageUrl && !analysisImageBroken ? (
+              <figure className="awp-analysis-figure"><a href={analysisEditor.imageUrl} target="_blank" rel="noreferrer"><img src={analysisEditor.imageUrl} alt={`Hình của đề ${analysisEditor.title}`} onError={() => setAnalysisImageBroken(true)}/></a><figcaption>So từng số, từng nhãn và cả câu tả xu hướng với hình. Bấm hình để mở cỡ lớn.</figcaption></figure>
+            ) : (
+              <p className="awp-card__image-failed" role="status">⚠ Không tải được hình đề nên chưa đối chiếu được. Tải lại trang để thử lại hoặc vẫn lưu bản duyệt.</p>
+            )}
+          </div>
+        ) : null}
+        <div className="awp-form awp-analysis-fields">{analysisEditor?.analysisError ? <div className="awp-card__error" role="status">{analysisEditor.analysisError}</div> : null}<div className="awp-form-grid"><Field label="Dạng hình"><select value={analysisDraft.chartType} onChange={(event) => setAnalysisDraft({ ...analysisDraft, chartType: event.target.value as AnalysisDraft['chartType'] })}>{['line','bar','pie','table','map','process','mixed'].map((type) => <option value={type} key={type}>{type}</option>)}</select></Field><Field label="Model phân tích"><input value={analysisEditor?.analysisStatus === 'failed' ? 'Nhập tay' : (analysisEditor?.analysisModel || 'Không rõ')} disabled/></Field></div><Field label="Tổng quan"><textarea rows={3} value={analysisDraft.overview} onChange={(event) => setAnalysisDraft({ ...analysisDraft, overview: event.target.value })}/></Field><Field label="Trục, danh mục hoặc khung thời gian"><textarea rows={3} value={analysisDraft.axesOrCategories} onChange={(event) => setAnalysisDraft({ ...analysisDraft, axesOrCategories: event.target.value })}/></Field><Field label="Đặc điểm chính" hint="Mỗi dòng một ý. Tối đa 24 dòng. Máy chấm coi mỗi dòng là một ý bài tốt phải nêu. Xoá dòng phụ."><textarea rows={5} value={analysisDraft.keyFeatures} onChange={(event) => setAnalysisDraft({ ...analysisDraft, keyFeatures: event.target.value })}/></Field><Field label="Số liệu đáng chú ý" hint="Mỗi dòng: Nhãn | Giá trị | Đơn vị (tối đa 40 dòng)."><textarea rows={6} value={analysisDraft.notableData} onChange={(event) => setAnalysisDraft({ ...analysisDraft, notableData: event.target.value })}/></Field><Field label="Ghi chú chấm"><textarea rows={3} value={analysisDraft.gradingNote} onChange={(event) => setAnalysisDraft({ ...analysisDraft, gradingNote: event.target.value })}/></Field>{analysisError && <div className="acd-form-error" role="alert">{analysisError}</div>}</div>
+      </div>
     </Dialog>
 
     <Dialog open={confirming !== null} title={copy.title} description={copy.description} onClose={() => !busy && setConfirming(null)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirming(null)} disabled={busy}>Hủy</button><button className={copy.danger ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" onClick={() => void runAction()} disabled={busy}>{busy ? 'Đang đối chiếu…' : copy.button}</button></>}/>
