@@ -297,6 +297,20 @@ class ImportGraphAnalyzer:
                 return self._eval_strings(r[1], ast.Name(id=node.attr), depth + 1)
         return set()
 
+    def _const_literals(self, mod_name: str, name: str, depth: int = 0) -> set[str]:
+        """Every string inside a module-level constant, through ``text(...)`` wrappers and constants it is built from."""
+        out: set[str] = set()
+        if depth > 5:
+            return out
+        for sub in ast.walk(self.modules[mod_name].consts[name]):
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                out.add(sub.value)
+            elif isinstance(sub, ast.Name):
+                r = self.resolve_symbol(mod_name, sub.id)
+                if r and r[0] == "c":
+                    out |= self._const_literals(r[1], r[2], depth + 1)
+        return out
+
     def _analyze_fn(self, mod_name: str, fn_name: str):
         key = (mod_name, fn_name)
         if key in self._memo:
@@ -335,24 +349,27 @@ class ImportGraphAnalyzer:
                 return set(local_strs.get(expr.id, ()))
             return set()
 
+        def _collect_sql(sql_txt: str) -> None:
+            # INSERT/UPDATE/DELETE against known tables or unambiguous SQL statements
+            if not any(k in sql_txt.upper() for k in ("INSERT INTO ", "UPDATE ", "DELETE FROM ")):
+                return
+            for m_sql in _SQL_WRITE_RE.finditer(sql_txt):
+                tbl = m_sql.group(1).lower()
+                if tbl not in ("set", "where", "values", "only", "public", "select"):
+                    if not self._known_tables or tbl in self._known_tables or "_" in tbl:
+                        sql_writes.add(tbl)
+            for m_sql in _SQL_READ_RE.finditer(sql_txt):
+                tbl = m_sql.group(1).lower()
+                if tbl not in ("set", "where", "values", "only", "public", "select"):
+                    if tbl in self._known_tables:
+                        reads.add(tbl)
+
         for q in ast.walk(node):
             # Capture direct RPC string constants anywhere (handles wrapper helpers passing fn name)
             if isinstance(q, ast.Constant) and isinstance(q.value, str):
                 if q.value in self.rpc_table_map:
                     rpcs.add(q.value)
-                # Raw SQL detection (INSERT/UPDATE/DELETE against known tables or unambiguous SQL statements)
-                sql_txt = q.value
-                if any(k in sql_txt.upper() for k in ("INSERT INTO ", "UPDATE ", "DELETE FROM ")):
-                    for m_sql in _SQL_WRITE_RE.finditer(sql_txt):
-                        tbl = m_sql.group(1).lower()
-                        if tbl not in ("set", "where", "values", "only", "public", "select"):
-                            if not self._known_tables or tbl in self._known_tables or "_" in tbl:
-                                sql_writes.add(tbl)
-                    for m_sql in _SQL_READ_RE.finditer(sql_txt):
-                        tbl = m_sql.group(1).lower()
-                        if tbl not in ("set", "where", "values", "only", "public", "select"):
-                            if tbl in self._known_tables:
-                                reads.add(tbl)
+                _collect_sql(q.value)
 
             if isinstance(q, ast.Call) and isinstance(q.func, ast.Attribute):
                 attr = q.func.attr
@@ -408,12 +425,18 @@ class ImportGraphAnalyzer:
                 z = self.resolve_symbol(mod_name, q.id)
                 if z and z[0] == "f":
                     refs.add((z[1], z[2]))
+                elif z and z[0] == "c":
+                    for sql_txt in self._const_literals(z[1], z[2]):
+                        _collect_sql(sql_txt)
             elif isinstance(q, ast.Attribute) and isinstance(q.value, ast.Name):
                 z = self.resolve_symbol(mod_name, q.value.id)
                 if z and z[0] == "m":
                     y = self.resolve_symbol(z[1], q.attr)
                     if y and y[0] == "f":
                         refs.add((y[1], y[2]))
+                    elif y and y[0] == "c":
+                        for sql_txt in self._const_literals(y[1], y[2]):
+                            _collect_sql(sql_txt)
 
         # Check local variable strings matching known RPC names
         for vals in local_strs.values():

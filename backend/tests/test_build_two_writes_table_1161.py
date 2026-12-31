@@ -177,3 +177,43 @@ def test_writes_filtered_by_different_columns_stay_paired():
     selected, dropped, _ = bt._build_pairs([a, b])
     assert dropped == []
     assert [(p.table, p.shared_keys) for p in selected] == [("t1", ["assignment_id", "session_id"])]
+
+
+def test_sql_held_in_a_module_constant_counts_for_the_route_that_runs_it(tmp_path):
+    bt = _load_builder()
+    routers = tmp_path / "routers"
+    routers.mkdir()
+    (routers / "__init__.py").write_text("", encoding="utf-8")
+    (routers / "sql_store.py").write_text(
+        "from sqlalchemy import text\n"
+        "_HEAD = 'INSERT INTO public.note_rows (id) VALUES (:id)'\n"
+        "SAVE_NOTE = text(_HEAD + ' RETURNING id')\n"
+        "DROP_MARK = text('DELETE FROM mark_rows WHERE id = :id')\n", encoding="utf-8")
+    (routers / "sample_router.py").write_text(
+        "from sqlalchemy import text\n"
+        "from routers import sql_store\n"
+        "from routers.sql_store import SAVE_NOTE\n"
+        "_TOUCH = text('UPDATE seen_rows SET at = now()')\n"
+        "_UNUSED = text('UPDATE other_rows SET at = now()')\n"
+        "async def own(conn):\n    await conn.execute(_TOUCH)\n"
+        "async def imported(conn):\n    await conn.execute(SAVE_NOTE)\n"
+        "async def through_module(conn):\n    await conn.execute(sql_store.DROP_MARK)\n", encoding="utf-8")
+    analyzer = bt.ImportGraphAnalyzer(tmp_path, rpc_table_map={})
+    found = {}
+    for name in ("own", "imported", "through_module"):
+        route = bt.RouteInfo(method="POST", path=f"/{name}", module="routers.sample_router",
+                             endpoint_name=name, source_file="routers/sample_router.py")
+        analyzer.resolve_route(route)
+        found[name] = route.all_writes
+    assert found == {"own": {"seen_rows"}, "imported": {"note_rows"}, "through_module": {"mark_rows"}}
+
+
+def test_saving_lesson_progress_counts_as_a_write_to_the_progress_table():
+    bt = _load_builder()
+    analyzer = bt.ImportGraphAnalyzer(
+        bt.BACKEND_DIR, rpc_table_map=bt.build_rpc_table_map_from_migrations(bt.BACKEND_DIR / "migrations"))
+    route = bt.RouteInfo(method="PATCH", path="/api/course/lessons/{lesson_id}/progress",
+                         module="routers.course_learner", endpoint_name="save_progress",
+                         source_file="routers/course_learner.py")
+    analyzer.resolve_route(route)
+    assert "course_lesson_progress" in route.all_writes
