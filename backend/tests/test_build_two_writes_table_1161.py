@@ -145,3 +145,35 @@ def test_one_row_per_route_pair_and_no_slot_for_page_lease_calls():
     lease = _route(bt, "POST /api/a/renderer-affinity", {"t1"})
     selected, _, _ = bt._build_pairs([a, b, lease])
     assert [(p.table, p.route_a.label, p.route_b.label) for p in selected] == [("t1, t2", "POST /api/a", "POST /api/b")]
+
+
+def test_rpc_writes_to_tables_older_than_the_migrations_folder_are_kept(tmp_path):
+    bt = _load_builder()
+    (tmp_path / "001_a.sql").write_text(
+        """
+ALTER TABLE public.sessions ADD COLUMN tokens int;
+CREATE FUNCTION fn_add_tokens(p_id uuid) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM 1 FROM sessions WHERE id = p_id FOR UPDATE NOWAIT;
+    UPDATE sessions SET tokens = 1 WHERE id = p_id;
+END $$;
+""",
+        encoding="utf-8",
+    )
+    assert bt.build_rpc_table_map_from_migrations(tmp_path) == {"fn_add_tokens": {"sessions"}}
+
+    real = bt.build_rpc_table_map_from_migrations(bt.BACKEND_DIR / "migrations")
+    assert "sessions" in real["fn_create_session_daily_capped_v4"]
+    assert "sessions" in real["increment_session_tokens"]
+
+
+def test_writes_filtered_by_different_columns_stay_paired():
+    """One row with session_id = S and assignment_id = A is hit by both writes."""
+    bt = _load_builder()
+    a = _route(bt, "POST /api/a", {"t1"})
+    b = _route(bt, "POST /api/b", {"t1"})
+    a.write_keys["t1"] = {"session_id"}
+    b.write_keys["t1"] = {"assignment_id"}
+    selected, dropped, _ = bt._build_pairs([a, b])
+    assert dropped == []
+    assert [(p.table, p.shared_keys) for p in selected] == [("t1", ["assignment_id", "session_id"])]

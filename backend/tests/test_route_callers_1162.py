@@ -9,6 +9,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT_PATH = REPO_ROOT / "scripts" / "route_callers.py"
 
@@ -183,3 +185,35 @@ def test_route_callers_40_active_seeded_unused_seeded_dynamic_and_determinism(tm
         if by_key.get((m, p), {}).get("label") != want
     ]
     assert bad_second == [], f"second review mismatches: {bad_second}"
+
+
+@pytest.mark.parametrize("line, method", [
+    ("fetch('/x', {method: 'POST'})", "POST"),
+    ("fetch('/x', { method: 'patch' })", "PATCH"),
+    ("send(id, 'GET', path)", "GET"),
+    ("marks.delete(key); fetch('/x', { method: 'POST' })", "POST"),
+    ("fetch('/x')", None),
+])
+def test_explicit_method_is_read_from_the_line(line, method):
+    assert _load_tool()._detect_method_hint(line) == method
+
+
+def test_an_explicit_method_is_evidence_for_that_method_only(tmp_path):
+    rc = _load_tool()
+
+    def _mk(method):
+        path = "/__selftest__/shared/path"
+        regex, static_cnt, param_cnt, segs = rc._compile_route_pattern(path)
+        return rc.RouteInfo(
+            method=method, path=path, endpoint_module="selftest", endpoint_name="stub",
+            endpoint_file="", endpoint_line=0, include_in_schema=True, docstring="",
+            regex=regex, static_segments=static_cnt, param_count=param_cnt, segments=segs,
+        )
+
+    caller = tmp_path / "caller.ts"
+    caller.write_text("export const read = () => fetch('/__selftest__/shared/path', { method: 'GET' });\n", encoding="utf-8")
+    routes = [_mk("GET"), _mk("POST")]
+    exact, first = rc._build_route_indexes(routes)
+    static_hits, dynamic_hits = rc._scan_files_for_routes(tmp_path, [caller], routes, exact, first)
+    assert set(static_hits) == {("GET", "/__selftest__/shared/path")}
+    assert not dynamic_hits

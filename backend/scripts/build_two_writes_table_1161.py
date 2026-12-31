@@ -11,9 +11,9 @@ Fixes all 6 review findings from ``1161-tra-lai.md``:
 3. Detects raw SQL statements (``INSERT INTO`` / ``UPDATE`` / ``DELETE FROM``)
    executed directly through SQLAlchemy/DB engines.
 4. Classifies ``/sessions/...`` under P2 (Speaking) and removes the zero cap on P7.
-5. Drops demonstrably disjoint-row pairs (disjoint filter keys AND disjoint
-   ``self-practice`` vs ``assigned`` / ``mock`` writing partitions) with explicit
-   reasons in the output table.
+5. Drops demonstrably disjoint-row pairs (``self-practice`` vs ``assigned`` /
+   ``mock`` writing partitions) with explicit reasons in the output table.
+   Filtering by different columns proves nothing: one row can match both.
 6. Supports isolated unit testing of the AST resolver against synthetic modules.
 
 Usage:
@@ -472,6 +472,9 @@ def build_rpc_table_map_from_migrations(migrations_dir: Path, extra_json: Path |
     fn_bodies: dict[str, str] = {}
     known_tables: set[str] = set()
     create_table_re = re.compile(r"create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?\"?([a-z][a-z0-9_]*)\"?", re.IGNORECASE)
+    # sessions, responses, users and access_codes predate the migrations directory:
+    # no file creates them, but later files alter them.
+    alter_table_re = re.compile(r"alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:public\.)?\"?([a-z][a-z0-9_]*)\"?", re.IGNORECASE)
 
     if migrations_dir.exists():
         for sql_file in sorted(migrations_dir.glob("*.sql")):
@@ -480,6 +483,7 @@ def build_rpc_table_map_from_migrations(migrations_dir: Path, extra_json: Path |
                 known_tables.add(tm.group(1).lower())
             # Strip single-line SQL comments
             no_comment = re.sub(r"--[^\n]*", "", text)
+            known_tables.update(name.lower() for name in alter_table_re.findall(no_comment))
             for m in _SQL_FUNC_DEF_RE.finditer(no_comment):
                 fn_name = m.group(1).lower()
                 # Extract body delimited by $$ or $tag$
@@ -640,15 +644,6 @@ def _can_disprove_same_row(table: str, a: RouteInfo, b: RouteInfo) -> tuple[bool
     part_reason = _disjoint_partition_reason(table, a, b)
     if part_reason:
         return True, part_reason
-    ka = a.write_keys.get(table) or a.read_keys.get(table) or set()
-    kb = b.write_keys.get(table) or b.read_keys.get(table) or set()
-    if ka and kb and ka.isdisjoint(kb):
-        universal = {"id", "user_id", "student_id"}
-        if not (ka & universal) and not (kb & universal):
-            return (
-                True,
-                f"khác khoá lọc trên `{table}` ({', '.join(sorted(ka))} vs {', '.join(sorted(kb))})",
-            )
     return (False, "")
 
 
@@ -1013,7 +1008,7 @@ def render_markdown(
         f"- Cặp chọn vào bảng (trần `{MAX_PAIRS}`): **{len(selected)}** (P1: {prio_counts[1]}, P2: {prio_counts[2]}, P3: {prio_counts[3]}, P4: {prio_counts[4]}, P5: {prio_counts[5]}, P6: {prio_counts[6]}, P7: {prio_counts[7]})",
         f"- Cặp dựa vào RPC (`cần Postgres`): **{sum(1 for p in selected if p.needs_postgres)}**",
         f"- Cặp vượt trần để ngoài: **{overflow}**",
-        f"- Cặp bỏ (khác khoá hoặc tách miền dòng): **{len(dropped)}**",
+        f"- Cặp bỏ (tách miền dòng): **{len(dropped)}**",
         "",
         "## Bảng cặp ưu tiên (tối đa 60 cặp)",
         "",
@@ -1036,7 +1031,7 @@ def render_markdown(
 
     lines.extend([
         "",
-        "## Các cặp bỏ (khác khoá hoặc tách miền dòng)",
+        "## Các cặp bỏ (tách miền dòng)",
         "",
     ])
     if not dropped:

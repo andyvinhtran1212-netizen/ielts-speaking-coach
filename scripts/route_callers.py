@@ -734,14 +734,13 @@ def _match_candidate_to_routes(
 
 
 def _detect_method_hint(line: str) -> str | None:
-    u = line.upper()
     # Explicit `method: 'POST'` / `send(id, 'GET', ...)` / `call("STUDENT", "PATCH", ...)`
-    m_arg = re.search(r"""method\s*[:=]\s*['"](DELETE|PATCH|PUT|POST|GET)['"]""", u)
+    m_arg = re.search(r"""method\s*[:=]\s*['"](DELETE|PATCH|PUT|POST|GET)['"]""", line, re.IGNORECASE)
     if m_arg:
-        return m_arg.group(1)
-    m_send = re.search(r"""\b(?:send|call|request)\s*\([^,\n]+,\s*['"](DELETE|PATCH|PUT|POST|GET)['"]""", u)
+        return m_arg.group(1).upper()
+    m_send = re.search(r"""\b(?:send|call|request)\s*\([^,\n]+,\s*['"](DELETE|PATCH|PUT|POST|GET)['"]""", line, re.IGNORECASE)
     if m_send:
-        return m_send.group(1)
+        return m_send.group(1).upper()
     for m, pat in (
         ("DELETE", r"""\.(?:delete|deleteWith|del)\s*(?:<[^>]*>)?\s*\(|\bdeleteBrowserJson\w*\s*\("""),
         ("PATCH", r"""\.(?:patch|patchWith)\s*(?:<[^>]*>)?\s*\(|\bpatchBrowserJson\w*\s*\("""),
