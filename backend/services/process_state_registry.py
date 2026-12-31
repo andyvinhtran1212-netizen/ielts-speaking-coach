@@ -107,6 +107,8 @@ PROCESS_STATE_REGISTRY: tuple[dict[str, str], ...] = (
     _row("routers.mock_corrections", "_capture_locks", "khoá ghi", "chưa đo", "bảng khoá nội bộ"),
     _row("routers.mock_exams", "_cancelled_submit_gradings", "việc đang chạy", "chưa đo", "cờ huỷ tác vụ đang chạy"),
     _row("routers.mock_exams", "_student_write_locks", "khoá ghi", "chưa đo", "bảng khoá nội bộ"),
+    _row("routers.reading_student", "_anon_start_locks", "khoá ghi", "chưa đo", "bảng khoá nội bộ"),
+    _row("routers.reading_student", "_anon_start_locks_guard", "chỉ của tiến trình", "không cần đo", "bảo vệ bảng khoá nội bộ"),
     _row("routers.reading_student", "_learner_write_locks", "khoá ghi", "chưa đo", "bảng khoá nội bộ"),
     _row("routers.reading_student", "_share_start_hits", "giới hạn lượt", "chưa đo", "bộ đếm lượt nội bộ"),
     _row("routers.review_notes", "_missing_table_warned", "chỉ của tiến trình", "không cần đo", "cờ chỉ ghi cảnh báo một lần"),
