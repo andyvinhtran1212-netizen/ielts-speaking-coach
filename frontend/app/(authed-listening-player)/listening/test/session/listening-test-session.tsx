@@ -68,6 +68,7 @@ import {
   removeAckedFromCopy, writeLocalCopy,
 } from '@/lib/exam-room/local-copy.mjs';
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
+import { Button } from '@/components/ui/button';
 import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted, createListeningBufferStats, loadListeningBufferStats, sendListeningBufferEvent } from '@/lib/listening-buffer-telemetry';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
@@ -2757,13 +2758,13 @@ export function ListeningTestSession() {
       <p>Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.</p>
       <p>The sample is not part of the test.{!resumeAvailable ? (timedByMock ? ' The timer has not started.' : ' The test has not started.') : ''}</p>
       <div className="ft-audio-controls">
-        <button
+        {examRoom ? <Button variant="secondary" onClick={() => void toggleSampleAudio()}>{samplePlaying ? 'Pause sample' : 'Play sample'}</Button> : <button
           className="ft-control-btn ghost"
           type="button"
           onClick={() => void toggleSampleAudio()}
         >
           {samplePlaying ? 'Pause sample' : 'Play sample'}
-        </button>
+        </button>}
         <label>
           Volume{' '}
           <input
