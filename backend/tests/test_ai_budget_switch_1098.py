@@ -403,3 +403,54 @@ def test_admin_vocab_backfill_stops_quietly_on_the_kill_switch(monkeypatch, capl
     with caplog.at_level(logging.WARNING):
         vocab._backfill_run("job", 10)
     assert "AI is paused (AI_KILL_SWITCH)" in caplog.text
+
+
+def test_generate_content_sync_logs_usage_when_guard_off(monkeypatch):
+    import database
+    from services import ai_usage_logger
+
+    monkeypatch.setattr(
+        database,
+        "thread_supabase_admin",
+        lambda: SimpleNamespace(table=lambda _n: SimpleNamespace(
+            select=lambda *_a: SimpleNamespace(
+                eq=lambda *_a: SimpleNamespace(
+                    limit=lambda *_a: SimpleNamespace(execute=lambda: SimpleNamespace(data=[]))
+                )
+            )
+        )),
+    )
+    recorded_rows = []
+    monkeypatch.setattr(ai_usage_logger, "_insert", recorded_rows.append)
+
+    fake_response = SimpleNamespace(
+        text="ok",
+        usage_metadata=SimpleNamespace(
+            prompt_token_count=12,
+            candidates_token_count=34,
+            total_token_count=46,
+        ),
+    )
+
+    class _FakeModel:
+        def generate_content(self, prompt, request_options=None):
+            assert prompt == "hello"
+            assert request_options == {"retry": None}
+            return fake_response
+
+    result = ai_budget.generate_content_sync(
+        _FakeModel(),
+        "gemini-2.5-flash",
+        "hello",
+        feature="operator_script",
+        operation="audit_item",
+    )
+    assert result is fake_response
+    assert len(recorded_rows) == 1
+    row = recorded_rows[0]
+    assert row["service"] == "gemini"
+    assert row["model"] == "gemini-2.5-flash"
+    assert row["feature"] == "operator_script"
+    assert row["operation"] == "audit_item"
+    assert row["input_tokens"] == 12
+    assert row["output_tokens"] == 34

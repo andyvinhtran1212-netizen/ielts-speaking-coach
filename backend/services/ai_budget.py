@@ -1096,4 +1096,12 @@ def generate_content_sync(
         actual = gemini_actual_usd(model_name, response)
         if actual is not None:
             lease.settle(actual)
+    from services import ai_usage_logger
+
+    ai_usage_logger.log_gemini_response(
+        response,
+        model=model_name,
+        feature=feature,
+        operation=operation,
+    )
     return response
