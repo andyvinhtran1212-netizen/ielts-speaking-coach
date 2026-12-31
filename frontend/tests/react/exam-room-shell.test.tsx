@@ -1,5 +1,6 @@
 // EXAMROOM-0066 T002 (G08-T03): ExamRoomShell and its parts on G03 components.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExamRoomShell, formatClock, unsavedCount } from '@/components/exam-room/exam-room-shell';
@@ -177,14 +178,14 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(screen.getAllByText('Đã lưu lúc 10:42').length).toBeGreaterThan(0);
   });
 
-  it('shows "5 minutes left" in words and announces it once', () => {
+  it('shows "Under 5 minutes" in words and announces it once', () => {
     const { rerender } = render(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 301, onExpire: vi.fn() } })} />);
-    expect(screen.queryByText('5 minutes left')).toBeNull();
+    expect(screen.queryByText('Under 5 minutes')).toBeNull();
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 300, onExpire: vi.fn() } })} />);
     const live = document.querySelector('[aria-live="assertive"]');
-    expect((live)?.textContent).toContain('5 minutes left');
+    expect((live)?.textContent).toContain('Under 5 minutes');
     rerender(<ExamRoomShell {...base({ timer: { kind: 'countdown', remainingSeconds: 299, onExpire: vi.fn() } })} />);
-    expect(screen.getAllByText('5 minutes left')).toHaveLength(2);
+    expect(screen.getAllByText('Under 5 minutes')).toHaveLength(2);
   });
 
   describe('time up and submitting are said by the live region', () => {
@@ -205,7 +206,7 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
       await show({ timer: timer(-1), submit: submit('submitting') });
       await show({ timer: timer(-2), submit: submit('submitting') });
       await show({ timer: timer(-2), submit: submit('confirmed') });
-      expect(said).toEqual(['5 minutes left', 'Time is up', 'Submitting your answers…', 'Your answers have been saved and submitted.']);
+      expect(said).toEqual(['Under 5 minutes', 'Time is up', 'Submitting your answers…', 'Your answers have been saved and submitted.']);
       expect(document.querySelector('span[aria-live="assertive"]')).toBe(live);
       watch.disconnect();
       // The box on screen says the same words, so it must not be a live region too.
@@ -255,12 +256,72 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     expect(screen.queryByRole('button', { name: 'Submit test' })).toBeNull();
   });
 
+  it.each([
+    ['test', 'Submit test', 'Retry', [['Saving…', 'Saving your answers…'], ['Not saved. Retrying…', 'Answers not saved yet'], ['Not saved.', 'Answers not saved. Press Retry.']], 'Saved at 10:50'],
+    ['practice', 'Nộp bài', 'Thử lưu lại', [['Đang lưu…', 'Đang lưu bài…'], ['Chưa lưu được, đang thử lại', 'Bài chưa lưu xong'], ['Chưa lưu được.', 'Bài chưa lưu được. Hãy bấm Thử lưu lại.']], 'Đã lưu lúc 10:50'],
+  ] as const)('%s: the save line and the submit reason agree from saving to retrying, failed, Retry and saved', (mode, label, again, words, savedLine) => {
+    function Room() {
+      const [save, setSave] = useState<ExamRoomShellProps['saveStatus']>({ state: 'saving' });
+      return (
+        <>
+          <button type="button" onClick={() => setSave({ state: 'retrying', unsaved: 1 })}>drop</button>
+          <button type="button" onClick={() => setSave({ state: 'failed', unsaved: 1, onRetry: () => setSave({ state: 'saving' }) })}>give up</button>
+          <button type="button" onClick={() => setSave({ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) })}>ack</button>
+          <ExamRoomShell {...base({ mode, saveStatus: save, submit: { label, onSubmit: vi.fn(() => Promise.resolve()) } })} />
+        </>
+      );
+    }
+    render(<Room />);
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    const submit = () => screen.getByRole('button', { name: label }) as HTMLButtonElement;
+    const shows = ([line, reason]: readonly [string, string]) => {
+      expect(screen.getByText(line)).toBeTruthy();
+      expect(submit().disabled).toBe(true);
+      expect(document.getElementById(submit().getAttribute('aria-describedby')!)!.textContent).toBe(reason);
+    };
+    shows(words[0]);
+    press('drop');
+    shows(words[1]);
+    expect(screen.queryByRole('button', { name: again })).toBeNull();
+    press('give up');
+    shows(words[2]);
+    press(again);
+    shows(words[0]);
+    press('ack');
+    expect(screen.getByText(savedLine)).toBeTruthy();
+    expect(submit().disabled).toBe(false);
+    expect(submit().getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('a failed save without onRetry: no button on the bar, and the submit reason does not name one', () => {
+    render(<ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1 } })} />);
+    expect(screen.getByText('Not saved.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByText('Answers not saved yet')).toBeTruthy();
+    expect(screen.queryByText(/Press Retry/)).toBeNull();
+  });
+
+  it('a failed save the room is still re-sending says so on both lines, then both point to Retry once it stops', () => {
+    const at = (stopped: boolean) => (
+      <ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1, stopped, onRetry: vi.fn() }, submit: { label: 'Submit test', onSubmit: vi.fn(() => Promise.resolve()) } })} />
+    );
+    const reason = () => document.getElementById(screen.getByRole('button', { name: 'Submit test' }).getAttribute('aria-describedby')!)!.textContent;
+    const { rerender } = render(at(false));
+    expect(screen.getByText('Not saved. Retrying…')).toBeTruthy();
+    expect(reason()).toBe('Answers not saved yet');
+    rerender(at(true));
+    expect(screen.getByText('Not saved.')).toBeTruthy();
+    expect(reason()).toBe('Answers not saved. Press Retry.');
+  });
+
   it('save failure shows Retry', () => {
     const onRetry = vi.fn();
     render(<ExamRoomShell {...base({ saveStatus: { state: 'failed', unsaved: 1, onRetry } })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onRetry).toHaveBeenCalled();
-    expect(screen.getByText('Not saved. Retrying…')).toBeTruthy();
+    expect(screen.getByText('Not saved.')).toBeTruthy();
+    expect(screen.queryByText(/Retrying/)).toBeNull();
+    expect(screen.getByText('Answers not saved. Press Retry.')).toBeTruthy();
   });
 });
 
@@ -345,6 +406,19 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
   });
 
+  it('a save still on its way when the network returns is not called saved until it has landed', async () => {
+    const props = base();
+    const { rerender } = render(<ExamRoomShell {...props} saveStatus={{ state: 'saving' }} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(screen.queryByText('Back online. Your work has been saved.')).toBeNull();
+    expect(screen.getByText(/Connection lost/)).toBeTruthy();
+    rerender(<ExamRoomShell {...props} saveStatus={{ state: 'failed', unsaved: 1 }} />);
+    expect(screen.queryByText('Back online. Your work has been saved.')).toBeNull();
+    rerender(<ExamRoomShell {...props} saveStatus={{ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) }} />);
+    expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
+  });
+
   it('the bar says "Offline" next to the clock while disconnected, without a second announcement', () => {
     render(<ExamRoomShell {...base({ saveStatus: { state: 'idle' } })} />);
     const bar = screen.getByRole('timer').closest('header') as HTMLElement;
@@ -385,7 +459,7 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
   it('unsaved answers lock the manual submit with a reason', () => {
     render(<ExamRoomShell {...base({ saveStatus: { state: 'retrying', unsaved: 2 } })} />);
     expect((screen.getByRole('button', { name: 'Submit test' })) as HTMLButtonElement).toHaveProperty('disabled', true);
-    expect(screen.getByText('Saving your answers…')).toBeTruthy();
+    expect(screen.getByText('Answers not saved yet')).toBeTruthy();
   });
 
   it('says "saved and submitted" only when the surface reports confirmed', () => {
@@ -457,7 +531,7 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     rerender(<ExamRoomShell {...props} saveStatus={{ state: 'retrying', unsaved: 1 }} />);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(screen.getByText('Saving your answers…')).toBeTruthy();
+    expect(screen.getByText('Answers not saved yet')).toBeTruthy();
   });
 
   it('closes an open box when the session expires', async () => {

@@ -432,22 +432,10 @@ async def health_async_db(authorization: str | None = Header(default=None)) -> d
 
 
 def _default_executor_snapshot() -> dict | None:
-    """Busy/queued threads of the loop's default executor (``to_thread``), or
-    ``None`` before first use. Reads ThreadPoolExecutor internals defensively."""
-    executor = getattr(asyncio.get_running_loop(), "_default_executor", None)
-    if executor is None:
-        return None
-    try:
-        threads = len(executor._threads)
-        idle = executor._idle_semaphore._value
-        return {
-            "max_workers": executor._max_workers,
-            "threads": threads,
-            "busy": max(threads - idle, 0),
-            "queued": executor._work_queue.qsize(),
-        }
-    except Exception:
-        return {"unavailable": True}
+    """Busy/queued threads of the explicit I/O executor (1142 / D-1477), safe
+    under both ``asyncio`` and ``uvloop``."""
+    from services.io_threads import io_executor_snapshot
+    return io_executor_snapshot()
 
 
 # /health/grammar-check is public and each probe runs a full live grammar
