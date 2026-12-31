@@ -412,13 +412,14 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
   openingSpeaking: boolean;
 }) {
   const speakingPending = state.sitting.status === 'speaking_pending';
+  const slaDays = state.exam.reviewSlaDays ?? 3;
   return (
     <main className="me-center">
       <section className="me-card me-status-card">
         <div className="me-status-icon me-status-icon--success" aria-hidden="true">✓</div>
         <h1 className="me-h1">Test collected</h1>
         <p className="me-muted">
-          Your answers have been received. Results are expected in <strong>{state.exam.reviewSlaDays ?? 3} days</strong>. Your scores will appear on the <a href="/tests">Mock Tests page</a> when available.
+          Your answers have been received. Results are expected in <strong>{slaDays} {slaDays === 1 ? 'day' : 'days'}</strong>. Your scores will appear on the <a href="/tests">Mock Tests page</a> when available.
         </p>
         {speakingPending ? (
           <div className="me-submitted-extra">

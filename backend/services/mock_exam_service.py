@@ -469,6 +469,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
         "active_section": exam.get("active_section") or "not_started",
         "reading_minutes": exam.get("reading_minutes") or 60,
         "writing_minutes": exam.get("writing_minutes") or 60,
+        "review_sla_days": exam.get("review_sla_days"),
     }
     if "reading" in available and exam.get("reading_test_id"):
         r = supabase_admin.table("reading_tests").select("test_id, title").eq(
