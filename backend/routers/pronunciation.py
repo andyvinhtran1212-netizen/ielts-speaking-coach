@@ -25,6 +25,7 @@ import json as _json
 import logging
 from typing import Optional
 
+import httpx
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
 
@@ -124,6 +125,9 @@ def _prepare_assessment_audio(
     converted_audio = extract_audio_segment(
         audio_bytes, sample.audio_start_s, sample.audio_end_s,
     )
+    if converted_audio == b"":
+        logger.warning("[pronunciation] trimmed segment empty — skipping segment %s..%s", sample.audio_start_s, sample.audio_end_s)
+        return b"", "audio/wav", 0.0
     extraction_succeeded = converted_audio is not audio_bytes
     if not extraction_succeeded:
         return audio_bytes, content_type, sample.duration_seconds
@@ -347,10 +351,18 @@ def _load_full_test_responses(session_ids: list[str]) -> list[dict]:
         raise
 
 
-def _expected_session_bands(session_rows: list[dict]) -> dict[str, Optional[float]]:
+def _expected_session_bands(
+    session_rows: list[dict],
+    followup_question_ids: set[str] | None = None,
+) -> dict[str, Optional[float]]:
     """Mirror sessions._compute_session_bands using in-memory rows to detect stale aggregates."""
+    excluded = {str(qid) for qid in (followup_question_ids or ())}
     fc_vals, lr_vals, gra_vals, p_vals, r_bands = [], [], [], [], []
     for row in session_rows:
+        if row.get("question_type") == "followup":
+            continue
+        if excluded and str(row.get("question_id") or "") in excluded:
+            continue
         final_ob = row.get("final_overall_band")
         ob = final_ob if final_ob is not None else row.get("overall_band")
         if ob is not None:
@@ -424,6 +436,13 @@ def _upsert_pronunciation(response_id: str, result: dict, extra: Optional[dict] 
 
 # ── POST /sessions/{session_id}/pronunciation/full ────────────────────────────
 
+def _write_final_band_p_sync(response_id: str, adj: float) -> None:
+    """Write ``responses.final_band_p`` once (run via ``asyncio.to_thread``)."""
+    supabase_admin.table("responses").update(
+        {"final_band_p": adj}
+    ).eq("id", response_id).execute()
+
+
 @router.post("/sessions/{session_id}/pronunciation/full")
 async def assess_full_test_pronunciation(
     session_id: str,
@@ -454,11 +473,11 @@ async def assess_full_test_pronunciation(
 
     try:
         s_res = (
-            supabase_admin.table("sessions")
+            await asyncio.to_thread(lambda: supabase_admin.table("sessions")
             .select("id, mode, class_assignment_item_id, sitting_id")
             .in_("id", all_session_ids)
             .eq("user_id", user_id)
-            .execute()
+            .execute())
         )
     except Exception as e:
         logger.error("[pronunciation] full-test session lookup failed session=%s: %s", session_id, e, exc_info=True)
@@ -475,7 +494,7 @@ async def assess_full_test_pronunciation(
         from services import mock_exam_service
         if await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids):
             raise HTTPException(409, "Kết quả thi thử chưa công bố.")
-    require_speaking_entitlement(user_id, owned[session_id])
+    await asyncio.to_thread(lambda: require_speaking_entitlement(user_id, owned[session_id]))
 
     # ── 2. Load responses from ALL sessions + questions (join in Python) ──────
     try:
@@ -487,16 +506,21 @@ async def assess_full_test_pronunciation(
     # Fetch questions to get part numbers
     question_ids = list({r["question_id"] for r in all_responses if r.get("question_id")})
     part_by_qid: dict[str, int] = {}
+    followup_question_ids: set[str] = set()
 
     if question_ids:
         try:
             q_res = (
-                supabase_admin.table("questions")
-                .select("id, part")
+                await asyncio.to_thread(lambda: supabase_admin.table("questions")
+                .select("id, part, question_type")
                 .in_("id", question_ids)
-                .execute()
+                .execute())
             )
-            part_by_qid = {q["id"]: q["part"] for q in (q_res.data or [])}
+            for q in (q_res.data or []):
+                if q.get("question_type") == "followup":
+                    followup_question_ids.add(str(q["id"]))
+                else:
+                    part_by_qid[q["id"]] = q["part"]
         except Exception as e:
             logger.warning("[pronunciation/full] Failed to load questions: %s", e)
 
@@ -537,12 +561,97 @@ async def assess_full_test_pronunciation(
         from services.rate_limit import enforce_ai_kill_switch
         enforce_ai_kill_switch("pronunciation")
 
-    # ── 4. Assess missing samples; reuse stored results for cached ones ──────
-    results: dict[str, Optional[dict]] = {}
+    # ── 4. Assess missing samples concurrently; reuse stored results for cached ones
+    results: dict[str, Optional[dict]] = {part_key: None for part_key in samples}
     assessed_any = False
 
+    async def _assess_one_part(part_key: str, sample):
+        print(
+            f"[PRON/full] {part_key}: response={sample.response_id}  "
+            f"dur={sample.duration_seconds}s  start={sample.audio_start_s}  end={sample.audio_end_s}  "
+            f"reason={sample.selection_reason!r}",
+            flush=True,
+        )
+
+        resp = next(
+            (r for r in all_responses if r["id"] == sample.response_id), None
+        )
+        if resp is None:
+            return None, False
+
+        try:
+            audio_bytes, content_type = await _download_audio_bytes(
+                resp.get("audio_storage_path"),
+                resp.get("audio_url"),
+                sample.response_id,
+            )
+        except HTTPException as e:
+            logger.warning("[pronunciation/full] %s download failed: %s", part_key, e.detail)
+            return None, False
+
+        # Extract segment for Part 2 (also converts to WAV) off the event loop
+        # so sibling parts do not block each other.
+        orig_audio_bytes = audio_bytes
+        audio_bytes, content_type, assessed_audio_seconds = await asyncio.to_thread(
+            _prepare_assessment_audio, audio_bytes, content_type, sample,
+        )
+        if not audio_bytes:
+            logger.warning(
+                "[pronunciation/full] %s trimmed segment empty — skipping Azure assessment",
+                part_key,
+            )
+            return None, False
+        actual_scope, actual_start_s, actual_end_s, actual_reason = _resolve_assessed_window(
+            sample, orig_audio_bytes=orig_audio_bytes, prepared_audio_bytes=audio_bytes,
+        )
+
+        try:
+            result = await azure_pronunciation.assess_pronunciation(
+                audio_bytes=audio_bytes,
+                content_type=content_type,
+                locale="en-US",
+                reference_text="",
+                usage_user_id=user_id,
+                usage_session_id=session_id,
+                usage_resource_type="response",
+                usage_resource_id=sample.response_id,
+                audio_seconds=assessed_audio_seconds,
+            )
+        except (ValueError, RuntimeError, httpx.HTTPError) as e:
+            logger.warning("[pronunciation/full] %s Azure error: %s", part_key, e)
+            return None, False
+
+        sample_meta = {
+            "full_test_sample":    True,
+            "assessed_scope":      actual_scope,
+            "part":                sample.part,
+            "selection_reason":    actual_reason,
+            "audio_start_s":       actual_start_s,
+            "audio_end_s":         actual_end_s,
+            "low_confidence_sample": sample.low_confidence_sample,
+        }
+        await asyncio.to_thread(
+            _upsert_pronunciation, sample.response_id, result, extra={"sample_meta": sample_meta},
+        )
+        return {
+            "response_id":         sample.response_id,
+            "pronunciation_score": result.get("pronunciation_score"),
+            "fluency_score":       result.get("fluency_score"),
+            "accuracy_score":      result.get("accuracy_score"),
+            "completeness_score":  result.get("completeness_score"),
+            "prosody_score":       result.get("prosody_score"),
+            "short_summary":       result.get("short_summary", []),
+            "words":               result.get("words", []),
+            "selection_reason":    actual_reason,
+            "duration_seconds":    sample.duration_seconds,
+            "audio_start_s":       actual_start_s,
+            "audio_end_s":         actual_end_s,
+            "low_confidence_sample": sample.low_confidence_sample,
+        }, True
+
+    pending: list[tuple[str, object]] = []
     for part_key, sample in samples.items():
-        selected, cached = cached_rows[part_key]
+        _selected, cached = cached_rows[part_key]
         if cached is not None:
             print(
                 f"[PRON/full] {part_key}: cache HIT response={cached['id']} "
@@ -557,90 +666,29 @@ async def assess_full_test_pronunciation(
             results[part_key] = None
             continue
 
-        print(
-            f"[PRON/full] {part_key}: response={sample.response_id}  "
-            f"dur={sample.duration_seconds}s  start={sample.audio_start_s}  end={sample.audio_end_s}  "
-            f"reason={sample.selection_reason!r}",
-            flush=True,
+        pending.append((part_key, _assess_one_part(part_key, sample)))
+
+    if pending:
+        outcomes = await asyncio.gather(
+            *(coro for _pk, coro in pending),
+            return_exceptions=True,
         )
-
-        # Find the response dict
-        resp = next(
-            (r for r in all_responses if r["id"] == sample.response_id), None
-        )
-        if resp is None:
-            results[part_key] = None
-            continue
-
-        # Download audio
-        try:
-            audio_bytes, content_type = await _download_audio_bytes(
-                resp.get("audio_storage_path"),
-                resp.get("audio_url"),
-                sample.response_id,
-            )
-        except HTTPException as e:
-            logger.warning("[pronunciation/full] %s download failed: %s", part_key, e.detail)
-            results[part_key] = None
-            continue
-
-        # Extract segment for Part 2 (also converts to WAV). The extractor's
-        # documented fallback is the original bytes, so the helper preserves
-        # the original MIME type and full duration when conversion fails.
-        orig_audio_bytes = audio_bytes
-        audio_bytes, content_type, assessed_audio_seconds = _prepare_assessment_audio(
-            audio_bytes, content_type, sample,
-        )
-        actual_scope, actual_start_s, actual_end_s, actual_reason = _resolve_assessed_window(
-            sample, orig_audio_bytes=orig_audio_bytes, prepared_audio_bytes=audio_bytes,
-        )
-
-        # Azure assessment
-        try:
-            result = await azure_pronunciation.assess_pronunciation(
-                audio_bytes=audio_bytes,
-                content_type=content_type,
-                locale="en-US",
-                reference_text="",
-                usage_user_id=user_id,
-                usage_session_id=session_id,
-                usage_resource_type="response",
-                usage_resource_id=sample.response_id,
-                audio_seconds=assessed_audio_seconds,
-            )
-        except (ValueError, RuntimeError) as e:
-            logger.warning("[pronunciation/full] %s Azure error: %s", part_key, e)
-            results[part_key] = None
-            continue
-
-        # Persist with sample metadata matching the audio Azure actually heard.
-        sample_meta = {
-            "full_test_sample":    True,
-            "assessed_scope":      actual_scope,
-            "part":                sample.part,
-            "selection_reason":    actual_reason,
-            "audio_start_s":       actual_start_s,
-            "audio_end_s":         actual_end_s,
-            "low_confidence_sample": sample.low_confidence_sample,
-        }
-        _upsert_pronunciation(sample.response_id, result, extra={"sample_meta": sample_meta})
-        assessed_any = True
-
-        results[part_key] = {
-            "response_id":         sample.response_id,
-            "pronunciation_score": result.get("pronunciation_score"),
-            "fluency_score":       result.get("fluency_score"),
-            "accuracy_score":      result.get("accuracy_score"),
-            "completeness_score":  result.get("completeness_score"),
-            "prosody_score":       result.get("prosody_score"),
-            "short_summary":       result.get("short_summary", []),
-            "words":               result.get("words", []),
-            "selection_reason":    actual_reason,
-            "duration_seconds":    sample.duration_seconds,
-            "audio_start_s":       actual_start_s,
-            "audio_end_s":         actual_end_s,
-            "low_confidence_sample": sample.low_confidence_sample,
-        }
+        # Propagate CancelledError immediately; for any other exception wait
+        # until all sibling parts finished saving, then re-raise in part order.
+        first_error: Optional[BaseException] = None
+        for (part_key, _coro), outcome in zip(pending, outcomes):
+            if isinstance(outcome, asyncio.CancelledError):
+                raise outcome
+            if isinstance(outcome, BaseException):
+                if first_error is None:
+                    first_error = outcome
+                continue
+            part_result, did_assess = outcome
+            results[part_key] = part_result
+            if did_assess:
+                assessed_any = True
+        if first_error is not None:
+            raise first_error
 
     # ── 5. Compute overall score (average of available pron scores) ──────────
     pron_scores = [
@@ -674,10 +722,10 @@ async def assess_full_test_pronunciation(
         if sampled_response_ids:
             try:
                 fb_res = (
-                    supabase_admin.table("responses")
+                    await asyncio.to_thread(lambda: supabase_admin.table("responses")
                     .select("id, feedback, overall_band, transcript_reliability, duration_seconds, final_band_p")
                     .in_("id", sampled_response_ids)
-                    .execute()
+                    .execute())
                 )
                 fb_rows = {row["id"]: row for row in (fb_res.data or [])}
 
@@ -707,9 +755,12 @@ async def assess_full_test_pronunciation(
                                 # Persist final_band_p only when newly assessed or missing.
                                 if not r.get("_cached") or row.get("final_band_p") is None:
                                     try:
-                                        supabase_admin.table("responses").update(
-                                            {"final_band_p": adj}
-                                        ).eq("id", rid).execute()
+                                        try:
+                                            await asyncio.to_thread(_write_final_band_p_sync, rid, adj)
+                                        except httpx.TimeoutException:
+                                            raise
+                                        except Exception:
+                                            await asyncio.to_thread(_write_final_band_p_sync, rid, adj)
                                         wrote_band_p = True
                                         for mem_row in all_responses:
                                             if mem_row.get("id") == rid:
@@ -753,16 +804,17 @@ async def assess_full_test_pronunciation(
                     for _sid in found_ids:
                         try:
                             _s_check = (
-                                supabase_admin.table("sessions")
+                                await asyncio.to_thread(lambda: supabase_admin.table("sessions")
                                 .select("status, overall_band, band_p")
                                 .eq("id", _sid)
                                 .limit(1)
-                                .execute()
+                                .execute())
                             )
                             _s_data = (_s_check.data or [{}])[0]
                             if _s_data.get("status") == "completed":
                                 _expected = _expected_session_bands(
-                                    [r for r in all_responses if r.get("session_id") == _sid]
+                                    [r for r in all_responses if r.get("session_id") == _sid],
+                                    followup_question_ids=followup_question_ids,
                                 )
                                 _bands_stale = (
                                     (
@@ -775,7 +827,7 @@ async def assess_full_test_pronunciation(
                                     )
                                 )
                                 if assessed_any or wrote_band_p or _bands_stale:
-                                    update_session_bands(_sid)
+                                    await asyncio.to_thread(lambda: update_session_bands(_sid))
                         except Exception as _se:
                             logger.warning(
                                 "[pronunciation/full] session re-aggregate failed session=%s (non-fatal): %s",
@@ -791,11 +843,11 @@ async def assess_full_test_pronunciation(
     session_overall_band: Optional[float] = None
     try:
         _s_row = (
-            supabase_admin.table("sessions")
+            await asyncio.to_thread(lambda: supabase_admin.table("sessions")
             .select("overall_band")
             .eq("id", session_id)
             .limit(1)
-            .execute()
+            .execute())
         )
         _val = (_s_row.data or [{}])[0].get("overall_band")
         if _val is not None:

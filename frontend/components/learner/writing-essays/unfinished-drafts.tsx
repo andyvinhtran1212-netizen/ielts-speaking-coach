@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
+import type { ApiGetJson } from '@/lib/openapi-contract';
 import { getWithTimeout } from '@/lib/request-with-timeout.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { dateText } from '@/lib/writing-essay-list.mjs';
@@ -16,15 +17,9 @@ import styles from './writing-essays.module.css';
 
 const PATH = '/api/writing/self-practice/unfinished-drafts';
 
-interface UnfinishedDraft {
-  session_id: string;
-  draft_text: string;
-  word_count: number;
-  updated_at: string | null;
-  reason: 'prompt_withdrawn' | 'access_ended';
-  /** null when the prompt is not public any more. */
-  prompt_title: string | null;
-}
+type Answer = ApiGetJson<typeof PATH>;
+/** `prompt_title` is null when the prompt is not public any more. */
+type UnfinishedDraft = NonNullable<Answer['drafts']>[number];
 
 const WHY: Record<UnfinishedDraft['reason'], string> = {
   prompt_withdrawn: 'Đề này không còn mở để tự luyện, nên không nộp được. Bạn vẫn sao chép được chữ đã viết.',
@@ -43,7 +38,7 @@ async function read(): Promise<UnfinishedDraft[]> {
     throw new Error('window.api is missing');
   }
   try {
-    const data = await getWithTimeout<{ drafts?: UnfinishedDraft[] } | null>(window.api, PATH);
+    const data = await getWithTimeout<Answer | null>(window.api, PATH);
     if (!Array.isArray(data?.drafts)) throw new Error('No drafts in the answer');
     return data.drafts;
   } catch (error) {

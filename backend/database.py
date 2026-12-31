@@ -34,6 +34,14 @@ _key = settings.SUPABASE_SERVICE_KEY
 SUPABASE_POSTGREST_LIMITS = httpx.Limits(
     max_connections=100, max_keepalive_connections=100,
 )
+# 1141 / D-1476: shard the shared sync PostgREST transport into 16 HTTP/1.1
+# pools (8 connections each = 128 max) selected by least-in-flight so >24
+# concurrent worker threads avoid httpcore 1.0.9's single-pool lock contention.
+# thread_supabase_admin() stays single-pool (1 shard, never multiplied by 16).
+SUPABASE_POSTGREST_SHARDS = 16
+SUPABASE_POSTGREST_SHARD_LIMITS = httpx.Limits(
+    max_connections=8, max_keepalive_connections=8,
+)
 # Shared sync + async PostgREST timeout (1137 / D-1472, PC-J55):
 # Supabase's authenticator statement_timeout is 8 s (service_role inherits it;
 # staging verified 8 s on 2026-12-26). A 15 s read timeout leaves margin for
@@ -52,31 +60,142 @@ def user_client_options() -> ClientOptions:
     return ClientOptions(postgrest_client_timeout=SUPABASE_POSTGREST_TIMEOUT)
 
 
-def _build_supabase_http_client() -> httpx.Client:
-    """Build the shared sync transport used by service-role PostgREST calls.
+class _TrackedSyncStream(httpx.SyncByteStream):
+    """Release a shard's in-flight slot exactly once when the response body
+    finishes reading, errors mid-stream, or is closed (even closed twice)."""
 
-    PostgREST's default client enables HTTP/2 and keeps one busy connection
-    alive indefinitely. Supabase sends a graceful GOAWAY after 19,999 streams;
-    httpcore then raises ``ConnectionTerminated`` on the in-flight request. A
-    live mock-exam room polls often enough to hit that ceiling, turning normal
-    sitting/status reads into intermittent 500s. HTTP/1.1 keeps connection
-    pooling without the per-connection stream counter.
+    def __init__(self, inner: httpx.SyncByteStream, release) -> None:
+        self._inner = inner
+        self._release = release
+        self._released = False
+        self._lock = threading.Lock()
 
-    Keep this as an explicit factory so the transport contract is testable
-    without making a network request.
+    def _finish(self) -> None:
+        with self._lock:
+            if self._released:
+                return
+            self._released = True
+        self._release()
 
-    PC-J558: httpcore 1.0.9 compares *all* pooled connections, not only the
-    idle ones, against ``max_keepalive_connections`` (httpx default 20). With
-    more than 20 concurrent sync PostgREST calls (the anyio threadpool runs
-    40), every connection was closed on release, so each call paid a new
-    TCP+TLS handshake. Keep-alive must be >= the connection cap.
-    """
+    def __iter__(self):
+        try:
+            for chunk in self._inner:
+                yield chunk
+        finally:
+            self._finish()
+
+    def close(self) -> None:
+        try:
+            self._inner.close()
+        finally:
+            self._finish()
+
+
+class _ShardedHTTPTransport(httpx.BaseTransport):
+    """Distribute sync PostgREST requests across ``shards`` HTTP/1.1 transports,
+    always picking the shard with the fewest in-flight requests (1141 / D-1476)."""
+
+    def __init__(
+        self,
+        shards: int = SUPABASE_POSTGREST_SHARDS,
+        limits: httpx.Limits = SUPABASE_POSTGREST_SHARD_LIMITS,
+        *,
+        transport_factory=None,
+    ) -> None:
+        factory = transport_factory or (
+            lambda _idx: httpx.HTTPTransport(http1=True, http2=False, limits=limits)
+        )
+        self.shards: tuple[httpx.BaseTransport, ...] = tuple(
+            factory(i) for i in range(shards)
+        )
+        self._in_flight: list[int] = [0] * len(self.shards)
+        self._peak_in_flight: int = 0
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def _acquire(self) -> int:
+        with self._lock:
+            idx = self._in_flight.index(min(self._in_flight))
+            self._in_flight[idx] += 1
+            if self._in_flight[idx] > self._peak_in_flight:
+                self._peak_in_flight = self._in_flight[idx]
+            return idx
+
+    def _release(self, idx: int) -> None:
+        with self._lock:
+            self._in_flight[idx] -= 1
+
+    def in_flight_snapshot(self) -> list[int]:
+        with self._lock:
+            return list(self._in_flight)
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        idx = self._acquire()
+        released = False
+
+        def _release_once() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                self._release(idx)
+
+        try:
+            response = self.shards[idx].handle_request(request)
+        except Exception:
+            _release_once()
+            raise
+        return httpx.Response(
+            status_code=response.status_code,
+            headers=response.headers,
+            stream=_TrackedSyncStream(response.stream, _release_once),
+            extensions=response.extensions,
+        )
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        first_error: Exception | None = None
+        for shard in self.shards:
+            try:
+                shard.close()
+            except Exception as exc:  # noqa: BLE001 — close every shard
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+
+
+def _build_supabase_single_http_client() -> httpx.Client:
+    """Single-pool HTTP/1.1 transport for per-thread clients (not sharded 16x)."""
     return httpx.Client(
         http1=True,
         http2=False,
         follow_redirects=True,
         timeout=SUPABASE_POSTGREST_TIMEOUT,
         limits=SUPABASE_POSTGREST_LIMITS,
+    )
+
+
+def _build_supabase_http_client() -> httpx.Client:
+    """Build the shared sharded sync transport for service-role PostgREST calls.
+
+    PostgREST's default client enables HTTP/2 and keeps one busy connection
+    alive indefinitely. Supabase sends a graceful GOAWAY after 19,999 streams;
+    httpcore then raises ``ConnectionTerminated`` on the in-flight request.
+    HTTP/1.1 keeps connection pooling without the per-connection stream counter.
+
+    1141 / D-1476: uses ``_ShardedHTTPTransport`` (16 shards x 8 connections,
+    least-in-flight selection) so >24 concurrent worker threads do not serialize
+    on httpcore 1.0.9's single-pool lock. Closing the client closes all 16 shards.
+    """
+    return httpx.Client(
+        http1=True,
+        http2=False,
+        follow_redirects=True,
+        timeout=SUPABASE_POSTGREST_TIMEOUT,
+        transport=_ShardedHTTPTransport(),
     )
 
 
@@ -274,7 +393,7 @@ def thread_supabase_admin() -> Client:
             headers=client.options.headers,
             schema=client.options.schema,
             timeout=client.options.postgrest_client_timeout,
-            http_client=_build_supabase_http_client(),
+            http_client=_build_supabase_single_http_client(),
         )
         _thread_clients.client = client
     return client

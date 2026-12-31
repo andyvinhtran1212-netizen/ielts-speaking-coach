@@ -109,10 +109,8 @@ describe('writing queue — cockpit embed hooks', () => {
   });
   // Embed-only chrome: the cockpit tab names the lane and the rail scopes the
   // exam, so the queue header and lane rail are redundant there. The Next page
-  // renders them conditionally (no inline display:none needed).
-  test('?embed=1 drops the header and the lane rail', () => {
-    assert.match(QUEUE_TSX, /\{!filters\.embed && <header className="awq-header">/);
-    assert.match(QUEUE_TSX, /\{!filters\.embed && <nav className="awq-lanes"/);
+  // renders them conditionally; tests/react/admin-writing-v2-676.test.tsx renders both cases.
+  test('?embed=1 is read as an embed filter', () => {
     assert.equal(Q.normalizeWritingQueueFilters({ embed: '1' }).embed, true);
   });
   test('the standalone queue keeps its lane rail and filters (no cockpit bleed)', () => {

@@ -364,6 +364,66 @@ describe('AdminEnrollments', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  describe('Hỏi thêm on an order with a recorded total (item 1041)', () => {
+    const WARNING = 'Số này nhỏ hơn số đã ghi. Nhập tổng đã nhận, không nhập riêng lần chuyển mới.';
+    const openAsk = async (received: number | null) => {
+      const value = makeOrder({
+        id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'transfer_reported', tuition_vnd: 1200000, received_vnd: received,
+      });
+      detailsById[ORDER_1_ID] = makeDetail(value);
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+      const dialog = screen.getByRole('dialog');
+      const input = within(dialog).getByLabelText(/Số tiền đã nhận/i) as HTMLInputElement;
+      return { dialog, input, type: (raw: string) => fireEvent.change(input, { target: { value: raw } }) };
+    };
+
+    it('shows the recorded total, opens empty, and warns only below it', async () => {
+      const { dialog, input, type } = await openAsk(1000000);
+      expect(input.value).toBe('');
+      const recorded = within(dialog).getByText(/^Đã ghi trước đó:/);
+      expect(recorded.textContent).toMatch(/1\.000\.000/);
+      expect(input.getAttribute('aria-describedby')).toBe(recorded.id);
+      expect(within(dialog).queryByText(WARNING)).toBeNull();
+      for (const raw of ['1100000', '1000000', '1.100.000', 'abc', '']) {
+        type(raw);
+        expect(within(dialog).queryByText(WARNING)).toBeNull();
+      }
+      for (const raw of ['100000', '999.999', '0']) {
+        type(raw);
+        expect(within(dialog).getByText(WARNING)).toBeTruthy();
+      }
+    });
+
+    it('the warning does not stop the request', async () => {
+      const { dialog, type } = await openAsk(1000000);
+      api.post.mockImplementationOnce(async (path: string, body: unknown) => {
+        expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/request-info`);
+        expect(body).toEqual({ info_kind: 'underpaid', received_vnd: 100000, message: 'Bạn chuyển bù nhé.', supplement_by: null });
+        detailsById[ORDER_1_ID] = makeDetail(makeOrder({
+          id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'needs_info', info_kind: 'underpaid',
+          tuition_vnd: 1200000, received_vnd: 100000, admin_message: 'Bạn chuyển bù nhé.',
+        }));
+        return { status: 'needs_info' };
+      });
+      type('100000');
+      expect(within(dialog).getByText(WARNING)).toBeTruthy();
+      fireEvent.change(within(dialog).getByLabelText(/Lời nhắn gửi học viên/i), { target: { value: 'Bạn chuyển bù nhé.' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+      expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('nothing recorded yet: the box is as before', async () => {
+      const { dialog, input, type } = await openAsk(null);
+      type('100000');
+      expect(within(dialog).queryByText(/Đã ghi trước đó/)).toBeNull();
+      expect(within(dialog).queryByText(WARNING)).toBeNull();
+      expect(input.hasAttribute('aria-describedby')).toBe(false);
+    });
+  });
+
   it('validates underpaid amount in Hỏi thêm and reloads API after request-info + cancel', async () => {
     api.post.mockImplementationOnce(async (path: string, body: unknown) => {
       expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/request-info`);
@@ -2629,17 +2689,17 @@ describe('AdminEnrollments', () => {
         const lines = csvText.slice(1).trim().split('\r\n');
         expect(lines).toHaveLength(4);
         expect(lines[0]).toBe(
-          'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái',
+          'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái,Ngày thu hồi quyền,Lý do thu hồi',
         );
         // Sorted ascending by confirmed_at across all 3 pages (01:20Z -> 08:20 VN, 05:00Z -> 12:00 VN, 10:15Z -> 17:15 VN):
         expect(lines[1]).toBe(
-          '\'=AVER-EARL77,"Writing 6.5, Online",2500000,2450000,18/12/2026 08:20:05,Đã xác nhận',
+          '\'=AVER-EARL77,"Writing 6.5, Online",2500000,2450000,18/12/2026 08:20:05,Đã xác nhận,,',
         );
         expect(lines[2]).toBe(
-          "'+AVER-MID888,'@Reading Master,1900000,1900000,18/12/2026 12:00:00,Đã xác nhận",
+          "'+AVER-MID888,'@Reading Master,1900000,1900000,18/12/2026 12:00:00,Đã xác nhận,,",
         );
         expect(lines[3]).toBe(
-          "AVER-LATE99,'-Speaking Intensive,2800000,,18/12/2026 17:15:30,Đã xác nhận",
+          "AVER-LATE99,'-Speaking Intensive,2800000,,18/12/2026 17:15:30,Đã xác nhận,,",
         );
 
         // Clicking another status tab clears the date filter so status/late queries never 422.
@@ -3434,5 +3494,224 @@ describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
     expect(within(card).getByText(/từ lần đầu học viên báo đã chuyển khoản trong cửa sổ đến lúc xác nhận/)).toBeTruthy();
     expect(within(card).getByText('Kênh: thẻ này chưa tính nguồn khách.')).toBeTruthy();
     expect(within(card).queryByText(/report_transfer|H10|mục 280/)).toBeNull();
+  });
+});
+
+describe('1266 · Điều kiện hoàn tiền (Điều 4.1) read-only block', () => {
+  const confirmedSummary = {
+    id: ORDER_2_ID,
+    order_code: 'AVER-RF1266',
+    status: 'confirmed',
+    product: { slug: 'writing-65', title: 'Writing 6.5', short_title: 'W6.5' },
+    tuition_vnd: 1500000,
+    access_days: 90,
+    ai_credits: 40,
+    credit_valid_days: 90,
+    pay_by: '2026-01-12T03:00:00Z',
+    created_at: '2026-01-10T02:00:00Z',
+    transfer_reported_at: '2026-01-10T02:30:00Z',
+    late_transfer_reported_at: null,
+    confirmed_at: '2026-01-10T03:00:00Z',
+    reopened_at: null,
+    info_kind: null,
+    received_vnd: 1500000,
+    overpaid_vnd: null,
+    admin_message: null,
+    supplement_by: null,
+    cancel_reason: null,
+    cancel_note: null,
+    cancelled_at: null,
+    entitlement_expires_at: '2026-04-10T16:59:59Z',
+    credits_granted: 40,
+    learner_note: null,
+    user: { id: 'u1', email: 'hv@example.com', display_name: 'Học Viên' },
+  };
+
+  function setupDetail(detailPayload: Record<string, unknown>) {
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/enrollment-orders/counts') {
+        return Promise.resolve({
+          awaiting_transfer: 0,
+          transfer_reported: 1,
+          needs_info: 0,
+          confirmed: 1,
+          expired: 0,
+          cancelled: 0,
+          expired_late_reported: 0,
+        });
+      }
+      if (path === `/admin/enrollment-orders/${ORDER_2_ID}`) {
+        return Promise.resolve(detailPayload);
+      }
+      return Promise.resolve({ items: [confirmedSummary], next_cursor: null });
+    });
+  }
+
+  it('renders both timestamps, past-deadline caveat, renewal note, revoked details, copyable template, and no refund button', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    setupDetail({
+      ...confirmedSummary,
+      events: [],
+      other_open_order_code: null,
+      emails: [],
+      emails_lookup_failed: false,
+      refund_check_lookup_failed: false,
+      refund_check: {
+        anchor_at: '2026-01-20T00:00:00Z',
+        anchor_source: 'entitlement_starts_at',
+        anchor_vn_date: '2026-01-20',
+        renewal_starts_later: true,
+        deadline_at: '2026-01-27T16:59:59.999999Z',
+        deadline_vn_date: '2026-01-27',
+        past_deadline: true,
+        received_vnd: 1500000,
+        received_vnd_missing: false,
+        entitlement: {
+          id: 'ent-1',
+          status: 'revoked',
+          starts_at: '2026-01-20T00:00:00Z',
+          expires_at: '2026-04-20T16:59:59Z',
+          renews_entitlement_id: 'ent-0',
+          revoked_at: '2026-01-22T09:15:00Z',
+          revoke_reason: 'Hoàn theo yêu cầu ngày 22/01',
+        },
+        entitlement_lookup_failed: false,
+        first_submission_status: 'none',
+        first_submission_at: null,
+        first_submission_source: null,
+        writing: { status: 'ok', count: 0, first_at: null, error: null },
+        speaking: { status: 'ok', count: 0, first_at: null, error: null },
+        ai_usage_logs: { status: 'ok', count: 0, first_at: null, error: null },
+        course_writing: { status: 'ok', count: 1, first_at: '2026-01-21T03:00:00Z', error: null },
+        course_pronunciation: { status: 'ok', count: 2, first_at: '2026-01-21T04:00:00Z', error: null },
+        course_activity_note: 'người bán tự quyết',
+      },
+    });
+
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-RF1266' }));
+    const block = await screen.findByRole('region', { name: 'Điều kiện hoàn tiền (Điều 4.1)' });
+
+    expect(within(block).getByText('Yêu cầu gửi trước hết ngày 27/01/2026 thì còn trong hạn')).toBeTruthy();
+    expect(
+      within(block).getByText('Đã qua hạn xin hoàn ngày 27/01/2026. Nếu học viên gửi yêu cầu trước đó thì vẫn tính.'),
+    ).toBeTruthy();
+    expect(
+      within(block).getByText('Kỳ mới bắt đầu ngày 20/01/2026, 7 ngày tính từ ngày đó. Bài nộp trước ngày này không tính.'),
+    ).toBeTruthy();
+    expect(within(block).getByText('Bài đầu tiên nộp để chấm: chưa có')).toBeTruthy();
+    expect(within(block).getByText('Số tiền đã nhận: 1.500.000 đ')).toBeTruthy();
+    expect(within(block).getByText('Bài viết trong khoá: 1 (người bán tự quyết)')).toBeTruthy();
+    expect(within(block).getByText('Lượt phát âm trong khoá: 2 (người bán tự quyết)')).toBeTruthy();
+    expect(within(block).getByText(/Đã thu hồi quyền lúc 22\/01\/2026 16:15:00/)).toBeTruthy();
+    expect(within(block).getByText('Lý do thu hồi: Hoàn theo yêu cầu ngày 22/01')).toBeTruthy();
+
+    // No refund button or "đã hoàn" order status.
+    expect(within(block).queryByRole('button', { name: /Hoàn tiền|Thu hồi quyền/i })).toBeNull();
+    expect(within(block).queryByText(/đã hoàn/i)).toBeNull();
+
+    // Copyable template button copies expected format.
+    fireEvent.click(within(block).getByRole('button', { name: 'Sao chép mẫu' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^Hoàn 1\.500\.000 đ ngày \d{2}\/\d{2}\/\d{4}, đơn AVER-RF1266$/));
+    });
+    expect(await within(block).findByText('Đã sao chép mẫu')).toBeTruthy();
+  });
+
+  it('shows "chưa đọc được" on source error and "cần xem tay" on secondary ai_usage_logs hit', async () => {
+    setupDetail({
+      ...confirmedSummary,
+      events: [],
+      other_open_order_code: null,
+      emails: [],
+      emails_lookup_failed: false,
+      refund_check_lookup_failed: false,
+      refund_check: {
+        anchor_at: '2026-01-10T03:00:00Z',
+        anchor_source: 'confirmed_at',
+        anchor_vn_date: '2026-01-10',
+        renewal_starts_later: false,
+        deadline_at: '2026-01-17T16:59:59.999999Z',
+        deadline_vn_date: '2026-01-17',
+        past_deadline: false,
+        received_vnd: null,
+        received_vnd_missing: true,
+        entitlement: null,
+        entitlement_lookup_failed: false,
+        first_submission_status: 'needs_manual_review',
+        first_submission_at: null,
+        first_submission_source: null,
+        writing: { status: 'ok', count: 0, first_at: null, error: null },
+        speaking: { status: 'error', count: null, first_at: null, error: 'chưa đọc được' },
+        ai_usage_logs: { status: 'ok', count: 1, first_at: '2026-01-12T08:00:00Z', error: null },
+        course_writing: { status: 'error', count: null, first_at: null, error: 'chưa đọc được' },
+        course_pronunciation: { status: 'ok', count: 0, first_at: null, error: null },
+        course_activity_note: 'người bán tự quyết',
+      },
+    });
+
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-RF1266' }));
+    const block = await screen.findByRole('region', { name: 'Điều kiện hoàn tiền (Điều 4.1)' });
+
+    expect(within(block).getByText('Bài đầu tiên nộp để chấm: cần xem tay')).toBeTruthy();
+    expect(within(block).getByText('⚠ Speaking: chưa đọc được')).toBeTruthy();
+    expect(within(block).getByText('Bài viết trong khoá: chưa đọc được')).toBeTruthy();
+    expect(within(block).getByText('Số tiền đã nhận: chưa có số')).toBeTruthy();
+    expect(within(block).queryByText(/Bài đầu tiên nộp để chấm: chưa có/)).toBeNull();
+  });
+
+  it('shows lookup error banner when whole refund_check block fails', async () => {
+    setupDetail({
+      ...confirmedSummary,
+      events: [],
+      other_open_order_code: null,
+      emails: [],
+      emails_lookup_failed: false,
+      refund_check: null,
+      refund_check_lookup_failed: true,
+    });
+
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-RF1266' }));
+    const block = await screen.findByRole('region', { name: 'Điều kiện hoàn tiền (Điều 4.1)' });
+    expect(within(block).getByText('⚠ Chưa đọc được dữ liệu điều kiện hoàn tiền.')).toBeTruthy();
+    expect(within(block).queryByText(/chưa có/i)).toBeNull();
+  });
+
+  it('renders both revocation columns at the end of the order list table without "hoàn tiền" in headers', async () => {
+    const revokedSummary = {
+      ...confirmedSummary,
+      entitlement_revoked_at: '2026-01-14T09:00:00Z',
+      entitlement_revoke_reason: 'Hoàn 1.500.000 đ ngày 14/01/2026, đơn AVER-RF1266',
+    };
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/enrollment-orders/counts') {
+        return Promise.resolve({
+          awaiting_transfer: 0,
+          transfer_reported: 1,
+          needs_info: 0,
+          confirmed: 1,
+          expired: 0,
+          cancelled: 0,
+          expired_late_reported: 0,
+        });
+      }
+      return Promise.resolve({ items: [revokedSummary], next_cursor: null });
+    });
+
+    render(<AdminEnrollments />);
+    const table = await screen.findByRole('table');
+    const headers = within(table).getAllByRole('columnheader').map((el) => el.textContent?.trim());
+    expect(headers.slice(-2)).toEqual(['Ngày thu hồi quyền', 'Lý do thu hồi']);
+    expect(headers[4]).not.toMatch(/hoàn tiền/i);
+    expect(headers[5]).not.toMatch(/hoàn tiền/i);
+    expect(within(table).getByText('14/01/2026 16:00:00')).toBeTruthy();
+    expect(within(table).getByText('Hoàn 1.500.000 đ ngày 14/01/2026, đơn AVER-RF1266')).toBeTruthy();
   });
 });

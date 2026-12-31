@@ -41,7 +41,7 @@ import time
 import weakref
 from collections import deque
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response
@@ -49,6 +49,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
+from services import content_read_monitor
 from services.maintenance_guard import ablock_new_work, block_new_work
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import (
@@ -73,6 +74,7 @@ from services.cambridge_access_gate import (
     require_active_cohort_for_cambridge,
 )
 from services import kp_registry
+from services import other_open_attempt
 from services import test_data_visibility
 from services.request_safety import request_client_ip
 from services.reading_practice_support import (
@@ -550,7 +552,9 @@ async def get_vocab_passage(
     """One published L1 passage + its glossary + light comprehension Qs with
     the answer key STRIPPED (answer + explanation withheld until /check)."""
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(_get_vocab_passage_sync, slug, user["id"])
+    passage = await asyncio.to_thread(_get_vocab_passage_sync, slug, user["id"])
+    content_read_monitor.note_open(user["id"], "reading_vocab", str(slug))
+    return passage
 
 
 # ── Check (instant feedback, server-side) ─────────────────────────────
@@ -744,7 +748,9 @@ async def get_skill_exercise(
     """One published L2 exercise (passage body + skill-tagged Qs, answer
     keys stripped from the fetch — strip-keys watch-item)."""
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(_get_skill_exercise_sync, slug, user["id"])
+    passage = await asyncio.to_thread(_get_skill_exercise_sync, slug, user["id"])
+    content_read_monitor.note_open(user["id"], "reading_skill", str(slug))
+    return passage
 
 
 @router.post("/skill/{slug}/check", response_model=ReadingPracticeCheck)
@@ -893,15 +899,17 @@ def _assert_exam_content_allowed(test: dict, user_id, class_item: str | None = N
 def _build_reading_test_detail(test_id: str, password: str | None = None,
                                user_id=None, class_item: str | None = None, sitting_id=None) -> dict:
     """Return the student-safe L3 test bundle with answer keys stripped.
-    Enforces the lock gate (F1) then drops the raw metadata (never leak the
-    password to the client)."""
+    Enforces the lock gate (F1) unless the caller already owns an active,
+    unexpired attempt for this test, then drops the raw metadata (never leak
+    the password to the client)."""
     test = dict(_fetch_published_test(test_id))
     decision = _assert_exam_content_allowed(test, user_id, class_item, sitting_id=sitting_id)
     if not decision.get("attempt_id"):
         require_active_cohort_for_cambridge(supabase_admin, test, user_id)
-    _require_test_unlocked(test, password)
     from services.mock_paper_policy import owned_delivery_snapshot
     attempt, snapshot = owned_delivery_snapshot(supabase_admin, "reading", test["id"], user_id, decision)
+    if attempt is None:
+        _require_test_unlocked(test, password)
     if snapshot is not None:
         from services.mock_player_context import reading_snapshot_bundle
         return reading_snapshot_bundle(snapshot, sign_images=_stamp_diagram_image_urls)
@@ -966,6 +974,11 @@ def _assemble_test_detail(test: dict) -> dict:
     # test: strip it here, same spirit as the answer-key strip. It's surfaced
     # only post-submit via the chữa-bài review endpoint (Part C).
     _strip_solution_from_payload(questions)
+
+    # Mục 1297 — widen old matching_information rows missing choice lists when
+    # the passage runs consecutively from A past H (never shorten below A–H).
+    from services.mock_review_context import widen_matching_info_paragraph_labels_for_delivery
+    widen_matching_info_paragraph_labels_for_delivery(passages, questions)
 
     test["passages"] = passages
     test["questions"] = questions
@@ -1097,6 +1110,7 @@ def _fetch_in_progress_payload(
         **attempt_receipt(row),
         **review_flag_state(supabase_admin, "reading", row),
         "attempt_id":         row["id"],
+        "source":             other_open_attempt.attempt_source(row),
         "test_id":            test_id,
         "status":             row["status"],
         "started_at":         row.get("started_at"),
@@ -1109,6 +1123,48 @@ def _fetch_in_progress_payload(
         "submit_deadline_passed": _submit_deadline_passed(row, test),
         "server_now":         datetime.now(timezone.utc).isoformat(),
     }
+
+
+class ReadingTestListItem(BaseModel):
+    id: str
+    test_id: Optional[str] = None
+    title: Optional[str] = None
+    module: Optional[str] = None
+    time_limit_minutes: Optional[int] = None
+    passage_count: Optional[int] = None
+    total_questions: Optional[int] = None
+    band_target: Optional[Any] = None
+    created_at: Optional[str] = None
+    user_best_score: Optional[int] = None
+    user_best_total: Optional[int] = None
+    user_attempt_count: int = 0
+    user_submitted_attempt_count: int = 0
+    user_has_resumable_attempt: bool = False
+    user_latest_attempt_id: Optional[str] = None
+
+
+class ReadingTestListResponse(BaseModel):
+    items: list[ReadingTestListItem]
+    total: int
+    limit: int
+    offset: int
+    attempts_lookup_failed: bool = False
+
+
+def _reading_attempt_time(att: dict, key: str) -> float:
+    raw = att.get(key)
+    if not isinstance(raw, str) or not raw.strip():
+        return 0.0
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return 0.0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
 
 
 def _list_reading_tests_sync(
@@ -1156,15 +1212,179 @@ def _list_reading_tests_sync(
         # Staging test data (TASK B2) — excluded in SQL so total/paging hold.
         q = q.not_.in_("id", hidden_ids)
     res = q.execute()
+    rows = res.data or []
+    test_ids = [r["id"] for r in rows if r.get("id")]
+
+    user_best: dict[str, int] = {}
+    user_best_attempt_id: dict[str, str] = {}
+    user_best_rank: dict[str, tuple[float, float, int]] = {}
+    user_best_total: dict[str, int] = {}
+    user_count: dict[str, int] = {}
+    user_submitted_count: dict[str, int] = {}
+    submitted_candidates_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]] = {}
+    in_progress_latest_by_test: dict[str, tuple[tuple[float, int], dict]] = {}
+    attempts_lookup_failed = False
+    sittings_by_id: dict[str, dict] = {}
+    if test_ids:
+        from services.mock_exam_service import (
+            is_sitting_result_visible,
+            load_sitting_visibility_by_id,
+        )
+        from services.supabase_paging import fetch_all
+
+        try:
+            def _build_user_attempts_query():
+                return (
+                    supabase_admin.table("reading_test_attempts")
+                    .select(
+                        "id,test_id,score,status,submitted_at,created_at,"
+                        "resume_expires_at,sitting_id,class_assignment_item_id"
+                    )
+                    .eq("user_id", user["id"])
+                    .in_("test_id", test_ids)
+                    .order("created_at")
+                    .order("id")
+                )
+
+            att_rows = fetch_all(
+                _build_user_attempts_query,
+                label="reading_tests_user_attempts",
+            )
+            sitting_ids = sorted({
+                str(att["sitting_id"]).strip()
+                for att in att_rows
+                if att.get("sitting_id") is not None and str(att.get("sitting_id")).strip()
+            })
+            if sitting_ids:
+                sittings_by_id = load_sitting_visibility_by_id(
+                    sitting_ids,
+                    db=supabase_admin,
+                )
+            for idx, att in enumerate(att_rows):
+                tid = att.get("test_id")
+                if not tid:
+                    continue
+                sid = att.get("sitting_id")
+                if sid is not None and str(sid).strip():
+                    if not is_sitting_result_visible(sittings_by_id.get(str(sid).strip())):
+                        continue
+                user_count[tid] = user_count.get(tid, 0) + 1
+                status = att.get("status")
+                if status == "in_progress" and att.get("sitting_id") is None:
+                    rank = (_reading_attempt_time(att, "created_at"), idx)
+                    prev_in_progress = in_progress_latest_by_test.get(tid)
+                    if prev_in_progress is None or rank > prev_in_progress[0]:
+                        in_progress_latest_by_test[tid] = (rank, att)
+                if status == "submitted":
+                    user_submitted_count[tid] = user_submitted_count.get(tid, 0) + 1
+                    aid = att.get("id")
+                    if isinstance(aid, str) and aid.strip():
+                        rank = (
+                            _reading_attempt_time(att, "submitted_at"),
+                            _reading_attempt_time(att, "created_at"),
+                            idx,
+                        )
+                        submitted_candidates_by_test.setdefault(tid, []).append((rank, att))
+        except Exception as exc:
+            logger.warning("[reading] attempts lookup failed: %s", exc)
+            attempts_lookup_failed = True
+            user_best.clear()
+            user_count.clear()
+            user_submitted_count.clear()
+            submitted_candidates_by_test.clear()
+            in_progress_latest_by_test.clear()
+
+    from services.library_attempt_visibility import (
+        latest_reviewable_attempt_id_by_test,
+        select_reviewable_attempt_ids,
+    )
+
+    reviewable_ids = select_reviewable_attempt_ids(
+        submitted_candidates_by_test,
+        skill="reading",
+        db=supabase_admin,
+        sittings_by_id=sittings_by_id,
+    )
+    # Mục 922 · D-1194 & Mục 1324 · D-1754: evaluate EVERY submitted attempt
+    # against reviewable_ids and keep the winning attempt's ID right here (ties
+    # go to the later-submitted attempt) so an unreviewable attempt never
+    # contributes score or denominator.
+    for tid, items in submitted_candidates_by_test.items():
+        for rank, att in items:
+            aid = str(att.get("id") or "").strip()
+            if not aid or aid not in reviewable_ids:
+                continue
+            score = att.get("score")
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                score_int = int(score)
+                prev = user_best.get(tid)
+                prev_rank = user_best_rank.get(tid)
+                if (
+                    prev is None
+                    or score_int > prev
+                    or (score_int == prev and (prev_rank is None or rank > prev_rank))
+                ):
+                    user_best[tid] = score_int
+                    user_best_attempt_id[tid] = aid
+                    user_best_rank[tid] = rank
+    if user_best_attempt_id:
+        from services.listening_test_grader import scored_question_count
+
+        details_by_id: dict[str, Any] = {}
+        best_ids = list(dict.fromkeys(user_best_attempt_id.values()))
+        try:
+            for start in range(0, len(best_ids), 100):
+                batch = best_ids[start : start + 100]
+                det_res = (
+                    supabase_admin.table("reading_test_attempts")
+                    .select("id,grading_details")
+                    .in_("id", batch)
+                    .execute()
+                )
+                for det_row in det_res.data or []:
+                    rid = str(det_row.get("id") or "").strip()
+                    if rid:
+                        details_by_id[rid] = det_row.get("grading_details")
+        except Exception as exc:
+            logger.warning("[reading] best attempt grading_details lookup failed: %s", exc)
+            details_by_id.clear()
+        for tid, aid in user_best_attempt_id.items():
+            details = details_by_id.get(aid)
+            if isinstance(details, list):
+                cnt = scored_question_count(details)
+                if cnt > 0:
+                    user_best_total[tid] = cnt
+    user_latest_attempt_ids = latest_reviewable_attempt_id_by_test(
+        submitted_candidates_by_test,
+        reviewable_ids,
+    )
+    now_dt = datetime.now(timezone.utc)
+    out_items = []
+    for r in rows:
+        tid = r["id"]
+        out_items.append({
+            **r,
+            "user_best_score": user_best.get(tid),
+            "user_best_total": user_best_total.get(tid),
+            "user_attempt_count": user_count.get(tid, 0),
+            "user_submitted_attempt_count": user_submitted_count.get(tid, 0),
+            # Same rule as GET /attempts/in-progress, so "Làm tiếp" never leads to a refusal.
+            "user_has_resumable_attempt": (
+                tid in in_progress_latest_by_test
+                and is_resume_active(in_progress_latest_by_test[tid][1], now=now_dt)
+            ),
+            "user_latest_attempt_id": user_latest_attempt_ids.get(tid),
+        })
     return {
-        "items":  res.data or [],
+        "items":  out_items,
         "total":  getattr(res, "count", None) or 0,
         "limit":  limit,
         "offset": offset,
+        "attempts_lookup_failed": attempts_lookup_failed,
     }
 
 
-@router.get("/test")
+@router.get("/test", response_model=ReadingTestListResponse)
 async def list_reading_tests(
     module: str | None = Query(default=None),
     test_type: str | None = Query(default=None),
@@ -1208,9 +1428,11 @@ async def get_reading_test(
     three parts. The exam UI scrolls between them; the backend doesn't
     enforce a per-part lock here — that's a UX call in 20.6."""
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(
+    detail = await asyncio.to_thread(
         _build_reading_test_detail, test_id, x_reading_password, user["id"]
     )
+    content_read_monitor.note_open(user["id"], "reading_test", str(test_id))
+    return detail
 
 
 @router.get("/test/{test_id}/boot")
@@ -1229,9 +1451,11 @@ async def boot_reading_test(
     ``in_progress`` as either the existing resume payload or ``null``.
     """
     user = await _require_auth(authorization)
-    return await asyncio.to_thread(
+    payload = await asyncio.to_thread(
         _boot_reading_test_sync, test_id, x_reading_password, user["id"], class_item, sitting_id
     )
+    content_read_monitor.note_open(user["id"], "reading_test", str(test_id))
+    return payload
 
 
 def _boot_reading_test_sync(test_id: str, x_reading_password: str | None, user_id: str,
@@ -1243,7 +1467,32 @@ def _boot_reading_test_sync(test_id: str, x_reading_password: str | None, user_i
     in_progress = _fetch_in_progress_payload(
         user_id, test_id, test, raise_on_missing=False, class_item=class_item, sitting_id=sitting_id
     )
-    return {"test": test, "in_progress": in_progress}
+    # D-1245: the page resumes `in_progress` itself; only an attempt it does NOT offer needs a notice.
+    other = {} if in_progress or sitting_id else other_open_attempt.best_effort(
+        lambda: _other_open_reading_attempt(user_id, test["id"]), skill="reading")
+    return {"test": test, "in_progress": in_progress, **other}
+
+
+def _other_open_reading_attempt(user_id: str, test_uuid: str) -> dict | None:
+    """The attempt a start would close (mig 088 allows one per learner and test), or
+    the running mock exam that a start is refused for. Two reads at most."""
+    rows = (supabase_admin.table("reading_test_attempts").select("*")
+            .eq("user_id", user_id).eq("test_id", test_uuid).eq("status", "in_progress")
+            .limit(1).execute().data or [])
+    if not rows or not is_resume_active(rows[0]):
+        return None
+    row = rows[0]
+    if row.get("sitting_id"):
+        if not other_open_attempt.mock_attempt_is_live(supabase_admin, "reading", row):
+            return None
+        return other_open_attempt.describe(row, answered=None, closable=False)
+    return other_open_attempt.describe_closing([(row, _count_saved_answers(row))])
+
+
+def _count_saved_answers(attempt: dict) -> int:
+    saved = (supabase_admin.table("reading_attempt_answers").select("user_answer")
+             .eq("attempt_id", attempt["id"]).execute().data or [])
+    return other_open_attempt.count_answered(saved)
 
 
 def _unlock_reading_test_sync(test_id: str, password: str | None) -> dict:
@@ -1325,6 +1574,8 @@ class _ReadingAttemptStartRequest(BaseModel):
     renderer_affinity_protocol: Literal["claim-v1"] | None = None
     purpose: Literal["practice", "assigned_practice", "mock_delivery"] | None = None
     mock_sitting_id: UUID | None = None
+    # D-1245: the open attempts the learner agreed to close; missing = a page that does not ask.
+    agreed_to_close: list[other_open_attempt.AgreedClose] | None = Field(default=None, max_length=100)
 
 
 class _ReadingAttemptRendererAffinityRequest(BaseModel):
@@ -1408,7 +1659,46 @@ async def start_shared_reading_test_attempt(
     }
 
 
-def _abandon_open_attempts(user_id: str, test_uuid: str) -> None:
+def _refuse_over_live_mock_attempt(user_id: str, test_uuid: str) -> list[str]:
+    """D-1245: work for a class or practice never closes a mock exam attempt that the
+    learner can still do. 409 ``mock_attempt_open``, before anything is closed.
+
+    Returns the ids of open mock attempts that can no longer be done (exam ended or
+    voided, resume window over); a start closes those as before, so a finished exam
+    does not keep the test locked. An unreadable state raises 503 and closes nothing."""
+    from services.mock_paper_policy import unavailable
+    try:
+        rows = (supabase_admin.table("reading_test_attempts").select("*")
+                .eq("user_id", user_id).eq("test_id", test_uuid).eq("status", "in_progress")
+                .execute().data or [])
+    except Exception as exc:
+        raise unavailable("start", "reading", test_uuid) from exc
+    mocks = [row for row in rows if row.get("sitting_id")]
+    for row in mocks:
+        if other_open_attempt.mock_attempt_is_live(supabase_admin, "reading", row):
+            raise HTTPException(409, {"reason": other_open_attempt.MOCK_ATTEMPT_OPEN})
+    return [str(row["id"]) for row in mocks]
+
+
+def _agreed_open_attempts(user_id: str, test_uuid: str, agreed: list) -> list[str]:
+    """D-1245: the open attempts outside a mock exam that this start may close: 409 when
+    one holds more than the learner agreed to give up, 503 when it cannot be read.
+
+    An answer saved between this read and the close, a moment later, is not seen."""
+    from services.mock_paper_policy import unavailable
+    try:
+        rows = (supabase_admin.table("reading_test_attempts").select("*")
+                .eq("user_id", user_id).eq("test_id", test_uuid).eq("status", "in_progress")
+                .is_("sitting_id", "null").execute().data or [])
+        return other_open_attempt.ids_to_close(rows, _count_saved_answers, agreed)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise unavailable("start", "reading", test_uuid) from exc
+
+
+def _abandon_open_attempts(user_id: str, test_uuid: str, ended_mock_ids: list[str] | None = None,
+                           agreed_ids: list[str] | None = None) -> None:
     """Maintain the 1-active-attempt invariant per (user, test). Mirrors the
     listening pattern (mig 068 / listening.py:4914) — any prior in-progress
     attempt for the same (user, test) is marked abandoned before a new one
@@ -1420,16 +1710,26 @@ def _abandon_open_attempts(user_id: str, test_uuid: str) -> None:
     under concurrent POSTs: the abandon step usually wins; on the rare
     race where two starts both observe no in-progress row, the unique
     index rejects the second INSERT and the router retries (see
-    `start_reading_test_attempt`)."""
-    abandoned_result = (
-        supabase_admin.table("reading_test_attempts")
-        .update({"status": "abandoned"})
-        .eq("user_id", user_id)
-        .eq("test_id", test_uuid)
-        .eq("status", "in_progress")
-        .execute()
-    )
-    note_abandoned_exam_attempts(abandoned_result, test_id=test_uuid, user_id=user_id)
+    `start_reading_test_attempt`).
+
+    D-1245: an attempt of a mock exam is closed only when named in
+    ``ended_mock_ids``, so one that opens right after the check stays open. With
+    ``agreed_ids`` the same holds for every other attempt."""
+    def close(narrow) -> None:
+        abandoned_result = (
+            narrow(supabase_admin.table("reading_test_attempts")
+                   .update({"status": "abandoned"})
+                   .eq("user_id", user_id)
+                   .eq("test_id", test_uuid)
+                   .eq("status", "in_progress"))
+            .execute()
+        )
+        note_abandoned_exam_attempts(abandoned_result, test_id=test_uuid, user_id=user_id)
+
+    if agreed_ids is None:
+        close(lambda query: query.is_("sitting_id", "null"))
+    for attempt_id in [*(agreed_ids or []), *(ended_mock_ids or [])]:
+        close(lambda query: query.eq("id", attempt_id))
 
 
 # Sprint 20.9 D2 — the partial unique index in mig 088 surfaces collisions as
@@ -1527,7 +1827,11 @@ def _start_reading_test_attempt_sync(test_id: str, body: _ReadingAttemptStartReq
     admit_start()
     last_exc: Exception | None = None
     for _retry in range(_START_RETRY_MAX):
-        _abandon_open_attempts(user["id"], test_uuid)
+        # Again on every try: another tab or a mock exam may open an attempt between two tries.
+        ended_mock_ids = _refuse_over_live_mock_attempt(user["id"], test_uuid)
+        agreed_ids = (None if body is None or body.agreed_to_close is None
+                      else _agreed_open_attempts(user["id"], test_uuid, body.agreed_to_close))
+        _abandon_open_attempts(user["id"], test_uuid, ended_mock_ids, agreed_ids)
         attempt_id = str(uuid.uuid4())
         started_at = datetime.now(timezone.utc).isoformat()
         expires_at = resume_expires_at(started_at)
@@ -1785,6 +2089,18 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
     attempt = _fetch_attempt_owned(attempt_id, user, x_reading_anon)
     bind_owned_attempt(attempt)
     if attempt.get("status") == "submitted":
+        # Mục 1156 / D-1513: best-effort backfill of missing/incomplete
+        # mock_item_attempts rows on re-submit; never alters response/status.
+        try:
+            from services import mock_correction_service as _mcs
+
+            _mcs.repair_item_observations("reading", attempt)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "[reading-submit] observation repair failed attempt=%s",
+                attempt_id,
+                exc_info=True,
+            )
         # A mock parent retries this exact request when the first response is
         # lost. The grading write already committed, so returning the same
         # sealed acknowledgement is the only safe reconciliation: a 422 leaves
@@ -1889,6 +2205,9 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         for qn, ua in sorted(answers_by_qnum.items())
     ]
     result = grader.grade_attempt(user_answers, answer_key, module=test_row.get("module") or "academic")
+    if attempt.get("sitting_id"):
+        from services import mock_exam_service
+        mock_exam_service.drop_band_in_raw_exam(attempt, "reading", result)
 
     # Re-check the hard player deadline atomically with the final write. The
     # answer-key reads and grading above can straddle resume_expires_at even

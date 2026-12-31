@@ -51,6 +51,24 @@ export function signed(n) {
 
 const STATE_TEXT = { active: 'Còn hiệu lực', expired: 'Đã hết hạn', revoked: 'Đã thu hồi' };
 
+function toNowMs(now = Date.now()) {
+  if (now instanceof Date) return now.getTime();
+  if (typeof now === 'number' && Number.isFinite(now)) return now;
+  const parsed = Date.parse(String(now ?? ''));
+  return Number.isNaN(parsed) ? Date.now() : parsed;
+}
+
+function parseIsoMs(iso) {
+  if (!iso || typeof iso !== 'string') return null;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function isFutureIso(iso, nowMs) {
+  const ms = parseIsoMs(iso);
+  return ms !== null && ms > nowMs;
+}
+
 export function courseTitle(item) {
   return item?.short_title || item?.title || item?.course_code || 'Khoá không tên';
 }
@@ -59,32 +77,66 @@ export function courseTitle(item) {
  * One card per course access that has a credit pool (FR-047: the balance is
  * per course, one pool for Writing and Speaking). Access without a pool (a
  * legacy class code) is listed with `credits: null` so it is not mistaken for
- * zero.
+ * zero. Same boundary as Postgres `fn_entitlement_credit_usable`:
+ * `starts_at > now` is "Chưa bắt đầu"; `starts_at <= now` is active.
  */
-export function balanceCards(access) {
+export function balanceCards(access, now = Date.now()) {
+  const nowMs = toNowMs(now);
   return (access?.items ?? []).map((item) => {
     const credits = item.credits ?? null;
     const carry = credits && Number(credits.carry_balance) > 0 && credits.carry_expires_at
       ? { count: Number(credits.carry_balance), until: dateVi(credits.carry_expires_at) }
       : null;
+    const notStarted = item.state === 'active' && isFutureIso(item.starts_at, nowMs);
+    const usableFromFuture = Boolean(credits?.usable_from && isFutureIso(credits.usable_from, nowMs));
     return {
       key: item.entitlement_id || `${item.kind}:${item.course_code || item.product_slug || courseTitle(item)}`,
       entitlementId: item.entitlement_id || null,
       title: courseTitle(item),
       state: item.state,
-      stateText: STATE_TEXT[item.state] || item.state || '',
+      stateText: notStarted ? 'Chưa bắt đầu' : (STATE_TEXT[item.state] || item.state || ''),
+      notStarted,
+      startsAt: notStarted ? dateVi(item.starts_at) : '',
       expires: dateVi(item.expires_at),
       balance: credits ? Number(credits.balance) || 0 : null,
-      usableFrom: credits?.usable_from ? dateVi(credits.usable_from) : '',
+      usableFrom: usableFromFuture ? dateVi(credits.usable_from) : '',
       carry,
       carryText: carry ? `trong đó ${carry.count.toLocaleString('vi-VN')} lượt chuyển, dùng tới ${carry.until}` : '',
     };
   });
 }
 
-/** "Điều chỉnh lượt" offers only an entitlement still in force with a pool. */
-export function adjustableCourses(access) {
-  return balanceCards(access).filter((c) => c.entitlementId && c.state === 'active' && c.balance !== null);
+/** "Điều chỉnh lượt" offers only an entitlement already started and in force with a pool. */
+export function adjustableCourses(access, now = Date.now()) {
+  return balanceCards(access, now).filter(
+    (c) => c.entitlementId && c.state === 'active' && c.balance !== null && !c.notStarted,
+  );
+}
+
+/**
+ * Visible explanation when every active credit-pool entitlement is not yet
+ * started (server `fn_credit_admin_adjust` rejects with `not_usable`).
+ */
+export function notStartedAdjustNotice(access, now = Date.now()) {
+  const nowMs = toNowMs(now);
+  if (adjustableCourses(access, nowMs).length > 0) return '';
+  let earliestMs = null;
+  let earliestIso = '';
+  for (const item of access?.items ?? []) {
+    if (!item.entitlement_id || item.state !== 'active' || item.credits == null) continue;
+    if (!isFutureIso(item.starts_at, nowMs)) continue;
+    const candidateIso = isFutureIso(item.credits?.usable_from, nowMs)
+      ? item.credits.usable_from
+      : item.starts_at;
+    const ms = parseIsoMs(candidateIso);
+    if (ms === null) continue;
+    if (earliestMs === null || ms < earliestMs) {
+      earliestMs = ms;
+      earliestIso = candidateIso;
+    }
+  }
+  const day = earliestIso ? dateVi(earliestIso) : '';
+  return day ? `Khoá chưa bắt đầu. Điều chỉnh được từ ${day}.` : '';
 }
 
 /**

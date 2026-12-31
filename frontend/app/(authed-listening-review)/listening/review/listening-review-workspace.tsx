@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { WebExplanationPanel } from '@/components/web-explanation-panel';
 import {
@@ -35,6 +36,7 @@ import {
   listeningTrapPracticeLink,
   normalizeListeningReview,
 } from '@/lib/listening-review-model.mjs';
+import { dictationOrigin } from '@/lib/listening-dictation-controller.mjs';
 import {
   fetchListeningReviewNextSteps,
   type ListeningReviewNextSteps,
@@ -459,9 +461,11 @@ function TranscriptPane({ sections, activeSection, activeAnchor, onSection, pane
   const v2 = useReviewV2().enabled;
   const [unfolded, setUnfolded] = useState(false);
   useEffect(() => { if (!retrying) setUnfolded(false); }, [retrying]);
-  const paragraphs = useMemo(() => listeningTranscriptParagraphs(
-    retrying ? listeningHideQuestionMarkers(section?.transcript) : section?.transcript,
-  ), [retrying, section?.transcript]);
+  const paragraphs = useMemo(() => {
+    // A pack without a full transcript keeps its extracts inside code fences.
+    const raw = String(section?.transcript ?? '').replace(/```/g, '');
+    return listeningTranscriptParagraphs(retrying ? listeningHideQuestionMarkers(raw) : raw);
+  }, [retrying, section?.transcript]);
   const folded = retrying && !unfolded;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   // Before the anchor effect: a located line then scrolls from the top.
@@ -709,8 +713,11 @@ export function ListeningReviewWorkspace() {
   const dictationHref = useMemo(() => {
     if (!showNextActions || !data?.formId || !liveHref({ href: '/listening/dictation/session', today: null })) return null;
     const section = listeningReviewDictationSection(data.review, data.sections);
-    return admitCorePlayer('listening_dictation', { test_id: data.formId, ...(section ? { section: String(section) } : {}) });
-  }, [data, showNextActions]);
+    const from = dictationOrigin(params?.from);
+    return admitCorePlayer('listening_dictation', {
+      test_id: data.formId, ...(section ? { section: String(section) } : {}), ...(from ? { from } : {}),
+    });
+  }, [data, params?.from, showNextActions]);
   const showClassNextActions = Boolean(
     phase === 'ready'
     && data
@@ -831,6 +838,12 @@ export function ListeningReviewWorkspace() {
   // Clearing the error in the same step removes the button, so a second press has nothing to hit.
   const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
 
+  const lateNote = data && !data.preview ? <ClassLateNote
+    kind="listening"
+    attemptId={data.attemptId}
+    classWork={Boolean(data.classAssignmentItemId || params?.classItem) || params?.from === 'my-class'}
+  /> : null;
+
   return <>
     <ReviewNotesLeaveGuard notes={notes} />
     {v2 ? <ReviewV2Head
@@ -848,6 +861,7 @@ export function ListeningReviewWorkspace() {
           selfCheckCount ? `${selfCheckCount} câu tự đối chiếu, không tính` : null,
         ].filter(Boolean).join(' · ')}
       caption={data && !data.preview ? listeningBandLabel(data) : null}
+      note={lateNote}
       back={back}
     /> : null}
     <header className="exam-topbar lr-topbar" role={v2 ? undefined : 'banner'}>
@@ -889,6 +903,7 @@ export function ListeningReviewWorkspace() {
               ? `${data.review.length} câu trong đề · Xem đáp án, transcript và lời giải trước khi xuất bản.`
               : `${totals.incorrect} câu sai · ${totals.unanswered} câu bỏ trống · ${totals.correct} câu đúng.${selfCheckCount ? ` ${selfCheckCount} câu tự đối chiếu.` : ''} ${wrongScopeCopy ? wrongScopeCopy.summary : selfCheckCount ? 'Đối chiếu câu trả lời với đáp án tham khảo và lời giải.' : 'Bạn đã trả lời đúng toàn bộ bài này.'}`}
           </p></div>{filterGroup}{retryToggle}</header>}
+          {v2 ? null : <div style={{ paddingInline: 'var(--av-space-4)' }}>{lateNote}</div>}
           <div className="lr-review">
             {retrying ? <p className="lr-retry-progress" role="status">{listeningRetryProgressLabel(retryProgress)}. Nghe lại đoạn của câu sai, gõ lại một lần; đáp án và lời giải mở sau đó. Điểm bài làm không đổi.</p> : null}
             {!v2 && !data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Nghe</small>Đúng đoạn đáp án</span></span><span><b>2</b><span><small>Đối chiếu</small>Transcript và tín hiệu</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Paraphrase và bẫy</span></span></div> : null}

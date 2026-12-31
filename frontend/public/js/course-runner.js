@@ -713,12 +713,14 @@ export function createRunner({
 
   async function _advanceStage() {
     let next = stage + 1;
+    let lastStage = null;
     if (mode === 'run') {
       try {
         const sv = await api.get('/api/quiz/banks/'
           + encodeURIComponent(bank.id) + '/course-resume'
           + (itemId ? '?class_item=' + encodeURIComponent(itemId) : ''));
         if (sv && Number.isInteger(sv.stage) && sv.stage > stage) next = sv.stage;
+        lastStage = (sv && sv.last_stage && sv.last_stage.graded) ? sv.last_stage : null;
       } catch (e) { /* giữ nguyên cộng một */ }
     }
     // XONG HẾT thì KHÔNG mở phiên mới.
@@ -730,6 +732,9 @@ export function createRunner({
     const stages = Math.ceil(qs.length / STAGE);
     if (mode === 'run' && next >= stages) {
       stage = stages - 1; at = STAGE; marks = [];
+      // Không còn `marks` để tính điểm: giữ số máy chủ vừa trả, nếu không màn
+      // kết quả ghi 0 câu đúng cho một bài đã làm xong.
+      restored = lastStage;
       resumedFinal = true; sessionId = null; sessionFailed = false;
       save(false);
       return;
@@ -1257,6 +1262,14 @@ export function createRunner({
       save(persisted);
       return {
         right, graded, persisted, sealed: answersSealed,
+        // Màn cuối khôi phục mà máy chủ cũng không có điểm: `right` là số 0
+        // của mảng rỗng, trang không được in ra.
+        scoreUnknown: resumedFinal && !restored && !marks.length,
+        // Điểm máy chủ trả là của phiên mở sau cùng, không kèm số chặng. Vừa lấp
+        // một chặng ở giữa thì đó không phải chặng cuối: đừng gắn số chặng cho nó.
+        stageUnknown: mode === 'run' && !!restored && !marks.length && this.stageCount > 1,
+        // Còn câu chưa nhận kết quả chấm: `graded - right` không phải số câu sai.
+        ungraded: marks.filter((m) => m === 'answered').length,
         retryable: !persisted && !!sessionId && !expiryPending,
         expiryPending: endedBy === 'time_cap' && expiryPending,
         answersOmitted: endedBy === 'time_cap' && omittedTimedAnswers,

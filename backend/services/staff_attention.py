@@ -12,8 +12,9 @@ own:
 
 Sources (all read at request time, nothing cached):
 
-* ``exams_today`` (admin) — published ``mock_exams`` whose ``open_from`` falls
-  on today in Vietnam time.
+* ``exams_today`` (admin) — published ``mock_exams`` that start or open today in
+  Vietnam time: ``starts_at`` for a live exam scheduled with the
+  ``mock_exam_audiences`` flag on, ``open_from`` for the rest.
 * ``writing_review`` — live Writing essays a person still has to look at:
   AI-graded (``graded``) or AI-failed (``failed``, also ``ai_failed``). Age is
   from when the current AI grade was written (``writing_feedback_current``;
@@ -28,7 +29,9 @@ Sources (all read at request time, nothing cached):
 * ``regrade_new`` — ``essay_regrade_requests`` still ``pending``, against
   ``regrade_hours``; a teacher counts those on the same essays.
 * ``feedback_open`` (admin) — ``user_feedback`` still ``new``, against
-  ``feedback_unanswered_hours``.
+  ``feedback_unanswered_hours``; excludes only ``type = 'rating'`` rows that
+  ``error_log_grouping.feedback_reason`` classifies as not low-star (> 2 stars
+  or missing both ratings). Reports, flags, unknown/empty types still count.
 * ``incident_groups_open`` (admin; item 397, D-430) — incident-inbox groups of
   the ``errors`` and ``grading`` sources whose status is open (``new`` or
   ``in_review``), by the inbox's own rule (``incident_inbox.effective_status``,
@@ -44,6 +47,13 @@ Sources (all read at request time, nothing cached):
   grading queue uses), in the caller's classes, test accounts hidden when
   asked. Count, oldest submission and overdue (``speaking_mock_hours``) only:
   no names, no bands, no link.
+* ``enrollments_reported`` (admin; item 624, D-740) — ``enrollment_orders``
+  with ``status='transfer_reported'`` (ADMINIA-0074 FR-012; expired
+  late-reported, ``needs_info``, ``awaiting_transfer``, ``confirmed`` and
+  ``cancelled`` are excluded). Age is from ``transfer_reported_at`` against
+  ``order_confirm_hours``; test accounts are NOT hidden so the count matches
+  the ``/admin/enrollments`` tab. Missing table → ``unavailable``; any other
+  failed read → ``error``, never 0.
 * ``care_due_today`` (admin count; item 417) — open care notes (not done,
   not removed) due on or before today in Vietnam time
   (``learner_care_notes.open_due_by``); overdue when one was due before
@@ -52,8 +62,8 @@ Sources (all read at request time, nothing cached):
   ``learner_care_notes`` table (mig 442 not applied) makes the row
   ``unavailable``; any other failed read makes it ``error``, never 0.
 * Not shipped yet, so ``unavailable``: ``course_tests_awaiting_release``
-  (GOI-11 E) and the G04 rows ``enrollments_reported``,
-  ``entitlements_expiring``, ``classes_unmetered``.
+  (GOI-11 E) and the G04 rows ``entitlements_expiring``,
+  ``classes_unmetered``.
 
 Blocks: ``classes_week`` (lessons in the next 7 Vietnam days),
 ``attention_learners`` (``learner_attention.compute``, the directory's rule,
@@ -77,9 +87,12 @@ from typing import Any, Callable, Optional
 from database import supabase_admin
 from services import admin_learner_directory as directory
 from services import (
+    error_log_grouping,
     incident_inbox,
     learner_attention,
     learner_care_notes,
+    mock_exam_modes,
+    runtime_flags,
     speaking_mock_queue,
     test_data_visibility,
 )
@@ -97,7 +110,7 @@ _REVIEW_STATUSES = ("graded", "failed")
 ADMIN_ONLY_QUEUES = ("exams_today", "enrollments_reported", "incident_groups_open",
                      "feedback_open", "classes_unmetered")
 # Rows whose source ships with a later package.
-UNAVAILABLE = ("course_tests_awaiting_release", "enrollments_reported", "entitlements_expiring",
+UNAVAILABLE = ("course_tests_awaiting_release", "entitlements_expiring",
                "classes_unmetered")
 # Rows a teacher gets as ``unavailable`` while an admin gets the count (the
 # key stays in the teacher body). Care notes are admin only (Q16 b).
@@ -290,12 +303,24 @@ def _scope_essays(ctx: _Ctx, rows: list[dict], key: str = "id") -> list[dict]:
     return [r for r in rows if str(r.get(key)) in owned]
 
 
+def _without_void_sittings(rows: list[dict]) -> list[dict]:
+    """Drop essays of a voided mock sitting: the void keeps the essay row for
+    audit, at its old status, and nobody will review it."""
+    sittings = sorted({str(r["sitting_id"]) for r in rows if r.get("sitting_id")})
+    void: set[str] = set()
+    for chunk in _chunks(sittings):
+        void |= {str(r["id"]) for r in directory._paged(
+            lambda c=chunk: supabase_admin.table("mock_exam_sittings")
+            .select("id").in_("id", c).eq("status", "void").order("id"))}
+    return [r for r in rows if str(r.get("sitting_id") or "") not in void]
+
+
 def review_essays(ctx: _Ctx) -> list[dict]:
     """``[{id, student_id, status, created_at}]`` awaiting a person, in scope."""
     def read() -> list[dict]:
         try:
             rows = directory._paged(lambda: supabase_admin.table("writing_essays")
-                                    .select("id, student_id, status, created_at, is_self_practice")
+                                    .select("id, student_id, status, created_at, sitting_id, is_self_practice")
                                     .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null")
                                     .neq("is_self_practice", True).order("id"))
         except Exception as exc:
@@ -303,10 +328,10 @@ def review_essays(ctx: _Ctx) -> list[dict]:
             if not is_missing_column_error(exc, "is_self_practice"):
                 raise
             rows = directory._paged(lambda: supabase_admin.table("writing_essays")
-                                    .select("id, student_id, status, created_at")
+                                    .select("id, student_id, status, created_at, sitting_id")
                                     .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null").order("id"))
         rows = [r for r in rows if not r.get("is_self_practice")]
-        return _scope_essays(ctx, rows)
+        return _scope_essays(ctx, _without_void_sittings(rows))
     return ctx.memo("review_essays", read)
 
 
@@ -324,6 +349,8 @@ def q_writing_review(ctx: _Ctx) -> dict[str, Any]:
     anchors = [graded_at.get(str(e["id"])) or _parse(e.get("created_at")) for e in essays]
     anchors = [a for a in anchors if a is not None]
     out = _queue(len(essays), min(anchors) if anchors else None, ctx.limit("writing_review_hours"), ctx.now)
+    # The queue page keeps mock essays in their own tab.
+    out["mock"] = sum(1 for e in essays if e.get("sitting_id"))
     out["ai_failed"] = sum(1 for e in essays if e.get("status") == "failed")
     return out
 
@@ -343,11 +370,35 @@ def q_regrade_new(ctx: _Ctx) -> dict[str, Any]:
     return _queue(len(rows), min(times) if times else None, ctx.limit("regrade_hours"), ctx.now)
 
 
+def _counts_as_open_feedback(row: dict[str, Any]) -> bool:
+    """Exclude only ``type == "rating"`` rows without a low-star reason."""
+    if row.get("type") == "rating" and error_log_grouping.feedback_reason(row) is None:
+        return False
+    return True
+
+
 def q_feedback_open(ctx: _Ctx) -> dict[str, Any]:
     rows = directory._paged(lambda: supabase_admin.table("user_feedback")
-                            .select("id, created_at").eq("status", "new").order("id"))
-    times = [t for t in (_parse(r.get("created_at")) for r in rows) if t is not None]
-    return _queue(len(rows), min(times) if times else None, ctx.limit("feedback_unanswered_hours"), ctx.now)
+                            .select("id, created_at, type, rating_de, rating_audio")
+                            .eq("status", "new").order("id"))
+    counted = [r for r in rows if _counts_as_open_feedback(r)]
+    times = [t for t in (_parse(r.get("created_at")) for r in counted) if t is not None]
+    return _queue(len(counted), min(times) if times else None, ctx.limit("feedback_unanswered_hours"), ctx.now)
+
+
+def q_enrollments_reported(ctx: _Ctx) -> dict[str, Any]:
+    """Count enrollment orders in ``transfer_reported`` (item 624, D-740)."""
+    try:
+        rows = directory._paged(lambda: supabase_admin.table("enrollment_orders")
+                                .select("id, transfer_reported_at")
+                                .eq("status", "transfer_reported").order("id"))
+    except Exception as exc:
+        if not _is_missing_table(exc):
+            raise
+        logger.warning("staff_attention: enrollments_reported table missing (%s)", type(exc).__name__)
+        return _unavailable_queue()
+    times = [t for t in (_parse(r.get("transfer_reported_at")) for r in rows) if t is not None]
+    return _queue(len(rows), min(times) if times else None, ctx.limit("order_confirm_hours"), ctx.now)
 
 
 def q_incident_groups_open(ctx: _Ctx) -> dict[str, Any]:
@@ -420,14 +471,33 @@ def q_care_due_today(ctx: _Ctx) -> dict[str, Any]:
     return _queue(len(rows), oldest, None, ctx.now, overdue=bool(days) and days[0] < today.isoformat())
 
 
+def _exam_opens_at(exam: dict) -> Optional[datetime]:
+    """A live exam starts at ``starts_at``; a self-paced one, and a live one
+    from before migration 445, opens at ``open_from``. A mode change can leave
+    the other column filled."""
+    if exam.get("starts_at") and not mock_exam_modes.is_self_paced(exam.get("exam_mode")):
+        return _parse(exam["starts_at"])
+    return _parse(exam.get("open_from"))
+
+
 def q_exams_today(ctx: _Ctx) -> dict[str, Any]:
     start = datetime.combine(vn_today(ctx.now), datetime.min.time(), tzinfo=VN)
     end = start + timedelta(days=1)
-    rows = directory._paged(lambda: supabase_admin.table("mock_exams")
-                            .select("id, open_from").eq("status", "published")
-                            .gte("open_from", start.isoformat()).lt("open_from", end.isoformat()).order("id"))
-    times = [t for t in (_parse(r.get("open_from")) for r in rows) if t is not None]
-    return _queue(len(rows), min(times) if times else None, None, ctx.now, overdue=False)
+    # Strict: ``starts_at`` exists only after migration 445, which this flag
+    # stands for, and an unreadable flag must fail the row, not hide an exam.
+    scheduled = runtime_flags.is_enabled_strict("mock_exam_audiences", default=False)
+    columns = "id, open_from, starts_at, exam_mode" if scheduled else "id, open_from"
+
+    def due_today(column: str) -> list[dict]:
+        return directory._paged(lambda: supabase_admin.table("mock_exams")
+                                .select(columns).eq("status", "published")
+                                .gte(column, start.isoformat()).lt(column, end.isoformat()).order("id"))
+
+    exams = {r["id"]: r for r in due_today("open_from")}
+    if scheduled:
+        exams.update((r["id"], r) for r in due_today("starts_at"))
+    times = [t for t in map(_exam_opens_at, exams.values()) if t is not None and start <= t < end]
+    return _queue(len(times), min(times) if times else None, None, ctx.now, overdue=False)
 
 
 # ── Class assignments ─────────────────────────────────────────────────────
@@ -500,11 +570,29 @@ def _past_due_work(ctx: _Ctx) -> dict[str, list[dict]]:
             sorted(students), ctx.now, ctx.cohort_ids,
             timings=ctx.timings, metric_prefix="due_cw",
         ) if students else {}
+        # Mục 920 · D-1192: bỏ mục chưa nộp của học viên chưa có tài khoản.
+        pending_sids = sorted({
+            sid
+            for sid, rows in work.items()
+            for row in rows
+            if not row["handed_in"]
+            and row["assignment_id"] in assignments
+            and row.get("due_at") is not None
+            and row["due_at"] < ctx.now
+        })
+        unactivated: set[str] = set()
+        for chunk in _chunks(pending_sids):
+            for st in directory._paged(lambda c=chunk: supabase_admin.table("students")
+                                       .select("id, user_id").in_("id", c).order("id")):
+                if st.get("id") and not st.get("user_id"):
+                    unactivated.add(str(st["id"]))
         out: dict[str, list[dict]] = {}
-        for rows in work.values():
+        for sid, rows in work.items():
             for row in rows:
                 due = row.get("due_at")
                 if row["assignment_id"] in assignments and due is not None and due < ctx.now:
+                    if not row["handed_in"] and sid in unactivated:
+                        continue
                     out.setdefault(row["assignment_id"], []).append(row)
         return out
     return ctx.memo("past_due_work", read)
@@ -515,9 +603,12 @@ def q_assignments_overdue(ctx: _Ctx) -> dict[str, Any]:
     dues: list[datetime] = []
     for rows in work.values():
         # An undecided lesson item is neither counted as missing nor as handed in.
+        # Mục 1321 · D-1749: skip unsubmitted rows from learners who left after due
+        # (filter here, NOT in _past_due_work, so on_time_rate keeps full history).
         missing_dues = [
             r["due_at"] for r in rows
-            if not r["handed_in"] and not r["unconfirmed"] and r["due_at"] is not None
+            if not r["handed_in"] and not r["unconfirmed"] and not r.get("left")
+            and r["due_at"] is not None
             and r["due_at"] < ctx.now
         ]
         if missing_dues:
@@ -772,6 +863,7 @@ _QUEUES: dict[str, Callable[[_Ctx], dict[str, Any]]] = {
     "writing_review": q_writing_review,
     "assignments_overdue": q_assignments_overdue,
     "regrade_new": q_regrade_new,
+    "enrollments_reported": q_enrollments_reported,
     "feedback_open": q_feedback_open,
     "incident_groups_open": q_incident_groups_open,
     "speaking_mock_pending": q_speaking_mock_pending,

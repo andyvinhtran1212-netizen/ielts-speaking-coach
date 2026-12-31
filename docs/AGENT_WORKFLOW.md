@@ -102,6 +102,24 @@ git diff --check
 
 Migration numbers: see `backend/migrations/register.tsv`.
 
+### Re-running browser suites at a future date (Ubuntu + `libfaketime`)
+
+To catch date-dependent browser regressions without changing CI, **build once at the real clock**, then run the Next server, fixture server, and browser tests together on **Ubuntu** with a **relative offset** `FAKETIME="+Nd"` (never an absolute `"@YYYY-MM-DD HH:MM:SS"` timestamp, which makes each spawned process restart from zero and drift apart):
+
+```bash
+# Example on Ubuntu with `apt-get install -y faketime`:
+# 1) Build once at real clock:
+npm --prefix frontend run build
+# 2) Compute day offset (e.g. +7 for 2027-01-01, +18 for 2027-01-12 from 2026-12-25)
+#    and verify both Node and browser clocks match before running Playwright / verify-*.mjs:
+FAKETIME="+7d" faketime -f "+7d" node -e "console.log(new Date().toISOString())"
+# For WebKit, assert `await page.evaluate(() => new Date().toISOString())` before trusting results.
+# Run from frontend/ so Playwright finds playwright.config.js:
+(cd frontend && LD_PRELOAD=/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1 FAKETIME="+7d" \
+  npx playwright test)
+# Repeat with the same env for the Speaking regression suite and frontend/tooling/verify-*-flow.mjs.
+```
+
 Use the relevant browser journey under `frontend/tooling/verify-*-flow.mjs` or
 the configured Playwright suite for UI changes. Follow the environment and
 server setup in `.github/workflows/next-native-browser.yml`. The fixture modal
@@ -126,6 +144,11 @@ stop hooks are not the authoritative verification record.
 On a draft PR the required `Tests` checks report green without running: the
 `changes` gate skips the heavy steps, as for a specs-only PR. Draft green is
 not test evidence; `ready_for_review` runs the full suite on the same head.
+In `next-native-browser.yml` the browser verifiers run in two parallel parts,
+learner and admin; the required check "Next-native browser regression" is a last
+job that fails if a part failed or a `frontend/tooling/verify-*.mjs` did not run.
+Add a new verifier step to one part, or list the file with a reason in
+`frontend/tooling/next-native-gate.mjs`.
 A new push to a PR cancels that PR's older runs. In `backend-tests.yml` and
 `next-native-browser.yml`, pushes to `staging` share one waiting slot: the
 running run finishes, the newest push waits, and pushes in between are dropped

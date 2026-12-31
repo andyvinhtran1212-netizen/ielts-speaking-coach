@@ -14,6 +14,8 @@ export type BalanceCard = {
   title: string;
   state: string;
   stateText: string;
+  notStarted: boolean;
+  startsAt: string;
   expires: string;
   balance: number | null;
   usableFrom: string;
@@ -44,8 +46,9 @@ export declare function dateVi(iso: string | null | undefined): string;
 export declare function dateTimeVi(iso: string | null | undefined): string;
 export declare function signed(n: number): string;
 export declare function courseTitle(item: { short_title?: string | null; title?: string | null; course_code?: string | null } | null | undefined): string;
-export declare function balanceCards(access: UserAccessWire | null | undefined): BalanceCard[];
-export declare function adjustableCourses(access: UserAccessWire | null | undefined): BalanceCard[];
+export declare function balanceCards(access: UserAccessWire | null | undefined, now?: number | Date | string): BalanceCard[];
+export declare function adjustableCourses(access: UserAccessWire | null | undefined, now?: number | Date | string): BalanceCard[];
+export declare function notStartedAdjustNotice(access: UserAccessWire | null | undefined, now?: number | Date | string): string;
 export declare function historyRows(
   history: Pick<UserCreditsWire, 'items'> | { items: LedgerRowWire[] } | null | undefined,
   access: UserAccessWire | null | undefined,

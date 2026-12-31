@@ -118,7 +118,7 @@ async def patch_thresholds(body: ThresholdUpdate, authorization: str | None = He
     except Exception as exc:
         logger.exception("admin settings: threshold write failed")
         raise HTTPException(503, {"code": "settings_write_failed",
-                                  "message": "Chưa lưu được. Không có thay đổi nào được ghi; thử lại."}) from exc
+                                  "message": "Máy chủ chưa xác nhận được việc lưu."}) from exc
     return {"items": ops_thresholds.items(values)}
 
 
@@ -126,6 +126,7 @@ class StarterItem(BaseModel):
     skill: Literal["speaking", "writing", "listening", "reading"]
     value: Optional[dict[str, str]]
     title: Optional[str]
+    kind: Optional[str] = None
     # null when unset, or when the paper could not be read just now.
     available: Optional[bool]
 
@@ -137,6 +138,7 @@ class StarterList(BaseModel):
 class StarterCandidateItem(BaseModel):
     id: str
     title: str
+    kind: Optional[str] = None
 
 
 class StarterCandidateList(BaseModel):
@@ -209,7 +211,7 @@ async def patch_learner_starters(body: StarterUpdate, authorization: str | None 
     except Exception as exc:
         logger.exception("admin settings: learner starter write failed")
         raise HTTPException(503, {"code": "settings_write_failed",
-                                  "message": "Chưa lưu được. Không có thay đổi nào được ghi; thử lại."}) from exc
+                                  "message": "Máy chủ chưa xác nhận được việc lưu."}) from exc
     return {"items": await _starter_items(values)}
 
 

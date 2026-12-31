@@ -292,4 +292,37 @@ describe('AdminCredits', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(3));
     expect(api.post.mock.calls[2][1].request_key).not.toBe(api.post.mock.calls[0][1].request_key);
   });
+
+  it('disables adjust with visible Vietnamese notice when only not-yet-started courses exist (1007 · D-1291)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-02-04T16:59:59Z'));
+    try {
+      api.getWith.mockImplementation((path: string) => {
+        if (path.endsWith('/access')) {
+          return Promise.resolve({
+            items: [{
+              entitlement_id: E1,
+              title: 'Kỳ mới',
+              short_title: 'Kỳ mới',
+              kind: 'online',
+              state: 'active',
+              starts_at: '2027-02-04T17:00:00Z',
+              expires_at: '2027-05-05T10:00:00Z',
+              credits: { balance: 40, usable_from: '2027-02-04T17:00:00Z', usable_until: null, carry_balance: 0, carry_expires_at: null },
+            }],
+            credits: { total: 0, by_kind: { online: 0, class: 0 } },
+          });
+        }
+        return Promise.resolve(credits(0, []));
+      });
+      render(<AdminCredits />);
+      await balanceIs('40 lượt');
+      expect(screen.getByText('Chưa bắt đầu · hạn 05/05/2027')).toBeTruthy();
+      expect(screen.getByText('dùng được từ 05/02/2027')).toBeTruthy();
+      expect(screen.getByText('Khoá chưa bắt đầu. Điều chỉnh được từ 05/02/2027.')).toBeTruthy();
+      expect((screen.getByRole('button', { name: 'Điều chỉnh lượt' }) as HTMLButtonElement).disabled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

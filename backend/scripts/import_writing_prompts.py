@@ -270,7 +270,7 @@ class Store:
         start = 0
         while True:
             page = (supabase_admin.table("writing_prompts").select(LIVE_COLUMNS)
-                    .order("created_at").range(start, start + 999).execute()).data or []
+                    .order("created_at").order("id").range(start, start + 999).execute()).data or []
             rows.extend(page)
             if len(page) < 1000:
                 return rows

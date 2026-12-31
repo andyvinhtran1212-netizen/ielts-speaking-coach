@@ -56,6 +56,10 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
+  // Moving the time here means time passing, so both clocks move; a device clock that is changed is in reading-clock-jump.
+  const start = Date.now();
+  const monotonic = performance.now.bind(performance);
+  vi.spyOn(performance, 'now').mockImplementation(() => monotonic() + Date.now() - start);
   window.history.replaceState(null, '', '/reading/exam/session?test_id=test-1');
   localStorage.clear();
   sessionStorage.clear();
@@ -65,6 +69,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   window.history.replaceState(null, '', '/');
   vi.unstubAllGlobals();

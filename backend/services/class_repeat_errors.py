@@ -131,9 +131,14 @@ def build_class_repeat_errors(
     if not recs_by_user:
         return {"cohort_id": cohort_id, "window_days": grammar_weak_areas.WINDOW_DAYS, "items": []}
 
-    practice_by_user = kp_evidence.get_recent_grammar_practice_events_for_users(
-        list(recs_by_user), since_iso, db=db,
-    )
+    practice_events_unavailable = False
+    try:
+        practice_by_user = kp_evidence.get_recent_grammar_practice_events_for_users(
+            list(recs_by_user), since_iso, db=db,
+        )
+    except kp_evidence.KPEvidenceReadError:
+        practice_by_user = {}
+        practice_events_unavailable = True
 
     areas_by_user: dict[str, list[dict]] = {}
     for uid, rec_rows in recs_by_user.items():
@@ -215,6 +220,7 @@ def build_class_repeat_errors(
     return {
         "cohort_id": cohort_id,
         "window_days": grammar_weak_areas.WINDOW_DAYS,
+        "practice_events_unavailable": practice_events_unavailable,
         "items": items,
     }
 

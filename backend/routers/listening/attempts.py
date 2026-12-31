@@ -34,6 +34,7 @@ from models.listening_blackeye import (
     BlackEyeUnitPublic, BlackEyeSaveAck, BlackEyeInProgress,
 )
 from services import listening_blackeye as blackeye
+from services import other_open_attempt
 from services.analytics import fire_event
 from starlette.concurrency import run_in_threadpool
 from config import settings
@@ -51,6 +52,7 @@ from services.class_assignment_service import (
 )
 from services import cambridge_access_gate
 from services.class_archive_service import require_class_attempt_accepts_work
+from services.name_search import fetch_ordered_rows_for_user_batches, matching_ids
 from services.pg_search import ilike_or_filter
 from models.admin_listening_attempts import (
     AdminListeningAttemptDetailResponse,
@@ -169,7 +171,6 @@ async def admin_list_listening_attempts(
     Trả {items, total, limit, offset}; item KHÔNG mang grading_details (xem detail).
     """
     await require_admin(authorization)
-
     if status and status not in {"in_progress", "submitted", "abandoned"}:
         raise HTTPException(422, "status phải là in_progress | submitted | abandoned.")
     # Mọi giá trị test_type mà listening_tests cho phép (CHECK, migration 173)
@@ -177,15 +178,41 @@ async def admin_list_listening_attempts(
     # trong listening_test_attempts nhưng admin không có cách nào lọc ra.
     if test_type and test_type not in {"full", "mini", "drill", "practice"}:
         raise HTTPException(422, "test_type phải là full | mini | drill | practice.")
+    return await run_in_threadpool(
+        _admin_list_listening_attempts_sync,
+        user_query=user_query,
+        test_query=test_query,
+        test_type=test_type,
+        status=status,
+        limit=limit,
+        offset=offset,
+    )
 
+
+def _apply_hidden_listening_tests(query, hidden_ids: list[str], *, key: str = "test_id"):
+    for start in range(0, len(hidden_ids), 100):
+        query = query.or_(f"{key}.is.null,{key}.not.in.({','.join(hidden_ids[start:start + 100])})")
+    return query
+
+
+def _admin_list_listening_attempts_sync(
+    *,
+    user_query: str | None,
+    test_query: str | None,
+    test_type: str | None,
+    status: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
     # Resolve các filter dạng text → danh sách id TRƯỚC khi query attempts.
-    user_ids: list | None = None
+    user_ids: list[str] | None = None
     if user_query:
-        u_res = (supabase_admin.table("users").select("id")
-                 .or_(ilike_or_filter(["email", "display_name"], user_query.strip()))
-                 .limit(200).execute())
-        user_ids = [r["id"] for r in (u_res.data or [])]
-        if not user_ids:
+        user_ids = matching_ids(
+            lambda: supabase_admin.table("users").select("id,email,display_name"),
+            columns=("email", "display_name"),
+            term=user_query,
+        )
+        if user_ids is not None and not user_ids:
             return {
                 "items": [], "total": 0, "limit": limit, "offset": offset,
                 "association_lookup_failed": False,
@@ -208,18 +235,40 @@ async def admin_list_listening_attempts(
                 "association_lookup_failures": [],
             }
 
-    q = (supabase_admin.table("listening_test_attempts")
-         .select("id,user_id,test_id,status,score,grading_details,started_at,"
-                 "submitted_at,created_at,scoring_policy", count="exact"))
-    if status:
-        q = q.eq("status", status)
+    hidden_ids = blackeye.hidden_test_ids(supabase_admin)
+    select_fields = (
+        "id,user_id,test_id,status,score,grading_details,started_at,"
+        "submitted_at,created_at,scoring_policy"
+    )
     if user_ids is not None:
-        q = q.in_("user_id", user_ids)
-    if test_ids is not None:
-        q = q.in_("test_id", test_ids)
-    q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="test_id")
-    res = q.order("created_at", desc=True).range(offset, offset + limit - 1).execute()
-    rows = res.data or []
+        def _build_batch(user_batch: list[str]):
+            bq = supabase_admin.table("listening_test_attempts").select(select_fields, count="exact")
+            if status:
+                bq = bq.eq("status", status)
+            bq = bq.in_("user_id", user_batch)
+            if test_ids is not None:
+                bq = bq.in_("test_id", test_ids)
+            return _apply_hidden_listening_tests(bq, hidden_ids, key="test_id")
+
+        matching_rows, total = fetch_ordered_rows_for_user_batches(
+            _build_batch, user_ids, offset + limit,
+        )
+        rows = matching_rows[offset:offset + limit]
+    else:
+        q = supabase_admin.table("listening_test_attempts").select(select_fields, count="exact")
+        if status:
+            q = q.eq("status", status)
+        if test_ids is not None:
+            q = q.in_("test_id", test_ids)
+        q = _apply_hidden_listening_tests(q, hidden_ids, key="test_id")
+        res = (
+            q.order("created_at", desc=True)
+            .order("id", desc=True)
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+        rows = res.data or []
+        total = getattr(res, "count", None) or 0
 
     lookup_failures: set[str] = set()
     users = _rows_by_id("users", [r.get("user_id") for r in rows],
@@ -228,7 +277,7 @@ async def admin_list_listening_attempts(
                         "id,test_id,title,test_type", lookup_failures=lookup_failures)
     return {
         "items": [_attempt_public_shape(r, users, tests) for r in rows],
-        "total": getattr(res, "count", None) or 0,
+        "total": total,
         "limit": limit, "offset": offset,
         # Không được biến lỗi join thành danh tính/bài thật sự trống. UI admin
         # cần phân biệt canonical absence với visibility/read failure.
@@ -318,7 +367,7 @@ def _get_in_progress_listening_attempt_sync(
         test_query = supabase_admin.table("listening_tests").select("test_type").eq("id", test_id).limit(1)
         kind = test_query.execute().data or []
         test_type = kind[0].get("test_type") if kind else None
-        if test_type == "drill":
+        if test_type in ("drill", "practice"):
             query = query.is_("class_assignment_item_id", "null")
 
     if sitting_id:
@@ -333,9 +382,16 @@ def _get_in_progress_listening_attempt_sync(
         # (Codex review, PR #834).
         query = query.is_("sitting_id", "null")
     res = query.order("created_at", desc=True).limit(1).execute()
-    if not res.data or not is_resume_active(res.data[0]):
-        return {"attempt": None}
-    row = res.data[0]
+    row = res.data[0] if res.data and is_resume_active(res.data[0]) else None
+    # D-1245. Not for a mock exam (its start closes nothing) nor for a programme form
+    # (its start resumes instead of closing).
+    other = {} if sitting_id or (standalone and (target or {}).get("scoring_policy") == "report_only") else other_open_attempt.best_effort(
+        lambda: _other_open_listening_attempt(
+            user_id, test_id, str(row["id"]) if row else None,
+            standalone=standalone or test_type in ("drill", "practice"), class_item=class_item),
+        skill="listening")
+    if row is None:
+        return {"attempt": None, **other}
     from services.mock_paper_policy import guard_owned_attempt, attempt_receipt
     guard_owned_attempt(supabase_admin, "listening", row, purpose="resume")
     from services.mock_attempt_flags import review_flag_state
@@ -353,6 +409,7 @@ def _get_in_progress_listening_attempt_sync(
             **attempt_receipt(row),
             **review_flag_state(supabase_admin, "listening", row),
             "attempt_id": row["id"],
+            "source": other_open_attempt.attempt_source(row),
             "started_at": row.get("started_at") or row.get("created_at"),
             # Only answers with real content — a blank row is not progress and
             # would make the resume screen overstate what was recovered.
@@ -364,7 +421,8 @@ def _get_in_progress_listening_attempt_sync(
             # guard-aware room, whatever the page-load room flag says.
             "write_guarded": _attempt_write_guarded(str(row["id"])),
             "server_now": datetime.now(timezone.utc).isoformat(),
-        }
+        },
+        **other,
     }
 
 
@@ -695,14 +753,8 @@ async def start_listening_test_attempt(
 
     # Abandon any open attempts for this (user, test).
     def _open_scope(query):
-        query = query.eq("user_id", user["id"]).eq("test_id", test_id).eq("status", "in_progress")
-        if standalone:
-            query = query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
-        if test_row.get("test_type") == "drill":
-            query = (query.eq("class_assignment_item_id", class_item) if class_item
-                     else query.is_("class_assignment_item_id", "null"))
-            query = query.is_("sitting_id", "null")
-        return query
+        return _start_over_scope(query, user["id"], test_id, standalone=standalone,
+                                 test_type=test_row.get("test_type"), class_item=class_item)
 
     # LISTENLEASE-0105 FR-006: starting over closes the open attempt, which a
     # tab without the lease must not do to a guarded one (its pending answers
@@ -719,6 +771,9 @@ async def start_listening_test_attempt(
             raise _lease_conflict("attempt_guarded")
         abandon_query = _open_scope(
             supabase_admin.table("listening_test_attempts").update({"status": "abandoned"}))
+        if body is not None and body.agreed_to_close is not None:
+            abandon_query = abandon_query.in_(
+                "id", _agreed_open_attempts(_open_scope, test_id, body.agreed_to_close))
         if column_known:
             abandon_query = abandon_query.is_("write_guard_at", "null")
         abandoned_result = abandon_query.execute()
@@ -1100,6 +1155,63 @@ def _raise_if_became_guarded(fresh: dict) -> None:
     token (it believed the attempt legacy), so say so."""
     if _attempt_is_guarded(fresh) and fresh.get("status") == "in_progress":
         raise _lease_conflict("lease_required")
+
+
+def _start_over_scope(query, user_id: str, test_id: str, *, standalone: bool,
+                      test_type: str | None, class_item: str | None):
+    """The open attempts that starting this test closes. ``other_open_attempt`` reads
+    the same scope, so the page asks about exactly what would be closed.
+
+    D-1245: an attempt of a mock exam is never among them; the database allows a
+    learner several open Listening attempts, so both simply stay open."""
+    query = (query.eq("user_id", user_id).eq("test_id", test_id).eq("status", "in_progress")
+             .is_("sitting_id", "null"))
+    # A drill or a practice set stays apart from class work, both ways (925).
+    separate = test_type in ("drill", "practice")
+    if separate and class_item:
+        return query.eq("class_assignment_item_id", class_item)
+    if standalone or separate:
+        return query.is_("class_assignment_item_id", "null")
+    return query
+
+
+def _other_open_listening_attempt(user_id: str, test_id: str, resumed_id: str | None, *,
+                                  standalone: bool, class_item: str | None) -> dict | None:
+    """The open attempt, other than the one this page resumes, that a start would close
+    or be refused for. Two reads at most. A guarded one comes first: it blocks the start."""
+    test_type = None
+    if class_item:
+        kind = (supabase_admin.table("listening_tests").select("test_type")
+                .eq("id", test_id).limit(1).execute().data or [])
+        test_type = kind[0].get("test_type") if kind else None
+    rows = _start_over_scope(
+        supabase_admin.table("listening_test_attempts").select("*"), user_id, test_id,
+        standalone=standalone, test_type=test_type, class_item=class_item).execute().data or []
+    rows = [row for row in rows if str(row.get("id")) != resumed_id and is_resume_active(row)]
+    if not rows:
+        return None
+    guarded = [row for row in rows if _attempt_is_guarded(row)]
+    if guarded:
+        row = max(guarded, key=lambda r: str(r.get("updated_at") or ""))
+        return other_open_attempt.describe(
+            row, answered=other_open_attempt.count_answered(row.get("answers")), closable=False)
+    return other_open_attempt.describe_closing(
+        [(row, other_open_attempt.count_answered(row.get("answers"))) for row in rows])
+
+
+def _agreed_open_attempts(scope, test_id: str, agreed: list) -> list[str]:
+    """D-1245: the open attempts in ``scope`` that this start may close: 409 when one
+    holds more than the learner agreed to give up, 503 when they cannot be read.
+
+    An answer saved between this read and the close, a moment later, is not seen."""
+    from services.mock_paper_policy import unavailable
+    try:
+        rows = scope(supabase_admin.table("listening_test_attempts").select("*")).execute().data or []
+    except Exception as exc:
+        raise unavailable("start", "listening", test_id) from exc
+    return other_open_attempt.ids_to_close(
+        [row for row in rows if not _attempt_is_guarded(row)],
+        lambda row: other_open_attempt.count_answered(row.get("answers")), agreed)
 
 
 def _open_guarded_attempts(scope) -> tuple[bool, list]:
@@ -1944,6 +2056,21 @@ async def submit_listening_test_attempt(
         return JSONResponse(jsonable_encoder(result),
                             headers={"Cache-Control": "private, no-store"})
     if attempt.get("status") == "submitted":
+        # Mục 1156 / D-1513: best-effort backfill of missing/incomplete
+        # mock_item_attempts rows on re-submit; never alters response/status.
+        def _repair_listening_observations() -> None:
+            try:
+                from services import mock_correction_service as _mcs
+
+                _mcs.repair_item_observations("listening", attempt)
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "[listening-submit] observation repair failed attempt=%s",
+                    attempt_id,
+                    exc_info=True,
+                )
+
+        await asyncio.to_thread(_repair_listening_observations)
         if (attempt.get("scoring_policy") or "diagnostic") == "report_only":
             def _replay_report_only():
                 exercise_rows = _practice_exercise_payloads(attempt["test_id"])
@@ -2105,6 +2232,9 @@ async def submit_listening_test_attempt(
     result = grader.grade_attempt(
         graded_answers, answer_key, number_forms=new_forms,
         answer_forms=new_forms and grader.answer_forms_allowed(attempt))
+    if attempt.get("sitting_id"):
+        from services import mock_exam_service
+        await run_in_threadpool(mock_exam_service.drop_band_in_raw_exam, attempt, "listening", result)
 
     # C1: keep the CAS finalize UPDATE together with finalize_item_observations,
     # _mock_sealed, and capture_required_envelope in ONE worker thread so a
@@ -2318,6 +2448,50 @@ def _get_listening_test_attempt_sync(attempt_id: str, user_id: str) -> Any:
         raise HTTPException(403, "Kết quả đang chờ giám khảo duyệt.")
     from fastapi.encoders import jsonable_encoder
     from starlette.responses import JSONResponse
+    scoring_policy = attempt.get("scoring_policy") or "diagnostic"
+    if attempt.get("status") == "submitted" and scoring_policy == "diagnostic":
+        from services import mock_correction_service
+
+        grading = attempt.get("grading_details") or []
+
+        def _check_envelope():
+            return mock_correction_service.capture_required_envelope(
+                "listening", attempt, grading
+            )
+
+        try:
+            envelope = _check_envelope()
+        except Exception as exc:
+            logger.warning(
+                "[listening] attempt reread check failed attempt=%s err=%s",
+                attempt_id,
+                type(exc).__name__,
+            )
+            envelope = {
+                "attempt_id": attempt["id"],
+                "post_test_capture_required": True,
+                "question_states": [
+                    {
+                        "question_number": int(row.get("q_num") or 0),
+                        "blank": not bool(str(row.get("user_answer") or "").strip()),
+                    }
+                    for row in grading
+                ],
+                "result_withheld": True,
+            }
+        if envelope:
+            return JSONResponse(jsonable_encoder({
+                "attempt_id":                 attempt["id"],
+                "test_id":                    attempt["test_id"],
+                "status":                     attempt["status"],
+                "scoring_policy":             scoring_policy,
+                "started_at":                 attempt.get("started_at"),
+                "submitted_at":               attempt.get("submitted_at"),
+                "answers":                    attempt.get("answers") or [],
+                "post_test_capture_required": envelope["post_test_capture_required"],
+                "question_states":            envelope["question_states"],
+                "result_withheld":            envelope["result_withheld"],
+            }), headers={"Cache-Control": "private, no-store"})
     # EXAMLISTENP-0069 FR-012: the practice room re-reads this under the write
     # lock, so a browser or proxy must never answer it from a cache.
     return JSONResponse(jsonable_encoder({
@@ -2330,7 +2504,7 @@ def _get_listening_test_attempt_sync(attempt_id: str, user_id: str) -> Any:
         "answers":         attempt.get("answers") or [],
         "grading_details": attempt.get("grading_details") or [],
         "trap_analytics":  attempt.get("trap_analytics") or {},
-        "scoring_policy":  attempt.get("scoring_policy") or "diagnostic",
+        "scoring_policy":  scoring_policy,
         "result_summary":  attempt.get("result_summary") or {},
         "started_at":      attempt.get("started_at"),
         "submitted_at":    attempt.get("submitted_at"),

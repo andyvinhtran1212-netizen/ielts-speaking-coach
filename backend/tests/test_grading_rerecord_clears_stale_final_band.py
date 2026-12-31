@@ -14,8 +14,17 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
+
 from routers import grading
 from test_grading_pron_sample_window import _entitled, _route  # noqa: F401  (fixture)
+
+
+@pytest.fixture(autouse=True)
+def _azure_configured(monkeypatch):
+    # 1142 / #4080: _azure_assess_bounded runs shared Azure preflight before ffmpeg.
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_KEY", "k-test")
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_REGION", "southeastasia")
 
 
 def _old_row(question_id=None):
@@ -58,15 +67,17 @@ def test_azure_success_still_writes_its_own_final_bands(monkeypatch):
     assert r.row["final_overall_band"] is not None
 
 
-def test_core_row_fallback_also_clears_final_bands_on_a_graded_rerecord():
-    """Đường lùi core-row bỏ mọi cột ngoài `_CORE_COLUMNS`, kể cả hai lệnh xoá
-    `final_*` vừa đặt. Lệnh dọn riêng phải chạy cả khi chấm ĐƯỢC mà không có
-    Azure, không chỉ khi chấm hỏng."""
-    import inspect
-    src = inspect.getsource(grading)
-    i = src.index("response_id, partial = _persist_response_with_fallback")
-    seg = src[i:i + 1400]
-    assert 'if partial and response_id and db_row.get("final_overall_band", 0) is None:' in seg
+def test_core_row_fallback_clears_final_bands_when_the_regrade_fails(monkeypatch):
+    # Chấm hỏng (codex PR 942): core-row bỏ hai lệnh xoá `final_*`, mà
+    # `_compute_session_bands` ưu tiên `final_*`, nên route phải xoá riêng.
+    r = _route(monkeypatch, part=2, duration=120.0, flag=False, fail_full_save=True,
+               grade_error=RuntimeError("grader down"))
+    assert r.result["_ai_unavailable"] is True and r.result["partial"] is True
+    assert r.saved[1]["grading_status"] == "failed"
+    assert not {"final_overall_band", "final_band_p"} & set(r.saved[1])
+    updates = [payload for table, action, payload in r.db.calls
+               if table == "responses" and action == "update"]
+    assert {"final_overall_band": None, "final_band_p": None} in updates
 
 
 def test_rerecord_without_azure_drops_old_pronunciation_from_full_test_summary(monkeypatch):

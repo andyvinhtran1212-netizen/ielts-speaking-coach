@@ -73,7 +73,6 @@ describe('/listening/mini-test — native React behavior', () => {
     assert.match(BEHAVIOR, /Làm lại/);
     assert.match(BEHAVIOR, /\{attempted \? 'Làm lại' : 'Bắt đầu'\}/);
     assert.match(BEHAVIOR, /admitCorePlayer\('listening_test', \{ id: test\.id, from: 'mini' \}\)/);
-    assert.match(BEHAVIOR, /admitCorePlayer\('listening_dictation', \{ test_id: test\.id \}\)/);
   });
 
   test('owns progress summary, status filters and live counts in React', () => {

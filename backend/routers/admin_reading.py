@@ -26,13 +26,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import string
 import weakref
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi.params import Param
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
@@ -54,6 +57,7 @@ from services.content_import_service import (
     build_reading_passage_payload,
     build_reading_question_payloads,
     build_reading_test_payloads,
+    decode_utf8_upload,
     parse_reading_passage,
     parse_reading_test,
     slugify,
@@ -421,6 +425,16 @@ def _l3_slug_preflight(test_id: str, slugs: list) -> tuple:
     ).data if slugs else []
     return owner_uuid, clashes or []
 
+def _existing_status_from_dup_warnings(slug: str, warnings: list[str]) -> str | None:
+    """Reuse the status reported by check_reading_passage_duplicates (zero extra DB reads)."""
+    pattern = re.compile(rf"^Slug '{re.escape(slug)}' đã có \(status=([^)]+)\), nhập sẽ ghi đè bài này\.$")
+    for warning in warnings:
+        match = pattern.match(warning)
+        if match:
+            return match.group(1)
+    return None
+
+
 def _reading_passage_dup_warnings(parsed) -> list[str]:
     from services.content_duplicate_check import READ_ERROR_WARNING, check_reading_passage_duplicates
 
@@ -457,6 +471,7 @@ def _reading_test_dup_warnings(parsed) -> list[str]:
 async def import_reading_content(
     file: UploadFile = File(...),
     dry_run: bool = Query(default=True),
+    audience: Literal["exam_only", "library"] | None = Query(default=None),
     authorization: str | None = Header(None),
 ):
     """Parse an uploaded `.md` file, validate, and (when dry_run=false + no
@@ -475,7 +490,7 @@ async def import_reading_content(
     admin = await require_admin(authorization)
 
     raw = await file.read()
-    text = raw.decode("utf-8", errors="replace")
+    text = decode_utf8_upload(raw)
 
     # Peek the content_type once before committing to a parser. Frontmatter
     # parse errors short-circuit the same way for both L1/L2 and L3.
@@ -491,7 +506,12 @@ async def import_reading_content(
         }
 
     if fm.get("content_type") == "reading_full_test":
-        return await _import_l3_full_test(text, dry_run, admin)
+        effective_audience, audience_defaulted = _resolve_api_audience(audience)
+        res = await _import_l3_full_test(text, dry_run, admin, audience=effective_audience)
+        applied = bool(res.pop("_audience_applied", False))
+        if not dry_run and audience_defaulted and applied:
+            res.setdefault("warnings", []).append(_L3_DEFAULT_AUDIENCE_WARNING)
+        return res
 
     # L1 / L2 path (unchanged Sprint 20.1/20.3 logic below).
     try:
@@ -518,6 +538,7 @@ async def import_reading_content(
         "action": None,
         "warnings": [],
     }
+    published_raw = (getattr(parsed, "raw_frontmatter", None) or {}).get("published")
     if dry_run or errors:
         # Audit 2026-07-17 — HEAD-check ảnh ngoài (Cloudinary URL dán tay)
         # CHỈ ở dry-run: link chết hiện thành warning trong preview, không
@@ -525,41 +546,93 @@ async def import_reading_content(
         if dry_run:
             if parsed.image_url:
                 result["warnings"].extend(await asyncio.to_thread(lambda: _check_image_url_reachable(parsed.image_url)))
-            result["warnings"].extend(await asyncio.to_thread(_reading_passage_dup_warnings, parsed))
+            dup_warnings = await asyncio.to_thread(_reading_passage_dup_warnings, parsed)
+            result["warnings"].extend(dup_warnings)
+            existing_status = _existing_status_from_dup_warnings(parsed.slug, dup_warnings)
+            if existing_status is not None:
+                if published_raw is None:
+                    result["parsed_data"]["published"] = (existing_status == "published")
+                elif published_raw is False and existing_status == "published":
+                    result["warnings"].append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
         return result
 
     # ── Commit: upsert by slug ──
-    payload = build_reading_passage_payload(parsed, parsed.slug)
     lock = _import_lock(f"slug:{parsed.slug}")
     await lock.acquire()
     try:
         existing = (
             await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
-            .select("id, test_id")
+            .select("id, test_id, status")
             .eq("slug", parsed.slug)
             .limit(1)
             .execute())
         )
         if existing.data:
             _refuse_foreign_passage_slug(existing.data[0], parsed.slug, owner_test_id=None)
-            upd = (
-                await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").update(payload)
-                .eq("slug", parsed.slug).is_("test_id", "null").execute())
-            )
+            if existing.data[0].get("status") == "archived":
+                raise HTTPException(409, "Mã này là bài đã cất. Hãy dùng mã khác.")
+            payload = build_reading_passage_payload(parsed, parsed.slug)
+            if published_raw is None:
+                payload.pop("status", None)
+            file_has_metadata = "metadata" in payload
+            expected_updated_at = None
+            has_updated_at_token = False
+            if file_has_metadata:
+                meta_res = (
+                    await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
+                    .select("id, metadata, updated_at")
+                    .eq("id", existing.data[0]["id"])
+                    .is_("test_id", "null")
+                    .limit(1)
+                    .execute())
+                )
+                if not meta_res.data:
+                    raise HTTPException(409, "Bài này vừa được sửa ở nơi khác. Xem trước lại rồi lưu.")
+                current_row = meta_res.data[0]
+                current_meta = current_row.get("metadata")
+                merged_meta = dict(current_meta) if isinstance(current_meta, dict) else {}
+                merged_meta.update(payload["metadata"])
+                payload["metadata"] = merged_meta
+                expected_updated_at = current_row.get("updated_at")
+                has_updated_at_token = True
+
+            def _run_passage_update():
+                q = (
+                    supabase_admin.table("reading_passages")
+                    .update(payload)
+                    .eq("slug", parsed.slug)
+                    .is_("test_id", "null")
+                )
+                if has_updated_at_token:
+                    q = q.eq("updated_at", expected_updated_at) if expected_updated_at is not None else q.is_("updated_at", "null")
+                return q.execute()
+
+            upd = await asyncio.to_thread(_run_passage_update)
             if not upd.data:
+                if has_updated_at_token:
+                    raise HTTPException(409, "Bài này vừa được sửa ở nơi khác. Xem trước lại rồi lưu.")
                 # HOLD #2702: passage vừa bị gắn vào một đề giữa lúc đọc và ghi.
                 raise HTTPException(
                     409,
                     f"Slug '{clip_user_value(parsed.slug)}' vừa được dùng cho một đề. Đổi slug rồi nhập lại.",
                 )
+            updated_row = upd.data[0]
+            if isinstance(updated_row, dict) and "status" in updated_row:
+                result["parsed_data"]["published"] = (updated_row["status"] == "published")
+            if published_raw is False and existing.data[0].get("status") == "published":
+                result["warnings"].append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
             passage_id = existing.data[0]["id"]
             result["action"] = "updated"
         else:
+            payload = build_reading_passage_payload(parsed, parsed.slug)
             payload["created_by"] = admin["id"]
             r = await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").insert(payload).execute())
             if not r.data:
                 raise HTTPException(500, "Không lưu được nội dung.")
-            passage_id = r.data[0]["id"]
+            created_row = r.data[0]
+            if "status" in created_row:
+                result["parsed_data"]["published"] = (created_row["status"] == "published")
+            passage_id = created_row["id"]
             result["action"] = "created"
         result["committed_id"] = passage_id
 
@@ -596,6 +669,7 @@ async def import_reading_test_bundle(
     dry_run: bool = Query(default=True),
     published: bool = Query(default=False),
     mini: bool = Query(default=False),
+    audience: Literal["exam_only", "library"] | None = Query(default=None),
     authorization: str | None = Header(None),
 ):
     """reading-rich-test-solution (Part A) — import a TEST + SOLUTION markdown
@@ -609,8 +683,8 @@ async def import_reading_test_bundle(
     admin = await require_admin(authorization)
     from services.reading_prose_import import build_parsed_reading_test_from_prose
 
-    test_text = (await test_file.read()).decode("utf-8", errors="replace")
-    sol_text = (await solution_file.read()).decode("utf-8", errors="replace")
+    test_text = decode_utf8_upload(await test_file.read())
+    sol_text = decode_utf8_upload(await solution_file.read())
     try:
         parsed = build_parsed_reading_test_from_prose(
             test_text, sol_text, published=published,
@@ -647,9 +721,13 @@ async def import_reading_test_bundle(
     # 'full' in the reading_tests.test_type column (mig 158), the field the
     # student list endpoint segregates on. The prose pipeline is otherwise
     # identical.
+    effective_audience, audience_defaulted = _resolve_api_audience(audience)
     result = await _commit_l3_parsed(
-        parsed, dry_run, admin, test_type=("mini" if mini else "full"),
+        parsed, dry_run, admin,
+        test_type=("mini" if mini else "full"),
+        audience=effective_audience,
     )
+    applied = bool(result.pop("_audience_applied", False))
     # bundle-import-ui — surface what the prose parse extracted so the admin
     # dry-run preview can confirm fidelity (translation + IMG-PROMPT + rich
     # solution aren't in the generic as_preview()).
@@ -662,10 +740,8 @@ async def import_reading_test_bundle(
             1 for p in parsed.passages for q in (p.get("questions") or [])
             if q.get("solution")),
     }
-    # W-0 — surface non-fatal parse warnings (dropped rows / unmapped labels)
-    # FIRST, then append duplicate-check warnings from _commit_l3_parsed (Mục 722).
-    dup_warnings = list(result.get("warnings") or [])
-    result["warnings"] = list(getattr(parsed, "warnings", []) or []) + dup_warnings
+    if not dry_run and audience_defaulted and applied:
+        result["warnings"].append(_L3_DEFAULT_AUDIENCE_WARNING)
     return result
 
 
@@ -875,7 +951,7 @@ def _restore_question_images(q_rows: list[dict], preserved: dict) -> None:
         row["payload"] = payload
 
 
-async def _import_l3_full_test(text: str, dry_run: bool, admin: dict) -> dict:
+async def _import_l3_full_test(text: str, dry_run: bool, admin: dict, *, audience: str) -> dict:
     """Commit an L3 full-test: one reading_tests row + 1..3 reading_passages
     rows + their reading_questions. Idempotent by test_id (test row) and by
     slug (each passage). Re-import REPLACES the question set for each
@@ -892,7 +968,7 @@ async def _import_l3_full_test(text: str, dry_run: bool, admin: dict) -> dict:
     reading_content_format_v2.md §10 (quirk #8) and §11/P1-4; an admin
     re-import keys by test_id + slug + the new reconciliation step, so a
     second commit converges the state."""
-    return await _commit_l3_parsed(parse_reading_test(text), dry_run, admin)
+    return await _commit_l3_parsed(parse_reading_test(text), dry_run, admin, audience=audience)
 
 
 def _lookup_existing_l3_time_limit(test_id: str) -> int | None:
@@ -917,11 +993,185 @@ def _lookup_existing_l3_time_limit(test_id: str) -> int | None:
     return None
 
 
-async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str | None = None) -> dict:
+_L3_DRAFT_LEFT_NOTICE = (
+    "Đề đang ở bản nháp, chưa mở cho học viên. Nhập lại tệp này để hoàn tất."
+)
+# The central handler replaces a plain-text 5xx detail with a generic sentence and
+# keeps a dict that has an error_code. Fixed text only: nothing from the failure.
+_L3_DRAFT_LEFT_500 = {
+    "error_code": "reading_import_left_draft",
+    "message": f"Không lưu được test. {_L3_DRAFT_LEFT_NOTICE}",
+}
+
+_L3_AUDIENCES = ("exam_only", "library")
+_L3_DEFAULT_AUDIENCE_WARNING = (
+    "Đề chỉ dùng trong kỳ thi vì yêu cầu không nói đưa ra thư viện."
+)
+_L3_OPEN_FAILED_NOTICE = (
+    "Đề đã lưu, chưa mở công khai. Hãy kiểm tra và mở công khai trong thư viện Reading."
+)
+
+
+def _resolve_api_audience(audience: str | None) -> tuple[str, bool]:
+    """Resolve optional API audience parameter (Mục 1251 · D-1647).
+
+    Returns ``(effective_audience, defaulted)``; only the two HTTP endpoints
+    default missing values to ``exam_only``.
+    """
+    if audience is None or isinstance(audience, Param):
+        return "exam_only", True
+    if audience not in _L3_AUDIENCES:
+        raise HTTPException(422, "audience phải là 'exam_only' hoặc 'library'.")
+    return audience, False
+
+
+def _read_l3_test_visibility(test_uuid: str) -> dict | None:
+    """Read back canonical status/is_public/exam_only from reading_tests."""
+    try:
+        res = (
+            supabase_admin.table("reading_tests")
+            .select("status,is_public,exam_only")
+            .eq("id", test_uuid)
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(res, "data", None)
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            row = rows[0]
+            return {
+                "status": row.get("status") if isinstance(row.get("status"), str) else None,
+                "is_public": bool(row["is_public"]) if "is_public" in row else None,
+                "exam_only": bool(row["exam_only"]) if "exam_only" in row else None,
+            }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("read back reading test visibility failed test_uuid=%s: %s", test_uuid, exc)
+    return None
+
+
+def _open_l3_test_for_library(test_uuid: str) -> list[dict]:
+    """Open a newly finalized reading test to the library LAST (Mục 1251).
+
+    Guarded on still being closed (``is_public=false, exam_only=true``) so a
+    concurrent admin visibility change is never overwritten.
+    """
+    res = (
+        supabase_admin.table("reading_tests")
+        .update({"is_public": True, "exam_only": False})
+        .eq("id", test_uuid)
+        .eq("is_public", False)
+        .eq("exam_only", True)
+        .execute()
+    )
+    return list(res.data or [])
+
+
+def _finalize_l3_test_status(test_uuid: str, target_status: str) -> list[dict]:
+    res = (
+        supabase_admin.table("reading_tests")
+        .update({"status": target_status})
+        .eq("id", test_uuid)
+        .eq("status", "draft")
+        .execute()
+    )
+    return list(res.data or [])
+
+
+def _lookup_l3_test_identity_and_status(test_id: str) -> tuple[str | None, str | None]:
+    """Read existing reading_tests (id, status) before any write (mục 730 · D-867).
+
+    Deliberately does NOT swallow errors: a failed status check on commit must
+    abort with 500 instead of risking overwriting an archived historical paper.
+    """
+    res = (
+        supabase_admin.table("reading_tests")
+        .select("id,status")
+        .eq("test_id", test_id)
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(res, "data", None)
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        return None, None
+    row_id = rows[0].get("id")
+    status = rows[0].get("status")
+    return (
+        str(row_id) if row_id is not None else None,
+        status if isinstance(status, str) else None,
+    )
+
+
+def _lookup_archived_replacement_code(test_uuid: str | None) -> str | None:
+    """Best-effort lookup of dup_cleanup_R replacement test_id from UUID ledger keys."""
+    if not test_uuid:
+        return None
+    try:
+        res = (
+            supabase_admin.table("mock_correction_release_events")
+            .select("new_state")
+            .eq("scope_type", "reading_test")
+            .eq("scope_id", test_uuid)
+            .eq("action", "dup_cleanup_R")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(res, "data", None)
+        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+            return None
+        new_state = rows[0].get("new_state")
+        replacement_id = (
+            str(new_state.get("thay_bang") or "").strip()
+            if isinstance(new_state, dict)
+            else ""
+        )
+        if not replacement_id:
+            return None
+        repl_res = (
+            supabase_admin.table("reading_tests")
+            .select("test_id")
+            .eq("id", replacement_id)
+            .limit(1)
+            .execute()
+        )
+        repl_rows = getattr(repl_res, "data", None)
+        if not isinstance(repl_rows, list) or not repl_rows or not isinstance(repl_rows[0], dict):
+            return None
+        code = str(repl_rows[0].get("test_id") or "").strip()
+        return code or None
+    except Exception as exc:
+        logger.warning("lookup archived replacement failed test_uuid=%s: %s", test_uuid, exc)
+    return None
+
+
+def _archived_test_message(test_uuid: str | None) -> str:
+    replacement = _lookup_archived_replacement_code(test_uuid)
+    if replacement:
+        return (
+            "Mã này là bản đã cất. Hãy dùng mã khác, hoặc nhập vào bản đang dùng: "
+            f"{clip_user_value(replacement)}."
+        )
+    return "Mã này là bản đã cất. Hãy dùng mã khác."
+
+
+async def _commit_l3_parsed(
+    parsed,
+    dry_run: bool,
+    admin: dict,
+    test_type: str | None = None,
+    *,
+    audience: str,
+) -> dict:
     """Commit a pre-parsed ParsedReadingTest. Shared by the strict-YAML import
     (_import_l3_full_test) and the reading-rich-test-solution prose-bundle
     import, so both go through the SAME idempotent test_id/slug upsert +
-    image-preserving question replace."""
+    image-preserving question replace.
+
+    ``audience`` is required here (Mục 1251 · D-1647): callers must explicitly
+    declare ``"exam_only"`` or ``"library"``. Only the two HTTP endpoints
+    default an omitted query parameter to ``"exam_only"``.
+    """
+    if audience not in _L3_AUDIENCES:
+        raise ValueError("audience phải là 'exam_only' hoặc 'library'.")
     errors = validate_reading_test(parsed)
     result = {
         "parsed_data":       parsed.as_preview(),
@@ -929,10 +1179,36 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         "dry_run":           dry_run,
         "committed_id":      None,
         "action":            None,
-        "warnings":          [],
+        "warnings":          list(getattr(parsed, "warnings", []) or []),
     }
     if dry_run or errors:
         if dry_run and not errors:
+            if parsed.test_id:
+                try:
+                    existing_id, existing_status = await asyncio.to_thread(
+                        _lookup_l3_test_identity_and_status, parsed.test_id
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "dry-run reading status check failed test_id=%s: %s",
+                        parsed.test_id, exc,
+                    )
+                    existing_id, existing_status = None, None
+                    result["warnings"].append("Chưa kiểm được đề đã cất hay chưa.")
+                if existing_id is not None:
+                    vis = await asyncio.to_thread(_read_l3_test_visibility, existing_id)
+                    result["existing_test"] = {
+                        "id": existing_id,
+                        "status": existing_status,
+                        "is_public": vis["is_public"] if vis else None,
+                        "exam_only": vis["exam_only"] if vis else None,
+                    }
+                else:
+                    result["existing_test"] = None
+                if existing_status == "archived":
+                    result["warnings"].append(
+                        await asyncio.to_thread(_archived_test_message, existing_id)
+                    )
             if parsed.test_id and not getattr(parsed, "time_limit_minutes_explicit", False):
                 existing_limit = await asyncio.to_thread(
                     _lookup_existing_l3_time_limit, parsed.test_id
@@ -958,9 +1234,29 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         _refuse_foreign_passage_slug(row, row.get("slug"), owner_test_id=owner_uuid,
                                      require_owner=True)
 
+    target_status = plan["test_row"].get("status")
+    held_as_draft = False
+    audience_applied = False
+    test_uuid: str | None = None
     lock = _import_lock(f"test:{parsed.test_id}")
     await lock.acquire()
     try:
+        if parsed.test_id:
+            try:
+                existing_id, existing_status = await asyncio.to_thread(
+                    _lookup_l3_test_identity_and_status, parsed.test_id
+                )
+            except Exception as exc:
+                logger.error(
+                    "import_reading_content L3 status check failed test_id=%s: %s",
+                    parsed.test_id,
+                    exc,
+                )
+                raise HTTPException(500, "Không kiểm được trạng thái của test. Vui lòng thử lại.")
+            if existing_status == "archived":
+                msg = await asyncio.to_thread(_archived_test_message, existing_id)
+                raise HTTPException(409, msg)
+
         if parsed.test_id:
             try:
                 active_count = await asyncio.to_thread(_count_active_reading_attempts, parsed.test_id)
@@ -980,13 +1276,17 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         # 1) Upsert reading_tests row by test_id (TEXT UNIQUE — mig 086).
         test_existing = (
             await asyncio.to_thread(lambda: supabase_admin.table("reading_tests")
-            .select("id,time_limit_minutes")
+            .select("id,time_limit_minutes,status")
             .eq("test_id", parsed.test_id)
             .limit(1)
             .execute())
         )
         if test_existing.data:
             existing_row = test_existing.data[0]
+            # Archived between the check above and this read (mục 730): stay closed.
+            if existing_row.get("status") == "archived":
+                msg = await asyncio.to_thread(_archived_test_message, existing_row["id"])
+                raise HTTPException(409, msg)
             update_payload = dict(plan["test_row"])
             # Preserve existing DB time_limit_minutes when re-importing with
             # omitted duration so active attempts and historical reviews keep
@@ -997,6 +1297,18 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                     update_payload.pop("time_limit_minutes", None)
                 if isinstance(existing_limit, int) and not isinstance(existing_limit, bool) and existing_limit > 0:
                     result["parsed_data"]["time_limit_minutes"] = existing_limit
+            if existing_row.get("status") == "published":
+                # Mục 1251 (D-1647): re-importing a published test never changes
+                # its status or visibility, regardless of `published` or `audience`.
+                update_payload.pop("status", None)
+                update_payload.pop("is_public", None)
+                update_payload.pop("exam_only", None)
+            else:
+                update_payload["status"] = "draft"
+                update_payload["is_public"] = False
+                update_payload["exam_only"] = True
+                held_as_draft = True
+                audience_applied = True
             await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").update(update_payload).eq(
                 "test_id", parsed.test_id
             ).execute())
@@ -1004,7 +1316,14 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             result["action"] = "updated"
         else:
             test_payload = dict(plan["test_row"])
+            test_payload["status"] = "draft"
+            # Mục 1251 (D-1647): always insert new L3 tests closed — even when
+            # audience="library", visibility is opened only at the very end.
+            test_payload["is_public"] = False
+            test_payload["exam_only"] = True
             test_payload["created_by"] = admin["id"]
+            held_as_draft = True
+            audience_applied = True
             r = await asyncio.to_thread(lambda: supabase_admin.table("reading_tests").insert(test_payload).execute())
             if not r.data:
                 raise HTTPException(500, "Không lưu được test.")
@@ -1107,15 +1426,65 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             )
             total_qs += len(q_rows)
         result["question_count"] = total_qs
-    except HTTPException:
+
+        # 4) Mục 698 (D-822) + Mục 1251 (D-1647): publish/finalize status LAST,
+        #    guarded on still being "draft", then open visibility only if
+        #    audience="library" and status was finalized to "published".
+        if held_as_draft and target_status is not None:
+            final_rows = await asyncio.to_thread(
+                _finalize_l3_test_status, test_uuid, target_status,
+            )
+            if not final_rows:
+                held_as_draft = False
+                raise HTTPException(
+                    409,
+                    "Không thể cập nhật trạng thái cuối của đề vì trạng thái đề đã đổi trong lúc nhập.",
+                )
+            held_as_draft = False
+            if audience_applied and audience == "library" and target_status == "published":
+                try:
+                    opened_rows = await asyncio.to_thread(_open_l3_test_for_library, test_uuid)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error(
+                        "import_reading_content L3 open for library failed test_id=%s: %s",
+                        parsed.test_id, exc,
+                    )
+                    opened_rows = []
+                if not opened_rows:
+                    result["warnings"].append(_L3_OPEN_FAILED_NOTICE)
+    except HTTPException as exc:
+        if (
+            held_as_draft
+            and test_uuid is not None
+            and isinstance(exc.detail, str)
+            and _L3_DRAFT_LEFT_NOTICE not in exc.detail
+        ):
+            if exc.status_code >= 500:
+                logger.error("import_reading_content L3 left draft test_id=%s: %s",
+                             parsed.test_id, exc.detail)
+                raise HTTPException(
+                    exc.status_code, dict(_L3_DRAFT_LEFT_500), headers=exc.headers,
+                ) from exc
+            raise HTTPException(
+                exc.status_code,
+                f"{exc.detail} {_L3_DRAFT_LEFT_NOTICE}",
+                headers=exc.headers,
+            ) from exc
         raise
     except Exception as exc:
         logger.error("import_reading_content L3 commit failed test_id=%s: %s",
                      parsed.test_id, exc)
+        if held_as_draft and test_uuid is not None:
+            raise HTTPException(500, dict(_L3_DRAFT_LEFT_500))
         raise HTTPException(500, "Không lưu được test. Vui lòng thử lại.")
     finally:
         lock.release()
 
+    vis = await asyncio.to_thread(_read_l3_test_visibility, test_uuid)
+    result["status"] = vis["status"] if vis else None
+    result["is_public"] = vis["is_public"] if vis else None
+    result["exam_only"] = vis["exam_only"] if vis else None
+    result["_audience_applied"] = audience_applied
     return result
 
 
@@ -1690,36 +2059,21 @@ async def admin_delete_diagram_image(
     question_id: str,
     authorization: str | None = Header(default=None),
 ):
-    """Sprint 20.14f-α — remove the diagram image so the admin can
-    re-upload (e.g. after a new render). Both the Storage object and
-    the `payload.template.image_*` metadata are cleared.
+    """Mục 941 · D-1215 — unlink the `payload.template.image_*` metadata so the
+    admin can re-upload. The Storage object is intentionally kept because
+    other questions and historical attempt snapshots may still reference it.
 
     Status codes:
-      • 200 — deleted (or no-op if no image was present)
+      • 200 — unlinked (or no-op if no image was present)
       • 404 — question_id not found
       • 422 — wrong question_type
     """
-    from config import settings
-
     admin_user = await require_admin(authorization)
     question = await asyncio.to_thread(lambda: _fetch_question_or_404(question_id))
 
     payload = dict(question.get("payload") or {})
     template = dict(payload.get("template") or {})
     storage_path = template.get("image_storage_path")
-
-    if storage_path:
-        try:
-            await asyncio.to_thread(lambda: supabase_admin.storage.from_(
-                settings.READING_IMAGES_BUCKET,
-            ).remove([storage_path]))
-        except Exception as exc:                                              # pragma: no cover
-            logger.warning(
-                "[reading_image] delete bytes failed q=%s path=%s: %s",
-                question_id, storage_path, exc,
-            )
-            # Continue — clearing the row metadata is the primary
-            # source of truth, the stale bytes can be reaped later.
 
     # Strip every image_* key from template; keep unrelated template
     # fields (e.g. a future summary_text) intact.
@@ -1731,12 +2085,14 @@ async def admin_delete_diagram_image(
     else:
         payload.pop("template", None)
 
-    (
+    res = (
         await asyncio.to_thread(lambda: supabase_admin.table("reading_questions")
         .update({"payload": payload})
         .eq("id", question_id)
         .execute())
     )
+    if not res.data:
+        raise HTTPException(404, "Question not found.")
 
     logger.info(
         "[reading_image] delete q=%s by=%s",

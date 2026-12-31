@@ -36,6 +36,7 @@ from routers.admin import require_admin
 from services.content_import_service import (
     FrontmatterError,
     build_db_payload,
+    decode_utf8_upload,
     parse_markdown_with_frontmatter,
     slugify,
     validate_content,
@@ -98,6 +99,11 @@ class TipUpdate(BaseModel):
     slug:          Optional[str]  = Field(None, max_length=200)
     published:     Optional[bool] = None
     display_order: Optional[int]  = Field(None, ge=0, le=100_000)
+    expected_body_markdown: Optional[str] = Field(
+        None,
+        max_length=50_000,
+        description="Mục 1260: bản body_markdown lúc mở hộp; khác bản hiện tại sẽ trả 409.",
+    )
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────
@@ -192,24 +198,62 @@ async def update_tip(
     await require_admin(authorization)
 
     patch = body.model_dump(exclude_unset=True)
+    has_expected_body = "expected_body_markdown" in patch
+    expected_body = patch.pop("expected_body_markdown", None)
     if "slug" in patch:
         patch["slug"] = (patch["slug"] or "").strip() or _slugify(patch.get("title") or "tip")
     if not patch:
         raise HTTPException(400, "No fields to update")
 
+    check_body = has_expected_body and "body_markdown" in patch and expected_body is not None
+    conflict_msg = "Nội dung này vừa được sửa ở nơi khác. Chép phần bạn đang viết rồi mở lại để xem bản mới."
+    max_attempts = 2 if check_body else 1
+
+    r = None
     try:
-        r = (
-            await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
-            .update(patch)
-            .eq("id", str(tip_id))
-            .execute())
-        )
+        for attempt in range(max_attempts):
+            server_updated_at = None
+            if check_body:
+                cur = (
+                    await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
+                    .select("id, body_markdown, updated_at")
+                    .eq("id", str(tip_id))
+                    .limit(1)
+                    .execute())
+                )
+                if not cur.data:
+                    raise HTTPException(404, "Không tìm thấy mẹo viết.")
+                row = cur.data[0]
+                # The admin page trims the body it loads, so blank edges are not a change.
+                if (row.get("body_markdown") or "").strip() != expected_body.strip():
+                    raise HTTPException(409, conflict_msg)
+                server_updated_at = row.get("updated_at")
+
+            def _do_update(ts=server_updated_at):
+                q = (
+                    supabase_admin.table("writing_tips")
+                    .update(patch)
+                    .eq("id", str(tip_id))
+                )
+                if check_body and ts is not None:
+                    q = q.eq("updated_at", ts)
+                return q.execute()
+
+            r = await asyncio.to_thread(_do_update)
+            if r.data:
+                break
+            if attempt + 1 < max_attempts:
+                continue
+            if check_body:
+                raise HTTPException(409, conflict_msg)
+    except HTTPException:
+        raise
     except Exception as exc:
         if _is_unique_violation(exc):
             raise HTTPException(409, "Slug đã tồn tại. Vui lòng đổi slug.")
         logger.error("update_tip failed: %s", exc)
         raise HTTPException(500, "Không cập nhật được mẹo viết.")
-    if not r.data:
+    if not r or not r.data:
         raise HTTPException(404, "Không tìm thấy mẹo viết.")
     return r.data[0]
 
@@ -256,7 +300,7 @@ async def import_content(
     admin = await require_admin(authorization)
 
     raw = await file.read()
-    text = raw.decode("utf-8", errors="replace")
+    text = decode_utf8_upload(raw)
 
     try:
         parsed = parse_markdown_with_frontmatter(text)
@@ -264,6 +308,7 @@ async def import_content(
         return {
             "parsed_data": None,
             "validation_errors": [{"field": "frontmatter", "message": str(exc)}],
+            "warnings": [],
             "dry_run": dry_run,
             "committed_id": None,
             "action": None,
@@ -274,36 +319,83 @@ async def import_content(
         parsed.slug = slugify(parsed.title or "")
 
     errors = validate_content(parsed)
+    warnings: list[str] = []
     result = {
         "parsed_data": parsed.as_preview(),
         "validation_errors": errors,
+        "warnings": warnings,
         "dry_run": dry_run,
         "committed_id": None,
         "action": None,
     }
-    if dry_run or errors:
+    if errors:
+        return result
+
+    published_raw = parsed.raw_frontmatter.get("published")
+    order_raw = parsed.raw_frontmatter.get("display_order")
+
+    if dry_run:
+        try:
+            existing = (
+                await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
+                .select("id,published,display_order")
+                .eq("slug", parsed.slug)
+                .limit(1)
+                .execute())
+            )
+            if existing.data:
+                row = existing.data[0]
+                if published_raw is None and "published" in row:
+                    result["parsed_data"]["published"] = bool(row["published"])
+                if order_raw is None and "display_order" in row and row["display_order"] is not None:
+                    result["parsed_data"]["display_order"] = int(row["display_order"])
+                if published_raw is False and bool(row.get("published")):
+                    warnings.append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
+        except Exception as exc:
+            logger.warning("import_content dry_run lookup failed slug=%s: %s", parsed.slug, exc)
+            warnings.append("Chưa kiểm được bài này đang mở hay ẩn.")
         return result
 
     # ── Commit: upsert by slug ──
-    payload = build_db_payload(parsed, parsed.slug)
     try:
         existing = (
             await asyncio.to_thread(lambda: supabase_admin.table("writing_tips")
-            .select("id")
+            .select("id,published,display_order")
             .eq("slug", parsed.slug)
             .limit(1)
             .execute())
         )
         if existing.data:
-            await asyncio.to_thread(lambda: supabase_admin.table("writing_tips").update(payload).eq("slug", parsed.slug).execute())
-            result["committed_id"] = existing.data[0]["id"]
+            payload = build_db_payload(parsed, parsed.slug, existing=True)
+            upd = await asyncio.to_thread(
+                lambda: supabase_admin.table("writing_tips")
+                .update(payload)
+                .eq("slug", parsed.slug)
+                .execute()
+            )
+            if not upd.data:
+                raise HTTPException(404, "Bài viết không còn tồn tại. Vui lòng xem trước lại.")
+            updated_row = upd.data[0]
+            if "published" in updated_row:
+                result["parsed_data"]["published"] = bool(updated_row["published"])
+            if "display_order" in updated_row and updated_row["display_order"] is not None:
+                result["parsed_data"]["display_order"] = int(updated_row["display_order"])
+            if published_raw is False and bool(existing.data[0].get("published")):
+                warnings.append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
+            result["committed_id"] = updated_row.get("id", existing.data[0]["id"])
             result["action"] = "updated"
         else:
+            payload = build_db_payload(parsed, parsed.slug, existing=False)
             payload["created_by"] = admin["id"]
             r = await asyncio.to_thread(lambda: supabase_admin.table("writing_tips").insert(payload).execute())
             if not r.data:
                 raise HTTPException(500, "Không lưu được nội dung.")
-            result["committed_id"] = r.data[0]["id"]
+            created_row = r.data[0]
+            if "published" in created_row:
+                result["parsed_data"]["published"] = bool(created_row["published"])
+            if "display_order" in created_row and created_row["display_order"] is not None:
+                result["parsed_data"]["display_order"] = int(created_row["display_order"])
+            result["committed_id"] = created_row["id"]
             result["action"] = "created"
     except HTTPException:
         raise

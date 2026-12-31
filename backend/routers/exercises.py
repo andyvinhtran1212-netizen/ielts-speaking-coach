@@ -607,11 +607,13 @@ def _submit_d1_attempt_locked(
             )
         except Exception as e:
             logger.warning(
-                "[exercises] personalized lookup failed for exercise_id=%s "
-                "(falling through to admin pool): %s",
+                "[exercises] personalized lookup failed for exercise_id=%s: %s",
                 exercise_id, e,
             )
-            pers_res = None
+            raise HTTPException(
+                status_code=503,
+                detail="Chưa kiểm tra được câu hỏi cá nhân lúc này. Vui lòng thử lại.",
+            ) from None
 
         if pers_res and pers_res.data:
             prow = pers_res.data[0]
@@ -1731,6 +1733,9 @@ async def admin_generate_d1_batch(
             status_code=502,
             detail="Không tạo được bài tập. Vui lòng thử lại.",
         ) from None
+    except HTTPException:
+        # AI_KILL_SWITCH refusal: keep its 503 and "paused" message.
+        raise
     except Exception as e:
         logger.error("[admin/exercises] batch job=%s unexpected error: %s", job_id, e, exc_info=True)
         raise HTTPException(
