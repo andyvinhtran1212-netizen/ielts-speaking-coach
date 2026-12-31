@@ -1301,4 +1301,3 @@ async def test_grading_orchestrator_preserves_30s_fallback_reserve_across_primar
     assert raw_text == "fallback-ok"
     assert primary_attempts == 2
     assert fallback_remaining_at_start == [pytest.approx(30.0)]
-
