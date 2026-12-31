@@ -399,6 +399,12 @@ class _FakeResult:
     def scalar_one(self):
         return self._value
 
+    def scalars(self):
+        return self
+
+    def all(self):
+        return list(self._value) if isinstance(self._value, list) else ([self._value] if self._value is not None else [])
+
 
 class _FakeConn:
     def __init__(self, state):
@@ -407,23 +413,45 @@ class _FakeConn:
     async def execute(self, stmt, params=None):
         sql = str(stmt)
         p = params or {}
+        self.state["statement_count"] = self.state.get("statement_count", 0) + 1
         if "FROM public.courses" in sql:
             return _FakeResult(p["course_id"] if p["course_id"] in self.state["courses"] else None)
+        if "ANY(CAST(:ids AS uuid[]))" in sql and "FOR UPDATE" in sql:
+            ids = [str(x).lower() for x in p["ids"]]
+            self.state["lock_order"].extend(ids)
+            rows = [dict(self.state["lessons"][i]) for i in ids if i in self.state["lessons"]]
+            return _FakeResult(rows)
         if "FOR UPDATE" in sql:
-            row = self.state["lessons"].get(p["id"].lower())
-            self.state["lock_order"].append(p["id"].lower())
+            row = self.state["lessons"].get(str(p["id"]).lower())
+            self.state["lock_order"].append(str(p["id"]).lower())
             return _FakeResult(dict(row) if row is not None else None)
+        if "UPDATE public.course_lessons" in sql and "ANY(CAST(:ids AS uuid[]))" in sql:
+            ids = [str(x).lower() for x in p["ids"]]
+            for i in ids:
+                row = self.state["lessons"][i]
+                row["is_published"] = p["is_published"]
+                row["is_preview"] = False
+                self.state["updates"].append(i)
+            return _FakeResult(None)
         if "UPDATE public.course_lessons" in sql:
-            row = self.state["lessons"][p["id"].lower()]
+            row = self.state["lessons"][str(p["id"]).lower()]
             row["is_published"] = p["is_published"]
             row["is_preview"] = p["is_preview"]
-            self.state["updates"].append(p["id"].lower())
+            self.state["updates"].append(str(p["id"]).lower())
+            return _FakeResult(None)
+        if "INSERT INTO public.governance_audit" in sql and "jsonb_array_elements_text" in sql:
+            import json as _json
+            for d in _json.loads(p["details_json"]):
+                self.state["audits"].append({"admin_id": p["admin_id"], "detail": d})
             return _FakeResult(None)
         if "INSERT INTO public.governance_audit" in sql:
             self.state["audits"].append(dict(p))
             return _FakeResult(None)
+        if "FROM public.course_lessons" in sql and "ANY(CAST(:ids AS uuid[]))" in sql:
+            ids = [str(x).lower() for x in p["ids"]]
+            return _FakeResult([dict(self.state["lessons"][i]) for i in ids])
         if "FROM public.course_lessons" in sql:
-            return _FakeResult(dict(self.state["lessons"][p["id"].lower()]))
+            return _FakeResult(dict(self.state["lessons"][str(p["id"]).lower()]))
         raise AssertionError(f"unexpected SQL: {sql}")
 
 
@@ -579,3 +607,59 @@ async def test_bulk_publish_409_lesson_changed_writes_nothing():
     assert exc.value.detail["code"] == "lesson_changed"
     assert exc.value.detail["lesson_ids"] == [l2]
     assert state["updates"] == [] and state["audits"] == []
+
+
+@pytest.mark.asyncio
+async def test_bulk_publish_200_lessons_uses_at_most_10_sql_statements():
+    from routers import admin as admin_pkg
+    lessons_map = {}
+    items = []
+    for i in range(1, 201):
+        lid = f"22222222-0000-0000-0000-{i:012d}"
+        is_pub = (i == 200)  # 199 changed, 1 unchanged
+        lessons_map[lid] = lesson(
+            id=lid, lesson_no=i, lesson_code=f"B{i:03d}",
+            is_published=is_pub, is_preview=is_pub,
+        )
+        items.append(mod.BulkPublishItem(
+            lesson_id=lid,
+            expected_is_published=is_pub,
+            expected_is_preview=is_pub,
+        ))
+    state = {
+        "courses": {COURSE},
+        "lessons": lessons_map,
+        "lock_order": [],
+        "updates": [],
+        "audits": [],
+        "statement_count": 0,
+    }
+    body = mod.BulkPublishRequest(is_published=True, items=items)
+    with patch.object(mod, "require_admin", AsyncMock(return_value=ADMIN)), \
+         patch.object(admin_pkg, "_db_engine", _FakeEngine(state)):
+        out = await mod.bulk_publish_course_lessons(COURSE, body, "Bearer x")
+    assert state["statement_count"] <= 10, f"expected <= 10 SQL statements, got {state['statement_count']}"
+    assert out.changed_count == 199 and out.unchanged_count == 1
+    assert len(state["updates"]) == 199
+    assert len(state["audits"]) == 199
+    # Unchanged preview lesson keeps is_preview=True untouched.
+    assert state["lessons"]["22222222-0000-0000-0000-000000000200"]["is_preview"] is True
+
+
+@pytest.mark.asyncio
+async def test_sell_check_with_two_drafts_points_to_first_draft_in_curriculum_order():
+    d_late = "66666666-0000-0000-0000-000000000002"
+    d_early = "66666666-0000-0000-0000-000000000001"
+    db = FakeDb(lessons=[
+        lesson(id="pub-1", lesson_no=1, lesson_code="B01", is_published=True, is_preview=True, body_md="ok"),
+        lesson(id=d_late, lesson_no=5, lesson_code="B05", is_published=False, is_preview=False, body_md="nhap 2"),
+        lesson(id=d_early, lesson_no=2, lesson_code="B02", is_published=False, is_preview=False, body_md="nhap 1"),
+    ])
+    a, b = patched(db)
+    with a, b:
+        out = await mod.get_course_sell_check(COURSE, "Bearer x")
+    draft_issues = [w for w in out.warnings if w.code == "has_draft_lessons"]
+    assert len(draft_issues) == 1
+    assert draft_issues[0].lesson_id == d_early
+    assert draft_issues[0].lesson_code == "B02"
+    assert "2 bài" in draft_issues[0].message
