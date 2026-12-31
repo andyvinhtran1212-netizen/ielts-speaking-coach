@@ -280,7 +280,9 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
 /* Twice: `.av2-root h3` sets margin 0 and 20px with a higher weight than one class. */
 .sheetHeading.sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
 
-.submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; }
+/* The reason comes and goes with every save. Submit keeps its place: a button that moves between pointer down and
+   pointer up gets no click (item 1028). So the reason has its own room, empty or not. */
+.submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; flex: 0 0 auto; }
 .reason { font-size: var(--av2-fs-13); color: var(--av2-muted); }
 .flagToggle[aria-pressed='true'] { border-bottom: var(--av2-rule-strong-w) solid var(--av2-mark); }
 
@@ -300,11 +302,22 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
   .bottomBar { padding-inline: var(--av2-space-4); gap: var(--av2-space-4); }
 }
 
+/* Wider than a phone: the reason has a line under Submit. Beside it, a paper of 40 questions has no room left. */
+@media (min-width: 481px) {
+  .bottomBar { align-items: flex-start; }
+  .bottomBar > .navigator, .bottomBar > .compactBar { min-height: 44px; }
+  .submitGroup { position: relative; padding-bottom: 1.25rem; }
+  .reason { position: absolute; right: 0; bottom: 0; width: max-content; line-height: 1.25rem; }
+}
+
 /* Phone: Submit drops to its own row when the navigator and Submit do not fit side by side, so the position
    ("Q 3 of 40") and the flag button keep their words instead of being squeezed (EXAMREAD-0067 H64). A bar that
    fits on one row is unchanged. */
 @media (max-width: 480px) {
   .bottomBar { flex-wrap: wrap; }
+  /* Submit is at the right edge here: the reason grows to the left of it. */
+  .submitGroup { flex: 1 1 auto; justify-content: flex-end; }
+  .reason { order: -1; }
   .compactBar { flex-wrap: wrap; row-gap: var(--av2-space-3); }
 }
 

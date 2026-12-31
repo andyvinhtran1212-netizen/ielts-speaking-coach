@@ -562,7 +562,6 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
 
   const submitNode = submit && button && !outcomeShown ? (
     <span className={styles.submitGroup}>
-      {submitReason ? <span className={styles.reason} id={reasonId}>{submitReason}</span> : null}
       <Button
         variant="primary"
         aria-describedby={submitReason ? reasonId : undefined}
@@ -574,6 +573,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       >
         {button.why === 'offline' ? button.label : submit.label}
       </Button>
+      <span className={styles.reason} id={reasonId}>{submitReason}</span>
     </span>
   ) : null;
   const bottom = navigatorNode || submitNode ? (
