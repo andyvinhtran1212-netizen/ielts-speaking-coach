@@ -25,13 +25,13 @@ URL ký 60 giây thay vì máy chủ chuyển byte: tệp tới 50 MB và chỉ 
 
 ### API người xem
 
-- `GET /api/teacher-resources`, `GET /api/teacher-resources/{id}`
+- `GET /api/teacher-resources` (trả đủ thông tin từng gói, nên không cần đường chi tiết riêng)
 - `POST /api/teacher-resources/{id}/files/{kind}/open` với `{"mode": "view" | "download"}` trả `{"url", "expires_in"}`
 
 ### API admin
 
 - `GET`, `POST /admin/teacher-resources`; `PATCH /admin/teacher-resources/{id}`
-- `PUT /admin/teacher-resources/{id}/files/{kind}`; `POST /admin/teacher-resources/{id}/publish`
+- `POST /admin/teacher-resources/{id}/files/{kind}`; `POST /admin/teacher-resources/{id}/publish`
 - `GET`, `POST /admin/teacher-resources/access`; `POST /admin/teacher-resources/access/revoke`
 - `GET /admin/teacher-resources/opens`
 

@@ -68,7 +68,7 @@ Andy muốn chia sẻ bộ tài liệu dạy (slide, phiếu, tờ giáo viên) 
 ### Instructor không có quyền xem kho
 
 - **Given** tài khoản vai `instructor`, không có dòng quyền
-- **When** gọi thẳng API danh sách, chi tiết hoặc mở tệp
+- **When** gọi thẳng API danh sách hoặc mở tệp
 - **Then** nhận 403, không có URL, không có dòng sổ
 
 ### Quyền hết hạn khi trang đang mở
