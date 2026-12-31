@@ -25,11 +25,16 @@ from routers.listening import dictation
 from services.dictation_grading_version import grade_frozen_sentence, reference_sha256
 from services.listening_grader import aggregate_dictation_report
 from services.dictation_unicode15 import LEXICAL_RANGES, is_lexical_alnum
-from tests._pg_supabase import PgSupabase
+from tests._pg_supabase import JsonText, PgSupabase
 
 pytestmark = pytest.mark.asyncio
 MIGRATIONS = Path(__file__).parents[1] / 'migrations'
 UNITS = [{'text': '— Hello there.', 'start': 0, 'end': 3, 'hints': []}]
+
+
+def _json_text(value):
+    """The stand-in client sends JSON it already serialised; anything else is dumped here."""
+    return value if isinstance(value, JsonText) else json.dumps(value)
 
 
 def migration(name):
@@ -104,7 +109,7 @@ async def pg():
         await connection.execute(lexical)
         # Applying the additive migration twice must preserve existing schema.
         await connection.execute(lexical)
-        await connection.set_type_codec('jsonb', schema='pg_catalog', encoder=json.dumps, decoder=json.loads, format='text')
+        await connection.set_type_codec('jsonb', schema='pg_catalog', encoder=_json_text, decoder=json.loads, format='text')
         yield connection, schema
     finally:
         await connection.execute(f'DROP SCHEMA {schema} CASCADE')
@@ -406,7 +411,7 @@ async def test_actual_two_first_saves_at_once_keep_the_answer_received_last(pg, 
                                   port=url.port or 5432, database=url.database)
     try:
         await other.execute(f'SET search_path = {schema}')
-        await other.set_type_codec('jsonb', schema='pg_catalog', encoder=json.dumps, decoder=json.loads, format='text')
+        await other.set_type_codec('jsonb', schema='pg_catalog', encoder=_json_text, decoder=json.loads, format='text')
         opened = connection.transaction()
         await opened.start()
         assert await _save_like_the_route(monkeypatch, connection, _answer(row, *first)) is True

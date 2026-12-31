@@ -30575,6 +30575,8 @@ export interface components {
             at_least: boolean;
             /** Ai Failed */
             ai_failed?: number | null;
+            /** Mock */
+            mock?: number | null;
         };
         /** WritingSampleList */
         WritingSampleList: {

@@ -209,8 +209,8 @@ async def _grade_and_save_revision(*, user_id: str, sub: dict, items: list,
                 entries, mode="review", usage_user_id=user_id, call_budget=budget)
         if any(g.get("ok") is None for g in graded):
             raise HTTPException(503, {
-                "message": "Bộ chấm chưa đọc được đủ các câu viết lại. Bài vẫn "
-                           "còn nguyên — bấm Gửi lại sau ít phút.",
+                "error_code": "grader_incomplete",
+                "message": "Máy chưa chấm được hết các câu viết lại. Bạn bấm Gửi lại sau ít phút.",
                 "grader_down": True,
             })
     now = _now()
@@ -491,8 +491,8 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
                          "item=%s model=%s unresolved=%s", item["id"], model_name,
                          sum(g.get("ok") is None for g in graded))
             raise HTTPException(503, {
-                "message": "Bộ chấm chưa đọc được đủ mọi câu nên chưa chốt bài của "
-                           "em. Bài vẫn còn nguyên — bấm Nộp lại sau ít phút.",
+                "error_code": "grader_incomplete",
+                "message": "Máy chưa chấm được hết các câu nên bài chưa được nộp. Bạn bấm Nộp lại sau ít phút.",
                 "grader_down": True,
             })
 

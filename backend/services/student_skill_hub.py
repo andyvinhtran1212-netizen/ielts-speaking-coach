@@ -527,7 +527,9 @@ def _assigned_suggestions(rows: List[Dict[str, Any]], skill: str, now: datetime)
         if overdue is not None:
             why = "Bài lớp giao, đã quá hạn"
         elif due is not None:
-            why = f"Bài lớp giao, hạn {due.astimezone(today.VN_TZ).strftime('%H:%M, %d/%m')}"
+            due_vn = due.astimezone(today.VN_TZ)
+            fmt = "%H:%M, %d/%m/%Y" if due_vn.year != now.astimezone(today.VN_TZ).year else "%H:%M, %d/%m"
+            why = f"Bài lớp giao, hạn {due_vn.strftime(fmt)}"
         else:
             why = "Bài lớp giao, chưa nộp"
         # Only a Writing give (`_writing_give_row`: assignment.id == item_id)
