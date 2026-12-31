@@ -280,6 +280,8 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
 /* Twice: `.av2-root h3` sets margin 0 and 20px with a higher weight than one class. */
 .sheetHeading.sheetHeading { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
 
+/* The reason comes and goes with every save. Submit keeps its place: a button that moves between pointer down and
+   pointer up gets no click (item 1028). So the reason has its own room, empty or not. */
 .submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; }
 .reason { font-size: var(--av2-fs-13); color: var(--av2-muted); }
 .flagToggle[aria-pressed='true'] { border-bottom: var(--av2-rule-strong-w) solid var(--av2-mark); }
@@ -300,11 +302,29 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
   .bottomBar { padding-inline: var(--av2-space-4); gap: var(--av2-space-4); }
 }
 
+/* Wider than a phone: the reason has its own line under the strip, because beside Submit a paper of 40 questions has
+   no room left. A long one widens the bar to the right of Submit (third column), then wraps. */
+@media (min-width: 481px) {
+  .bottomBar { display: grid; grid-template-columns: minmax(0, max-content) auto 1fr; gap: 0; }
+  .bottomBar > :not(.submitGroup) { margin-inline-end: var(--av2-space-6); }
+  .submitGroup { display: contents; }
+  .submitGroup > button { grid-column: 2; }
+  .reason { grid-column: 1 / -1; min-height: 1.25rem; line-height: 1.25rem; text-align: end; }
+}
+/* A phone on its side has no height to spare: there the reason keeps a column beside Submit. */
+@media (min-width: 481px) and (max-height: 500px) {
+  .bottomBar { grid-template-columns: minmax(0, max-content) auto minmax(8rem, 1fr); align-items: center; }
+  .reason { grid-column: 3; margin-inline-start: var(--av2-space-4); text-align: start; }
+}
+
 /* Phone: Submit drops to its own row when the navigator and Submit do not fit side by side, so the position
    ("Q 3 of 40") and the flag button keep their words instead of being squeezed (EXAMREAD-0067 H64). A bar that
    fits on one row is unchanged. */
 @media (max-width: 480px) {
   .bottomBar { flex-wrap: wrap; }
+  /* Submit is at the right edge here: the reason grows to the left of it. */
+  .submitGroup { flex: 1 1 auto; justify-content: flex-end; }
+  .reason { order: -1; }
   .compactBar { flex-wrap: wrap; row-gap: var(--av2-space-3); }
 }
 

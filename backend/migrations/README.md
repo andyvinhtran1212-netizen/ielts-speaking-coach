@@ -31,8 +31,8 @@ predate the blocks and are exempt.
 Within your block, take the next number after the highest `present` or `reserved` row in
 [`register.tsv`](register.tsv), add your row (`reserved`, owner = your PR or
 task ID) in the same PR as the file, and change it to `present` when the file
-lands. Do **not** assume the sequence is dense. As of 2026-12-28 the highest is `537`
-(`537` is DB-INDEX-SESSIONS-RESPONSES-1 Mục 1265 / D-1660, two `CONCURRENTLY` lookup indexes `idx_sessions_user_started` and `idx_responses_session` with no outer `BEGIN`, `lock_timeout = '60s'`, `statement_timeout = 0`, INVALID check & postcondition, file only — not applied anywhere; sits above pending `520, 532, 533, 536` not yet on staging; `519` is COMMERCE-RETENTION-GAPS-1 D-336 q6 / #309, `fn_enrollment_order_learner_action` passes `NULL` instead of `p_note` to `fn_enrollment_order_event`; `518` is COURSEACCESS-0055 ENTITLEMENT-END-OF-DAY-VN-1 D-302/D-303/D-406, shared `IMMUTABLE` `fn_entitlement_end_of_day_vn` + `CREATE OR REPLACE` of `fn_enrollment_order_confirm`, `fn_entitlement_admin_grant`, `fn_entitlement_admin_extend` from 384 and `fn_access_code_entitlement_sync` from 511; `516` is COURSELESSON-0064 D-028, `quiz_sessions.course_lesson_id` + `grammar_quiz_start_service` / `grammar_quiz_guard_session` source-lesson tracking; `515` is WRITINGSELF-0106 D-020 `K-D20c`, Writing self-practice schema, fenced submission lease & Asia/Saigon daily quota; `514` is ACCOUNTDATA-0100 H58, erasure also clears ip_hash on the scrubbed /contact messages and a backfill clears it on rows 513 already scrubbed; `513` is ACCOUNTDATA-0100 H07b, erasure also scrubs the address and name of anonymous /contact messages by verified email; `512` is LISTENLEASE-0105, the Listening answer write lease; `511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; `510` is MOCKLRONLY-0104, the mock sitting Writing-not-applicable hotfix; course-give idempotency hotfix is `509`, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
+lands. Do **not** assume the sequence is dense. As of 2026-12-28 the highest is `538`
+(`538` is MOCK-COLLECT-STUCK-AFTER-24H-1 D-1708 / mục 1299, `CREATE OR REPLACE fn_guard_active_player_terminal_mutation()` setting `search_path = pg_catalog, pg_temp` (runs even before 358 is applied) and reading `OLD.sitting_id` only; `537` is DB-INDEX-SESSIONS-RESPONSES-1 Mục 1265 / D-1660, two `CONCURRENTLY` lookup indexes `idx_sessions_user_started` and `idx_responses_session` with no outer `BEGIN`, `lock_timeout = '60s'`, `statement_timeout = 0`, INVALID check & postcondition, file only — not applied anywhere; sits above pending `520, 532, 533` not yet on staging; `536` is PAPER-LIST-READ-LOCK-1 Mục 1185 / D-1545, `CREATE OR REPLACE fn_mock_public_practice_allowed` removing only `PERFORM public.fn_lock_mock_paper(p_skill, p_id)`, file only — not applied anywhere; `519` is COMMERCE-RETENTION-GAPS-1 D-336 q6 / #309, `fn_enrollment_order_learner_action` passes `NULL` instead of `p_note` to `fn_enrollment_order_event`; `518` is COURSEACCESS-0055 ENTITLEMENT-END-OF-DAY-VN-1 D-302/D-303/D-406, shared `IMMUTABLE` `fn_entitlement_end_of_day_vn` + `CREATE OR REPLACE` of `fn_enrollment_order_confirm`, `fn_entitlement_admin_grant`, `fn_entitlement_admin_extend` from 384 and `fn_access_code_entitlement_sync` from 511; `516` is COURSELESSON-0064 D-028, `quiz_sessions.course_lesson_id` + `grammar_quiz_start_service` / `grammar_quiz_guard_session` source-lesson tracking; `515` is WRITINGSELF-0106 D-020 `K-D20c`, Writing self-practice schema, fenced submission lease & Asia/Saigon daily quota; `514` is ACCOUNTDATA-0100 H58, erasure also clears ip_hash on the scrubbed /contact messages and a backfill clears it on rows 513 already scrubbed; `513` is ACCOUNTDATA-0100 H07b, erasure also scrubs the address and name of anonymous /contact messages by verified email; `512` is LISTENLEASE-0105, the Listening answer write lease; `511` is COURSEACCESS-0055 G04-T06, one live access-code grant per course; `510` is MOCKLRONLY-0104, the mock sitting Writing-not-applicable hotfix; course-give idempotency hotfix is `509`, #2693/#2694); `505` is COURSEACCESS-0055 FR-048
 (retention purge RPC, G04-T10b) and `503` is COURSEACCESS-0055 G04-T07
 per-attempt credit settlement (Andy 2026-11-23); 504 and 507 are reserved (506 is COURSELESSON-0064, course lessons); before them `502`
 (COURSEACCESS-0055 G04-T13 pronunciation sample; before it `501`, GRAMMARAUDIT-0019
@@ -42,7 +42,7 @@ band 501+ of the commercialization register); 381 and 382 are reserved for FU-22
 (383, 384, 385, 387, 388, 389 and 502 present; 386 abandoned; Andy,
 2026-11-20, `specs/0055-course-access-credits-enrollment/approval-decision.md`),
 504 is reserved for #2600 and 505 for COURSEACCESS-0055 G04-T10b,
-so the next new migration is `538`. The free numbers below 501 (bands 401–499
+so the next new migration is `539`. The free numbers below 501 (bands 401–499
 and 500) are assigned only by the Leader from the commercialization register;
 the PR that takes one adds its row.
 `383` is `pending_feature course_commerce` (COURSEACCESS-0055 T001, spec label
@@ -1642,3 +1642,15 @@ at an authorised staging→main promotion. Deploy the previous backend before
 running `rollback/359_activation_serialize.sql`; rollback preserves account,
 enrollment and claim data. This PR supplies migration files only; hosted
 application remains blocked pending that design approval.
+
+Migration 538 (`mock_collect_after_24h`, pending feature, D-1708 / mục 1299)
+replaces `public.fn_guard_active_player_terminal_mutation()` (setting
+`search_path = pg_catalog, pg_temp` — runs even before 358 is applied — and `REVOKE ALL ... FROM PUBLIC,
+anon, authenticated`, no `DROP` or trigger changes) so server-side collection
+of a mock Reading/Listening attempt linked by `OLD.sitting_id` can move from
+`in_progress` to `submitted` after its 24h `resume_expires_at` elapses.
+Practice attempts, voided sittings, mismatched links, and attempts trying to
+attach `sitting_id` in the same `UPDATE` remain blocked. Existing stuck
+attempts are not auto-collected; instructors click "Thu lại" after applying.
+File only — apply on staging and production each requires Andy's explicit
+approval. Rollback: `rollback/538_mock_collect_after_24h.sql`.

@@ -244,6 +244,11 @@ def test_cancelled_caller_keeps_its_cpu_slot_until_the_thread_ends():
         assert running["peak"] == limit
         gate.set()
         await asyncio.wait_for(asyncio.gather(*second), 5)
+        # The first threads have no caller left to await them: one can end last.
+        for _ in range(500):
+            if running["done"] == 2 * limit:
+                break
+            await asyncio.sleep(0.01)
         assert running["peak"] == limit
         assert running["done"] == 2 * limit
 

@@ -26,6 +26,13 @@ export type CohortPayload = {
   course_lookup_failed: boolean;
 };
 
+export type CohortBaseline = {
+  name: string;
+  course_id: string | null;
+  code_prefix: string | null;
+  description: string | null;
+};
+
 export type CohortDraft = {
   id: string | null;
   name: string;
@@ -33,6 +40,7 @@ export type CohortDraft = {
   description: string;
   courseId: string;
   error: string;
+  baseline?: CohortBaseline | null;
 };
 
 export type Banner = null | { kind: 'success' | 'error'; text: string };

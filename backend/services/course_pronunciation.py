@@ -15,7 +15,7 @@ import re
 import unicodedata
 from uuid import uuid4
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -34,6 +34,9 @@ MAX_TOTAL_BYTES = 32 * 1024 * 1024
 MAX_CLIP_MS = 28_000
 MAX_BATCH_MS = 28_000
 MAX_SENTENCES_PER_BATCH = 3
+# Azure calls run in parallel with a 90 s timeout; nothing live reaches this age.
+PROCESSING_ABANDONED_AFTER = timedelta(minutes=5)
+ABANDONED_MESSAGE = "Lượt trước chưa chấm xong. Bạn gửi lại nhé, bản thu còn trong máy thì không cần thu lại."
 SENTENCE_GAP_MS = 450
 WEAK_WORD_THRESHOLD = 70.0
 MIN_AUDIBLE_PEAK_DBFS = -60.0
@@ -186,6 +189,8 @@ def get_state(
             or []
         )
         latest = quiz_service._course_rows_for_attempt(all_attempts, attempt_no)[:1]
+        if latest and _is_abandoned(latest[0]):
+            latest = [{**latest[0], "status": "failed", "error_message": ABANDONED_MESSAGE}]
     except Exception as exc:  # noqa: BLE001
         logger.warning("[course-pronunciation] attempt lookup failed: %s", exc)
         raise CoursePronunciationError(500, "Không tải được kết quả phát âm") from exc
@@ -432,6 +437,41 @@ def _existing_by_client(client_id: str, user_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
+class _LostRun(Exception):
+    """A newer run of the same submission took the row over."""
+
+
+def _is_abandoned(row: dict) -> bool:
+    """True when a 'processing' row outlived any live Azure run (deploy, crash, lost failed-write)."""
+    if row.get("status") != "processing" or not row.get("updated_at"):
+        return False
+    try:
+        updated = datetime.fromisoformat(str(row["updated_at"]).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - updated >= PROCESSING_ABANDONED_AFTER
+
+
+async def _finish_completed(
+    row: dict, *, user_id: str, bank_id: str, item: dict
+) -> dict:
+    """Return a saved completed submission and re-run idempotent completion refresh."""
+    public = _public_attempt(row) or {}
+    # Kết quả Azure đã lưu là bất biến. Lỗi cập nhật checklist không được đổi
+    # nó thành một submission `failed` rồi tốn thêm tiền chấm ở lần retry.
+    try:
+        public["course"] = await asyncio.to_thread(lambda: quiz_service.refresh_course_completion(
+            user_id=user_id, bank_id=bank_id, item_id=item["id"],
+        ))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[course-pronunciation] completion refresh failed item=%s: %s",
+                       item.get("id"), exc)
+        public["completion_pending"] = True
+    return public
+
+
 async def submit(
     *, user_id: str, bank_id: str, client_id: str, recordings: list[Recording],
     duration_sec: int = 0, assignment_item_id: str | None = None,
@@ -461,8 +501,8 @@ async def submit(
         if int(existing.get("attempt_no") or 1) != attempt_no:
             raise CoursePronunciationError(409, "Mã lượt nộp thuộc một lượt làm khác")
         if existing.get("status") == "completed":
-            return _public_attempt(existing) or {}
-        if existing.get("status") == "processing":
+            return await _finish_completed(existing, user_id=user_id, bank_id=bank_id, item=item)
+        if existing.get("status") == "processing" and not _is_abandoned(existing):
             raise CoursePronunciationError(409, "Lượt nộp này đang được chấm")
 
     try:
@@ -495,22 +535,22 @@ async def submit(
     }
     try:
         if existing:
-            saved = (
-                (await asyncio.to_thread(lambda: supabase_admin.table("course_pronunciation_submissions")
+            # Compare-and-set: two retries of the same failed or abandoned
+            # client_id must not both spend four Azure calls.
+            claim = (
+                supabase_admin.table("course_pronunciation_submissions")
                 .update(pending)
                 .eq("id", existing["id"])
                 .eq("user_id", user_id)
-                # Compare-and-set: two retries of the same failed client_id must
-                # not both spend four Azure calls.
-                .eq("status", "failed")
-                .execute()))
-                .data
-                or []
+                .eq("status", existing["status"])
             )
+            if existing["status"] == "processing":
+                claim = claim.eq("updated_at", existing["updated_at"])
+            saved = (await asyncio.to_thread(claim.execute)).data or []
             if not saved:
                 raced = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
                 if raced and raced.get("status") == "completed":
-                    return _public_attempt(raced) or {}
+                    return await _finish_completed(raced, user_id=user_id, bank_id=bank_id, item=item)
                 raise CoursePronunciationError(409, "Lượt nộp này đang được chấm")
             saved = saved[0]
         else:
@@ -526,7 +566,7 @@ async def submit(
             raise
         raced = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
         if raced and raced.get("status") == "completed":
-            return _public_attempt(raced) or {}
+            return await _finish_completed(raced, user_id=user_id, bank_id=bank_id, item=item)
         if raced and raced.get("status") == "processing":
             raise CoursePronunciationError(409, "Lượt nộp này đang được chấm") from exc
         raise CoursePronunciationError(500, "Không khởi tạo được lượt chấm") from exc
@@ -577,13 +617,20 @@ async def submit(
             .update(finished)
             .eq("id", saved["id"])
             .eq("user_id", user_id)
+            .eq("status", "processing")
+            .eq("updated_at", saved["updated_at"])
             .execute()))
             .data
             or []
         )
         if not rows:
-            raise RuntimeError("submission update returned no row")
-        public = _public_attempt(rows[0]) or {}
+            raise _LostRun()
+        saved_row = rows[0]
+    except _LostRun:
+        raced = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
+        if raced and raced.get("status") == "completed":
+            return await _finish_completed(raced, user_id=user_id, bank_id=bank_id, item=item)
+        raise CoursePronunciationError(409, "Lượt nộp này đang được chấm") from None
     except Exception as exc:  # noqa: BLE001
         no_speech = isinstance(exc, CoursePronunciationError)
         if no_speech:
@@ -601,21 +648,11 @@ async def submit(
                 "status": "failed",
                 "error_message": error_message,
                 "updated_at": _now(),
-            }).eq("id", saved["id"]).eq("user_id", user_id).execute())
+            }).eq("id", saved["id"]).eq("user_id", user_id).eq("status", "processing").eq("updated_at", saved["updated_at"]).execute())
         except Exception as persist_exc:  # noqa: BLE001
             logger.warning("[course-pronunciation] failed-state write failed: %s", persist_exc)
         if no_speech:
             raise
-        raise CoursePronunciationError(502, "Dịch vụ chấm phát âm tạm thời chưa phản hồi") from exc
+        raise CoursePronunciationError(502, "Máy chấm phát âm chưa phản hồi. Bạn gửi lại sau ít phút") from exc
 
-    # Kết quả Azure đã lưu là bất biến. Lỗi cập nhật checklist không được đổi
-    # nó thành một submission `failed` rồi tốn thêm tiền chấm ở lần retry.
-    try:
-        public["course"] = await asyncio.to_thread(lambda: quiz_service.refresh_course_completion(
-            user_id=user_id, bank_id=bank_id, item_id=item["id"],
-        ))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[course-pronunciation] completion refresh failed item=%s: %s",
-                       item.get("id"), exc)
-        public["completion_pending"] = True
-    return public
+    return await _finish_completed(saved_row, user_id=user_id, bank_id=bank_id, item=item)

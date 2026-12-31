@@ -44,6 +44,7 @@ with ``reason="new_factor_cooloff"``, however fresh the TOTP.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -476,7 +477,11 @@ async def resolve_staff(
     """
     auth_user = await get_user(authorization)
     user_id = auth_user["id"]
-    role = lookup_role(db, user_id) if read_role is None else await alookup_role(read_role, user_id)
+    role = (
+        await asyncio.to_thread(lookup_role, db, user_id)
+        if read_role is None
+        else await alookup_role(read_role, user_id)
+    )
 
     if need == "admin":
         if role != "admin":

@@ -2,6 +2,7 @@ import asyncio
 import logging
 import math
 import os
+import re
 import sys
 from contextlib import asynccontextmanager
 from time import monotonic, perf_counter
@@ -466,6 +467,7 @@ async def access_perm_memo_middleware(request: Request, call_next):
     )
     from services.activation_gate import (
         begin_request_memo as begin_activation_memo,
+        current_memo as current_activation_memo,
         reset_request_memo as reset_activation_memo,
     )
     from services.staff_guard import (
@@ -488,6 +490,9 @@ async def access_perm_memo_middleware(request: Request, call_next):
     # W-03 — same per-request lifetime for the activation gate's memo (verified
     # bearer + confirmed-active ids), so a request never re-verifies its token.
     gate_token = begin_activation_memo()
+    # Keep a reference to this request's memo dict on request.state so outer
+    # exception handlers can read ONLY user.id even after the ContextVar resets.
+    request.state.activation_memo = current_activation_memo()
     # ADMINAAL2-0032 — the staff guard reads the matched route template from
     # this scope and logs at most one would-block warning per request.
     staff_token = begin_staff_guard_request(request.scope)
@@ -589,6 +594,30 @@ from services.forwarded_proto import ForwardedProtoMiddleware
 app.add_middleware(ForwardedProtoMiddleware)
 
 
+def _is_fk_violation(exc: Exception) -> bool:
+    code = getattr(exc, "code", None)
+    return str(code or "") == "23503" or bool(re.search(r"\b23503\b", str(exc)))
+
+
+def _error_log_user_id(request: Request) -> str | None:
+    """Read ONLY the verified user id from the memo dict attached to request.state.
+
+    Never reads the ContextVar (reset before outer exception handlers run),
+    never decodes JWTs or calls Supabase, and never exposes token/email/name.
+    """
+    memo = getattr(getattr(request, "state", None), "activation_memo", None)
+    if not isinstance(memo, dict):
+        return None
+    user = memo.get("user")
+    if not isinstance(user, dict):
+        return None
+    raw_id = user.get("id")
+    if not isinstance(raw_id, str):
+        return None
+    uid = raw_id.strip()
+    return uid or None
+
+
 # ── Sprint 12.3 — fire-and-forget error_logs INSERT ───────────────────
 def _insert_error_log_safely(payload: dict) -> None:
     """Persist a row to error_logs. Never raises — logging cannot
@@ -597,6 +626,14 @@ def _insert_error_log_safely(payload: dict) -> None:
     try:
         supabase_admin.table("error_logs").insert(payload).execute()
     except Exception as e:
+        if "user_id" in payload and _is_fk_violation(e):
+            fallback = {k: v for k, v in payload.items() if k != "user_id"}
+            try:
+                supabase_admin.table("error_logs").insert(fallback).execute()
+                return
+            except Exception as retry_err:
+                logger.error("[error_logs] Background INSERT retry failed: %s", retry_err)
+                return
         logger.error("[error_logs] Background INSERT failed: %s", e)
 
 
@@ -799,6 +836,9 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
             "query":  safe_query,
         },
     }
+    user_id = _error_log_user_id(request)
+    if user_id:
+        payload["user_id"] = user_id
     try:
         now = _unhandled_error_log_clock()
         window = _unhandled_error_log_window
@@ -887,12 +927,20 @@ def _json_safe_numbers(value):
 # turn a validation error into a 500 during response serialization.
 @app.exception_handler(RequestValidationError)
 async def request_validation_handler(request: Request, exc: RequestValidationError):
+    from services.validation_messages import format_validation_message
+    raw_errors = exc.errors()
     errors = [
         {key: error[key] for key in ("loc", "msg", "type") if key in error}
-        for error in exc.errors()
+        for error in raw_errors
     ]
-    return JSONResponse(status_code=422,
-                        content={"detail": _json_safe_numbers(jsonable_encoder(errors))})
+    message = format_validation_message(raw_errors)
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": _json_safe_numbers(jsonable_encoder(errors)),
+            "message": message,
+        },
+    )
 
 
 # ── P0-5 / C-1.3 — sanitize EXPLICIT HTTPExceptions before they reach the client.
@@ -944,6 +992,9 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
                         "handled":     True,
                     },
                 }
+                user_id = _error_log_user_id(request)
+                if user_id:
+                    payload["user_id"] = user_id
                 task = _asyncio.create_task(
                     _asyncio.to_thread(_insert_error_log_safely, payload)
                 )
@@ -1046,7 +1097,12 @@ async def startup_event():
                         background_loops.record_error("writing_reaper", "ReadFailed")
                     else:
                         background_loops.record_ok("writing_reaper")
-                    if res.get("requeued") or res.get("failed"):
+                    if (
+                        res.get("requeued")
+                        or res.get("failed")
+                        or res.get("missing_job_claimed")
+                        or res.get("missing_job_over_24h")
+                    ):
                         logger.info("[writing-reaper] sweep %s", res)
                     if prompt_res.get("failed"):
                         logger.info("[writing-reaper] prompt-analysis sweep %s", prompt_res)
@@ -1280,6 +1336,19 @@ async def shutdown_event():
     io_threads.shutdown_io_executor()
 
 
+def _list_active_topics(part: int | None = None):
+    query = (
+        supabase_admin.table("topics")
+        .select("id, title, category, part")
+        .eq("is_active", True)
+        .order("part")
+        .order("title")
+    )
+    if part is not None:
+        query = query.eq("part", part)
+    return query.execute()
+
+
 @app.get("/topics", dependencies=_ACTIVE_LEARNER)
 async def get_topics(
     part: int | None = None,
@@ -1289,16 +1358,7 @@ async def get_topics(
     await get_supabase_user(authorization)
 
     try:
-        query = (
-            supabase_admin.table("topics")
-            .select("id, title, category, part")
-            .eq("is_active", True)
-            .order("part")
-            .order("title")
-        )
-        if part is not None:
-            query = query.eq("part", part)
-        res = await asyncio.to_thread(query.execute)
+        res = await asyncio.to_thread(_list_active_topics, part)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi khi tải topics: {exc}")
 

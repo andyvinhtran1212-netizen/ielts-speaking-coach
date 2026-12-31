@@ -11,9 +11,12 @@ from fastapi import HTTPException
 
 from services import advanced_vocab_service as service
 from services import private_content
+from tests.advanced_vocab_samples import EDITORIAL_NOTE, LESSON_IDS, _sample_package, sample_lessons  # noqa: F401
 from tests.private_content_samples import sample_store
 
-LESSON_IDS = tuple(f"ADV-T{number:02d}" for number in range(1, 31))
+# The rules every real lesson must meet run in scripts/private_content_rules.py
+# against the private content folder; the tests here use invented lessons.
+pytestmark = pytest.mark.usefixtures("sample_lessons")
 
 
 class _Query:
@@ -60,60 +63,6 @@ class _Admin:
 
 def _lesson() -> dict:
     return service.load_lesson("ADV-T01")
-
-
-def test_core30_catalog_has_complete_authored_sections_and_reference_boundaries():
-    lessons = [service.load_lesson(lesson_id) for lesson_id in LESSON_IDS]
-    manifest = json.loads(
-        private_content.store.read_bytes(f"{service._CONTENT_ROOT}/core30-manifest.json")
-    )
-
-    assert manifest["source_package_version"] == "v6-t11-map-locked"
-    assert [lesson["lesson_id"] for lesson in lessons] == list(LESSON_IDS)
-    assert sum(len(lesson["vocabulary"]) for lesson in lessons) == 720
-    assert sum(len(lesson["adaptive_quiz"]["items"]) for lesson in lessons) == 8090
-    assert sum(len(next(row for row in lesson["activities"]
-                        if row["activity_type"] == "reading_lab")["content"]["questions"])
-               for lesson in lessons) == 407
-    assert sum(len(next(row for row in lesson["activities"]
-                        if row["activity_type"] == "listening_lab")["content"]["questions"])
-               for lesson in lessons) == 180
-    for lesson in lessons:
-        activities = {row["activity_type"]: row for row in lesson["activities"]}
-        assert len(lesson["vocabulary"]) == 24
-        assert all(word["common_error"] for word in lesson["vocabulary"])
-        assert all((word.get("audio_provenance") or {}).get("engine") == "kokoro"
-                   for word in lesson["vocabulary"])
-        assert len(activities["reading_lab"]["content"]["questions"]) in (13, 14)
-        assert len(activities["listening_lab"]["content"]["questions"]) == 6
-        assert activities["writing_reference"]["submittable"] is False
-        assert activities["writing_reference"]["grading_policy"] == "none"
-        assert activities["speaking_practice"]["graded_by_default"] is False
-
-
-def test_core30_reading_listening_keys_are_complete_and_unambiguous():
-    for lesson_id in LESSON_IDS:
-        lesson = service.load_lesson(lesson_id)
-        activities = {row["activity_type"]: row for row in lesson["activities"]}
-        for activity_type in ("reading_lab", "listening_lab"):
-            content = activities[activity_type]["content"]
-            qids = [str(row["question_number"]) for row in content["questions"]]
-            assert len(qids) == len(set(qids))
-            assert set(content["solutions"]) == set(qids)
-            assert all(solution.get("answer") not in (None, "")
-                       for solution in content["solutions"].values())
-
-
-def test_core30_writing_has_both_reference_tasks_and_task1_illustrations():
-    for lesson_id in LESSON_IDS:
-        lesson = service.load_lesson(lesson_id)
-        writing = next(row for row in lesson["activities"]
-                       if row["activity_type"] == "writing_reference")
-        tasks = writing["content"]["tasks"]
-        assert set(tasks) == {"task_1", "task_2"}
-        assert len(tasks["task_1"]["illustrations"]) == 2
-        assert len(tasks["task_1"]["model_answers"]) == 2
-        assert len(tasks["task_2"]["model_answers"]) == 2
 
 
 def test_core30_controlled_rewrite_has_20_prompts_and_delayed_solutions():
@@ -770,7 +719,7 @@ def test_all_core_practice_questions_hide_target_metadata_before_answer():
                 if authored.get("input") == "text":
                     text_questions += 1
                     assert str(authored["accept"][0]).casefold() not in public["prompt"].casefold()
-    assert text_questions == 720
+    assert text_questions == 24 * len(LESSON_IDS)
 
 
 def test_learner_progress_uses_the_same_opaque_ids_after_reload():
@@ -1005,11 +954,10 @@ def test_activity_lookup_ignores_malformed_non_object_rows():
     }
 
 
-@pytest.mark.parametrize("lesson_id", ["ADV-T22", "ADV-T23"])
 def test_learner_reading_projection_strips_source_and_correction_evidence(
-    monkeypatch, lesson_id,
+    monkeypatch,
 ):
-    lesson = deepcopy(service.load_lesson(lesson_id))
+    lesson = deepcopy(service.load_lesson("ADV-T22"))
     authored_reading = service._activity(lesson, "reading_lab")["content"]
     authored_reading["answer_key"] = {"1": "private"}
     authored_reading["private_support"] = "private"
@@ -1052,12 +1000,8 @@ def test_learner_reading_projection_strips_source_and_correction_evidence(
     assert set().union(*(question.keys() for question in reading["questions"])) == {
         "question_number", "question_type", "stem", "options",
     }
-    if lesson_id == "ADV-T23":
-        assert "Master Answer Key" not in serialized
-        assert "Vocabulary Profile" not in serialized
-        assert "Quality Checks" not in serialized
-        assert "3Y (1, 4, 5)" not in serialized
-        assert "Answer key (Task A)" not in serialized
+    assert "Master Answer Key" not in serialized
+    assert EDITORIAL_NOTE not in serialized
     authored = service._answer_rows(
         service._activity(lesson, "reading_lab")["content"],
     )
@@ -1104,58 +1048,13 @@ def test_learner_listening_projection_whitelists_top_and_nested_questions(
     assert "private" not in serialized
 
 
-def test_core30_learner_reading_material_stops_before_editorial_appendices():
-    forbidden = re.compile(
-        r"master\s+answer\s+key|answer\s+key|vocabulary\s+profile|"
-        r"quality\s+checks?|supplement\b|\b\d+[YNT]\s*\(",
-        flags=re.IGNORECASE,
-    )
-    for lesson_id in LESSON_IDS:
-        lesson = service.load_lesson(lesson_id)
-        content = service._activity(lesson, "reading_lab")["content"]
-        safe = service._safe_reading_material(content.get("question_material"))
-        assert not forbidden.search("\n".join(safe)), lesson_id
+@pytest.mark.parametrize("heading", [
+    "Master Answer Key", "ANSWER KEY (Task A)", "Vocabulary Profile", "Quality Checks", "Supplement 2", "Editorial",
+])
+def test_learner_reading_material_stops_before_editorial_appendices(heading):
+    material = ["Questions 1-3", "The answer key idea is in paragraph B.", heading, "1Y (invented)"]
 
-
-def test_core30_assets_exist_for_every_card_and_core_media():
-    frontend = Path(__file__).resolve().parents[2] / "frontend" / "public"
-    for lesson_id in LESSON_IDS:
-        lesson = service.load_lesson(lesson_id)
-        checksum = lesson["provenance"]["content_checksum"]
-        for word in lesson["vocabulary"]:
-            for key in ("audio_headword", "audio_example"):
-                url = service._asset_url(lesson_id, word[key], checksum)
-                assert url and (frontend / url.lstrip("/")).is_file()
-                assert f"/versions/{lesson_id}/{checksum}/" in url
-        version_root = (frontend / "assets" / "advanced-vocab" / "versions"
-                        / lesson_id / checksum)
-        assert (version_root
-                / "listening" / "full_test.mp3").is_file()
-        listening = next(row for row in lesson["activities"]
-                         if row["activity_type"] == "listening_lab")["content"]
-        for section in listening.get("sections") or []:
-            if section.get("figure"):
-                assert (version_root
-                        / "listening" / Path(section["figure"]).name).is_file()
-        for ref in lesson["media"]["wt1_illustrations"]:
-            assert (version_root
-                    / "writing" / Path(ref).name).is_file()
-
-
-def test_core30_deploy_manifest_matches_runtime_content():
-    manifest = (Path(__file__).resolve().parents[1] / "content"
-                / "advanced_vocab" / "core30-manifest.json")
-    payload = json.loads(manifest.read_text(encoding="utf-8"))
-
-    assert payload["lesson_count"] == 30
-    assert [row["lesson_id"] for row in payload["lessons"]] == list(LESSON_IDS)
-    assert sum(row["asset_count"] for row in payload["lessons"]) == 1524
-    for row in payload["lessons"]:
-        lesson = service.load_lesson(row["lesson_id"])
-        assert row["content_checksum"] == lesson["provenance"]["content_checksum"]
-        frozen = service.load_lesson(row["lesson_id"], row["content_checksum"])
-        assert frozen == lesson
-        assert 49 <= row["asset_count"] <= 52
+    assert service._safe_reading_material(material) == material[:2]
 
 
 def test_finalizer_is_atomic_and_overall_score_is_null():

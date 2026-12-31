@@ -267,8 +267,8 @@ def ensure_enabled() -> None:
     if not getattr(settings, "SENTENCE_LAB_ENABLED", True) or not prompt_configured():
         from fastapi import HTTPException
         raise HTTPException(503, {
-            "message": "Bài viết câu đang tạm dừng chấm. Bài của em vẫn còn "
-                       "nguyên — quay lại sau nhé.",
+            "error_code": "sentence_lab_paused",
+            "message": "Phần chấm bài viết câu đang tạm dừng. Bạn quay lại sau nhé.",
             "work_saved": True, "paused": True,
         })
 

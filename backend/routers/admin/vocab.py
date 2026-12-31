@@ -950,6 +950,7 @@ def _backfill_run(job_id: str, limit: int) -> None:
     empty columns.  Runs synchronously inside FastAPI's BG worker — no
     asyncio dependencies, all Supabase calls are blocking.
     """
+    from services.rate_limit import PaidAIQuotaRefused
     from services.vocab_enrichment import enrich_vocabulary_batch, VocabEnrichmentError
 
     try:
@@ -981,6 +982,9 @@ def _backfill_run(job_id: str, limit: int) -> None:
         enrichments = enrich_vocabulary_batch(unique_words)
     except VocabEnrichmentError as e:
         logger.error("[backfill %s] all chunks failed: %s", job_id, e)
+        return
+    except PaidAIQuotaRefused:
+        logger.warning("[backfill %s] stopped: AI_KILL_SWITCH is on, no row changed", job_id)
         return
 
     enrich_map = {e["headword"].lower(): e for e in enrichments}
@@ -1442,7 +1446,7 @@ async def admin_list_d1_questions(
                 q = q.eq("is_active", False)
             if user_id:
                 q = q.eq("user_id", user_id)
-            q = q.order("created_at", desc=True).range(offset, offset + limit - 1)
+            q = q.order("created_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1)
             res = q.execute()
         except Exception as exc:
             logger.error("[admin] d1 list failed: %s", exc)
@@ -1599,7 +1603,7 @@ async def admin_list_lemma_overrides(
             )
             if search:
                 q = q.ilike("original_word", f"{search.strip().lower()}%")
-            q = q.order("created_at", desc=True).range(offset, offset + limit - 1)
+            q = q.order("created_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1)
             res = q.execute()
         except Exception as exc:
             logger.error("[admin] lemma overrides list failed: %s", exc)

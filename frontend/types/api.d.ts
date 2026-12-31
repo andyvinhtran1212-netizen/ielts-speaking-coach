@@ -6939,6 +6939,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/writing/self-practice/unfinished-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Writing Self Practice Unfinished Drafts */
+        get: operations["list_writing_self_practice_unfinished_drafts_api_writing_self_practice_unfinished_drafts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/writing/self-practice/eligibility": {
         parameters: {
             query?: never;
@@ -16323,6 +16340,10 @@ export interface components {
             entitlement_starts_at?: string | null;
             /** Entitlement Expires At */
             entitlement_expires_at?: string | null;
+            /** Entitlement Revoked At */
+            entitlement_revoked_at?: string | null;
+            /** Entitlement Revoke Reason */
+            entitlement_revoke_reason?: string | null;
             /** Credits Granted */
             credits_granted?: number | null;
             transfer?: components["schemas"]["AdminOrderTransfer"] | null;
@@ -16340,6 +16361,12 @@ export interface components {
              * @default false
              */
             emails_lookup_failed: boolean;
+            refund_check?: components["schemas"]["AdminOrderRefundCheck"] | null;
+            /**
+             * Refund Check Lookup Failed
+             * @default false
+             */
+            refund_check_lookup_failed: boolean;
         };
         /** AdminEnrollmentOrdersTodaySummary */
         AdminEnrollmentOrdersTodaySummary: {
@@ -16886,6 +16913,96 @@ export interface components {
             title?: string | null;
             /** Short Title */
             short_title?: string | null;
+        };
+        /** AdminOrderRefundCheck */
+        AdminOrderRefundCheck: {
+            /** Anchor At */
+            anchor_at?: string | null;
+            /**
+             * Anchor Source
+             * @default confirmed_at
+             * @enum {string}
+             */
+            anchor_source: "confirmed_at" | "entitlement_starts_at";
+            /** Anchor Vn Date */
+            anchor_vn_date?: string | null;
+            /**
+             * Renewal Starts Later
+             * @default false
+             */
+            renewal_starts_later: boolean;
+            /** Deadline At */
+            deadline_at?: string | null;
+            /** Deadline Vn Date */
+            deadline_vn_date?: string | null;
+            /**
+             * Past Deadline
+             * @default false
+             */
+            past_deadline: boolean;
+            /** Received Vnd */
+            received_vnd?: number | null;
+            /**
+             * Received Vnd Missing
+             * @default false
+             */
+            received_vnd_missing: boolean;
+            entitlement?: components["schemas"]["AdminOrderRefundEntitlement"] | null;
+            /**
+             * Entitlement Lookup Failed
+             * @default false
+             */
+            entitlement_lookup_failed: boolean;
+            /**
+             * First Submission Status
+             * @enum {string}
+             */
+            first_submission_status: "found" | "none" | "needs_manual_review" | "unavailable";
+            /** First Submission At */
+            first_submission_at?: string | null;
+            /** First Submission Source */
+            first_submission_source?: ("writing" | "speaking") | null;
+            writing: components["schemas"]["AdminOrderRefundSourceStatus"];
+            speaking: components["schemas"]["AdminOrderRefundSourceStatus"];
+            ai_usage_logs: components["schemas"]["AdminOrderRefundSourceStatus"];
+            course_writing: components["schemas"]["AdminOrderRefundSourceStatus"];
+            course_pronunciation: components["schemas"]["AdminOrderRefundSourceStatus"];
+            /**
+             * Course Activity Note
+             * @default người bán tự quyết
+             */
+            course_activity_note: string;
+        };
+        /** AdminOrderRefundEntitlement */
+        AdminOrderRefundEntitlement: {
+            /** Id */
+            id: string;
+            /** Status */
+            status?: string | null;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Renews Entitlement Id */
+            renews_entitlement_id?: string | null;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /** Revoke Reason */
+            revoke_reason?: string | null;
+        };
+        /** AdminOrderRefundSourceStatus */
+        AdminOrderRefundSourceStatus: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "error";
+            /** Count */
+            count?: number | null;
+            /** First At */
+            first_at?: string | null;
+            /** Error */
+            error?: string | null;
         };
         /** AdminOrderTransfer */
         AdminOrderTransfer: {
@@ -17625,6 +17742,16 @@ export interface components {
              * @default 0
              */
             duration_sec: number;
+        };
+        /**
+         * AgreedClose
+         * @description An open attempt the learner agreed to close, as the page showed it.
+         */
+        AgreedClose: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Answered */
+            answered: number;
         };
         /** AiChainStepOut */
         AiChainStepOut: {
@@ -23527,6 +23654,18 @@ export interface components {
             attachments?: components["schemas"]["Attachment"][] | null;
             /** Is Published */
             is_published?: boolean | null;
+            /**
+             * Expected Body Md
+             * @description Mục 1260: bản body_md lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_body_md?: string | null;
+            /**
+             * Expected Attachments
+             * @description Mục 1260: bản attachments lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_attachments?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /** LessonState */
         LessonState: {
@@ -26667,6 +26806,8 @@ export interface components {
             created_at?: string | null;
             /** User Best Score */
             user_best_score?: number | null;
+            /** User Best Total */
+            user_best_total?: number | null;
             /**
              * User Attempt Count
              * @default 0
@@ -27441,6 +27582,29 @@ export interface components {
              */
             replayed: boolean;
             quota: components["schemas"]["SelfPracticeQuotaOut"];
+        };
+        /** SelfPracticeUnfinishedDraftOut */
+        SelfPracticeUnfinishedDraftOut: {
+            /** Session Id */
+            session_id: string;
+            /** Draft Text */
+            draft_text: string;
+            /** Word Count */
+            word_count: number;
+            /** Updated At */
+            updated_at?: string | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "prompt_withdrawn" | "access_ended";
+            /** Prompt Title */
+            prompt_title?: string | null;
+        };
+        /** SelfPracticeUnfinishedDraftsOut */
+        SelfPracticeUnfinishedDraftsOut: {
+            /** Drafts */
+            drafts?: components["schemas"]["SelfPracticeUnfinishedDraftOut"][];
         };
         /** SessionAudioUrl */
         SessionAudioUrl: {
@@ -29026,6 +29190,8 @@ export interface components {
             id: string;
             /** Title */
             title: string;
+            /** Kind */
+            kind?: string | null;
         };
         /** StarterCandidateList */
         StarterCandidateList: {
@@ -29056,6 +29222,8 @@ export interface components {
             } | null;
             /** Title */
             title: string | null;
+            /** Kind */
+            kind?: string | null;
             /** Available */
             available: boolean | null;
         };
@@ -30459,6 +30627,8 @@ export interface components {
             at_least: boolean;
             /** Ai Failed */
             ai_failed?: number | null;
+            /** Mock */
+            mock?: number | null;
         };
         /** WritingSampleList */
         WritingSampleList: {
@@ -30592,6 +30762,8 @@ export interface components {
             /** Mock Sitting Id */
             mock_sitting_id?: string | null;
             blackeye_binding?: components["schemas"]["BlackEyeLearnerBinding"] | null;
+            /** Agreed To Close */
+            agreed_to_close?: components["schemas"]["AgreedClose"][] | null;
         };
         /** _ReadingAttemptRendererAffinityRequest */
         _ReadingAttemptRendererAffinityRequest: {
@@ -30616,6 +30788,8 @@ export interface components {
             purpose?: ("practice" | "assigned_practice" | "mock_delivery") | null;
             /** Mock Sitting Id */
             mock_sitting_id?: string | null;
+            /** Agreed To Close */
+            agreed_to_close?: components["schemas"]["AgreedClose"][] | null;
         };
         /** _SeenAdminGoal */
         _SeenAdminGoal: {
@@ -43429,6 +43603,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_writing_self_practice_unfinished_drafts_api_writing_self_practice_unfinished_drafts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeUnfinishedDraftsOut"];
                 };
             };
             /** @description Validation Error */

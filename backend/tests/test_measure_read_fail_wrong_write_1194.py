@@ -58,10 +58,10 @@ def test_real_anchors_1191_and_1192_detected_on_41e5cf401():
     assert anchors
     labels_1191 = [r.label for r in anchors if "1191" in r.route]
     labels_1192 = [r.label for r in anchors if "1192" in r.route]
-    # On pinned 41e5cf401, both 1191 (wrong write / 500 after write) and 1192
-    # (silent downgrade to standard) MUST be caught!
+    # 1191 (wrong write / 500 after write) is still caught. 1192 used to downgrade the
+    # tier silently; since its fix the failed read is refused and nothing is written.
     assert any(lbl in (m1194.LABEL_WRONG_WRITE_OK, m1194.LABEL_ERR_AFTER_WRITE) for lbl in labels_1191), anchors
-    assert labels_1192 == [m1194.LABEL_WRONG_WRITE_OK], anchors
+    assert labels_1192 == [m1194.LABEL_CLEAN_REJECT], anchors
 
 
 def test_classifier_covers_auxiliary_clean_reject_stuck_and_needs_pg():

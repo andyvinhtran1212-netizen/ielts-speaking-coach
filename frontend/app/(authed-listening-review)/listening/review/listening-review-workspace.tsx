@@ -461,9 +461,11 @@ function TranscriptPane({ sections, activeSection, activeAnchor, onSection, pane
   const v2 = useReviewV2().enabled;
   const [unfolded, setUnfolded] = useState(false);
   useEffect(() => { if (!retrying) setUnfolded(false); }, [retrying]);
-  const paragraphs = useMemo(() => listeningTranscriptParagraphs(
-    retrying ? listeningHideQuestionMarkers(section?.transcript) : section?.transcript,
-  ), [retrying, section?.transcript]);
+  const paragraphs = useMemo(() => {
+    // A pack without a full transcript keeps its extracts inside code fences.
+    const raw = String(section?.transcript ?? '').replace(/```/g, '');
+    return listeningTranscriptParagraphs(retrying ? listeningHideQuestionMarkers(raw) : raw);
+  }, [retrying, section?.transcript]);
   const folded = retrying && !unfolded;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   // Before the anchor effect: a located line then scrolls from the top.

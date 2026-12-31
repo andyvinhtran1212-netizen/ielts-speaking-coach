@@ -46,6 +46,7 @@ export async function flushListeningCoordinatorForHandover(coordinator) {
  *   reloadFromServer: () => Promise<unknown>,
  *   onChange?: (snapshot: { state: ListeningTabState, refused: boolean }) => void,
  *   onFirstReadOnly?: () => void,
+ *   onOtherTabUnsaved?: (unsaved: boolean) => void,
  *   locks?: { request: Function } | null,
  *   channelFactory?: ((name: string) => { postMessage(m: any): void, close(): void, onmessage: ((e: { data: any }) => void) | null }) | null,
  *   storage?: Storage | null,
@@ -61,6 +62,7 @@ export function createListeningTabGuardController(options) {
     reloadFromServer,
     onChange = () => {},
     onFirstReadOnly = () => {},
+    onOtherTabUnsaved = () => {},
     locks = null,
     channelFactory = null,
     storage = null,
@@ -111,6 +113,8 @@ export function createListeningTabGuardController(options) {
       refused = true;
       notify();
     },
+    // Not through `onChange`: its listener runs the "lost the right" step for `stuck`.
+    onOtherTabUnsaved,
     locks,
     channelFactory,
     storage,
