@@ -152,6 +152,38 @@ def test_reimport_blank_published_and_order_treated_as_missing():
     assert res.json()["parsed_data"]["display_order"] == 7
 
 
+@pytest.mark.parametrize("blank", ["", '""', "''", '"   "', '"\\t"'])
+def test_reimport_blank_order_keeps_the_live_order_in_preview_and_save(blank):
+    db = _FakeTipsDB([{"id": "tip-1", "slug": "live-tip", "published": True, "display_order": 7}])
+    md = _md(f"display_order: {blank}\n")
+
+    dry = _upload(db, md, dry_run=True).json()
+    assert dry["validation_errors"] == []
+    assert dry["parsed_data"]["display_order"] == 7
+
+    saved = _upload(db, md, dry_run=False).json()
+    assert saved["action"] == "updated"
+    assert saved["parsed_data"]["display_order"] == 7
+    assert "display_order" not in db.writes[0][1]
+
+
+@pytest.mark.parametrize("zero", ["0", '"0"'])
+def test_reimport_written_zero_still_sets_zero(zero):
+    db = _FakeTipsDB([{"id": "tip-1", "slug": "live-tip", "published": True, "display_order": 7}])
+    md = _md(f"display_order: {zero}\n")
+
+    assert _upload(db, md, dry_run=True).json()["parsed_data"]["display_order"] == 0
+    assert _upload(db, md, dry_run=False).json()["parsed_data"]["display_order"] == 0
+    assert db.writes[0][1]["display_order"] == 0
+
+
+def test_import_blank_order_on_a_new_tip_is_zero():
+    db = _FakeTipsDB([])
+    saved = _upload(db, _md('display_order: ""\n', slug="new-tip"), dry_run=False).json()
+    assert saved["action"] == "created"
+    assert db.writes[0][1]["display_order"] == 0
+
+
 def test_reimport_explicit_true_false_and_zero():
     db = _FakeTipsDB([{"id": "tip-4", "slug": "live-tip", "published": False, "display_order": 7}])
     r_open = _upload(db, _md("published: true\n"), dry_run=False)

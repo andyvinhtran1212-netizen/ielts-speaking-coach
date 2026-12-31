@@ -230,8 +230,7 @@ def _display_order_error(fm: dict) -> list[dict]:
     if isinstance(value, int):
         return []
     if isinstance(value, str):
-        stripped = value.strip()
-        if not stripped or re.fullmatch(r"-?\d+", stripped):
+        if re.fullmatch(r"-?\d+", value.strip()):
             return []
     return [{"field": "display_order", "message":
              f"display_order phải là số nguyên; nhận {value!r}."}]
@@ -241,6 +240,12 @@ def parse_markdown_with_frontmatter(text: str) -> ParsedContent:
     """Split frontmatter + body, then route type-specific keys into
     type_data. Raises FrontmatterError when no frontmatter block exists."""
     fm, body = _split_frontmatter(text)
+
+    # `display_order: ""` means "left blank", like a bare `display_order:`. Settled
+    # here so preview, update payload and coercion cannot read it as an explicit 0.
+    order = fm.get("display_order")
+    if isinstance(order, str) and not order.strip():
+        fm["display_order"] = None
 
     type_data = {k: fm[k] for k in _TYPE_KEYS if k in fm}
 
