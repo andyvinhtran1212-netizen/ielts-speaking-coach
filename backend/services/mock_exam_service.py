@@ -7111,9 +7111,10 @@ def _legacy_roster(exam: dict) -> Optional[dict]:
     cohort_id = exam.get("cohort_id")
     if not cohort_id:
         return None                      # unknowable — not "nobody"
-    rows = supabase_admin.table("students").select("id, user_id, full_name").eq(
-        "cohort_id", str(cohort_id),
-    ).execute().data or []
+    from services import class_membership_service
+    rows = class_membership_service.active_students_for_cohort(
+        supabase_admin, str(cohort_id), "id, user_id, full_name",
+    )
     out: dict = {}
     for r in rows:
         uid = r.get("user_id")

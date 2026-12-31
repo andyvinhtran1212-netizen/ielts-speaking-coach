@@ -1336,6 +1336,19 @@ async def shutdown_event():
     io_threads.shutdown_io_executor()
 
 
+def _list_active_topics(part: int | None = None):
+    query = (
+        supabase_admin.table("topics")
+        .select("id, title, category, part")
+        .eq("is_active", True)
+        .order("part")
+        .order("title")
+    )
+    if part is not None:
+        query = query.eq("part", part)
+    return query.execute()
+
+
 @app.get("/topics", dependencies=_ACTIVE_LEARNER)
 async def get_topics(
     part: int | None = None,
@@ -1345,16 +1358,7 @@ async def get_topics(
     await get_supabase_user(authorization)
 
     try:
-        query = (
-            supabase_admin.table("topics")
-            .select("id, title, category, part")
-            .eq("is_active", True)
-            .order("part")
-            .order("title")
-        )
-        if part is not None:
-            query = query.eq("part", part)
-        res = await asyncio.to_thread(query.execute)
+        res = await asyncio.to_thread(_list_active_topics, part)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi khi tải topics: {exc}")
 

@@ -76,23 +76,27 @@ def _day_response(day_number: int, user_id: str):
 async def open_source_study(body: ListeningSourceStudyRequest, day_number: int = Path(ge=1, le=80),
                             authorization: str | None = Header(default=None)):
     await get_supabase_user(authorization)
-    package, lessons = _context(day_number)
+    package, lessons = await run_in_threadpool(_context, day_number)
     return service.study_response(lessons[0], body.block_ids, _sign, manifest_sha256=package.get("manifest_sha256"))
+
+
+def _sign_urls_batch(paths: list[str]) -> dict[str, str | None]:
+    try:
+        rows = supabase_admin.storage.from_(settings.LISTENING_AUDIO_BUCKET).create_signed_urls(paths, 7200)
+        allowed = set(paths)
+        return {row["path"]: row.get("signedURL") or row.get("signedUrl") for row in rows
+                if row.get("path") in allowed and not row.get("error")}
+    except Exception:
+        return {}
 
 
 @router.get("/80-days/days/{day_number}/audio", response_model=SourceAudioResponse)
 async def get_source_audio(day_number: int = Path(ge=1, le=80), authorization: str | None = Header(default=None)):
     from services.listening_source_audio import audio_response
     await get_supabase_user(authorization)
-    package, lessons = _context(day_number)
+    package, lessons = await run_in_threadpool(_context, day_number)
     paths = []
     audio_response(package, lessons[0], lambda path: paths.append(path))
     unique = list(dict.fromkeys(paths))
-    try:
-        rows = supabase_admin.storage.from_(settings.LISTENING_AUDIO_BUCKET).create_signed_urls(unique, 7200)
-        allowed = set(unique)
-        signed = {row["path"]: row.get("signedURL") or row.get("signedUrl") for row in rows
-                  if row.get("path") in allowed and not row.get("error")}
-    except Exception:
-        signed = {}
+    signed = await run_in_threadpool(_sign_urls_batch, unique)
     return audio_response(package, lessons[0], lambda path: signed.get(path))

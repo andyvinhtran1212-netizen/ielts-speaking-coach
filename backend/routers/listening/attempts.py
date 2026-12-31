@@ -286,15 +286,8 @@ def _admin_list_listening_attempts_sync(
     }
 
 
-@admin_router.get("/attempts/{attempt_id}", response_model=AdminListeningAttemptDetailResponse)
-async def admin_get_listening_attempt(
-    attempt_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Admin: chi tiết 1 lượt làm bài — per-question grading_details (học viên trả
-    lời gì, đáp án, trap caught/missed) + trap_analytics + band ước lượng."""
-    await require_admin(authorization)
-    await run_in_threadpool(blackeye.guard_generic_target, supabase_admin, attempt_id=attempt_id)
+def _admin_get_listening_attempt_sync(attempt_id: str) -> dict:
+    blackeye.guard_generic_target(supabase_admin, attempt_id=attempt_id)
     res = (supabase_admin.table("listening_test_attempts").select("*")
            .eq("id", attempt_id).limit(1).execute())
     if not res.data:
@@ -312,6 +305,17 @@ async def admin_get_listening_attempt(
     out["association_lookup_failed"] = bool(lookup_failures)
     out["association_lookup_failures"] = sorted(lookup_failures)
     return out
+
+
+@admin_router.get("/attempts/{attempt_id}", response_model=AdminListeningAttemptDetailResponse)
+async def admin_get_listening_attempt(
+    attempt_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Admin: chi tiết 1 lượt làm bài — per-question grading_details (học viên trả
+    lời gì, đáp án, trap caught/missed) + trap_analytics + band ước lượng."""
+    await require_admin(authorization)
+    return await run_in_threadpool(_admin_get_listening_attempt_sync, attempt_id)
 
 
 def _get_in_progress_listening_attempt_sync(

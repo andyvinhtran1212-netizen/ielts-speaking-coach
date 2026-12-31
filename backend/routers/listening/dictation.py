@@ -1761,15 +1761,7 @@ def _admin_dictation_reports_aggregate_sync(
     }
 
 
-@admin_router.get("/dictation-reports/{session_id}", response_model=AdminDictationReportDetailResponse,
-                  response_model_exclude_unset=True,
-                  responses={503: {"model": DictationPolicyErrorResponse}})
-async def admin_get_dictation_report(
-    session_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Admin: one session's full report (per-sentence detail + trends)."""
-    await require_admin(authorization)
+def _admin_get_dictation_report_sync(session_id: str) -> dict:
     res = (supabase_admin.table("dictation_sessions").select("*")
            .eq("id", session_id).limit(1).execute())
     if not res.data:
@@ -1785,3 +1777,15 @@ async def admin_get_dictation_report(
     row["association_lookup_failed"] = bool(lookup_failures)
     row["association_lookup_failures"] = sorted(lookup_failures)
     return row
+
+
+@admin_router.get("/dictation-reports/{session_id}", response_model=AdminDictationReportDetailResponse,
+                  response_model_exclude_unset=True,
+                  responses={503: {"model": DictationPolicyErrorResponse}})
+async def admin_get_dictation_report(
+    session_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Admin: one session's full report (per-sentence detail + trends)."""
+    await require_admin(authorization)
+    return await run_in_threadpool(_admin_get_dictation_report_sync, session_id)
