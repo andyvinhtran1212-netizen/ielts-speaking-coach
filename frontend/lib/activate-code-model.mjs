@@ -17,6 +17,7 @@ export const ACTIVATE_MESSAGES = Object.freeze({
   sixDigits: 'Đây có vẻ là mã đăng nhập 6 số.',
   invalidChars: 'Mã kích hoạt chỉ gồm chữ cái, số và dấu gạch ngang (tối đa 32 ký tự).',
   rateLimited: 'Bạn thử hơi nhiều lần. Đợi một lúc rồi thử lại',
+  previewUnavailable: 'Chưa kiểm tra được mã. Vui lòng thử lại sau ít phút.',
   unavailable: 'Chưa kiểm tra được lượt kích hoạt. Mã CHƯA được sử dụng — vui lòng thử lại sau ít phút.',
   uncertain: 'Mã có thể đã mở. Xem ở trang Tài khoản trước khi thử lại',
   promoteIncomplete: 'Mã đã được kích hoạt cho tài khoản này nhưng chưa cấp được quyền giảng viên — vui lòng liên hệ admin kèm mã tham chiếu.',

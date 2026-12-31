@@ -410,11 +410,15 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
         return;
       }
       setPreview(null);
+      if (parsed.kind === 'unavailable' || parsed.kind === 'uncertain') {
+        setFeedback({ kind: 'error', text: ACTIVATE_MESSAGES.previewUnavailable });
+        return;
+      }
       applyParsedError(parsed, checked.code);
     } catch {
       if (disposedRef.current || seq !== reqSeqRef.current) return;
       setPreview(null);
-      setFeedback({ kind: 'error', text: ACTIVATE_MESSAGES.unavailable });
+      setFeedback({ kind: 'error', text: ACTIVATE_MESSAGES.previewUnavailable });
     } finally {
       if (!disposedRef.current && seq === reqSeqRef.current) {
         inFlightRef.current = false;

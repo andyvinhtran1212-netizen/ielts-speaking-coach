@@ -7,6 +7,7 @@ export const ACTIVATE_MESSAGES: Readonly<{
   sixDigits: string;
   invalidChars: string;
   rateLimited: string;
+  previewUnavailable: string;
   unavailable: string;
   uncertain: string;
   promoteIncomplete: string;

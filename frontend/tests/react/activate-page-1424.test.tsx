@@ -571,6 +571,69 @@ describe('ActivateBehavior (1424 / D-1902)', () => {
     expect(input.value).toBe('ABCD-1234-EF56');
   });
 
+  it('uses neutral preview error copy (never "CHƯA được sử dụng") after confirm 200 + /auth/me 503', async () => {
+    installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+    let meCalls = 0;
+    let previewCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        meCalls += 1;
+        if (meCalls === 2) return jsonResponse(503, { detail: 'down' });
+        return jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: false, onboarding_completed: false });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        previewCalls += 1;
+        if (previewCalls === 1) return jsonResponse(200, { ok: true, grants: { course_label: 'C1' } });
+        return jsonResponse(503, { detail: { error_code: 'activation_unavailable', message: 'down' } });
+      }
+      if (String(url).includes('/auth/activate')) {
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'PV53-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận mở khoá' }));
+    await screen.findByRole('button', { name: 'Thử lại làm mới hồ sơ' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(ACTIVATE_MESSAGES.previewUnavailable);
+    expect(alert.textContent).not.toContain('CHƯA được sử dụng');
+  });
+
+  it('uses neutral preview error copy (never "CHƯA được sử dụng") after lost confirm reply + reconcile failure', async () => {
+    installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+    let previewCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: false, onboarding_completed: false });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        previewCalls += 1;
+        if (previewCalls === 1) return jsonResponse(200, { ok: true, grants: { course_label: 'C1' } });
+        throw new TypeError('network down');
+      }
+      if (String(url).includes('/auth/activate')) {
+        throw new TypeError('network lost');
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'PVNW-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận mở khoá' }));
+    await screen.findByText(ACTIVATE_MESSAGES.uncertain);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(ACTIVATE_MESSAGES.previewUnavailable);
+    expect(alert.textContent).not.toContain('CHƯA được sử dụng');
+  });
+
   it('OnboardingHeader sign-out clears pending activation code', async () => {
     const { signOut } = installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
     savePendingActivateCode('ONBD-1111-2222', window.sessionStorage);
