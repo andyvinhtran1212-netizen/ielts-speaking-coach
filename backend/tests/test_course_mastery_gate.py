@@ -134,6 +134,7 @@ def test_begin_full_retry_opens_one_idempotent_section_attempt():
     prior = {"phase": "run", "pct": 40, "completed": True,
              "next_action": "retry_full"}
     item = {"id": "it-1", "passed_at": None, "updated_at": "t0",
+            "content_config": {},  # the real helper always carries it
             "mastery": {"threshold": 75, "attempts": [prior]}}
     log = []
     db = _db(log, class_assignment_items=[item])

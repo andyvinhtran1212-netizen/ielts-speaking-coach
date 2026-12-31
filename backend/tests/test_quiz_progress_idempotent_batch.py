@@ -177,7 +177,9 @@ def test_replayed_batch_stores_each_answer_once_and_acks_the_rows_sent(course, t
     # must not look like a failed save.
     assert first["attempts"] == replay["attempts"] == 5
     # KP evidence sees only newly inserted rows: no double count on replay.
-    assert [len(rows) for rows in course["evidence"]] == [5, 0]
+    # Single-attempt tests record none at all (COURSETESTRELEASE-0082 FR-090).
+    mastery = mode == quiz_service.COURSE_COMPLETION_MASTERY
+    assert [len(rows) for rows in course["evidence"]] == ([5, 0] if mastery else [])
     if mode == quiz_service.COURSE_COMPLETION_MASTERY:
         # Mastery replays still get the stored verdict of every row (J411R2).
         assert len(replay["feedback"]) == 5
@@ -193,8 +195,9 @@ def test_overlapping_batches_store_the_union(course, timed, mode, path):
     assert sorted(row["qid"] for row in course["db"].attempts) == [
         "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8"]
     assert (first["attempts"], second["attempts"]) == (5, 6)
-    assert [sorted(row["qid"] for row in rows) for rows in course["evidence"]] == [
-        ["q1", "q2", "q3", "q4", "q5"], ["q6", "q7", "q8"]]
+    mastery = mode == quiz_service.COURSE_COMPLETION_MASTERY  # 0082 FR-090
+    assert [sorted(row["qid"] for row in rows) for rows in course["evidence"]] == ([
+        ["q1", "q2", "q3", "q4", "q5"], ["q6", "q7", "q8"]] if mastery else [])
 
 
 @pytest.mark.parametrize("timed, mode, path", _PATHS)
@@ -204,7 +207,8 @@ def test_duplicate_client_id_inside_one_batch_is_stored_once(course, timed, mode
     out = course["send"]([row, dict(row)])
     assert len(course["db"].attempts) == 1
     assert out["attempts"] == 2
-    assert [len(rows) for rows in course["evidence"]] == [1]
+    mastery = mode == quiz_service.COURSE_COMPLETION_MASTERY  # 0082 FR-090
+    assert [len(rows) for rows in course["evidence"]] == ([1] if mastery else [])
 
 
 @pytest.mark.parametrize("timed", [True, False])

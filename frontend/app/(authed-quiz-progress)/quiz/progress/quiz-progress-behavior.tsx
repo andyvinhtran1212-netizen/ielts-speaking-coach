@@ -32,14 +32,16 @@ export interface ProgressBank {
   title?: string | null;
   skill_area?: string | null;
   words_count?: number | null;
-  mastered: number;
-  in_progress: number;
+  mastered: number | null;
+  in_progress: number | null;
+  withheld_until_released?: boolean;
 }
 
 export interface ProgressSession {
   code?: string | null;
   accuracy?: number | null;
   words_mastered?: number | null;
+  withheld_until_released?: boolean;
   duration_sec?: number | null;
   ended_at?: string | null;
   ended_by?: string | null;
@@ -440,9 +442,25 @@ function ProgressContent({ progress, children, skill, copy }: {
         <h3 className="pg-h3">Tiến độ theo bộ</h3>
         <div className="pg-bank-list">
           {banks.length ? banks.map((bank) => {
-            const total = bank.words_count || bank.mastered + bank.in_progress || 0;
-            const width = total ? Math.round(bank.mastered / total * 100) : 0;
+            const withheld = Boolean(bank.withheld_until_released) || bank.mastered == null;
             const bankDisplay = quizHistoryBankDisplay(bank.code, bank.title, bank.skill_area);
+            if (withheld) {
+              return (
+                <div className="pg-bank" key={bank.bank_id}>
+                  <div className="pg-bank__row">
+                    <span className="pg-bank__name">
+                      {bankDisplay.label}{' '}
+                      <span className="pg-bank__meta">{bankDisplay.subtitle}</span>
+                    </span>
+                    <span className="pg-bank__meta">Chờ giáo viên công bố</span>
+                  </div>
+                </div>
+              );
+            }
+            const mastered = bank.mastered ?? 0;
+            const inProgress = bank.in_progress ?? 0;
+            const total = bank.words_count || mastered + inProgress || 0;
+            const width = total ? Math.round(mastered / total * 100) : 0;
             return (
               <div className="pg-bank" key={bank.bank_id}>
                 <div className="pg-bank__row">
@@ -450,7 +468,7 @@ function ProgressContent({ progress, children, skill, copy }: {
                     {bankDisplay.label}{' '}
                     <span className="pg-bank__meta">{bankDisplay.subtitle}</span>
                   </span>
-                  <span className="pg-bank__meta">{quizProgressMasteredPrefix(bank.skill_area, copy)} {bank.mastered}/{total}</span>
+                  <span className="pg-bank__meta">{quizProgressMasteredPrefix(bank.skill_area, copy)} {mastered}/{total}</span>
                 </div>
                 <div className="pg-track" role="progressbar" aria-label={`Tiến độ ${bankDisplay.label || bankDisplay.subtitle || 'bộ bài'}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={width}>
                   <div className="pg-bar" style={{ width: `${width}%` }} />
@@ -486,8 +504,8 @@ function ProgressContent({ progress, children, skill, copy }: {
                 {sessions.map((session, index) => (
                   <tr key={`${session.ended_at || 'session'}:${index}`}>
                     <td data-label="Bộ">{quizHistoryBankDisplay(session.code, (session.code && bankTitles.get(session.code)) || undefined, skill || undefined).label || '—'}</td>
-                    <td data-label="Chính xác">{formatPercent(session.accuracy)}</td>
-                    <td data-label={copy.masteredColumn}>{session.words_mastered || 0}</td>
+                    <td data-label="Chính xác">{session.withheld_until_released ? 'Chờ giáo viên công bố' : formatPercent(session.accuracy)}</td>
+                    <td data-label={copy.masteredColumn}>{session.withheld_until_released ? '—' : (session.words_mastered || 0)}</td>
                     <td data-label="Thời gian">{session.duration_sec ? formatDuration(session.duration_sec) : '—'}</td>
                     <td data-label="Kết thúc">
                       {formatVnDate(session.ended_at) ?? '—'}

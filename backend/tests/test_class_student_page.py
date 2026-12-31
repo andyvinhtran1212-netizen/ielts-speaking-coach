@@ -142,6 +142,8 @@ def test_decorated_course_item_exposes_incomplete_work_after_deadline_extension(
         "skill": "course", "status": "published", "publish_at": None,
         "due_at": (NOW + timedelta(hours=2)).isoformat(),
         "content_id": "bank-grammar-05", "content_config": {"pass_pct": 80},
+        # Legacy homework row (C1 fails closed when result_release_mode is omitted).
+        "result_release_mode": None,
     }
     item = {
         "id": "i-course", "state": "graded", "passed_at": None,

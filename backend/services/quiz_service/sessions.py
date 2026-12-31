@@ -287,6 +287,10 @@ def start_session(
         session_id = res.data[0]["id"]
     response = {"session_id": session_id, "resume": resume}
     if item:
+        from services import course_result_release as _release_mod
+        # N-M2: gate word-stat signals on sealed_correctness (level < 2), not sealed_score.
+        if _release_mod.result_gate(item.get("id"), user_id=user_id, item=item, db=supabase_admin).sealed_correctness:
+            response["resume"] = _strip_word_stat_rows(resume or [])
         response["timer"] = assignment_timer_state(
             item, {
                 "content_config": item.get("content_config") or {},
@@ -294,6 +298,46 @@ def start_session(
             },
         )
     return response
+
+
+_WORD_STAT_SECRET_FIELDS = (
+    "correct_count",
+    "wrong_count",
+    "first_try_correct",
+    "attempts_to_master",
+    "status",
+    "is_difficult",
+    "skills_passed",
+    "provisional_skill",
+    "production_done",
+    "credit_count",
+)
+
+
+def _strip_word_stat_rows(rows: list[dict]) -> list[dict]:
+    return [
+        {**r, **{f: None for f in _WORD_STAT_SECRET_FIELDS if f in r}}
+        if isinstance(r, dict) else r
+        for r in (rows or [])
+    ]
+
+
+def _redact_resume_if_gated(user_id: str, bank_id: str, rows: list[dict]) -> list[dict]:
+    """FR-100 (M1): fail closed if gate lookup fails; strip word-stat signals when gated."""
+    if not rows:
+        return rows
+    try:
+        item = _assignment_item_for_review(bank_id, user_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[quiz] resume gate lookup failed bank=%s; failing closed: %s", bank_id, exc)
+        return _strip_word_stat_rows(rows)
+    if not item:
+        return rows
+    from services import course_result_release as _release_mod
+    # N-M2: gate word-stat signals on sealed_correctness (level < 2), not sealed_score.
+    if _release_mod.result_gate(item.get("id"), user_id=user_id, item=item, db=supabase_admin).sealed_correctness:
+        return _strip_word_stat_rows(rows)
+    return rows
 
 
 def get_resume(*, user_id: str, bank_id: str) -> list[dict]:
@@ -316,7 +360,7 @@ def get_resume(*, user_id: str, bank_id: str) -> list[dict]:
     except Exception as exc:  # noqa: BLE001
         logger.error("[quiz] resume read failed bank=%s: %s", bank_id, exc, exc_info=True)
         raise HTTPException(500, "Lỗi đọc tiến độ. Vui lòng thử lại.") from None
-    return rows
+    return _redact_resume_if_gated(user_id, bank_id, rows)
 
 
 def close_dead_course_sessions(db, *, idle_minutes: int = 120,
@@ -747,6 +791,13 @@ def get_course_resume(
     answers_sealed = bool(item and single_attempt_answers_sealed(
         item, item_assignment,
     ))
+    from services import course_result_release as _release_mod
+    resume_gate = (
+        _release_mod.result_gate(item_id, user_id=user_id, item=item, db=supabase_admin)
+        if item_id else _release_mod.NO_GATE
+    )
+    if resume_gate.sealed_correctness:
+        answers_sealed = True
     empty["item_id"] = item_id
     empty["answers_sealed"] = answers_sealed
     empty["timer"] = assignment_timer_state(item, {
@@ -925,13 +976,15 @@ def get_course_resume(
                 "is_correct": (None if answers_sealed
                                else bool(a.get("is_correct"))),
             })
-        result["retake"] = {
+        result["retake"] = None if resume_gate.sealed_score else {
             "session_id": pending_retake["id"],
             "answered": retake_answers,
             "completed": pending_retake.get("ended_by") == "completed",
             "right": int(pending_retake.get("total_correct") or 0),
             "graded": int(pending_retake.get("total_questions") or 0),
         }
+    if resume_gate.sealed_score:
+        result["last_stage"] = None
     if not open_rows:
         return result
     # Phiên dở dang ĐÁNG khôi phục = phiên NHIỀU BÀI NHẤT, hoà thì lấy mới nhất.
@@ -1219,7 +1272,9 @@ def log_progress(*, user_id: str, session_id: str, attempts: list[dict], word_st
         # retried/keepalive re-send (same client_id) records no duplicate evidence
         # and can't double-count a quiz answer toward mastery.
         inserted_rows = getattr(attempts_resp, "data", None) or []
-        _record_quiz_kp_evidence(user_id, bank_id, inserted_rows)
+        # FR-090 (Andy #21a): never record KP evidence for single_attempt items.
+        if write_policy.get("completion_mode") != COURSE_COMPLETION_SINGLE_ATTEMPT:
+            _record_quiz_kp_evidence(user_id, bank_id, inserted_rows)
 
     stat_rows = []
     for w in word_stats:
@@ -1260,6 +1315,8 @@ def log_progress(*, user_id: str, session_id: str, attempts: list[dict], word_st
     out = {"ok": True, "attempts": len(attempt_rows), "word_stats": len(stat_rows)}
     if (course_session and attempt_rows and write_policy.get("completion_mode")
             != COURSE_COMPLETION_SINGLE_ATTEMPT):
+        # A release mode exists only on single-attempt work, which gets no
+        # feedback here at all, so this path needs no release gate (FR-080).
         out["feedback"] = _course_attempt_feedback(
             bank_id=bank_id, session_id=session_id, user_id=user_id,
             client_ids=[row.get("client_id") for row in attempt_rows],
@@ -1443,6 +1500,21 @@ def _reconcile_completed_session_lesson(user_id: str, session: dict | None) -> N
         )
 
 
+def _redact_session_for_gate(row: dict, user_id: str) -> dict:
+    item_id = (row or {}).get("class_assignment_item_id")
+    if not item_id:
+        return row
+    from services import course_result_release as _release_mod
+    if _release_mod.result_gate(str(item_id), user_id=user_id, db=supabase_admin).sealed_score:
+        return {
+            **row,
+            "total_correct": None,
+            "total_wrong": None,
+            "accuracy": None,
+        }
+    return row
+
+
 def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
     """Finalize a session with totals from the client. ended_by ∈ ENDED_BY."""
     session = _owned_session(session_id, user_id)
@@ -1473,7 +1545,7 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
     if ((session.get("ended_at") or session.get("ended_by"))
             and not timed_course_final_batch):
         _reconcile_completed_session_lesson(user_id, session)
-        return session
+        return _redact_session_for_gate(session, user_id)
     managed_bank = _grammar_bank_for_session(session)
     if managed_bank is not None:
         if final_attempts:
@@ -1531,7 +1603,7 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
             raise HTTPException(500, "Chưa lưu được batch cuối khi hết giờ.") from exc
         if not rows:
             raise HTTPException(500, "Chưa chốt được phiên hết giờ.")
-        return rows[0]
+        return _redact_session_for_gate(rows[0], user_id)
 
     _assert_course_session_accepting(session, ended_by)
     total = int(data.get("total_questions") or 0)
@@ -1564,7 +1636,7 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
         winner = _owned_session(session_id, user_id)
         if winner.get("ended_at") or winner.get("ended_by"):
             _reconcile_completed_session_lesson(user_id, winner)
-            return winner
+            return _redact_session_for_gate(winner, user_id)
         raise HTTPException(409, "Phiên này đang được kết thúc — hãy thử lại.")
 
     # CHỐT SỔ BÀI GIAO. Không có bước này thì mục ở lại "opened" vĩnh viễn và
@@ -1595,7 +1667,8 @@ def end_session(*, user_id: str, session_id: str, data: dict) -> dict:
             logger.warning("[quiz] mark submitted failed item=%s: %s", item_id, exc)
     ended_row = {**(session or {}), **patch, **(res.data[0] if res.data else {})}
     _reconcile_completed_session_lesson(user_id, ended_row)
-    return res.data[0] if res.data else {"id": session_id, **patch}
+    result_row = res.data[0] if res.data else {"id": session_id, **patch}
+    return _redact_session_for_gate(result_row, user_id)
 
 
 def _course_bank_shape(bank_id: str | None) -> tuple[set[str], int, bool]:

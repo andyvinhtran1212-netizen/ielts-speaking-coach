@@ -3,7 +3,7 @@
 Mỗi task một PR vào `staging`, nhánh `claude/<thread>-<task>` (theo quy ước hiện nay của repo), lớp `high-risk`, `Spec: COURSETESTRELEASE-0082`, sau khi spec `approved`. Duyệt spec cho phép viết file và mở PR; **chưa** cho áp migration, bật cờ hay merge (xem `approval-decision.md`). Câu hỏi mở #19 và #20 đã được anh Andy trả lời 02/12 (spec.md); #21 còn mở.
 G11-T04 là chính PR spec này. Số task = số nhiệm vụ trong gói.
 
-- [ ] T21 (G11-T21) Migration 473: lược đồ công bố và thu quyền đọc thẳng. `depends: spec approved; xem bảng gói mục 6`
+- [ ] T21 (G11-T21) Ba migration bước 2: `473` (cột mới trên `class_assignments` + thu quyền đọc thẳng), `522` tạm (`course_result_releases` + các trigger khoá chế độ), `523` tạm (sửa `fn_account_erase_learner` trên thân `514`). `depends: spec approved; xem bảng gói mục 6`
 - [ ] T22 (G11-T22) Cổng máy chủ trên mọi đường đọc của học viên. `depends: spec approved; xem bảng gói mục 6`
 - [ ] T23 (G11-T23) Migration 474 và API chế độ, công bố, hẹn giờ. `depends: spec approved; xem bảng gói mục 6`
 - [ ] T24 (G11-T24) Job hẹn giờ công bố (riêng) và thông báo công bố. `depends: spec approved; xem bảng gói mục 6`

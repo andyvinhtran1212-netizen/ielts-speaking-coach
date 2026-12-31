@@ -1040,7 +1040,134 @@ async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]]
             data["course_open_alerts"] = [dict(r) for r in alerts]
         else:
             skipped.append({"table": "course_open_alerts", "reason": "table_not_present"})
+        await _redact_unreleased_course_tests(conn, data, present)
     return data, skipped
+
+
+async def _redact_unreleased_course_tests(
+    conn: Any, data: dict[str, list[dict]], present: set[str],
+) -> None:
+    """FR-097: withhold scores/correctness/KP evidence of unreleased teacher_release tests."""
+    item_rows = data.get("class_assignment_items.student_id") or []
+    if not item_rows or "class_assignments" not in present:
+        return
+    asg_ids = sorted({str(r["assignment_id"]) for r in item_rows if r.get("assignment_id")})
+    if not asg_ids:
+        return
+    has_release_col = (await conn.execute(text(
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_schema = 'public' AND table_name = 'class_assignments' "
+        "  AND column_name = 'result_release_mode' LIMIT 1"
+    ))).first() is not None
+    if not has_release_col:
+        return
+    teacher_asgs = {
+        str(r["id"]) for r in (await conn.execute(text(
+            "SELECT id FROM public.class_assignments "
+            "WHERE id::text = ANY(:ids) AND result_release_mode = 'teacher_release'"
+        ), {"ids": asg_ids})).mappings().all()
+    }
+    if not teacher_asgs:
+        return
+    gated_item_ids = {
+        str(r["id"]) for r in item_rows
+        if str(r.get("assignment_id") or "") in teacher_asgs and r.get("id")
+    }
+    if not gated_item_ids:
+        return
+    rank_by_item: dict[str, int] = {}
+    if "course_result_releases" in present:
+        rel_rows = (await conn.execute(text(
+            "SELECT item_id, max(level_rank) AS max_rank "
+            "FROM public.course_result_releases "
+            "WHERE item_id::text = ANY(:ids) GROUP BY item_id"
+        ), {"ids": sorted(gated_item_ids)})).mappings().all()
+        for r in rel_rows:
+            rank_by_item[str(r["item_id"])] = int(r["max_rank"] or 0)
+    score_sealed_items = {iid for iid in gated_item_ids if rank_by_item.get(iid, 0) < 1}
+    corr_sealed_items = {iid for iid in gated_item_ids if rank_by_item.get(iid, 0) < 2}
+    if not corr_sealed_items:
+        return
+
+    # Redact class_assignment_items rows (M2/M3: hide mastery for level < 2 too).
+    for row in item_rows:
+        iid = str(row.get("id") or "")
+        if iid in score_sealed_items:
+            row["score"] = None
+            row["mastery"] = None
+            row["passed_at"] = None
+            row["withheld_until_released"] = True
+        elif iid in corr_sealed_items:
+            row["mastery"] = None
+            row["withheld_until_released"] = True
+
+    # Collect session ids and bank ids belonging to gated items.
+    session_rows = data.get("quiz_sessions.user_id") or []
+    score_sealed_sessions: set[str] = set()
+    corr_sealed_sessions: set[str] = set()
+    corr_sealed_bank_ids: set[str] = set()
+    for row in session_rows:
+        iid = str(row.get("class_assignment_item_id") or "")
+        sid = str(row.get("id") or "")
+        if iid in corr_sealed_items:
+            corr_sealed_sessions.add(sid)
+            bid = str(row.get("bank_id") or "")
+            if bid:
+                corr_sealed_bank_ids.add(bid)
+            row["total_correct"] = None
+            row["total_wrong"] = None
+            row["accuracy"] = None
+            row["words_mastered"] = None
+            row["words_carried_over"] = None
+            row["withheld_until_released"] = True
+        if iid in score_sealed_items:
+            score_sealed_sessions.add(sid)
+
+    for row in data.get("quiz_attempts.user_id") or []:
+        if str(row.get("session_id") or "") in corr_sealed_sessions:
+            row["is_correct"] = None
+            row["withheld_until_released"] = True
+
+    # N-M3: redact by bank_id as well so a later session overwriting last_session_id
+    # on the same bank cannot leak correctness/mastery stats of a sealed course test.
+    for row in data.get("quiz_word_stats.user_id") or []:
+        if (str(row.get("last_session_id") or "") in corr_sealed_sessions
+                or str(row.get("bank_id") or "") in corr_sealed_bank_ids):
+            for col in (
+                "correct_count", "wrong_count", "first_try_correct",
+                "attempts_to_master", "status", "is_difficult",
+                "skills_passed", "provisional_skill", "production_done",
+                "credit_count",
+            ):
+                if col in row:
+                    row[col] = None
+            row["withheld_until_released"] = True
+
+    for row in data.get("course_section_submissions.user_id") or []:
+        iid = str(row.get("class_assignment_item_id") or "")
+        if iid in score_sealed_items:
+            for col in ("score", "pct", "passed", "result"):
+                if col in row:
+                    row[col] = None
+            row["withheld_until_released"] = True
+
+    # FR-097: withhold KP evidence tied to gated sessions/items.
+    kp_rows = data.get("kp_evidence.user_id")
+    if kp_rows:
+        kept_kp = []
+        for row in kp_rows:
+            ctx = row.get("context") if isinstance(row.get("context"), dict) else {}
+            if (str(ctx.get("session_id") or "") in corr_sealed_sessions
+                    or str(ctx.get("class_assignment_item_id") or "") in corr_sealed_items):
+                kept_kp.append({
+                    "id": row.get("id"),
+                    "source": row.get("source"),
+                    "created_at": row.get("created_at"),
+                    "withheld_until_released": True,
+                })
+            else:
+                kept_kp.append(row)
+        data["kp_evidence.user_id"] = kept_kp
 
 
 def _json_default(value: Any) -> Any:

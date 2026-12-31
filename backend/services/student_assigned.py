@@ -110,8 +110,8 @@ def group_for(row: Dict[str, Any], accepting: bool) -> str:
         return "overdue" if (not accepting or row.get("is_missing")) else "todo"
     if _skill(row) == "writing" and row.get("review_state") in _WRITING_AWAITING:
         return "awaiting_review"
-    if _skill(row) == "course" and row.get("release_state") == "awaiting_release":
-        # COURSETESTRELEASE-0082, once it ships the field; absent today.
+    if _skill(row) == "course" and (row.get("course_test") or {}).get("state") == "awaiting_release":
+        # COURSETESTRELEASE-0082 (FR-099): course_test.state is the single source of truth.
         return "awaiting_review"
     return "returned"
 

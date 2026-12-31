@@ -126,6 +126,12 @@ async function boot() {
   const banks = p.banks || [];
   $('pg-banks').innerHTML = banks.length
     ? banks.map((b) => {
+        if (b.withheld_until_released || b.mastered == null) {
+          return '<div class="av-card pg-bank"><div class="pg-bank__row">'
+            + '<span class="pg-bank__name">' + esc(b.code || '') + ' '
+            + '<span class="pg-bank__meta" style="font-weight:400;">' + esc(b.title || '') + '</span></span>'
+            + '<span class="pg-bank__meta">Chờ giáo viên công bố</span></div></div>';
+        }
         const total = b.words_count || (b.mastered + b.in_progress) || 0;
         const w = total ? Math.round(b.mastered / total * 100) : 0;
         return '<div class="av-card pg-bank"><div class="pg-bank__row">'
@@ -142,8 +148,8 @@ async function boot() {
     ? '<table class="pg-sess"><thead><tr><th>Bộ</th><th>Chính xác</th><th>Đã thuộc</th>'
       + '<th>Thời gian</th><th>Kết thúc</th></tr></thead><tbody>'
       + sessions.map((s) => '<tr><td data-label="Bộ">' + esc(s.code || '') + '</td>'
-          + '<td data-label="Chính xác">' + pct(s.accuracy) + '</td>'
-          + '<td data-label="Đã thuộc">' + (s.words_mastered || 0) + '</td>'
+          + '<td data-label="Chính xác">' + (s.withheld_until_released ? 'Chờ giáo viên công bố' : pct(s.accuracy)) + '</td>'
+          + '<td data-label="Đã thuộc">' + (s.withheld_until_released ? '—' : (s.words_mastered || 0)) + '</td>'
           + '<td data-label="Thời gian">' + (s.duration_sec ? fmtHm(s.duration_sec) : '—') + '</td>'
           + '<td data-label="Kết thúc">' + esc((s.ended_at || '').slice(0, 10))
           + (s.ended_by === 'paused' ? ' <span class="av-badge av-badge-warning">tạm dừng</span>' : '')

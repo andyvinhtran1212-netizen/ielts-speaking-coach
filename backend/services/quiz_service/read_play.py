@@ -907,6 +907,21 @@ def get_bank_for_play(
         if is_course:
             # Tells the runner to take correctness from the server response.
             mastery_state["answers_withheld"] = True
+        if course_item is not None and user_id:
+            from services import course_result_release as _release_mod
+            _gate = _release_mod.result_gate(
+                course_item.get("id"),
+                user_id=str(user_id),
+                item=course_item,
+                assignment=course_preflight_assignment,
+                db=supabase_admin,
+            )
+            if _gate.sealed_score:
+                mastery_state = _release_mod.strip_mastery_for_gate(
+                    mastery_state,
+                    _gate,
+                    submitted=bool(course_item.get("submitted_at")),
+                )
         out["mastery"] = mastery_state
     return out
 

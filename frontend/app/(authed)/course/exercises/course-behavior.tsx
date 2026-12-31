@@ -779,6 +779,19 @@ export function CourseBehavior() {
         }
         if (disposed) return;
         lastVerdict = v;
+        if (v?.state === 'awaiting_release') {
+          const answered = typeof v.answered_count === 'number' ? v.answered_count : null;
+          const blank = typeof v.blank_count === 'number' ? v.blank_count : null;
+          const detail = answered !== null
+            ? `Đã trả lời ${answered} câu${blank ? ` · ${blank} câu bỏ trống` : ''}.`
+            : '';
+          box.innerHTML = '<div class="cx-verdict" data-v="wait">'
+            + '<p class="cx-verdict__title">Đã nộp bài · chờ giáo viên công bố</p>'
+            + `<p class="cx-verdict__sub">${esc(detail || 'Kết quả sẽ hiện sau khi giáo viên công bố.')}</p>`
+            + '<a class="av-button av-button-secondary" href="/course/assigned">Quay lại Lớp học</a>'
+            + '</div>';
+          return;
+        }
         const sectionRows = Array.isArray(v.sections) ? v.sections : [];
         const sectionOf = (key: string) => sectionRows.find((row: any) => row.key === key);
         const writingSection = sectionOf('writing');
