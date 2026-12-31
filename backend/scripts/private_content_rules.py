@@ -21,6 +21,9 @@ FRONTEND_PUBLIC = Path(__file__).resolve().parents[2] / "frontend" / "public"
 FRONTEND_LEGACY_TABLE = FRONTEND_PUBLIC.parent / "tooling" / "advanced-vocab-legacy-table.mjs"
 
 _ADVANCED = "advanced_vocab"
+# What the reviewed 30 lessons hold. A change here is a content decision.
+ADVANCED_PACKAGE = "v6-t11-map-locked"
+ADVANCED_TOTALS = {"quiz_items": 8090, "reading_questions": 407, "listening_questions": 180, "assets": 1524}
 # The line the lesson page turns into an upgrade ladder (buildSpeakingLadders).
 _BAND_LINE = re.compile(r"(?:[→↗-]\s*)?Band\s+[678]\s*:\s*\S", flags=re.IGNORECASE)
 _EDITORIAL = re.compile(
@@ -90,7 +93,7 @@ def _practice_errors(lesson: dict) -> Iterator[str]:
             yield f"practice: {row['qid']} has no key"
 
 
-def _asset_errors(lesson: dict) -> Iterator[str]:
+def _asset_errors(lesson: dict, asset_count: int) -> Iterator[str]:
     from services import advanced_vocab_service as service
 
     lesson_id, checksum = lesson["lesson_id"], lesson["provenance"]["content_checksum"]
@@ -104,6 +107,10 @@ def _asset_errors(lesson: dict) -> Iterator[str]:
     missing = sum(1 for url in urls if not url or not (FRONTEND_PUBLIC / url.lstrip("/")).is_file())
     if missing:
         yield f"{missing} audio or image file(s) missing under frontend/public"
+    folder = FRONTEND_PUBLIC / "assets" / "advanced-vocab" / "versions" / lesson_id / checksum
+    found = sum(1 for path in folder.rglob("*") if path.is_file())
+    if found != asset_count or not 49 <= found <= 52:
+        yield f"its media folder holds {found} files, core30-manifest.json says {asset_count}"
 
 
 def _lesson_errors(lesson: dict) -> Iterator[str]:
@@ -124,7 +131,6 @@ def _lesson_errors(lesson: dict) -> Iterator[str]:
     reading = service._activity(lesson, "reading_lab")["content"]
     if _EDITORIAL.search("\n".join(service._safe_reading_material(reading.get("question_material")))):
         yield "reading_lab: editorial notes reach the learner"
-    yield from _asset_errors(lesson)
 
 
 def _legacy_table() -> dict[str, str]:
@@ -139,12 +145,15 @@ def check_advanced_vocab(files: dict[str, bytes]) -> list[str]:
     if manifest_path not in files:
         return []
     manifest = json.loads(files[manifest_path])
-    errors = []
+    errors, totals = [], Counter()
     listed = {f"{_ADVANCED}/{row['lesson_id']}.json": row for row in manifest["lessons"]}
     present = {path for path in files if re.fullmatch(rf"{_ADVANCED}/ADV-T\d\d\.json", path)}
     expected = {f"{_ADVANCED}/ADV-T{number:02d}.json" for number in range(1, 31)}
-    if set(listed) != expected or manifest["lesson_count"] != len(expected):
-        errors.append(f"{manifest_path}: must list lessons ADV-T01 to ADV-T30")
+    order = [f"{_ADVANCED}/{row['lesson_id']}.json" for row in manifest["lessons"]]
+    if order != sorted(expected) or manifest["lesson_count"] != len(expected):
+        errors.append(f"{manifest_path}: must list lessons ADV-T01 to ADV-T30 once each, in order")
+    if manifest["source_package_version"] != ADVANCED_PACKAGE:
+        errors.append(f"{manifest_path}: is not from the reviewed source package")
     if _legacy_table() != {row["lesson_id"]: row["content_checksum"] for row in manifest["lessons"]}:
         errors.append(f"{manifest_path}: differs from frontend/tooling/{FRONTEND_LEGACY_TABLE.name}")
     errors += [f"{path}: listed in one place only" for path in sorted(present ^ set(listed))]
@@ -155,9 +164,14 @@ def check_advanced_vocab(files: dict[str, bytes]) -> list[str]:
             activities = {a["activity_type"]: a for a in lesson["activities"]}
             counts = {
                 "vocabulary_count": len(lesson["vocabulary"]),
+                "common_error_count": sum(1 for word in lesson["vocabulary"] if word["common_error"]),
                 "reading_question_count": len(activities["reading_lab"]["content"]["questions"]),
                 "listening_question_count": len(activities["listening_lab"]["content"]["questions"]),
             }
+            errors += [f"{path}: {message}" for message in _asset_errors(lesson, row["asset_count"])]
+            totals.update(quiz_items=len(lesson["adaptive_quiz"]["items"]), assets=row["asset_count"],
+                          reading_questions=counts["reading_question_count"],
+                          listening_questions=counts["listening_question_count"])
         except (KeyError, TypeError, AttributeError) as exc:
             errors.append(f"{path}: a field is missing or has the wrong shape ({type(exc).__name__})")
             continue
@@ -167,10 +181,42 @@ def check_advanced_vocab(files: dict[str, bytes]) -> list[str]:
         frozen = files.get(f"{_ADVANCED}/versions/{lesson['lesson_id']}/{checksum}.json")
         if frozen is None or json.loads(frozen) != lesson:
             errors.append(f"{path}: its frozen version is missing or differs")
-    return errors
+    if errors:
+        return errors  # a lesson that was refused would only throw the totals off
+    return [f"{_ADVANCED}: {name} is {totals[name]}, expected {expected}"
+            for name, expected in ADVANCED_TOTALS.items() if totals[name] != expected]
 
 
 _MASTER30 = "master30-assigned-practice"
+# "authored_order" counts the choice questions whose text names an option by letter.
+MASTER30_TOTALS = {"questions": 3100, "choice": 2700, "writing": 400, "authored_order": 382}
+
+
+def _bank_errors(package: dict) -> Iterator[str]:
+    """What the learner sees of the v3 banks: sizes, and no key pattern to tap along."""
+    from services.course_option_order import course_option_order, course_question_as_shown
+
+    totals: Counter = Counter()
+    for lesson_id, lesson in sorted(package["lessons"].items()):
+        keys = []
+        for record in (question["source_record"] for question in lesson["questions"]):
+            totals["questions"] += 1
+            if not isinstance(record.get("dap_an"), int):
+                totals["writing"] += 1
+                continue
+            row = {"qid": record["id"], "type": "mcq", "prompt": record["de"], "options": record["pa"],
+                   "answer": record["dap_an"], "explain": record["giai_thich"],
+                   "why_wrong": {str(i): text for i, text in enumerate(record.get("bay") or []) if text}}
+            totals["choice"] += 1
+            totals["authored_order"] += course_option_order(row) is None
+            keys.append(course_question_as_shown(row)["answer"])
+        # The best repeating four-letter pattern takes the commonest key at each place in it.
+        best = sum(max(Counter(keys[place::4]).values(), default=0) for place in range(4))
+        if best * 5 >= len(keys) * 3:
+            yield f"{lesson_id}: one repeating pattern of letters answers 60% or more of the questions"
+    for name, expected in MASTER30_TOTALS.items():
+        if totals[name] != expected:
+            yield f"{name} is {totals[name]}, expected {expected}"
 
 
 def check_master30(files: dict[str, bytes]) -> list[str]:
@@ -189,7 +235,9 @@ def check_master30(files: dict[str, bytes]) -> list[str]:
     errors = []
     for version in ("v1", "v2", "v3"):
         try:
-            read_version(version, read)
+            package = read_version(version, read)
+            if version == "v3":
+                errors += [f"{_MASTER30}/v3.json: {message}" for message in _bank_errors(package)]
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
             errors.append(f"{_MASTER30}/{version}.json: the server would refuse this package ({type(exc).__name__})")
     return errors
@@ -201,7 +249,6 @@ LISTENING_TOTALS = {
     "blocks": 453, "questions": 1676, "multi_field_questions": 12, "fields": 25, "figure_uses": 32,
     "figures": 31, "practice_questions": 1572, "supplements": 104, "clips": 1615, "originals": 69,
     "rewritten_instructions": 3, "next_actions": 43,
-    "overrides": 7,
 }
 # Checked by ear against the raw recording: (item, starts no earlier than, starts
 # no later than, ends no earlier than, ends before). Seconds; None is unbounded.
@@ -217,12 +264,30 @@ CLIP_LANDMARKS = (
     ("80-days:day-78:main:q-21", None, 572.4, 580.02, None),
 )
 # Questions spoken one after the other: each clip starts after the previous one starts.
-CLIP_ORDER = (
-    tuple(f"80-days:day-02:main:q-{number:02d}" for number in range(1, 7)),
-    ("80-days:day-20:main:q-02", "80-days:day-20:main:q-03"),
-)
+CLIP_ORDER = (tuple(f"80-days:day-02:main:q-{number:02d}" for number in range(1, 7)),)
+# (item, next item, seconds): the clip is longer than that and ends before the next one starts.
+CLIPS_APART = (("80-days:day-20:main:q-02", "80-days:day-20:main:q-03", 4.5),)
+UNCUT_CLIPS = ("80-days:day-01:main:q-15",)  # one span, nothing removed inside
 # The original phrase is short on the recording itself, and the learner is told so.
 SHORT_PHRASE_CLIP = ("80-days:day-01:main:q-11", "chưa có trọn câu")
+_SHORT_NOTE_BANNED = ("English", "Kokoro")
+# The only corrected texts, as (block, question, field) -> sha256 of "find\0replace".
+SOURCE_FIXES = {
+    ("80-days:day-01:part-1:block-2", None, "instruction.source_en"):
+        "5bba75f5fc0e35e7727d11a9eb4a88dfa5e9d7d51994fbe2931a3bab1f59fba7",
+    ("80-days:day-37:part-1:block-1", "80-days:day-37:main:q-07", "options.D"):
+        "231e46bf0541fc1a7ecec18e25c49a8b1c60419da34bc750dc6dc7d23791be2f",
+    ("80-days:day-48:resource:part-time-story", None, "description"):
+        "713470f3bc65fcba96148d02d197a1b7023088d7bb92c7d7194e79006dc23a6f",
+    ("80-days:day-63:story-1", None, "instruction.source_en"):
+        "15aa3d60e81c4c61fb18331f09c5f94b5feb5f51518ed1b38db1e4036392473a",
+    ("80-days:day-64:story-1", None, "instruction.source_en"):
+        "15aa3d60e81c4c61fb18331f09c5f94b5feb5f51518ed1b38db1e4036392473a",
+    ("80-days:day-66:story-1", None, "instruction.source_en"):
+        "15aa3d60e81c4c61fb18331f09c5f94b5feb5f51518ed1b38db1e4036392473a",
+    ("80-days:day-68:story-1", None, "instruction.source_en"):
+        "15aa3d60e81c4c61fb18331f09c5f94b5feb5f51518ed1b38db1e4036392473a",
+}
 _PROTECTED_KEYS = {"answer", "printed_key", "evidence", "explanation", "transcript", "reference_answer", "storage_path"}
 
 
@@ -237,6 +302,10 @@ def _served(files: dict[str, bytes]) -> Iterator[None]:
         yield
     finally:
         private_content.store = live
+
+
+def _fix_digest(row: dict) -> str:
+    return hashlib.sha256(f"{row['find']}\0{row['replace']}".encode()).hexdigest()
 
 
 def _keys(value) -> Iterator[str]:
@@ -338,8 +407,17 @@ def _clip_errors(content: dict, audio: dict, supplements: dict, ids: set[str]) -
         starts = [spans[item_id][0][0] for item_id in order if item_id in spans]
         if len(starts) != len(order) or any(left >= right for left, right in zip(starts, starts[1:])):
             yield f"{order[0]}: the clips that follow it are out of order"
+    for item_id, following, seconds in CLIPS_APART:
+        first, second = spans.get(item_id), spans.get(following)
+        if (not first or not second or first[-1][1] >= second[0][0]
+                or clips[item_id]["duration_seconds"] <= seconds):
+            yield f"{item_id}: is cut short or runs into the next question"
+    for item_id in UNCUT_CLIPS:
+        if len(spans.get(item_id, ())) != 1:
+            yield f"{item_id}: must stay one uncut span"
     item_id, words = SHORT_PHRASE_CLIP
-    if words not in clips.get(item_id, {}).get("note_vi", ""):
+    note = clips.get(item_id, {}).get("note_vi", "")
+    if words not in note or any(word in note for word in _SHORT_NOTE_BANNED):
         yield f"{item_id}: does not say that the phrase is short"
 
 
@@ -391,6 +469,9 @@ def check_listening_80_days(files: dict[str, bytes]) -> list[str]:
                 errors.append(f"{text_overrides.CONTENT}: {row['block_id']}: is not a block of the collection")
             if row["block_id"].startswith("80-days:day-55:"):
                 errors.append(f"{text_overrides.CONTENT}: day 55 keeps the printed punctuation")
+        found = {(row["block_id"], row.get("item_id"), row["field"]): _fix_digest(row) for row in fixes["overrides"]}
+        if found != SOURCE_FIXES:
+            errors.append(f"{text_overrides.CONTENT}: the corrected texts are not the reviewed ones")
         totals = {
             "blocks": len(shown["blocks"]), "questions": len(questions),
             "multi_field_questions": sum(1 for q in questions if q["fields"]),
@@ -400,7 +481,6 @@ def check_listening_80_days(files: dict[str, bytes]) -> list[str]:
             "practice_questions": sum(len(row.get("practice_question_sha256") or {}) for row in shown["blocks"].values()),
             "supplements": len(extra["questions"]), "clips": len(clips["clips"]),
             "originals": sum(1 for row in sound["days"] if row["original"]),
-            "overrides": len(fixes["overrides"]),
             "rewritten_instructions": sum(1 for row in shown["blocks"].values() if row.get("instruction_vi")),
             "next_actions": sum(1 for row in notes["items"].values()
                                 if (row["changes"].get("next_action_vi") or "").strip()),

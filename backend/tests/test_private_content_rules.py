@@ -11,7 +11,7 @@ from services import advanced_vocab_service as service
 from services import private_content
 from tests import listening_80_days_samples as listening
 from tests import master30_samples as master30
-from tests.advanced_vocab_samples import sample_files, sample_lesson
+from tests.advanced_vocab_samples import SOURCE_PACKAGE, sample_files, sample_lesson
 
 PATH = "advanced_vocab/ADV-T01.json"
 
@@ -33,7 +33,9 @@ def frontend(tmp_path, monkeypatch, package):
     table.write_text("".join(f"  '{row['lesson_id']}': '{row['content_checksum']}',\n" for row in rows))
     monkeypatch.setattr(rules, "FRONTEND_LEGACY_TABLE", table)
     monkeypatch.setattr(rules, "FRONTEND_PUBLIC", tmp_path)
-    monkeypatch.setattr(rules, "_asset_errors", lambda lesson: iter(()))
+    monkeypatch.setattr(rules, "_asset_errors", lambda lesson, asset_count: iter(()))
+    monkeypatch.setattr(rules, "ADVANCED_PACKAGE", SOURCE_PACKAGE)
+    monkeypatch.setattr(rules, "ADVANCED_TOTALS", {"reading_questions": 390, "listening_questions": 180, "assets": 1560})
     return tmp_path
 
 
@@ -136,8 +138,28 @@ def test_a_lesson_missing_from_the_manifest_is_named(package):
     manifest["lessons"].pop(0)
     errors = rules.check_advanced_vocab(
         {**package, "advanced_vocab/core30-manifest.json": json.dumps(manifest).encode()})
-    assert "advanced_vocab/core30-manifest.json: must list lessons ADV-T01 to ADV-T30" in errors
+    assert "advanced_vocab/core30-manifest.json: must list lessons ADV-T01 to ADV-T30 once each, in order" in errors
     assert f"{PATH}: listed in one place only" in errors
+
+
+@pytest.mark.parametrize("break_it, message", [
+    (lambda m: m["lessons"].append(m["lessons"][-1]), "once each, in order"),
+    (lambda m: m["lessons"].reverse(), "once each, in order"),
+    (lambda m: m.update(source_package_version="other"), "is not from the reviewed source package"),
+    (lambda m: m["lessons"][0].update(common_error_count=23), f"{PATH}: differs from its row"),
+    (lambda m: m["lessons"][0].update(asset_count=51), "assets is 1559, expected 1560"),
+])
+def test_a_broken_manifest_is_named(package, break_it, message):
+    path = "advanced_vocab/core30-manifest.json"
+    manifest = json.loads(package[path])
+    break_it(manifest)
+    errors = rules.check_advanced_vocab({**package, path: json.dumps(manifest).encode()})
+    assert len(errors) == 1 and message in errors[0], errors
+
+
+def test_a_collection_with_another_number_of_questions_is_named(monkeypatch, package):
+    monkeypatch.setattr(rules, "ADVANCED_TOTALS", {"reading_questions": 391})
+    assert rules.check_advanced_vocab(package) == ["advanced_vocab: reading_questions is 390, expected 391"]
 
 
 def test_a_stale_frontend_checksum_table_is_named(package):
@@ -151,14 +173,17 @@ def test_every_audio_and_image_file_must_exist(frontend, monkeypatch):
     monkeypatch.undo()
     monkeypatch.setattr(rules, "FRONTEND_PUBLIC", frontend)
     lesson = sample_lesson("ADV-T01")
-    assert list(rules._asset_errors(lesson)) == ["52 audio or image file(s) missing under frontend/public"]
+    assert list(rules._asset_errors(lesson, 52)) == [
+        "52 audio or image file(s) missing under frontend/public",
+        "its media folder holds 0 files, core30-manifest.json says 52"]
     root = frontend / "assets/advanced-vocab/versions/ADV-T01" / lesson["provenance"]["content_checksum"]
     names = [f"vocab/{word['headword'].lower()}{suffix}.mp3" for word in lesson["vocabulary"]
              for suffix in ("", "_example")]
     for name in [*names, "listening/full_test.mp3", "listening/plan.svg", "writing/sample.svg", "writing/sample.png"]:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(b"x")
-    assert list(rules._asset_errors(lesson)) == []
+    assert list(rules._asset_errors(lesson, 52)) == []
+    assert list(rules._asset_errors(lesson, 51)) == ["its media folder holds 52 files, core30-manifest.json says 51"]
 
 
 # MASTER30 packages
@@ -167,6 +192,13 @@ def test_every_audio_and_image_file_must_exist(frontend, monkeypatch):
 @pytest.fixture(scope="module")
 def banks() -> dict[str, bytes]:
     return {f"{master30.ROOT}/{name}": data for name, data in master30.package_files().items()}
+
+
+@pytest.fixture(autouse=True)
+def bank_totals(monkeypatch):
+    """The samples name an option by letter in nine questions of each bank."""
+    monkeypatch.setattr(rules, "MASTER30_TOTALS",
+                        {"questions": 3100, "choice": 2700, "writing": 400, "authored_order": 270})
 
 
 def test_complete_master30_packages_pass(banks):
@@ -189,13 +221,31 @@ def test_an_unreviewed_bank_edit_is_refused_without_quoting_it(banks):
     assert errors == [f"{master30.ROOT}/v3.json: the server would refuse this package (ValueError)"]
 
 
+def test_a_reviewed_bank_whose_shown_keys_follow_one_letter_is_named():
+    def bank(number):
+        rows = master30.bank_rows(number)
+        for row in rows[:90] if number == 5 else ():
+            row.update(dap_an=0, bay=["", "why 1", "why 2", "why 3"], giai_thich="Câu A đúng.")
+        return rows
+
+    files = {f"{master30.ROOT}/{name}": data for name, data in master30.package_files(bank).items()}
+    assert rules.check_master30(files) == [
+        f"{master30.ROOT}/v3.json: M30-B05: one repeating pattern of letters answers 60% or more of the questions",
+        f"{master30.ROOT}/v3.json: authored_order is 351, expected 270"]
+
+
 @pytest.fixture
 def listening_rules(monkeypatch):
     """Size and ear-checked times belong to the real collection; use the samples' own."""
     monkeypatch.setattr(rules, "LISTENING_TOTALS", {})
     monkeypatch.setattr(rules, "CLIP_LANDMARKS", ((CLIP, 10.0, 10.0, 20.0, 20.1),))
     monkeypatch.setattr(rules, "CLIP_ORDER", ((CLIP, NEXT_CLIP),))
+    monkeypatch.setattr(rules, "CLIPS_APART", ((CLIP, NEXT_CLIP, 9.0),))
+    monkeypatch.setattr(rules, "UNCUT_CLIPS", (CLIP,))
     monkeypatch.setattr(rules, "SHORT_PHRASE_CLIP", (CLIP, "Đoạn nghe bịa"))
+    monkeypatch.setattr(rules, "SOURCE_FIXES", {
+        (row["block_id"], row.get("item_id"), row["field"]): rules._fix_digest(row)
+        for row in listening.catalogue_files()[FIXES]["overrides"]})
 
 
 def test_the_listening_catalogues_pass_together_and_leave_the_live_store_alone(listening_rules):
@@ -249,7 +299,13 @@ def _move(files, item_id, start, end):
     (lambda f: _move(f, CLIP, 1.0, 20.0), f"{CLIP}: was cut from the full-day playback"),
     (lambda f: _move(f, CLIP, 10.0, 15.0), f"{CLIP}: no longer matches what was checked by ear"),
     (lambda f: _move(f, NEXT_CLIP, 9.0, 12.0), f"{CLIP}: the clips that follow it are out of order"),
+    (lambda f: _move(f, CLIP, 10.0, 23.0), f"{CLIP}: is cut short or runs into the next question"),
+    (lambda f: _clip(f).update(duration_seconds=4.0), f"{CLIP}: is cut short or runs into the next question"),
+    (lambda f: _clip(f).update(kept_intervals=[[10.0, 12.0], [13.0, 20.0]]), f"{CLIP}: must stay one uncut span"),
     (lambda f: _clip(f).update(note_vi=""), f"{CLIP}: does not say that the phrase is short"),
+    (lambda f: _clip(f).update(note_vi="Đoạn nghe bịa, English"), f"{CLIP}: does not say that the phrase is short"),
+    (lambda f: f[FIXES]["overrides"][0].update(replace=" other"), "the corrected texts are not the reviewed ones"),
+    (lambda f: f[FIXES]["overrides"][0].update(field="description"), "the corrected texts are not the reviewed ones"),
     (lambda f: f[SOUND]["days"][0]["original"].pop("practice"), "wrong shape"),
     (lambda f: f[NOTES]["items"].update({"80-days:day-01:main:q-99": {
         "source_explanation_sha256": "0" * 64, "changes": {}}}), "is not a question of the collection"),
@@ -265,6 +321,6 @@ def test_each_listening_break_is_reported_without_quoting_the_content(listening_
 
 
 def test_a_collection_of_another_size_is_reported(monkeypatch, listening_rules):
-    monkeypatch.setattr(rules, "LISTENING_TOTALS", {"blocks": 1, "overrides": 7})
+    monkeypatch.setattr(rules, "LISTENING_TOTALS", {"blocks": 1})
     errors = rules.check_listening_80_days(encode(listening.catalogue_files()))
     assert len(errors) == 1 and "blocks is" in errors[0] and "expected 1" in errors[0]

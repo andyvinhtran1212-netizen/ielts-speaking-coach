@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import Callable
 
 import pytest
 
@@ -80,15 +81,15 @@ def _json(value) -> bytes:
     return json.dumps(value, ensure_ascii=False).encode("utf-8")
 
 
-def package_files() -> dict[str, bytes]:
-    """``{file name: bytes}`` of the whole package folder."""
+def package_files(bank: Callable[[int], list[dict]] = bank_rows) -> dict[str, bytes]:
+    """``{file name: bytes}`` of the whole package folder, reviewed as ``bank`` builds it."""
     v2, v2_review = v2_package()
     files = {"v1.json": _json(v1_package()), "v2.json": _json(v2), "v2-review.json": _json(v2_review)}
     manifest = {"version": "v3", "lessons": {}}
     review = {"version": "v3", "decision": "approved", "reviewer_role": "senior_content_gate", "lessons": {}}
     exposure = {"schema": "master30-source-exposure-v1", "qmatrix_sha256": "f" * 64, "items": {}}
     for number, lesson_id in enumerate(LESSON_IDS, 1):
-        rows, name = bank_rows(number), f"v3-banks/{lesson_id}.jsonl"
+        rows, name = bank(number), f"v3-banks/{lesson_id}.jsonl"
         files[name] = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows).encode("utf-8")
         sha, written = hashlib.sha256(files[name]).hexdigest(), len(rows) - 90
         manifest["lessons"][lesson_id] = {

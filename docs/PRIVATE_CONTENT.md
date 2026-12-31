@@ -24,6 +24,12 @@ Rules for a reader:
   real files must meet (counts, matching keys, clip times, media present) are in
   `backend/scripts/private_content_rules.py`; `--check` below runs them.
 
+While the files are still here, CI runs `--check` on them. After they leave,
+nothing here notices a reader that would refuse the real files, so before each
+promotion that changes a lesson reader (`listening_source_*`, `grammar_lesson_*`,
+`advanced_vocab_service`, `course_option_order`), run `--check` on the exact
+commit to be released, with `--source` set to the private copy.
+
 ## Editing a listed file
 
 1. Edit it in `aver-noi-dung` (and here, while the file is still in this repo).

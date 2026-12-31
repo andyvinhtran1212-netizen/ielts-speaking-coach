@@ -155,7 +155,7 @@ def sample_files() -> dict[str, dict]:
         files[f"advanced_vocab/versions/{lesson_id}/{checksum}.json"] = lesson
         rows.append({"lesson_id": lesson_id, "title": lesson["title"], "content_checksum": checksum,
                      "vocabulary_count": 24, "common_error_count": 24,
-                     "reading_question_count": 13, "listening_question_count": 6})
+                     "reading_question_count": 13, "listening_question_count": 6, "asset_count": 52})
     files["advanced_vocab/core30-manifest.json"] = {
         "schema_version": 2, "source_package_version": SOURCE_PACKAGE,
         "lesson_count": len(rows), "lessons": rows}

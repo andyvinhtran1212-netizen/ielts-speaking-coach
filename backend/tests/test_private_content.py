@@ -294,6 +294,14 @@ def test_files_still_in_the_repo_match_the_manifest():
     assert (unlisted, changed) == ([], [])
 
 
+def test_the_real_files_still_in_the_repo_pass_every_content_rule():
+    """A change to a lesson reader must not make the server refuse the real files."""
+    if not publisher.source_files(pc.REPO_CONTENT_ROOT, pc.store.roots):
+        pytest.skip("the lesson files have left this repo; run publish_private_content --check on the private copy")
+    errors, _files = publisher.check(pc.REPO_CONTENT_ROOT, pc.MANIFEST_PATH)
+    assert errors == []
+
+
 # Publishing
 
 
