@@ -171,7 +171,6 @@ export function grantExtraErrorView(caught) {
   const serverMessage =
     (typeof detail?.message === 'string' && detail.message.trim())
     || (typeof err?.detail === 'string' && err.detail.trim())
-    || (Array.isArray(err?.detail) && typeof err.detail[0]?.msg === 'string' && err.detail[0].msg.trim())
     || (typeof err?.message === 'string' && err.message.trim() && !/^HTTP \d+$/.test(err.message) ? err.message.trim() : '');
 
   if (code === 'step_up_required' && reason === 'new_factor_cooloff') {

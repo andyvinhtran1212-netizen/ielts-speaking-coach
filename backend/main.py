@@ -927,12 +927,20 @@ def _json_safe_numbers(value):
 # turn a validation error into a 500 during response serialization.
 @app.exception_handler(RequestValidationError)
 async def request_validation_handler(request: Request, exc: RequestValidationError):
+    from services.validation_messages import format_validation_message
+    raw_errors = exc.errors()
     errors = [
         {key: error[key] for key in ("loc", "msg", "type") if key in error}
-        for error in exc.errors()
+        for error in raw_errors
     ]
-    return JSONResponse(status_code=422,
-                        content={"detail": _json_safe_numbers(jsonable_encoder(errors))})
+    message = format_validation_message(raw_errors)
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": _json_safe_numbers(jsonable_encoder(errors)),
+            "message": message,
+        },
+    )
 
 
 # ── P0-5 / C-1.3 — sanitize EXPLICIT HTTPExceptions before they reach the client.

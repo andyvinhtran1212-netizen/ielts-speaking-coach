@@ -399,16 +399,25 @@
       // detail is an object we coerce a readable summary; otherwise
       // we use the string verbatim.
       var detail   = err.detail;
-      var isObj    = detail && typeof detail === 'object';
+      var isList   = Array.isArray(detail);
+      var isObj    = detail && typeof detail === 'object' && !isList;
       // Exercise-book contract v1.3.1 §0: `{detail: "<text>", code, ...}` puts
       // the code (and the step-up fields) at the TOP level; older routes nest
       // them in an object detail. Read both, so either shape reaches the same
       // branches below and the caller gets `.code`.
       var fields   = isObj ? detail : err;
       var code     = fields.code;
+      // 1163 / D-1521: on staff paths (/admin, /instructor), surface the
+      // top-level Vietnamese `message` when FastAPI returns a 422 list detail.
+      // Learner paths intentionally stay "HTTP 422" so learnerErrorMessage
+      // keeps returning its existing friendly copy.
+      var isStaffPath = typeof path === 'string' && /^\/(?:admin|instructor)(?:\/|\?|$)/.test(path);
+      var staffListMessage = (isList && isStaffPath && typeof err.message === 'string' && err.message.trim())
+        ? err.message.trim()
+        : null;
       var message  = isObj
         ? (detail.message || 'HTTP ' + response.status)
-        : (detail || 'HTTP ' + response.status);
+        : (staffListMessage || (isList ? 'HTTP ' + response.status : (detail || 'HTTP ' + response.status)));
       var thrown   = /** @type {any} */ (new Error(message));
       thrown.status = response.status;
       thrown.detail = detail || null;
