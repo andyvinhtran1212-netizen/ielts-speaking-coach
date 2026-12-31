@@ -281,7 +281,7 @@ def test_d2_start_retries_on_unique_violation_until_insert_succeeds():
         f"expected 2 insert attempts (1 race + 1 success); got {insert_exec.call_count}"
     )
     # And abandon was called twice — once before each insert attempt.
-    assert mock_db.table.return_value.update.return_value.eq.return_value.eq.return_value.eq.return_value.execute.call_count >= 2
+    assert mock_db.table.return_value.update.return_value.eq.return_value.eq.return_value.eq.return_value.is_.return_value.execute.call_count >= 2
 
 
 def test_d2_start_503_when_retry_budget_exhausted():

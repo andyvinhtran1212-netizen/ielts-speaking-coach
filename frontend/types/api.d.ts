@@ -17726,6 +17726,16 @@ export interface components {
              */
             duration_sec: number;
         };
+        /**
+         * AgreedClose
+         * @description An open attempt the learner agreed to close, as the page showed it.
+         */
+        AgreedClose: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Answered */
+            answered: number;
+        };
         /** AiChainStepOut */
         AiChainStepOut: {
             /** Provider */
@@ -30698,6 +30708,8 @@ export interface components {
             /** Mock Sitting Id */
             mock_sitting_id?: string | null;
             blackeye_binding?: components["schemas"]["BlackEyeLearnerBinding"] | null;
+            /** Agreed To Close */
+            agreed_to_close?: components["schemas"]["AgreedClose"][] | null;
         };
         /** _ReadingAttemptRendererAffinityRequest */
         _ReadingAttemptRendererAffinityRequest: {
@@ -30722,6 +30734,8 @@ export interface components {
             purpose?: ("practice" | "assigned_practice" | "mock_delivery") | null;
             /** Mock Sitting Id */
             mock_sitting_id?: string | null;
+            /** Agreed To Close */
+            agreed_to_close?: components["schemas"]["AgreedClose"][] | null;
         };
         /** _SeenAdminGoal */
         _SeenAdminGoal: {
