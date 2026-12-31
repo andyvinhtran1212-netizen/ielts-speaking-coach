@@ -40,6 +40,7 @@ import hmac
 import json
 import logging
 import re
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
@@ -414,11 +415,11 @@ def _build_sell_check(course_id: str) -> SellCheckResponse:
         ))
 
     if drafts:
-        first = drafts[0] if len(drafts) == 1 else None
+        first = min(drafts, key=lambda r: (int(r["lesson_no"]), str(r["id"])))
         warnings.append(SellCheckIssue(
             code="has_draft_lessons",
-            lesson_id=str(first["id"]) if first else None,
-            lesson_code=str(first.get("lesson_code") or "") if first else None,
+            lesson_id=str(first["id"]),
+            lesson_code=str(first.get("lesson_code") or ""),
             message=f"Còn {len(drafts)} bài chưa xuất bản (bản nháp).",
         ))
 
@@ -463,12 +464,25 @@ _SELECT_FOR_UPDATE = text(
 _SELECT_ROW = text(
     f"SELECT to_jsonb(t) FROM (SELECT {LIST_COLUMNS} FROM public.course_lessons "
     "WHERE id = CAST(:id AS uuid)) t")
+_SELECT_MANY_FOR_UPDATE = text(
+    f"SELECT to_jsonb(t) FROM (SELECT {LIST_COLUMNS} FROM public.course_lessons "
+    "WHERE id = ANY(CAST(:ids AS uuid[])) ORDER BY id FOR UPDATE) t")
+_SELECT_MANY_ROWS = text(
+    f"SELECT to_jsonb(t) FROM (SELECT {LIST_COLUMNS} FROM public.course_lessons "
+    "WHERE id = ANY(CAST(:ids AS uuid[])) ORDER BY id) t")
 _UPDATE_FLAGS = text(
     "UPDATE public.course_lessons SET is_published = :is_published, is_preview = :is_preview "
     "WHERE id = CAST(:id AS uuid)")
+_UPDATE_MANY_FLAGS = text(
+    "UPDATE public.course_lessons SET is_published = :is_published, is_preview = false "
+    "WHERE course_id = CAST(:course_id AS uuid) AND id = ANY(CAST(:ids AS uuid[]))")
 _INSERT_AUDIT = text(
     "INSERT INTO public.governance_audit (action, admin_id, detail) "
     "VALUES ('course_lesson_flags', CAST(:admin_id AS uuid), :detail)")
+_INSERT_MANY_AUDIT = text(
+    "INSERT INTO public.governance_audit (action, admin_id, detail) "
+    "SELECT 'course_lesson_flags', CAST(:admin_id AS uuid), d "
+    "FROM jsonb_array_elements_text(CAST(:details_json AS jsonb)) AS d")
 
 
 def plan_flags(old: dict, updates: dict) -> dict:
@@ -565,15 +579,20 @@ async def _bulk_publish_flags(
             if exists is None:
                 raise HTTPException(404, "Không tìm thấy khoá")
 
+            ordered_uuids = [uuid.UUID(lid) for lid in ordered_ids]
+            locked_raw = (
+                await conn.execute(_SELECT_MANY_FOR_UPDATE, {"ids": ordered_uuids})
+            ).scalars().all()
+            fetched_by_id: dict[str, dict] = {}
+            for raw in locked_raw:
+                current = _json_row(raw)
+                fetched_by_id[str(current["id"]).lower()] = current
+
             not_in_course = list(malformed)
             locked: dict[str, dict] = {}
             for lid in ordered_ids:
-                found = (await conn.execute(_SELECT_FOR_UPDATE, {"id": lid})).scalar_one_or_none()
-                if found is None:
-                    not_in_course.append(lid)
-                    continue
-                current = _json_row(found)
-                if str(current.get("course_id") or "").lower() != course_norm:
+                current = fetched_by_id.get(lid)
+                if current is None or str(current.get("course_id") or "").lower() != course_norm:
                     not_in_course.append(lid)
                     continue
                 locked[lid] = current
@@ -597,27 +616,47 @@ async def _bulk_publish_flags(
                     "lesson_ids": changed_elsewhere,
                 })
 
-            out_rows: list[AdminLessonPublishSummary] = []
-            changed_count = 0
-            unchanged_count = 0
+            changed_ids: list[str] = []
+            audit_details: list[str] = []
             for lid in ordered_ids:
                 current = locked[lid]
                 old = {"is_published": bool(current["is_published"]), "is_preview": bool(current["is_preview"])}
                 new = plan_flags(old, {"is_published": body.is_published})
-                if new == old:
-                    unchanged_count += 1
-                    row = current
-                    did_change = False
-                else:
-                    await conn.execute(_UPDATE_FLAGS, {"id": lid, **new})
-                    await conn.execute(_INSERT_AUDIT, {
-                        "admin_id": actor_id,
-                        "detail": json.dumps({"lesson_id": lid, "old": old, "new": new},
-                                             ensure_ascii=False, sort_keys=True),
-                    })
-                    row = _json_row((await conn.execute(_SELECT_ROW, {"id": lid})).scalar_one())
-                    changed_count += 1
-                    did_change = True
+                if new != old:
+                    # Publishing a draft always leaves is_preview=false (CHECK invariant),
+                    # and unpublishing always clears is_preview=false (plan_flags).
+                    assert new["is_preview"] is False
+                    changed_ids.append(lid)
+                    audit_details.append(json.dumps(
+                        {"lesson_id": lid, "old": old, "new": new},
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ))
+
+            updated_by_id: dict[str, dict] = {}
+            if changed_ids:
+                changed_uuids = [uuid.UUID(lid) for lid in changed_ids]
+                await conn.execute(_UPDATE_MANY_FLAGS, {
+                    "course_id": course_id,
+                    "is_published": body.is_published,
+                    "ids": changed_uuids,
+                })
+                await conn.execute(_INSERT_MANY_AUDIT, {
+                    "admin_id": actor_id,
+                    "details_json": json.dumps(audit_details, ensure_ascii=False),
+                })
+                reread_raw = (
+                    await conn.execute(_SELECT_MANY_ROWS, {"ids": changed_uuids})
+                ).scalars().all()
+                for raw in reread_raw:
+                    row = _json_row(raw)
+                    updated_by_id[str(row["id"]).lower()] = row
+
+            changed_set = set(changed_ids)
+            out_rows: list[AdminLessonPublishSummary] = []
+            for lid in ordered_ids:
+                did_change = lid in changed_set
+                row = updated_by_id[lid] if did_change else locked[lid]
                 updated_at = row.get("updated_at")
                 out_rows.append(AdminLessonPublishSummary(
                     id=str(row["id"]),
@@ -637,6 +676,8 @@ async def _bulk_publish_flags(
                     changed=did_change,
                     audit_logged=did_change,
                 ))
+            changed_count = len(changed_ids)
+            unchanged_count = len(ordered_ids) - changed_count
         out_rows.sort(key=lambda r: (r.lesson_no, r.id))
         return BulkPublishResponse(
             lessons=out_rows,

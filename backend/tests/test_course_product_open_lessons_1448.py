@@ -180,6 +180,17 @@ def test_patch_open_empty_course_rename_only_is_allowed(monkeypatch):
     assert res.json()["product"]["title"] == "Tên mới"
 
 
+@pytest.mark.parametrize("course_id", [COURSE_EMPTY, COURSE_EMPTY.upper()])
+def test_patch_open_empty_course_resending_the_same_state_is_allowed(monkeypatch, course_id):
+    """The edit form sends kind, status and course_id back unchanged: nothing opens, so nothing is blocked."""
+    client, db = _setup(monkeypatch, products=[_product(kind="online", status="open")])
+    res = client.patch(f"/admin/course-products/{PID}", headers=AUTH, json={
+        "kind": "online", "status": "open", "course_id": course_id, "title": "Tên mới",
+    })
+    assert res.status_code == 200, res.text
+    assert ("course_products", "update") in _writes(db)
+
+
 def test_patch_not_found_and_archived_win_over_empty_course(monkeypatch):
     client, db = _setup(monkeypatch, products=[_product(archived_at=NOW.isoformat())])
     r_missing = client.patch(
