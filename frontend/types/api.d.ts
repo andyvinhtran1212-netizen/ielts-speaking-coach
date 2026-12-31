@@ -6939,6 +6939,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/writing/self-practice/unfinished-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Writing Self Practice Unfinished Drafts */
+        get: operations["list_writing_self_practice_unfinished_drafts_api_writing_self_practice_unfinished_drafts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/writing/self-practice/eligibility": {
         parameters: {
             query?: never;
@@ -27554,6 +27571,29 @@ export interface components {
             replayed: boolean;
             quota: components["schemas"]["SelfPracticeQuotaOut"];
         };
+        /** SelfPracticeUnfinishedDraftOut */
+        SelfPracticeUnfinishedDraftOut: {
+            /** Session Id */
+            session_id: string;
+            /** Draft Text */
+            draft_text: string;
+            /** Word Count */
+            word_count: number;
+            /** Updated At */
+            updated_at?: string | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "prompt_withdrawn" | "access_ended";
+            /** Prompt Title */
+            prompt_title?: string | null;
+        };
+        /** SelfPracticeUnfinishedDraftsOut */
+        SelfPracticeUnfinishedDraftsOut: {
+            /** Drafts */
+            drafts?: components["schemas"]["SelfPracticeUnfinishedDraftOut"][];
+        };
         /** SessionAudioUrl */
         SessionAudioUrl: {
             /** Response Id */
@@ -43551,6 +43591,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_writing_self_practice_unfinished_drafts_api_writing_self_practice_unfinished_drafts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeUnfinishedDraftsOut"];
                 };
             };
             /** @description Validation Error */
