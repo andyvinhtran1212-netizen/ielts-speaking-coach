@@ -162,7 +162,7 @@ draft -> approved -> implementing -> verified -> shipped
 | CONTENTCODES-0107 | Canonical content codes, registry, aliases, classification columns, and D-031 rules across all four skills | draft | high | [spec](0107-content-codes-registry/spec.md) |
 | SERVERCHECK-0108 | Self-study quiz answers are graded on the server one question at a time and self-study banks ship without answer keys (Phase 1 of SERVERCHECK-0046) | approved | high | [spec](0108-quiz-server-check-phase1/spec.md) |
 | CONTENTVERSIONS-0109 | Exam content versioning, history archive, and in-place change log for Reading and Listening | approved | high | [spec](0109-content-versions/spec.md) |
-| TEACHERKIT-0110 | Private teaching resource library with separate view access and an open log | draft | high | [spec](0110-teacher-resource-library/spec.md) |
+| TEACHERKIT-0110 | Kho học liệu cho giáo viên — tệp riêng tư, quyền xem riêng, trang đăng và sổ tải | draft | high | [spec](0110-teacher-resource-library/spec.md) |
 
 Progress and remaining acceptance are reconciled in [the implementation status ledger](IMPLEMENTATION_STATUS.md). A deployed application does not by itself close a feature acceptance gate.
 
