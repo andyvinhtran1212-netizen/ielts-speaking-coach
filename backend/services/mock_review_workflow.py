@@ -1074,18 +1074,66 @@ def bulk_claim_sittings(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
     return {"claimed": claimed, "skipped": skipped}
 
 
+_BULK_SITTING_COLS = (
+    "id, mock_exam_id, assigned_skills, writing_not_applicable_at, "
+    "listening_attempt_id, reading_attempt_id, essay_task1_id, essay_task2_id, "
+    "writing_submission, needs_retest"
+)
+
+
+def _sitting_now(sitting_id: str) -> Optional[dict]:
+    rows = supabase_admin.table("mock_exam_sittings").select(
+        _BULK_SITTING_COLS,
+    ).eq("id", sitting_id).limit(1).execute().data
+    return rows[0] if rows else None
+
+
+def _refresh_blank_skill_maps(maps: dict, sitting: dict, blank: Iterable[str]) -> dict:
+    """*maps* with this student's rows read again for each skill left without a band.
+
+    A blank is only allowed on what the attempt or essay says NOW: a paper graded
+    after the preload must stop the sign-off, not be saved as "no band". A map that
+    is ``None`` (its preload failed) stays so: the rule then reads that table itself."""
+    out = dict(maps)
+    for skill, key, table in (
+        ("listening", "listening_by_id", "listening_test_attempts"),
+        ("reading", "reading_by_id", "reading_test_attempts"),
+    ):
+        if skill in blank and maps[key] is not None:
+            out[key] = _batch_select_by_ids(
+                table, "id, score, band_estimate", "id",
+                [sitting.get(f"{skill}_attempt_id")], label=f"{skill} attempt again")
+    if "writing" in blank:
+        essay_ids = [sitting.get("essay_task1_id"), sitting.get("essay_task2_id")]
+        if maps["essay_bands_by_id"] is not None:
+            rows = _batch_select_by_ids(
+                "writing_feedback_current", "essay_id, overall_band_score", "essay_id",
+                essay_ids, label="writing essay bands again")
+            out["essay_bands_by_id"] = (
+                None if rows is None
+                else {eid: row.get("overall_band_score") for eid, row in rows.items()})
+        known = maps["essay_task_types_by_id"]
+        if known is None or any(eid and str(eid) not in known for eid in essay_ids):
+            out["essay_task_types_by_id"] = None   # an essay the preload never saw
+    return out
+
+
 def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
     """Chốt band for many claimed reviews from the values the console would
     pre-fill — the admin stops opening 13 rows to confirm 13 computed numbers.
 
     Mục 985 · D-1265:
-      - Batch-preload static reference rows ONCE (sittings, exams, L/R attempts,
-        current writing essay bands) in small chunks and full pages.
+      - Batch-preload reference rows ONCE (sittings, exams, L/R attempts, current
+        writing essay bands) in small chunks and full pages. What can change while
+        the batch runs is only trusted from the preload when it cannot alter the
+        outcome: the sitting is read again per student, and so is every score or
+        essay band that would let a skill be saved blank.
       - Still read each student's review row FRESH immediately before writing,
         compute suggested bands from that fresh row, and pass that exact row
-        into save_final_bands so each student costs 1 review read + 1 read of
-        Writing approval + 1 guarded update (no stale batch review overwriting
-        concurrent admin edits, no sign-off of an essay being graded again).
+        into save_final_bands so each student costs 1 review read + 1 sitting
+        read + 1 read of Writing approval + 1 guarded update (no stale batch
+        review overwriting concurrent admin edits, no sign-off of an essay handed
+        in or reopened for grading meanwhile).
       - If any batch preload fails, log ONE warning and fall back to per-row
         reads ONLY for that failed table.
 
@@ -1097,9 +1145,7 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
     sids = [str(s) for s in sitting_ids]
     sittings_by_id = _batch_select_by_ids(
         "mock_exam_sittings",
-        "id, mock_exam_id, assigned_skills, writing_not_applicable_at, "
-        "listening_attempt_id, reading_attempt_id, essay_task1_id, essay_task2_id, "
-        "writing_submission, needs_retest",
+        _BULK_SITTING_COLS,
         "id",
         sids,
         label="sittings",
@@ -1183,7 +1229,9 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                 })
                 continue
             try:
-                _sit = sittings_by_id.get(sid) if sittings_by_id is not None else None
+                # Read after the review: an essay promoted or reopened since the
+                # preload must be seen before this student is signed off.
+                _sit = _sitting_now(sid)
                 _exam = (
                     exams_by_id.get(str(_sit.get("mock_exam_id")))
                     if _sit is not None and exams_by_id is not None
@@ -1193,9 +1241,6 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                     review["sitting_id"],
                     sitting=_sit,
                     exam=_exam,
-                    # No essay map: approval is read now. The preload is older than this
-                    # student's turn, and an essay reopened for grading since then
-                    # must not be signed off with its old band.
                 )
             except Exception:  # noqa: BLE001 — fail closed without leaking internals
                 logger.exception("[mock-review] bulk save writing check failed sitting=%s", sid)
@@ -1219,34 +1264,41 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                 skipped.append({"sitting_id": sid, "reason": " ".join(parts)})
                 continue
             bands = _draft_final_bands(review)
+            sitting_now = {sid: _sit} if _sit is not None else {}
             # Message-only pre-check — save_final_bands refuses these anyway, but
             # it says "missing skill(s): speaking"; the admin needs to know WHICH
             # row to open and why, not the field name.
             skills = _required_skills(
                 review["sitting_id"],
-                sittings_by_id=sittings_by_id,
+                sittings_by_id=sitting_now,
                 exams_by_id=exams_by_id,
             )
+            maps = {
+                "listening_by_id": listening_by_id,
+                "reading_by_id": reading_by_id,
+                "essay_bands_by_id": essay_bands_by_id,
+                "essay_task_types_by_id": essay_task_types_by_id,
+            }
+            blank = [s for s in skills if bands.get(s) is None]
+            if blank and _sit is not None:
+                maps = _refresh_blank_skill_maps(maps, _sit, blank)
             blankable = _unconvertible_skills(
                 review["sitting_id"],
-                sittings_by_id=sittings_by_id,
+                sittings_by_id=sitting_now,
                 exams_by_id=exams_by_id,
-                listening_by_id=listening_by_id,
-                reading_by_id=reading_by_id,
-                essay_bands_by_id=essay_bands_by_id,
-                essay_task_types_by_id=essay_task_types_by_id,
+                **maps,
             )
-            forgotten = [s for s in skills if bands.get(s) is None and s not in blankable]
+            forgotten = [s for s in blank if s not in blankable]
             # Graded Writing with no formula: saving here would drop the band and
             # still report success. An examiner who already signed the learner off
-            # with a blank ('reviewed') made that choice, so it stands. Bands are read
-            # again here: one graded after the preload must not be dropped either.
-            if (st != "reviewed" and "writing" in skills and bands.get("writing") is None
+            # with a blank ('reviewed') made that choice, so it stands.
+            if (st != "reviewed" and "writing" in blank
                     and "writing" not in forgotten and _writing_band_is_examiners(
                         sid,
-                        sittings_by_id=sittings_by_id,
+                        sittings_by_id=sitting_now,
                         exams_by_id=exams_by_id,
-                        essay_task_types_by_id=essay_task_types_by_id,
+                        essay_bands_by_id=maps["essay_bands_by_id"],
+                        essay_task_types_by_id=maps["essay_task_types_by_id"],
                     )):
                 forgotten.append("writing")
             if forgotten:
@@ -1261,12 +1313,9 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                 admin_id,
                 bands,
                 review=review,
-                sittings_by_id=sittings_by_id,
+                sittings_by_id=sitting_now,
                 exams_by_id=exams_by_id,
-                listening_by_id=listening_by_id,
-                reading_by_id=reading_by_id,
-                essay_bands_by_id=essay_bands_by_id,
-                essay_task_types_by_id=essay_task_types_by_id,
+                **maps,
             )
             saved.append(sid)
         except PermissionError:
