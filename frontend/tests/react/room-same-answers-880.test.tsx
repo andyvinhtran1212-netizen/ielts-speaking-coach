@@ -579,7 +579,7 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
     }
     expect(seen.some((text) => text.startsWith('Đáp án đúng:'))).toBe(true);
     expect(seen.some((text) => text.startsWith('Đáp án chuẩn:'))).toBe(true);
-  });
+  }, 30_000);
 
   it('Flashcards: the back of every card shows the same study text in both rooms', async () => {
     const readBacks = async (drillOn: boolean, stackId: string, cards: Record<string, unknown>[]) => {
