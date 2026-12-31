@@ -4,6 +4,7 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 
 import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { boundedExamSave, EXAM_READ_DEADLINE_MS, EXAM_SUBMIT_DEADLINE_MS } from '@/lib/exam-save-deadline.mjs';
 import { createClockWatch } from '@/lib/clock-jump.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { anonymousReadingScope, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
@@ -1657,10 +1658,10 @@ export function ReadingExamSession() {
   const recoverSubmitted = useCallback(async (): Promise<any | null> => {
     if (!attempt) return null;
     try {
-      const review = await window.api.getWith<any>(
+      const review: any = await boundedExamSave((signal: AbortSignal) => window.api.getWith<any>(
         `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/review`,
-        params?.share ? anonHeaders() : undefined, { noRedirect: true },
-      );
+        params?.share ? anonHeaders() : undefined, { noRedirect: true, signal },
+      ), EXAM_READ_DEADLINE_MS);
       if (review?.status !== 'submitted') return null;
       return { ...review, per_question: Array.isArray(review.review) ? review.review : [] };
     } catch {
@@ -1675,15 +1676,18 @@ export function ReadingExamSession() {
    * `unknown` = the read itself failed (nothing is promised and nothing is sent).
    * `deadlinePassed` is the server's `submit_deadline_passed` of the attempt in progress (absent when not sent).
    * `sampled` = the reply also corrected the clock; without it the time left is still the old guess.
+   * A read that gets no answer within `deadlineMs` is cancelled and counts as `unknown`.
    */
-  const readAttemptState = useCallback(async (): Promise<AttemptReading> => {
+  const readAttemptState = useCallback(async (deadlineMs = EXAM_READ_DEADLINE_MS): Promise<AttemptReading> => {
     if (!attempt || !params) return { state: 'unknown', sampled: false };
     try {
       const path = params.share
         ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
         : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
       const sentAt = Date.now();
-      const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
+      const payload: any = await boundedExamSave((signal: AbortSignal) => window.api.getWith<any>(
+        path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true, signal },
+      ), deadlineMs);
       const receivedAt = Date.now();
       const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: Attempt | null }).inProgress;
       if (live?.attempt_id !== attempt.attempt_id) return { state: 'not_in_progress', sampled: false };
@@ -1703,14 +1707,7 @@ export function ReadingExamSession() {
   const clockRetryRef = useRef({ wanted: false, at: 0, delay: CLOCK_READ_LIMIT_MS });
   const readClock = useCallback((): Promise<AttemptReading> => {
     if (clockReadRef.current) return clockReadRef.current;
-    let limit = 0;
-    const reading = Promise.race([
-      readAttemptState(),
-      new Promise<AttemptReading>((resolve) => {
-        limit = window.setTimeout(() => resolve({ state: 'unknown', sampled: false }), CLOCK_READ_LIMIT_MS);
-      }),
-    ]).then((value) => {
-      window.clearTimeout(limit);
+    const reading = readAttemptState(CLOCK_READ_LIMIT_MS).then((value) => {
       clockReadRef.current = null;
       const retry = clockRetryRef.current;
       retry.wanted = retry.wanted && !value.sampled;
@@ -1763,9 +1760,9 @@ export function ReadingExamSession() {
         accountId: params?.share ? null : user?.id, method: 'POST', path, input: body,
         anonymousScope: params?.share ? anonymousReadingScope({ shareToken: params.share, capability: accessHeaders?.['X-Reading-Anon'] }) : null,
         acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
-      }, (headers: Record<string, string>) => window.api.postWith(
-        path, body, { ...accessHeaders, ...headers }, { noRedirect: !!params?.share },
-      ));
+      }, (headers: Record<string, string>) => boundedExamSave((signal: AbortSignal) => window.api.postWith(
+        path, body, { ...accessHeaders, ...headers }, { noRedirect: !!params?.share, signal },
+      ), EXAM_SUBMIT_DEADLINE_MS));
       setSubmitNotice(null);
       const hook = (window as any).MockHook;
       if (hook?.isSealedResponse?.(response)) {
@@ -1857,9 +1854,9 @@ export function ReadingExamSession() {
         accountId: params?.share ? null : user?.id, method: 'POST', path, input: body,
         anonymousScope: params?.share ? anonymousReadingScope({ shareToken: params.share, capability: accessHeaders?.['X-Reading-Anon'] }) : null,
         acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
-      }, (headers: Record<string, string>) => window.api.postWith(
-        path, body, { ...accessHeaders, ...headers }, { noRedirect: true },
-      ));
+      }, (headers: Record<string, string>) => boundedExamSave((signal: AbortSignal) => window.api.postWith(
+        path, body, { ...accessHeaders, ...headers }, { noRedirect: true, signal },
+      ), EXAM_SUBMIT_DEADLINE_MS));
       setSubmitOutcome('confirmed');
       const hook = (window as any).MockHook;
       if (hook?.isSealedResponse?.(response)) {
