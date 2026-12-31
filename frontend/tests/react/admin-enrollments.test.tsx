@@ -364,6 +364,66 @@ describe('AdminEnrollments', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  describe('Hỏi thêm on an order with a recorded total (item 1041)', () => {
+    const WARNING = 'Số này nhỏ hơn số đã ghi. Nhập tổng đã nhận, không nhập riêng lần chuyển mới.';
+    const openAsk = async (received: number | null) => {
+      const value = makeOrder({
+        id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'transfer_reported', tuition_vnd: 1200000, received_vnd: received,
+      });
+      detailsById[ORDER_1_ID] = makeDetail(value);
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+      const dialog = screen.getByRole('dialog');
+      const input = within(dialog).getByLabelText(/Số tiền đã nhận/i) as HTMLInputElement;
+      return { dialog, input, type: (raw: string) => fireEvent.change(input, { target: { value: raw } }) };
+    };
+
+    it('shows the recorded total, opens empty, and warns only below it', async () => {
+      const { dialog, input, type } = await openAsk(1000000);
+      expect(input.value).toBe('');
+      const recorded = within(dialog).getByText(/^Đã ghi trước đó:/);
+      expect(recorded.textContent).toMatch(/1\.000\.000/);
+      expect(input.getAttribute('aria-describedby')).toBe(recorded.id);
+      expect(within(dialog).queryByText(WARNING)).toBeNull();
+      for (const raw of ['1100000', '1000000', '1.100.000', 'abc', '']) {
+        type(raw);
+        expect(within(dialog).queryByText(WARNING)).toBeNull();
+      }
+      for (const raw of ['100000', '999.999', '0']) {
+        type(raw);
+        expect(within(dialog).getByText(WARNING)).toBeTruthy();
+      }
+    });
+
+    it('the warning does not stop the request', async () => {
+      const { dialog, type } = await openAsk(1000000);
+      api.post.mockImplementationOnce(async (path: string, body: unknown) => {
+        expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/request-info`);
+        expect(body).toEqual({ info_kind: 'underpaid', received_vnd: 100000, message: 'Bạn chuyển bù nhé.', supplement_by: null });
+        detailsById[ORDER_1_ID] = makeDetail(makeOrder({
+          id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'needs_info', info_kind: 'underpaid',
+          tuition_vnd: 1200000, received_vnd: 100000, admin_message: 'Bạn chuyển bù nhé.',
+        }));
+        return { status: 'needs_info' };
+      });
+      type('100000');
+      expect(within(dialog).getByText(WARNING)).toBeTruthy();
+      fireEvent.change(within(dialog).getByLabelText(/Lời nhắn gửi học viên/i), { target: { value: 'Bạn chuyển bù nhé.' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+      expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('nothing recorded yet: the box is as before', async () => {
+      const { dialog, input, type } = await openAsk(null);
+      type('100000');
+      expect(within(dialog).queryByText(/Đã ghi trước đó/)).toBeNull();
+      expect(within(dialog).queryByText(WARNING)).toBeNull();
+      expect(input.hasAttribute('aria-describedby')).toBe(false);
+    });
+  });
+
   it('validates underpaid amount in Hỏi thêm and reloads API after request-info + cancel', async () => {
     api.post.mockImplementationOnce(async (path: string, body: unknown) => {
       expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/request-info`);

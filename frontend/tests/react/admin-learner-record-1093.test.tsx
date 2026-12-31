@@ -379,6 +379,12 @@ describe('another profile while a command runs', () => {
     await waitFor(() => expect(api[verb]).toHaveBeenCalledTimes(1));
     view.rerender(<AdminLearnerProfile learnerRef={U2} />);
     await screen.findByText(/HS Mẫu 2/, { selector: '.lp-crumb' });
+    // The name can show before the two panels of the new profile have asked for their data.
+    await waitFor(() => {
+      const paths = api.getWith.mock.calls.map(([path]) => path as string);
+      expect(paths).toContain(`/admin/learners/${U2}/ai-cost?window=30`);
+      expect(paths).toContain(`/admin/users/${U2.slice(2)}/access`);
+    });
     const reads = api.getWith.mock.calls.length;
     await act(async () => { answer(null); await new Promise((r) => setTimeout(r, 20)); });
     expect(screen.queryByText(/Đã lưu trữ|Đã cập nhật/)).toBeNull();

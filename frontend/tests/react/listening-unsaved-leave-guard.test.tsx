@@ -91,8 +91,12 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // The page keeps its writing lock until its last saves have answered.
+  await flush();
+  for (const save of saves) save.resolve({ ok: true });
+  await flush();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

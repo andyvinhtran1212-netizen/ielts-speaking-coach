@@ -44,6 +44,7 @@ import {
   hasActiveOnlineCourse,
   hasClass,
   isGoalDate,
+  shownGoalDate,
   startRedirect,
   startingPoint,
 } from '@/lib/start-flow-model.mjs';
@@ -151,7 +152,7 @@ export function StartFlow() {
       const goal = goalFromMe(me);
       setSavedGoal(goal);
       setBand(goal.band);
-      setExamDate(goal.examDate);
+      setExamDate(shownGoalDate(goal.examDate));
       setPhase({ kind: 'ready', me, point });
     })();
     return () => abort.abort();
@@ -217,7 +218,7 @@ export function StartFlow() {
   // Leaving step 2 unsaved: a half-typed date is gone with its box, so the saved one comes
   // back. Kept as empty, the next "Tiếp tục" would erase it on the server.
   const leaveGoal = useCallback(() => {
-    if (dateRef.current?.validity?.badInput) setExamDate(savedGoal.examDate);
+    if (dateRef.current?.validity?.badInput) setExamDate(shownGoalDate(savedGoal.examDate));
     setDateError(false);
     setGoalError(false);
   }, [savedGoal.examDate]);

@@ -10,7 +10,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -259,12 +264,166 @@ def test_workflow_matrix_run_and_verify_agree_on_shard_count():
         "&& needs.changes.outputs.run_backend != 'false')) }}"
     )
     pg17_if = (
-        "${{ !cancelled() && (github.event_name == 'push' "
-        "|| (needs.changes.outputs.run_tests != 'false' "
-        "&& needs.changes.outputs.run_pg17 != 'false')) }}"
+        # Item 1335: pushes follow the `changes` decision too.
+        "${{ !cancelled() && needs.changes.outputs.run_tests != 'false' "
+        "&& needs.changes.outputs.run_pg17 != 'false' }}"
     )
     assert yaml.safe_load(text)["jobs"]["backend-pg17"]["if"] == pg17_if
     assert yaml.safe_load(text)["jobs"]["backend-pg17-verify"]["if"] == pg17_if
     # A job-level skip of a matrix job reports an unexpanded name, so the
     # required "shard N/4" checks would never report: the shard job must run.
     assert jobs["backend-shard"]["if"] == "${{ !cancelled() }}"
+
+
+# --- item 1328: two pytest processes per shard, each with its own cluster ----
+
+_LOCAL = "postgres://u:secret@localhost:5432/postgres"
+
+
+def test_lane_environment_moves_every_postgres_address_and_nothing_else():
+    environ = {
+        "TEST_PG_URL": _LOCAL,
+        "LOOPBACK": "postgresql+asyncpg://u:secret@127.0.0.1:5432/aver_ux_ci",
+        "V6": "postgresql://[::1]:5432/x?sslmode=disable",
+        "SUPABASE_URL": "http://localhost:5432/",
+        "REQUIRE_PG": "1",
+    }
+    assert shards.lane_environment(environ, [5432, 5433], 0) == environ
+    assert shards.lane_environment(environ, [5432, 5433], 1) == {
+        "TEST_PG_URL": "postgres://u:secret@localhost:5433/postgres",
+        "LOOPBACK": "postgresql+asyncpg://u:secret@127.0.0.1:5433/aver_ux_ci",
+        "V6": "postgresql://[::1]:5433/x?sslmode=disable",
+        "SUPABASE_URL": "http://localhost:5432/",
+        "REQUIRE_PG": "1",
+    }
+
+
+@pytest.mark.parametrize("value, reason", [
+    ("postgres://u:secret@localhost/postgres", "names no port"),
+    ("postgres://u:secret@127.0.0.1/postgres", "names no port"),
+    ("postgres://u:secret@localhost:5439/postgres", "port is not 5432"),
+    ("postgres://u:secret@db.example:5432/postgres", "not this machine"),
+    ("postgres://u:secret@localhost:5432,localhost:5434/postgres", "cannot be read"),
+    ("postgres://u:secret@localhost:5432/postgres?port=5439", "query overrides"),
+    (f"a={_LOCAL}", "not exactly one URL"),
+    (f"{_LOCAL} {_LOCAL}", "not exactly one URL"),
+])
+@pytest.mark.parametrize("lane", [0, 1])
+def test_an_address_that_cannot_move_stops_every_lane_without_printing_it(value, reason, lane):
+    with pytest.raises(SystemExit, match=reason) as stop:
+        shards.lane_environment({"TEST_PG_URL": _LOCAL, "OTHER_DB": value}, [5432, 5433], lane)
+    assert "OTHER_DB" in str(stop.value) and "secret" not in str(stop.value)
+
+
+def test_libpq_defaults_or_no_address_at_all_stop_the_lanes():
+    with pytest.raises(SystemExit, match="unset PGPORT"):
+        shards.lane_environment({"TEST_PG_URL": _LOCAL, "PGPORT": "5432"}, [5432, 5433], 1)
+    with pytest.raises(SystemExit, match="no variable holds a Postgres URL"):
+        shards.lane_environment({"REQUIRE_PG": "1"}, [5432, 5433], 1)
+
+
+@pytest.mark.parametrize("ports", [["5432"], ["5432", "5432"]])
+def test_lane_ports_must_be_two_different_ports(ports, tmp_path):
+    with pytest.raises(SystemExit):
+        shards.main(["run", "--total", "1", "--index", "1", "--out", str(tmp_path),
+                     "--lane-ports", *ports])
+
+
+def _run_lanes(root, files: dict[str, str], environ=None, **popen):
+    """A real `run --lane-ports` over throwaway test files, in its own process."""
+    (root / "tests").mkdir()
+    for name, body in files.items():
+        (root / "tests" / name).write_text(body)
+    env = {k: v for k, v in os.environ.items()
+           if k not in shards.LIBPQ_ADDRESS_VARS and not shards.POSTGRES_URL.search(v)
+           and k != "GITHUB_STEP_SUMMARY"}
+    weights = root / "w.json"
+    weights.write_text(json.dumps({f"tests/{name}": 1.0 for name in files}))
+    return subprocess.Popen(
+        [sys.executable, str(BACKEND / "scripts/ci_pytest_shards.py"), "run", "--total", "1",
+         "--index", "1", "--out", "report", "--weights", str(weights),
+         "--lane-ports", "5432", "5433", "--", "-v", "-p", "no:cacheprovider"],
+        cwd=root, env={**env, "TEST_PG_URL": _LOCAL, **(environ or {})}, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **popen)
+
+
+_SEEN = """
+import os, tempfile
+def test_seen():
+    print("SEEN", os.environ["TEST_PG_URL"].rsplit(":", 1)[1], tempfile.gettempdir())
+    assert {ok}
+"""
+
+
+def test_lanes_run_every_file_once_on_their_own_port_and_merge_one_report(tmp_path):
+    files = {"test_a.py": _SEEN.format(ok=False), "test_b.py": _SEEN.format(ok=False),
+             "test_c.py": "def test_c():\n    pass\n"}
+    process = _run_lanes(tmp_path, files)
+    output, _ = process.communicate(timeout=120)
+    assert process.returncode == 1, output
+    seen = [line.split("SEEN ", 1)[1].split() for line in output.splitlines() if "SEEN 5" in line]
+    assert sorted(port for port, _ in seen) == ["5432/postgres", "5433/postgres"]
+    assert len({folder for _, folder in seen}) == 2
+    report = json.loads((tmp_path / "report/shard-1.json").read_text())
+    assert sorted(report["collected"]) == [
+        "tests/test_a.py::test_seen", "tests/test_b.py::test_seen", "tests/test_c.py::test_c"]
+    assert {k: v["outcome"] for k, v in report["results"].items()} == {
+        "tests/test_a.py::test_seen": "failed", "tests/test_b.py::test_seen": "failed",
+        "tests/test_c.py::test_c": "passed"}
+
+
+def test_a_lane_that_dies_turns_the_shard_red(tmp_path):
+    process = _run_lanes(tmp_path, {
+        "test_a.py": "import os\ndef test_die():\n    os._exit(0)\n",
+        "test_b.py": "def test_ok():\n    pass\n"})
+    output, _ = process.communicate(timeout=120)
+    assert process.returncode == 1, output
+    assert "lane 1 ended without a report" in output
+    report = json.loads((tmp_path / "report/shard-1.json").read_text())
+    assert report["collected"] == ["tests/test_b.py::test_ok"]
+
+
+def test_an_address_that_cannot_move_stops_before_any_test_runs(tmp_path):
+    process = _run_lanes(tmp_path, {"test_a.py": "def test_a():\n    pass\n"},
+                         {"OTHER_DB": "postgres://u:secret@127.0.0.1/x"})
+    output, _ = process.communicate(timeout=120)
+    assert process.returncode == 1 and "OTHER_DB" in output
+    assert "PASSED" not in output and "secret" not in output
+
+
+def test_a_hung_test_is_named_in_the_log_while_the_shard_still_runs(tmp_path, monkeypatch):
+    """A job killed at its time limit keeps only what was already printed."""
+    log_read, log_write = os.pipe()
+    printed = []
+    monkeypatch.setattr("builtins.print", lambda *args, **kwargs: printed.append(args[0]))
+    with os.fdopen(log_read, "rb") as stream:
+        log = shards._LaneLog("[lane 2]", stream, threading.Lock())
+        log.start()
+        os.write(log_write, b"tests/test_a.py::test_done PASSED\ntests/test_b.py::test_hangs ")
+        for _ in range(100):
+            if log.pending:
+                break
+            time.sleep(0.05)
+        assert printed == ["[lane 2] tests/test_a.py::test_done PASSED"]
+        log.heartbeat()
+        log.heartbeat()
+        os.close(log_write)
+        log.join(timeout=10)
+    assert printed[1] == "[lane 2] still running: tests/test_b.py::test_hangs "
+
+
+@pytest.mark.parametrize("job", ["backend-shard", "backend-pg17"])
+def test_workflow_gives_every_lane_its_own_identical_postgres(job):
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][job]
+    services = list(job["services"].values())
+    published = [port.split(":")[0] for service in services for port in service["ports"]]
+    lane_ports = re.search(r"--lane-ports ((?:\d+ )+)", _job_script(job)).group(1).split()
+    assert published == lane_ports and len(set(lane_ports)) == 2
+    # Same image, start condition, database and health check; only the port differs.
+    first, second = ({k: v for k, v in s.items() if k != "ports"} for s in services)
+    assert first == second
+    ports = [int(port) for port in lane_ports]
+    environ = {k: str(v) for k, v in job["env"].items()}
+    moved = shards.lane_environment(environ, ports, 1)
+    assert [k for k in environ if moved[k] != environ[k]] == [
+        k for k in environ if k.endswith(("PG_URL", "DATABASE_URL"))]

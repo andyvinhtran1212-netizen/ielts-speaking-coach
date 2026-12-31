@@ -155,6 +155,7 @@ class LearnerReportSnapshotResponse(BaseModel):
     priorities: list[PriorityResponse]
     strengths: list[StrengthResponse]
     insufficient_evidence: list[InsufficientEvidenceResponse]
+    hidden_review_count: Optional[int] = None
     productive_note: str
 
 

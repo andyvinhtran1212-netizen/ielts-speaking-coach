@@ -67,7 +67,7 @@ it('shows the server message for a 422 skill_not_in_sitting instead of the gener
   expect(listening.disabled).toBe(false);
   retestSkills = ['reading'];
   fireEvent.click(listening);
-  expect((await screen.findByRole('alert')).textContent).toBe(NOT_IN_SITTING);
+  expect((await screen.findByRole('alert')).textContent).toBe(`Lỗi${NOT_IN_SITTING}`);
   expect(screen.queryByText(GENERIC)).toBeNull();
   expect(stored).toEqual({});
   await waitFor(async () => expect((await screen.findByRole('checkbox', { name: 'Listening: Không thuộc lượt thi này' }) as HTMLInputElement).disabled).toBe(true));
@@ -78,7 +78,7 @@ it('keeps the readback notice for any other failure', async () => {
   const reading = await screen.findByRole('checkbox', { name: 'R' });
   post.mockRejectedValueOnce(Object.assign(new Error('Gateway timeout'), { status: 504 }));
   fireEvent.click(reading);
-  expect((await screen.findByRole('alert')).textContent).toBe('Không cập nhật được: Gateway timeout Bảng đã được đọc lại từ hệ thống.');
+  expect((await screen.findByRole('alert')).textContent).toBe('LỗiKhông cập nhật được: Gateway timeout Bảng đã được đọc lại từ hệ thống.');
 });
 
 it('lets a stale true flag on an ineligible skill be unticked', async () => {

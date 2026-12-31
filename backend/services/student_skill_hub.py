@@ -26,9 +26,11 @@ Join points (one function each, FR-111..117 and plan "Hub kỹ năng"):
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from time import perf_counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
@@ -796,8 +798,20 @@ async def get_skill_hub_concurrent(
     if skill == "speaking":  # the source is written per Speaking response only
         parts["repeat_error"] = lambda: today._run_with_today_context(
             make_sb(), now, lambda: today._safe_repeat_error(user_id))
-    outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
-                                    return_exceptions=True)
+
+    def _timed_part(part_name: str, fn: Callable[[], Any]) -> Any:
+        from services import server_timing
+        _t0 = perf_counter()
+        try:
+            return fn()
+        finally:
+            server_timing.record_detail(f"hub_{part_name}", (perf_counter() - _t0) * 1000)
+
+    outcomes = await asyncio.gather(
+        *(asyncio.to_thread(contextvars.copy_context().run, _timed_part, pname, fn)
+          for pname, fn in parts.items()),
+        return_exceptions=True,
+    )
     for outcome in outcomes:
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome
