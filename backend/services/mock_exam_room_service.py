@@ -187,6 +187,16 @@ def add_extra_time(exam_id: str, sitting_id: str, section: str, seconds: int,
     sitting = _sitting(exam["id"], sitting_id)
     if sitting.get("status") == "void":
         raise AudienceError("section_not_running", "Lượt thi đã huỷ.", status=409)
+    if not exam_svc.is_self_paced_chain(sitting, exam):
+        # Pre-audience sittings (or sittings created before the audience row)
+        # still run on the legacy clock, which ignores extra_seconds and can
+        # auto-submit early. Refuse instead of pretending extra time applies.
+        raise AudienceError(
+            "learner_clock_not_ready",
+            "Lượt thi này chưa dùng đồng hồ nối tiếp (chưa có hàng audience hợp lệ); "
+            "chưa cộng giờ.",
+            status=409,
+        )
     skills = mock_exam_modes.sitting_sections(sitting, exam)
     durations = {s: exam_svc._section_duration_seconds(exam, s) for s in skills}
     timeline = mock_exam_modes.self_paced_timeline(
@@ -333,9 +343,16 @@ def release(exam_id: str, mode: str, confirm_title: str, request_key: str,
                  .neq("status", "void").order("id"))
     )
     reviews = _reviews_for([s["id"] for s in sittings])
-    ready = [s["id"] for s in sittings
-             if (reviews.get(s["id"]) or {}).get("status") == "reviewed"]
-    already = {s["id"] for s in sittings if (reviews.get(s["id"]) or {}).get("status") == "released"}
+    ready: list[str] = []
+    already: set[str] = set()
+    for s in sittings:
+        sid = s["id"]
+        review = reviews.get(sid) or {}
+        st = review.get("status")
+        if st == "reviewed" or (st == "released" and wf.release_incomplete(review, s)):
+            ready.append(sid)
+        elif st == "released":
+            already.add(sid)
     out = wf.bulk_release_sittings(ready, actor_id) if ready else {"released": [], "skipped": []}
     released = set(out["released"])
     skipped_items = [{**i, "reason_code": i.get("reason_code") or "release_gate"}
