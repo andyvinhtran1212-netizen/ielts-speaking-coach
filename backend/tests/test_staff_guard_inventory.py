@@ -78,7 +78,7 @@ SOFT_ADMIN_ROUTES = {
     ("GET", "/api/reading/test/attempts/{attempt_id}/review"): "other user's sealed attempt",
     ("GET", "/api/reading/diagnostic"): "sealed mock attempt diagnostic (READING-DIAGNOSTIC-SEALED-MOCK-1)",
     ("POST", "/sessions"): "admin daily-quota bypass",
-    ("GET", "/api/teacher-resources"): "admin views the kit library without an access row (TEACHERKIT-0110)",
+    ("GET", "/api/teacher-resources"): "admin views the kit library without an access row (TEACHERKIT-0111)",
     ("POST", "/api/teacher-resources/{resource_id}/files/{kind}/open"): "admin opens a kit file without an access row",
 }
 

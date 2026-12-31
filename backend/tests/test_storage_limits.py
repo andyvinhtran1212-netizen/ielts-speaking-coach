@@ -26,7 +26,7 @@ EXPECTED = {
 }
 # Migration 400 bucket; kept apart because the 343/362 tests replay EXPECTED.
 LIBRARY_MEDIA = (10485760, ("image/png", "image/webp", "audio/mpeg", "audio/mp4"))
-# TEACHERKIT-0110: private lesson packages (PDF is capped lower in TYPE_LIMITS).
+# TEACHERKIT-0111: private lesson packages (PDF is capped lower in TYPE_LIMITS).
 TEACHER_RESOURCES = (50 * 1024 * 1024, (
     "application/pdf", "application/vnd.openxmlformats-officedocument.presentationml.presentation"))
 ACCOUNT_EXPORTS = (220200960, ("application/zip",))  # ACCOUNTDATA-0100 migration 500

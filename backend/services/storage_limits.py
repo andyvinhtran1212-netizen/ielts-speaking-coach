@@ -30,7 +30,7 @@ BUCKET_LIMITS: dict[str, tuple[int, tuple[str, ...]]] = {
     # LIBRARY-0061 (migration 400): private; served only by the backend after a
     # `published` check. The bucket cap is the largest per-type cap below.
     "library-media": (10 * 1024 * 1024, ("image/png", "image/webp", "audio/mpeg", "audio/mp4")),
-    # TEACHERKIT-0110: private lesson packages; opened by a 60 s signed URL after
+    # TEACHERKIT-0111: private lesson packages; opened by a signed URL after
     # an access check. The bucket cap is the PPTX cap.
     "teacher-resources": (50 * 1024 * 1024, (
         "application/pdf",

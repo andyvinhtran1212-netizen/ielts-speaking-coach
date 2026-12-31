@@ -1,4 +1,4 @@
-"""Teacher resource library, admin side (TEACHERKIT-0110).
+"""Teacher resource library, admin side (TEACHERKIT-0111).
 
 Packages, files, publishing, view access and the open log. 404 while
 ``TEACHER_RESOURCES_ENABLED`` is off; every route then awaits ``require_admin``
@@ -15,7 +15,7 @@ from typing import Annotated, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
-from pydantic import AwareDatetime, BaseModel, StringConstraints, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, StringConstraints, Field
 
 from database import supabase_admin
 from routers.admin import _actor_id, require_admin
@@ -116,6 +116,10 @@ class AccessList(BaseModel):
 
 
 class AccessGrant(BaseModel):
+    """Always a manual grant; a ``source`` sent by the browser is refused (FR-014)."""
+
+    model_config = ConfigDict(extra="forbid")
+
     email: _text(320)
     expires_at: Optional[AwareDatetime] = None
 
@@ -217,7 +221,8 @@ async def create_package(body: PackageCreate, authorization: str | None = Header
     admin = await require_admin(authorization)
 
     def run():
-        row = supabase_admin.table("teacher_resources").insert({"title": body.title}).execute().data[0]
+        row = supabase_admin.table("teacher_resources").insert(
+            {"title": body.title, "created_by": _actor_id(admin)}).execute().data[0]
         return _changed(admin, str(row["id"]), "create", {"title": body.title})
 
     return await asyncio.to_thread(run)
@@ -229,7 +234,8 @@ async def list_access(authorization: str | None = Header(default=None)):
 
     def run():
         rows = kits.paged(lambda: supabase_admin.table("teacher_resource_access")
-                          .select("user_id, source, granted_at, expires_at, revoked_at, users(email, display_name)")
+                          .select("user_id, source, granted_at, expires_at, revoked_at, "
+                                  "users!teacher_resource_access_user_id_fkey(email, display_name)")
                           .order("granted_at", desc=True).order("user_id").order("source"))
         at = kits.now()
         return {"items": [{**row, **_person(row), "state": kits.access_state(row, at)} for row in rows]}
@@ -252,7 +258,8 @@ async def grant_access(body: AccessGrant, authorization: str | None = Header(def
         expires = body.expires_at.isoformat() if body.expires_at else None
         supabase_admin.table("teacher_resource_access").upsert({
             "user_id": ids[0], "source": "manual", "expires_at": expires,
-            "revoked_at": None, "granted_at": kits.now().isoformat(),
+            "granted_by": _actor_id(admin), "granted_at": kits.now().isoformat(),
+            "revoked_by": None, "revoked_at": None,
         }, on_conflict="user_id,source").execute()
         return {"user_id": ids[0],
                 "audit_logged": _audit(admin, "access_grant", {"user_id": ids[0], "expires_at": expires})}
@@ -267,7 +274,8 @@ async def revoke_access(body: AccessRevoke, authorization: str | None = Header(d
 
     def run():
         user_id = str(body.user_id)
-        rows = (supabase_admin.table("teacher_resource_access").update({"revoked_at": kits.now().isoformat()})
+        rows = (supabase_admin.table("teacher_resource_access").update(
+            {"revoked_at": kits.now().isoformat(), "revoked_by": _actor_id(admin)})
                 .eq("user_id", user_id).eq("source", "manual").is_("revoked_at", "null").execute().data)
         if not rows:
             raise HTTPException(404, "Người này không có quyền cấp tay nào đang mở.")
@@ -335,7 +343,7 @@ async def upload_file(resource_id: UUID, kind: FileKind, file: UploadFile = File
             raise HTTPException(422, problem)
         if kits.get_package(str(resource_id), "id") is None:
             raise _NOT_FOUND
-        stored = kits.store_file(str(resource_id), kind, file.filename, data)
+        stored = kits.store_file(str(resource_id), kind, file.filename, data, _actor_id(admin))
         return _changed(admin, str(resource_id), "file",
                         {"kind": kind, "filename": stored["filename"], "sha256": stored["sha256"]})
 

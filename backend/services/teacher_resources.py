@@ -1,4 +1,4 @@
-"""Teacher resource library (TEACHERKIT-0110): package rules, files and access.
+"""Teacher resource library (TEACHERKIT-0111): package rules, files and access.
 
 A package is one lesson: details plus four files in the private bucket
 ``teacher-resources``. Everything here is blocking I/O; the routers call it
@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from fastapi import HTTPException
+from postgrest.exceptions import APIError
 
 from config import settings
 from database import supabase_admin
@@ -30,7 +31,11 @@ from services import storage_limits
 logger = logging.getLogger(__name__)
 
 BUCKET = "teacher-resources"
+# Lifetime of the token, not of the link: a CDN copy may outlive it (FR-006;
+# measured on staging before production, see the spec's rollout.md).
 SIGNED_URL_SECONDS = 60
+CACHE_SECONDS = "0"
+MAX_PPTX_ENTRIES = 5000
 PDF_MIME = "application/pdf"
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
@@ -90,6 +95,13 @@ def access_state(row: dict, at: datetime) -> str:
     return "active"
 
 
+def is_suspended(user_id: str) -> bool:
+    """Raises when the account cannot be read. ``*``: works before migration 332
+    adds ``suspended_at`` (absent column = not suspended)."""
+    rows = supabase_admin.table("users").select("*").eq("id", user_id).limit(1).execute().data or []
+    return bool(rows and rows[0].get("suspended_at"))
+
+
 def has_access(user_id: str) -> bool:
     """True with at least one open row. Raises when access cannot be read (FR-003)."""
     rows = (supabase_admin.table("teacher_resource_access")
@@ -137,18 +149,17 @@ def clean_filename(name: Optional[str], extension: str) -> str:
 
 
 def _pptx_problem(data: bytes) -> Optional[str]:
+    """Reads only the list of entries; nothing is decompressed (FR-008)."""
+    if data.count(b"PK\x01\x02") > MAX_PPTX_ENTRIES:  # one mark per entry
+        return "Tệp PowerPoint có quá nhiều thành phần."
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = {n.lower() for n in archive.namelist()}
             if "ppt/presentation.xml" not in names or "[content_types].xml" not in names:
                 return "Tệp không phải PowerPoint (.pptx)."
-            types = archive.getinfo("[Content_Types].xml")
-            if types.file_size > 2 * 1024 * 1024:
-                return "Tệp PowerPoint không đọc được."
-            macro = b"macroenabled" in archive.read(types).lower()
     except Exception:  # noqa: BLE001 - a hostile archive can fail in many ways; all mean "refuse"
         return "Tệp không phải PowerPoint (.pptx) hoặc đã hỏng."
-    if macro or any(n.endswith("vbaproject.bin") for n in names):
+    if any(n.endswith("vbaproject.bin") for n in names):
         return "Tệp PowerPoint có macro. Lưu lại dạng .pptx không macro rồi tải lên."
     return None
 
@@ -173,42 +184,54 @@ def _current_path(resource_id: str, kind: str) -> Optional[str]:
     return rows[0]["object_path"] if rows else None
 
 
-def _remove_unless_current(resource_id: str, kind: str, path: str) -> None:
-    """Best effort. Re-reads the row first, so an object in use is never deleted
-    even when two admins replace the same file at once (FR-009)."""
+def _remove(resource_id: str, kind: str, path: str) -> None:
+    """Best effort: an orphan object is harmless, a failed replace is not (FR-009)."""
     try:
-        if _current_path(resource_id, kind) != path:
-            supabase_admin.storage.from_(BUCKET).remove([path])
-    except Exception as exc:  # noqa: BLE001 - an orphan object is harmless; the package is not
+        supabase_admin.storage.from_(BUCKET).remove([path])
+    except Exception as exc:  # noqa: BLE001
         logger.warning("[teacher_resources] orphan object kept resource=%s kind=%s error=%s",
                        resource_id, kind, type(exc).__name__)
 
 
-def store_file(resource_id: str, kind: str, filename: Optional[str], data: bytes) -> dict:
-    """Upload to a new object, then switch the row in one upsert. Any failure
-    leaves the previous file in place."""
+def _database_refused(exc: Exception) -> bool:
+    """True when PostgreSQL itself answered with an error, so the write was rolled
+    back. A lost reply or a gateway error leaves the outcome unknown."""
+    code = str(getattr(exc, "code", None) or "")
+    return isinstance(exc, APIError) and bool(re.fullmatch(r"[0-9A-Z]{5}", code)) and not code.startswith("08")
+
+
+def store_file(resource_id: str, kind: str, filename: Optional[str], data: bytes, uploaded_by: Optional[str]) -> dict:
+    """Upload to a new object, then switch the row. The SQL function returns the
+    object it replaced, and only that object is deleted here (FR-009)."""
     mime, extension, _label = KINDS[kind]
     storage_limits.check_upload(BUCKET, len(data), mime)
-    previous = _current_path(resource_id, kind)
     path = f"{resource_id}/{kind}/{uuid.uuid4().hex}{extension}"
     try:
-        supabase_admin.storage.from_(BUCKET).upload(path, data, {"content-type": mime, "x-upsert": "false"})
+        supabase_admin.storage.from_(BUCKET).upload(
+            path, data, {"content-type": mime, "x-upsert": "false", "cache-control": CACHE_SECONDS})
     except Exception as exc:  # noqa: BLE001
         storage_limits.raise_storage_error(BUCKET, exc)
         raise
-    row = {
-        "resource_id": resource_id, "kind": kind, "object_path": path,
-        "filename": clean_filename(filename, extension), "size_bytes": len(data),
-        "sha256": hashlib.sha256(data).hexdigest(), "uploaded_at": now().isoformat(),
-    }
+    name, sha256 = clean_filename(filename, extension), hashlib.sha256(data).hexdigest()
     try:
-        supabase_admin.table("teacher_resource_files").upsert(row, on_conflict="resource_id,kind").execute()
-    except Exception:
-        _remove_unless_current(resource_id, kind, path)
-        raise
-    if previous:
-        _remove_unless_current(resource_id, kind, previous)
-    return {key: row[key] for key in ("kind", "filename", "size_bytes", "sha256", "uploaded_at")}
+        replaced = supabase_admin.rpc("replace_teacher_resource_file", {
+            "p_resource_id": resource_id, "p_kind": kind, "p_object_path": path, "p_filename": name,
+            "p_size_bytes": len(data), "p_sha256": sha256, "p_uploaded_by": uploaded_by,
+        }).execute().data
+    except Exception as exc:
+        if _database_refused(exc):
+            _remove(resource_id, kind, path)
+            raise
+        # Reply lost. If the row already points at the new object the replace
+        # stands; otherwise it may still commit, so nothing is deleted.
+        if _current_path(resource_id, kind) != path:
+            logger.warning("[teacher_resources] replace outcome unknown, object kept resource=%s kind=%s", resource_id, kind)
+            raise
+        logger.warning("[teacher_resources] replace reply lost, old object kept resource=%s kind=%s", resource_id, kind)
+        replaced = None
+    if replaced:
+        _remove(resource_id, kind, replaced)
+    return {"filename": name, "sha256": sha256}
 
 
 def open_file(user_id: str, resource_id: str, kind: str, mode: str) -> Optional[str]:

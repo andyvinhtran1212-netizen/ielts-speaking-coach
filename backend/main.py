@@ -338,7 +338,7 @@ app.include_router(error_logs_router)
 app.include_router(admin_flags_router)
 app.include_router(admin_settings_router)
 app.include_router(admin_library_router)  # LIBRARY-0061 T020 (G06-T20)
-app.include_router(admin_teacher_resources_router)  # TEACHERKIT-0110; 404 while the flag is off
+app.include_router(admin_teacher_resources_router)  # TEACHERKIT-0111; 404 while the flag is off
 app.include_router(admin_learners_router)
 app.include_router(admin_speaking_mock_queue_router)
 app.include_router(admin_search_router)
@@ -403,7 +403,7 @@ app.include_router(exams_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_exams_router)
 app.include_router(mock_exams_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(library_router, dependencies=_ACTIVE_LEARNER)  # LIBRARY-0061; public routes exempted
-app.include_router(teacher_resources_router, dependencies=_ACTIVE_LEARNER)  # TEACHERKIT-0110; 404 while the flag is off
+app.include_router(teacher_resources_router, dependencies=_ACTIVE_LEARNER)  # TEACHERKIT-0111; 404 while the flag is off
 app.include_router(admin_exam_content_router)
 app.include_router(admin_mock_exams_router)
 app.include_router(admin_mock_reviews_router)

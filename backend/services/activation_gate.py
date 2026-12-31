@@ -105,6 +105,11 @@ ACTIVATION_EXEMPT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/courses"): "public course catalogue; a token only adds the caller's own enrollment state",
     ("GET", "/api/courses/{slug}"): "public course page; a token only adds the caller's own enrollment state",
     ("GET", "/api/courses/{slug}/preview/{lesson_code}"): "FR-049: a stranger reads a preview lesson; a token only adds learner_href; rate limited per hashed IP",
+    # TEACHERKIT-0111 FR-002: a teacher with a grant need not be a learner. These
+    # two also skip the one-session-per-account check; an open deletion request
+    # still blocks them (they are not in DELETION_ALLOWED_ROUTES).
+    ("GET", "/api/teacher-resources"): "an inactive teacher with a grant; handler checks flag, suspended_at and the grant itself; no single-session check",
+    ("POST", "/api/teacher-resources/{resource_id}/files/{kind}/open"): "same checks as the list; issues one private file link and logs it",
     ("GET", "/api/me/courses"): "caller's own courses and credits, read before activation (pending online enrollment)",
     ("GET", "/api/me/credits"): "caller's own credit history (read-only), visible before activation",
     ("GET", "/api/me/credits/summary"): "caller's own top-bar AI credit balance summary (read-only), visible before activation (mục 690 · D-812)",

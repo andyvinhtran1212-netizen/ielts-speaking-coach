@@ -1,4 +1,4 @@
-"""TEACHERKIT-0110: viewer and admin API of the teacher resource library.
+"""TEACHERKIT-0111: viewer and admin API of the teacher resource library.
 
 The service client is an in-memory fake (tables + bucket). Files are invented
 bytes, not teaching content.
@@ -14,15 +14,16 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from postgrest.exceptions import APIError
 
 from routers import admin_teacher_resources, teacher_resources
 from services import storage_limits, teacher_resources as kits
 
 TEACHER, ADMIN = str(uuid.uuid4()), str(uuid.uuid4())
 KIT = str(uuid.uuid4())
-KEYS = {"teacher_resource_files": ("resource_id", "kind"), "teacher_resource_access": ("user_id", "source")}
+KEYS = {"teacher_resource_access": ("user_id", "source")}
 PDF = b"%PDF-1.4 fake"
 
 
@@ -83,7 +84,7 @@ class _Query:
         tables = self.db.tables
         if "teacher_resource_files(" in self.columns:
             row["teacher_resource_files"] = [f for f in tables["teacher_resource_files"] if f["resource_id"] == row["id"]]
-        if "users(" in self.columns:
+        if "users!teacher_resource_access_user_id_fkey(" in self.columns or "users(" in self.columns:
             row["users"] = next((u for u in tables["users"] if u["id"] == row["user_id"]), None)
         if "teacher_resources(" in self.columns:
             row["teacher_resources"] = next((k for k in tables["teacher_resources"] if k["id"] == row["resource_id"]), None)
@@ -122,7 +123,7 @@ class _Bucket:
     def upload(self, path, data, options):
         if "upload" in self.db.fail:
             raise RuntimeError("storage down")
-        assert path not in self.db.objects and options["x-upsert"] == "false"
+        assert path not in self.db.objects and options["x-upsert"] == "false" and options["cache-control"] == "0"
         self.db.objects[path] = data
 
     def remove(self, paths):
@@ -151,6 +152,25 @@ class _DB:
 
     def table(self, name):
         return _Query(self, name)
+
+    def rpc(self, name, params):
+        """replace_teacher_resource_file; the real one runs in test_teacher_resources_schema."""
+        assert name == "replace_teacher_resource_file"
+        return type("Call", (), {"execute": lambda _self: self._replace(params)})()
+
+    def _replace(self, p):
+        if "refused" in self.fail:
+            raise APIError({"message": "boom", "code": "23514"})
+        if "lost before" in self.fail:
+            raise RuntimeError("connection lost")
+        files = self.tables["teacher_resource_files"]
+        old = next((f for f in files if (f["resource_id"], f["kind"]) == (p["p_resource_id"], p["p_kind"])), None)
+        if old:
+            files.remove(old)
+        files.append({**{k[2:]: v for k, v in p.items()}, "uploaded_at": datetime.now(timezone.utc).isoformat()})
+        if "lost after" in self.fail:
+            raise RuntimeError("connection lost")
+        return type("Res", (), {"data": old and old["object_path"]})
 
     def from_(self, bucket):
         assert bucket == "teacher-resources"
@@ -221,10 +241,10 @@ OPEN = f"/api/teacher-resources/{KIT}/files/slides_pdf/open"
 VIEWER_CALLS = [("GET", "/api/teacher-resources", None), ("POST", OPEN, {"mode": "view"})]
 
 
-def pptx(*extra, types=b"<Types/>"):
+def pptx(*extra):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
-        archive.writestr("[Content_Types].xml", types)
+        archive.writestr("[Content_Types].xml", b"<Types/>")
         for name in ("ppt/presentation.xml", *extra):
             archive.writestr(name, b"x")
     return out.getvalue()
@@ -280,6 +300,50 @@ def test_viewer_sees_published_packages_without_internal_fields(client, db):
     assert "chỉ admin thấy" not in text and "object_path" not in text and "/old" not in text
 
 
+@pytest.mark.parametrize("method,path,body", VIEWER_CALLS)
+def test_a_suspended_account_cannot_use_its_grant(client, db, method, path, body):
+    _grant(db)
+    db.tables["users"][0]["suspended_at"] = "2026-12-31T00:00:00+00:00"
+    assert client.request(method, path, json=body).status_code == 403
+    db.tables["users"][0]["suspended_at"] = None
+    db.fail.add(("users", "select"))
+    assert client.request(method, path, json=body).status_code == 503
+    assert db.signed == [] and db.tables["teacher_resource_opens"] == []
+
+
+@pytest.mark.parametrize("method,path,body", VIEWER_CALLS)
+@pytest.mark.parametrize("deleting", [False, True])
+def test_the_real_gate_lets_an_inactive_teacher_in_unless_a_deletion_is_open(
+        client, db, monkeypatch, live_activation_gate, method, path, body, deleting):
+    """Mounted as in main.py: behind require_active_learner (FR-002)."""
+    from routers import auth
+    from services import account_deletion_gate, activation_gate
+
+    async def user(_authorization):
+        return {"id": TEACHER}
+
+    async def open_request(_user_id):
+        return deleting
+
+    async def not_active(*_args):
+        return False
+
+    monkeypatch.setattr(auth, "get_supabase_user", user)
+    monkeypatch.setattr(account_deletion_gate, "alookup_open_request", open_request)
+    monkeypatch.setattr(activation_gate, "alookup_is_active", not_active)
+    _grant(db)
+    app = FastAPI()
+    app.include_router(teacher_resources.router, dependencies=[Depends(activation_gate.require_active_learner)])
+
+    @app.get("/api/other", dependencies=[Depends(activation_gate.require_active_learner)])
+    async def other():
+        return {}
+
+    gated = TestClient(app, headers={"Authorization": "Bearer teacher"})
+    assert gated.request(method, path, json=body).status_code == (403 if deleting else 200)
+    assert gated.get("/api/other").status_code == 403
+
+
 def test_admin_opens_without_a_grant(client):
     assert client.post(OPEN, json={"mode": "view"}, headers=AS_ADMIN).status_code == 200
 
@@ -295,6 +359,13 @@ def test_download_is_logged_once_and_returns_a_60_second_url(client, db):
     [row] = db.tables["teacher_resource_opens"]
     assert (row["user_id"], row["resource_id"], row["kind"], row["mode"], row["sha256"]) == (
         TEACHER, KIT, "slides_pptx", "download", "0" * 64)
+
+
+def test_a_failed_signature_leaves_no_log_row(client, db, monkeypatch):
+    _grant(db)
+    monkeypatch.setattr(_Bucket, "create_signed_url", lambda *_args: {})
+    assert client.post(OPEN, json={"mode": "view"}).status_code == 503
+    assert db.tables["teacher_resource_opens"] == []
 
 
 def test_no_url_when_the_log_cannot_be_written(client, db):
@@ -321,7 +392,7 @@ def test_powerpoint_cannot_be_viewed_and_unpublished_files_do_not_open(client, d
     ("slides_pptx", PDF, "không phải PowerPoint"),
     ("slides_pptx", pptx()[:60], "không phải PowerPoint"),
     ("slides_pptx", pptx("ppt/vbaProject.bin"), "macro"),
-    ("slides_pptx", pptx(types=b"application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml"), "macro"),
+    ("slides_pptx", pptx(*(f"x{i}" for i in range(kits.MAX_PPTX_ENTRIES))), "quá nhiều"),
 ])
 def test_bytes_decide_the_file_type_and_a_refusal_changes_nothing(client, db, kind, data, reason):
     before = copy.deepcopy(db.objects)
@@ -348,11 +419,12 @@ def test_replacing_a_file_switches_then_removes_the_old_object(client, db):
     response = put(client, "slides_pdf", PDF, "C:\\Bài\\Slide buổi 1.PDF")
     assert response.status_code == 200 and response.json()["audit_logged"] is True
     [row] = [f for f in db.tables["teacher_resource_files"] if f["kind"] == "slides_pdf"]
+    assert row["uploaded_by"] == ADMIN
     assert row["filename"] == "Slide buổi 1.pdf" and db.objects[row["object_path"]] == PDF
     assert f"{KIT}/slides_pdf/old" not in db.objects
 
 
-@pytest.mark.parametrize("failure", ["upload", ("teacher_resource_files", "upsert")])
+@pytest.mark.parametrize("failure", ["upload", "refused"])
 def test_a_failed_replace_keeps_the_old_file_open(client, db, failure):
     _grant(db)
     db.fail.add(failure)
@@ -367,23 +439,23 @@ def test_a_failed_cleanup_does_not_fail_the_replace(client, db):
     assert put(client, "slides_pdf", PDF).status_code == 200
 
 
-def test_two_admins_replacing_at_once_never_lose_the_winning_object(client, db, monkeypatch):
-    """The other admin's replace lands between this one's switch and its cleanup."""
-    real = _Bucket.upload
-    winner = f"{KIT}/slides_pdf/winner"
-
-    def upload(self, path, data, options):
-        real(self, path, data, options)
-        db.objects[winner] = b"winner"
-        for row in db.tables["teacher_resource_files"]:
-            if row["kind"] == "slides_pdf":
-                row["object_path"] = winner
-        db.fail.add(("teacher_resource_files", "upsert"))
-
-    monkeypatch.setattr(_Bucket, "upload", upload)
-    put(client, "slides_pdf", PDF)
+def test_a_lost_reply_keeps_whichever_object_is_in_use(client, db):
+    _grant(db)
+    db.fail.add("lost before")  # the outcome is unknown: nothing is deleted
+    assert put(client, "slides_pdf", PDF).status_code == 500
+    assert client.post(OPEN, json={"mode": "view"}).status_code == 200 and len(db.objects) == 5
+    db.fail = {"lost after"}  # the row already points at the new object: the replace stands
+    assert put(client, "slides_pdf", PDF).status_code == 200
     [row] = [f for f in db.tables["teacher_resource_files"] if f["kind"] == "slides_pdf"]
-    assert row["object_path"] == winner and winner in db.objects
+    assert db.objects[row["object_path"]] == PDF
+
+
+def test_only_the_object_this_replace_returned_is_deleted(client, db):
+    """Another admin's upload that is not switched in yet must survive."""
+    pending = f"{KIT}/slides_pdf/pending"
+    db.objects[pending] = b"pending"
+    assert put(client, "slides_pdf", PDF).status_code == 200
+    assert pending in db.objects and f"{KIT}/slides_pdf/old" not in db.objects
 
 
 # ── Package template ─────────────────────────────────────────────────────────
@@ -391,6 +463,7 @@ def test_two_admins_replacing_at_once_never_lose_the_winning_object(client, db, 
 
 def test_a_new_package_lists_what_is_missing_then_publishes(client, db):
     created = client.post("/admin/teacher-resources", json={"title": " Gói mới "}, headers=AS_ADMIN).json()["item"]
+    assert db.tables["teacher_resources"][-1]["created_by"] == ADMIN
     assert created["title"] == "Gói mới" and created["published"] is False
     assert {m["code"] for m in created["missing"]} == {
         "skill", "target_band", "minutes", "summary", "source_kind", *kits.KINDS}
@@ -433,8 +506,8 @@ def test_admin_routes_refuse_a_teacher_with_a_grant(client, db):
     for route in admin_teacher_resources.router.routes:
         for method in route.methods:
             path = route.path.format(resource_id=KIT, kind="slides_pdf")
-            kwargs = {"files": {"file": ("a.pdf", PDF)}} if "/files/" in path else {"json": {
-                "title": "abc", "email": "a", "user_id": TEACHER, "published": True}}
+            kwargs = {"files": {"file": ("a.pdf", PDF)}} if "/files/" in path else {"json": (
+                {"email": "a"} if path.endswith("/access") else {"title": "abc", "user_id": TEACHER, "published": True})}
             assert client.request(method, path, **kwargs).status_code == 403, (method, path)
 
 
@@ -449,6 +522,7 @@ def test_grant_revoke_and_grant_again_reuse_one_row(client, db):
     revoke = {"json": {"user_id": TEACHER}, "headers": AS_ADMIN}
     assert client.post(url + "/revoke", **revoke).status_code == 200
     assert client.get("/api/teacher-resources").status_code == 403
+    assert db.tables["teacher_resource_access"][0]["revoked_by"] == ADMIN
     assert client.post(url + "/revoke", **revoke).status_code == 404
     assert client.post(url, json={"email": "teacher@example.test"}, headers=AS_ADMIN).status_code == 200
     [row] = client.get(url, headers=AS_ADMIN).json()["items"]
@@ -462,6 +536,8 @@ def test_grant_refuses_an_unknown_email_and_a_past_date(client, db):
     assert client.post(url, json={"email": "nobody@example.test"}, headers=AS_ADMIN).status_code == 404
     past = (kits.now() - timedelta(days=1)).isoformat()
     assert client.post(url, json={"email": "teacher@example.test", "expires_at": past}, headers=AS_ADMIN).status_code == 422
+    response = client.post(url, json={"email": "teacher@example.test", "source": "rental"}, headers=AS_ADMIN)
+    assert response.status_code == 422
     assert db.tables["teacher_resource_access"] == [] and len(db.tables["users"]) == 2
 
 

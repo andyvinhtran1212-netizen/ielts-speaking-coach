@@ -56,7 +56,7 @@ EVIDENCE_EXCLUDED_TABLES: frozenset[str] = frozenset({
     "ai_usage_logs", "ai_budget_reservations", "grading_attempts",
     "enrollment_orders", "account_deletion_requests", "account_data_exports",
     "learner_active_sessions", "course_open_alerts", "course_open_alert_attempts",
-    "contact_messages",
+    "contact_messages", "teacher_resource_opens",
 })
 
 # Exempt routes reviewed for this snapshot (origin/staging d053657e). T013 adds the
@@ -98,6 +98,8 @@ REVIEWED_EXEMPT_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/library/writing-samples/index"),
     ("GET", "/api/library/writing-samples/{slug}"),
     ("GET", "/api/me/courses"),
+    ("GET", "/api/teacher-resources"),
+    ("POST", "/api/teacher-resources/{resource_id}/files/{kind}/open"),
     ("GET", "/api/me/credits"),
     ("GET", "/api/me/credits/summary"),
     ("GET", "/api/me/open-alerts"),
@@ -170,6 +172,7 @@ EXEMPT_ROUTE_WRITES: dict[tuple[str, str], frozenset[str]] = {
     ("POST", "/api/feedback"): frozenset({"user_feedback"}),
     ("POST", "/auth/activate"): frozenset({"activation_attempts", "access_code_audit"}),
     ("POST", "/api/contact"): frozenset({"contact_messages"}),
+    ("POST", "/api/teacher-resources/{resource_id}/files/{kind}/open"): frozenset({"teacher_resource_opens"}),
     ("POST", "/api/enrollment-orders"): frozenset({"enrollment_orders"}),
     ("POST", "/api/account/deletion-request"): frozenset({"account_deletion_requests"}),
     ("POST", "/api/account/data-export"): frozenset({"account_data_exports"}),

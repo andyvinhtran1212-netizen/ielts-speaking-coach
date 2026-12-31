@@ -1,10 +1,12 @@
-"""Teacher resource library, viewer side (TEACHERKIT-0110).
+"""Teacher resource library, viewer side (TEACHERKIT-0111).
 
 * ``GET  /api/teacher-resources``                         — published packages.
-* ``POST /api/teacher-resources/{id}/files/{kind}/open``  — log, then a 60 s signed URL.
+* ``POST /api/teacher-resources/{id}/files/{kind}/open``  — sign, log, then return the URL.
 
 404 while ``TEACHER_RESOURCES_ENABLED`` is off. The caller needs an open access
-row, or admin privilege; the instructor role alone gives nothing.
+row, or admin privilege; the instructor role alone gives nothing. Both routes
+are exempt from the activation gate, so an account that never redeemed a code can
+use a grant; the gate still refuses an account waiting to be deleted (FR-002).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from pydantic import BaseModel
 from database import supabase_admin
 from routers.auth import get_supabase_user
 from services import staff_guard, teacher_resources as kits
+from services.staff_security import account_suspended_exception
 
 logger = logging.getLogger(__name__)
 
@@ -72,10 +75,13 @@ def _shape(row: dict) -> dict:
 def _require_view(user: dict, authorization: str | None) -> str:
     """The caller's id, or 403. Blocking; each route calls it in a thread."""
     try:
-        allowed = kits.has_access(user["id"])
+        suspended = kits.is_suspended(user["id"])
+        allowed = not suspended and kits.has_access(user["id"])
     except Exception as exc:  # noqa: BLE001 - fail closed (FR-003)
         logger.error("[teacher_resources] access read failed error=%s", type(exc).__name__)
         raise _UNAVAILABLE from exc
+    if suspended:
+        raise account_suspended_exception(403)
     if not allowed and not staff_guard.holds_admin_privilege(user, authorization, db=supabase_admin):
         raise HTTPException(403, "Tài khoản này chưa có quyền xem kho học liệu, hoặc quyền đã hết hạn.")
     return user["id"]
