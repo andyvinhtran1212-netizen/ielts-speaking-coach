@@ -30,7 +30,11 @@ router = APIRouter(prefix="/api/teacher-resources", tags=["teacher-resources"],
                    dependencies=[Depends(kits.require_enabled)])
 
 FileKind = Literal["slides_pptx", "slides_pdf", "handout_pdf", "teacher_pdf"]
-_UNAVAILABLE = HTTPException(503, "Kho học liệu đang gặp lỗi. Thử lại sau ít phút.")
+
+
+def _unavailable() -> HTTPException:
+    """A new object each time: a shared one keeps every raise's frames alive."""
+    return HTTPException(503, "Kho học liệu đang gặp lỗi. Thử lại sau ít phút.")
 
 
 class ResourceFile(BaseModel):
@@ -79,7 +83,7 @@ def _require_view(user: dict, authorization: str | None) -> str:
         allowed = not suspended and kits.has_access(user["id"])
     except Exception as exc:  # noqa: BLE001 - fail closed (FR-003)
         logger.error("[teacher_resources] access read failed error=%s", type(exc).__name__)
-        raise _UNAVAILABLE from exc
+        raise _unavailable() from exc
     if suspended:
         raise account_suspended_exception(403)
     if not allowed and not staff_guard.holds_admin_privilege(user, authorization, db=supabase_admin):
@@ -100,7 +104,7 @@ async def list_teacher_resources(response: Response, authorization: str | None =
         rows = await asyncio.to_thread(_published)
     except Exception as exc:  # noqa: BLE001
         logger.error("[teacher_resources] list failed error=%s", type(exc).__name__)
-        raise _UNAVAILABLE from exc
+        raise _unavailable() from exc
     response.headers["Cache-Control"] = "private, no-store"
     return {"items": [_shape(row) for row in rows]}
 
@@ -117,7 +121,7 @@ async def open_teacher_resource_file(resource_id: UUID, kind: FileKind, body: Op
     except Exception as exc:  # noqa: BLE001 - no URL without its log row (FR-007)
         logger.error("[teacher_resources] open failed resource=%s kind=%s error=%s",
                      resource_id, kind, type(exc).__name__)
-        raise _UNAVAILABLE from exc
+        raise _unavailable() from exc
     if url is None:
         raise HTTPException(404, "Không tìm thấy tệp này.")
     response.headers["Cache-Control"] = "private, no-store"

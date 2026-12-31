@@ -7,8 +7,10 @@ bytes, not teaching content.
 from __future__ import annotations
 
 import copy
+import gc
 import io
 import json
+import types
 import uuid
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -557,3 +559,37 @@ def test_open_log_pages_newest_first_with_who_and_what(client, db, monkeypatch):
     assert (first["items"][0]["email"], first["items"][0]["resource_title"]) == ("Teacher@example.test", "Gói giả")
     rest = client.get("/admin/teacher-resources/opens?before=2", headers=AS_ADMIN).json()
     assert [r["id"] for r in rest["items"]] == [1] and rest["next_before"] is None
+
+
+@pytest.mark.parametrize("code", ["PGRST003", 504, "08006", None])
+def test_an_error_that_postgres_did_not_settle_keeps_the_new_object(client, db, monkeypatch, code):
+    """A gateway, PostgREST or connection error may arrive before the replace
+    commits, so the object it will point at must survive (FR-009)."""
+    def unsettled(_params):
+        raise APIError({"message": "no answer from the database", "code": code})
+
+    monkeypatch.setattr(db, "_replace", unsettled)
+    before = set(db.objects)
+    assert put(client, "slides_pdf", PDF).status_code == 500
+    assert len(set(db.objects) - before) == 1 and before <= set(db.objects)
+
+
+# ── Refused requests are not kept in memory ──────────────────────────────────
+
+
+def _live_frames(function_names):
+    gc.collect()
+    return sum(isinstance(o, types.FrameType) and o.f_code.co_name in function_names
+               and "teacher_resources" in o.f_code.co_filename and "tests" not in o.f_code.co_filename
+               for o in gc.get_objects())
+
+
+def test_a_refused_request_does_not_keep_its_token_or_file_in_memory(client, db):
+    """A module-level HTTPException raised again and again collects the frames of
+    every request: the Authorization header, and here the uploaded bytes."""
+    db.fail.add(("teacher_resource_access", "select"))
+    db.tables["teacher_resources"].clear()
+    for _ in range(3):
+        assert client.get("/api/teacher-resources").status_code == 503
+        assert put(client, "slides_pdf", PDF).status_code == 404
+    assert _live_frames({"_require_view", "run"}) == 0

@@ -165,3 +165,25 @@ def test_rollback_refuses_data_or_objects_then_cleans_up_and_can_reapply(pg):  #
     pg(DOWN)
     assert value(pg, f"SELECT count(*) FROM storage.buckets WHERE id = '{BUCKET}';") == 0
     pg(UP)
+
+
+def _protect_buckets(pg, message):
+    pg(f"""CREATE OR REPLACE FUNCTION storage.protect_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = '{message}'; END; $$;
+           DROP TRIGGER IF EXISTS protect_buckets_delete ON storage.buckets;
+           CREATE TRIGGER protect_buckets_delete BEFORE DELETE ON storage.buckets
+           FOR EACH STATEMENT EXECUTE FUNCTION storage.protect_delete();""")
+
+
+def test_rollback_works_where_supabase_blocks_deleting_the_bucket_row(pg):  # noqa: F811
+    """Managed Supabase refuses a direct DELETE on storage.buckets (see 500)."""
+    pg(UP)
+    _protect_buckets(pg, "permission denied for table buckets")
+    refused(pg, DOWN, "permission denied for table buckets")  # any other refusal still aborts
+    assert value(pg, "SELECT to_json(to_regclass('public.teacher_resources')::text);") == "teacher_resources"
+
+    _protect_buckets(pg, "Direct deletion from storage tables is not allowed. Use the Storage API instead.")
+    assert "delete the empty bucket teacher-resources" in pg(DOWN).stderr
+    assert value(pg, "SELECT to_json(to_regclass('public.teacher_resources')::text);") is None
+    assert value(pg, f"SELECT to_json(public) FROM storage.buckets WHERE id = '{BUCKET}';") is False
+    pg(UP)

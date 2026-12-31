@@ -2,6 +2,9 @@
 -- Refuses while any package, access grant or open-log row exists, or while the
 -- bucket has an object. With data present, turn the flag off instead. Delete
 -- objects through the Storage API; a direct DELETE leaves the files behind.
+-- Where storage.protect_delete() blocks SQL deletion of the bucket row
+-- (SQLSTATE 42501, managed Supabase), the empty private bucket is left with a
+-- NOTICE; delete it through the Storage API or the Dashboard.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -26,7 +29,17 @@ DROP TABLE public.teacher_resource_access;
 DROP TABLE public.teacher_resource_files;
 DROP TABLE public.teacher_resources;
 DROP POLICY IF EXISTS teacher_resources_backend_only ON storage.objects;
-DELETE FROM storage.buckets WHERE id = 'teacher-resources';
+DO $$
+BEGIN
+    DELETE FROM storage.buckets WHERE id = 'teacher-resources';
+EXCEPTION
+    WHEN insufficient_privilege THEN
+        IF SQLERRM NOT ILIKE '%Direct deletion from storage tables is not allowed%' THEN
+            RAISE;
+        END IF;
+        RAISE NOTICE 'Direct delete is blocked; delete the empty bucket teacher-resources through the Supabase Storage API or Dashboard.';
+END;
+$$;
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

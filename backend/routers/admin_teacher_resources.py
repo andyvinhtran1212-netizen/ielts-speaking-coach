@@ -29,9 +29,13 @@ router = APIRouter(prefix="/admin/teacher-resources", tags=["admin-teacher-resou
                    dependencies=[Depends(kits.require_enabled)])
 
 OPENS_PAGE = 100
-_NOT_FOUND = HTTPException(404, "Không tìm thấy gói này.")
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=120)]
+
+
+def _not_found() -> HTTPException:
+    """A new object each time: a shared one keeps every raise's frames alive."""
+    return HTTPException(404, "Không tìm thấy gói này.")
 
 
 def _text(limit: int):
@@ -176,7 +180,7 @@ def _changed(admin: dict, resource_id: str, action: str, detail: dict) -> dict:
     logged = _audit(admin, action, {"resource_id": resource_id, **detail})
     row = kits.get_package(resource_id)
     if row is None:
-        raise _NOT_FOUND
+        raise _not_found()
     return {"item": _shape(row), "audit_logged": logged}
 
 
@@ -199,7 +203,7 @@ def _update(resource_id: str, values: dict) -> None:
                                       "missing": []}) from exc
         raise
     if not rows:
-        raise _NOT_FOUND
+        raise _not_found()
 
 
 # ── Packages ─────────────────────────────────────────────────────────────────
@@ -321,7 +325,7 @@ async def edit_package(resource_id: UUID, body: PackageEdit, authorization: str 
     def run():
         package = kits.get_package(str(resource_id))
         if package is None:
-            raise _NOT_FOUND
+            raise _not_found()
         if package["published"] and (missing := kits.missing_items({**package, **values})):
             raise _incomplete(missing)
         _update(str(resource_id), values)
@@ -342,7 +346,7 @@ async def upload_file(resource_id: UUID, kind: FileKind, file: UploadFile = File
         if problem := kits.file_problem(kind, data):
             raise HTTPException(422, problem)
         if kits.get_package(str(resource_id), "id") is None:
-            raise _NOT_FOUND
+            raise _not_found()
         stored = kits.store_file(str(resource_id), kind, file.filename, data, _actor_id(admin))
         return _changed(admin, str(resource_id), "file",
                         {"kind": kind, "filename": stored["filename"], "sha256": stored["sha256"]})
@@ -357,7 +361,7 @@ async def publish_package(resource_id: UUID, body: PackagePublish, authorization
     def run():
         package = kits.get_package(str(resource_id))
         if package is None:
-            raise _NOT_FOUND
+            raise _not_found()
         if body.published and (missing := kits.missing_items(package)):
             raise _incomplete(missing)
         values: dict = {"published": body.published}
