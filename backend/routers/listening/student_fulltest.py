@@ -38,6 +38,7 @@ from services.class_assignment_service import (
 from services import cambridge_access_gate
 from services import content_read_monitor
 from services import test_data_visibility
+from services.other_open_attempt import AgreedClose
 from services.supabase_paging import fetch_all
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
@@ -140,6 +141,8 @@ class _ListeningAttemptStartRequest(BaseModel):
     purpose: Literal["practice", "assigned_practice", "mock_delivery"] | None = None
     mock_sitting_id: uuid.UUID | None = None
     blackeye_binding: BlackEyeLearnerBinding | None = None
+    # D-1245: the open attempts the learner agreed to close; missing = a page that does not ask.
+    agreed_to_close: list[AgreedClose] | None = Field(default=None, max_length=100)
 
 
 class _ListeningAttemptRendererAffinityRequest(BaseModel):
