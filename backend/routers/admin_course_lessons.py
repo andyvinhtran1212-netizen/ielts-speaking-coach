@@ -770,6 +770,21 @@ async def _commit_import(
             banks_raw = (await conn.execute(_SELECT_ALL_QUIZ_BANKS)).scalars().all()
             banks = [_json_row(r) for r in banks_raw]
 
+            # Check plan_hash BEFORE extracting/parsing so concurrent drift returns 409
+            # (never a misleading 422 from a new lesson_no collision) and avoids holding
+            # FOR UPDATE locks while parsing a stale request.
+            fresh_hash = zip_import.compute_plan_hash(
+                zip_bytes=zip_bytes,
+                course_id=course_id,
+                existing_lessons=existing_lessons,
+                banks=banks,
+            )
+            if not hmac.compare_digest(fresh_hash, expected_plan_hash):
+                raise HTTPException(409, {
+                    "code": "plan_changed",
+                    "message": "Bài học vừa đổi ở nơi khác. Kiểm lại trước khi ghi.",
+                })
+
             plan = await asyncio.to_thread(
                 zip_import.plan_from_zip,
                 zip_bytes=zip_bytes,
@@ -785,18 +800,6 @@ async def _commit_import(
                         {"path": p.path, "line": p.line, "message": p.message}
                         for p in plan.problems
                     ],
-                })
-
-            fresh_hash = zip_import.compute_plan_hash(
-                zip_bytes=zip_bytes,
-                course_id=course_id,
-                existing_lessons=existing_lessons,
-                banks=banks,
-            )
-            if not hmac.compare_digest(fresh_hash, expected_plan_hash):
-                raise HTTPException(409, {
-                    "code": "plan_changed",
-                    "message": "Bài học vừa đổi ở nơi khác. Kiểm lại trước khi ghi.",
                 })
 
             by_code = {str(r["lesson_code"]): r for r in existing_lessons}

@@ -11,6 +11,7 @@ No real course content; synthetic fixtures only. Covers:
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timezone
 import io
 import stat
 import tempfile
@@ -383,3 +384,155 @@ def test_import_dry_run_and_commit_and_409_plan_drift():
         assert state["lessons"][0]["title"] == "Listening & Reading"
         assert len(state["audits"]) == 1
         assert "Nội dung giả" not in state["audits"][0]["detail"]
+
+
+# ── 1450 verifier r2: hash normalization, pre-parse 409, mkdir error, empty hash, UniqueViolation ──
+
+
+def test_compute_plan_hash_normalizes_timestamps_and_uuid_case():
+    z = _make_zip(_valid_files())
+    banks_lower = [{"id": BANK_ID.lower(), "code": "NP-01", "skill_area": "grammar", "is_published": True}]
+    banks_upper = [{"id": BANK_ID.upper(), "code": "NP-01", "skill_area": "grammar", "is_published": True}]
+    base_lesson = {
+        "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "lesson_code": "B01", "lesson_no": 1, "stage_no": 1, "stage_title": "S",
+        "title": "T", "summary": None, "body_md": "B\n", "video_source": None,
+        "video_ref": None, "video_seconds": None, "practice_bank_id": BANK_ID,
+        "is_published": True, "is_preview": False,
+    }
+    variants = [
+        (datetime(2026, 12, 31, 10, 0, 0, 123000, tzinfo=timezone.utc), BANK_ID.lower(), banks_lower),
+        ("2026-12-31T10:00:00.123000+00:00", BANK_ID.upper(), banks_upper),
+        ("2026-12-31T10:00:00.123Z", BANK_ID.lower(), banks_lower),
+        ("2026-12-31T17:00:00.123+07:00", BANK_ID.upper(), banks_upper),
+    ]
+    hashes = {
+        zi.compute_plan_hash(
+            zip_bytes=z,
+            course_id=COURSE.upper() if i % 2 else COURSE.lower(),
+            existing_lessons=[{**base_lesson, "id": base_lesson["id"].upper() if i % 2 else base_lesson["id"],
+                               "practice_bank_id": pid, "updated_at": ts}],
+            banks=banks,
+        )
+        for i, (ts, pid, banks) in enumerate(variants)
+    }
+    assert len(hashes) == 1
+
+
+def test_file_and_directory_name_collision_becomes_problem_and_cleans_tmp():
+    created: list[str] = []
+    real_tmp = tempfile.TemporaryDirectory
+
+    def spy_tmp(*a, **kw):
+        obj = real_tmp(*a, **kw)
+        created.append(obj.name)
+        return obj
+
+    z = _make_zip({"course.yaml": "code: NP1\n", "S01-a": "oops", "S01-a/stage.yaml": "stage_no: 1\ntitle: X\n"})
+    with patch.object(zi.tempfile, "TemporaryDirectory", side_effect=spy_tmp):
+        plan = zi.plan_from_zip(zip_bytes=z, course_code=COURSE_CODE, existing_lessons=[], banks=[])
+    assert plan.problems
+    assert any("S01-a" in p.path for p in plan.problems)
+    assert created and all(not Path(p).exists() for p in created)
+
+
+def test_commit_checks_plan_hash_before_parse_so_lesson_no_race_returns_409_not_422():
+    files = _valid_files()
+    files["S01-nen-tang/B02.md"] = "---\nlesson_code: B02\nlesson_no: 2\ntitle: Hai\n---\nBody 2\n"
+    zip_bytes = _make_zip(files)
+    banks = [{"id": BANK_ID, "code": "NP-01", "skill_area": "grammar", "is_published": True}]
+    db = _RouteDb(lessons=[], banks=banks)
+    state = {
+        "courses": {COURSE: {"id": COURSE, "code": COURSE_CODE}},
+        "lessons": [],
+        "banks": copy.deepcopy(banks),
+        "inserts": [], "updates": [], "audits": [],
+    }
+    client = TestClient(main.app)
+    with patch.object(mod, "require_admin", AsyncMock(return_value=ADMIN)), \
+         patch.object(mod, "supabase_admin", db), \
+         patch.object(admin_pkg, "_db_engine", _FakeEngine(state)):
+        r1 = client.post(
+            f"/admin/courses/{COURSE}/lessons/import",
+            files={"file": ("course.zip", zip_bytes, "application/zip")},
+        )
+        assert r1.status_code == 200 and r1.json()["insert_count"] == 2
+        # B99 sneaks in with lesson_no=2 before commit
+        state["lessons"].append({
+            "id": "sneak-1", "course_id": COURSE, "stage_no": 1, "stage_title": "S",
+            "lesson_no": 2, "lesson_code": "B99", "title": "Chen", "summary": None,
+            "body_md": "X\n", "video_source": None, "video_ref": None, "video_seconds": None,
+            "practice_bank_id": None, "is_published": False, "is_preview": False, "updated_at": "t99",
+        })
+        r2 = client.post(
+            f"/admin/courses/{COURSE}/lessons/import",
+            files={"file": ("course.zip", zip_bytes, "application/zip")},
+            data={"plan_hash": r1.json()["plan_hash"]},
+        )
+    assert r2.status_code == 409
+    assert r2.json()["detail"]["message"] == "Bài học vừa đổi ở nơi khác. Kiểm lại trước khi ghi."
+    assert state["inserts"] == [] and state["audits"] == []
+
+
+@pytest.mark.parametrize("blank_hash", ["", "   "])
+def test_blank_plan_hash_runs_dry_run_with_zero_writes(blank_hash):
+    zip_bytes = _make_zip(_valid_files())
+    banks = [{"id": BANK_ID, "code": "NP-01", "skill_area": "grammar", "is_published": True}]
+    db = _RouteDb(lessons=[], banks=banks)
+    client = TestClient(main.app)
+    with patch.object(mod, "require_admin", AsyncMock(return_value=ADMIN)), \
+         patch.object(mod, "supabase_admin", db):
+        res = client.post(
+            f"/admin/courses/{COURSE}/lessons/import",
+            files={"file": ("course.zip", zip_bytes, "application/zip")},
+            data={"plan_hash": blank_hash},
+        )
+    assert res.status_code == 200
+    assert res.json()["committed"] is False
+    assert res.json()["audit_logged"] is False
+
+
+def test_commit_unique_violation_returns_409_not_500():
+    zip_bytes = _make_zip(_valid_files())
+    banks = [{"id": BANK_ID, "code": "NP-01", "skill_area": "grammar", "is_published": True}]
+    db = _RouteDb(lessons=[], banks=banks)
+    state = {
+        "courses": {COURSE: {"id": COURSE, "code": COURSE_CODE}},
+        "lessons": [],
+        "banks": copy.deepcopy(banks),
+        "inserts": [], "updates": [], "audits": [],
+    }
+    plan_hash = zi.compute_plan_hash(zip_bytes=zip_bytes, course_id=COURSE, existing_lessons=[], banks=banks)
+
+    class _ConflictEngine(_FakeEngine):
+        def begin(self):
+            class _Ctx:
+                async def __aenter__(_s):
+                    class _Conn:
+                        async def execute(self, stmt, params=None):
+                            sql = str(stmt)
+                            p = params or {}
+                            if "FROM public.courses" in sql:
+                                return _FakeResult([state["courses"][p["course_id"]]])
+                            if "FROM public.course_lessons" in sql:
+                                return _FakeResult([])
+                            if "FROM public.quiz_banks" in sql:
+                                return _FakeResult([dict(r) for r in state["banks"]])
+                            if "INSERT INTO public.course_lessons" in sql:
+                                raise RuntimeError('duplicate key value violates unique constraint "course_lessons_no_key"')
+                            raise AssertionError(sql)
+                    return _Conn()
+                async def __aexit__(_s, *_a): return False
+            return _Ctx()
+
+    client = TestClient(main.app)
+    with patch.object(mod, "require_admin", AsyncMock(return_value=ADMIN)), \
+         patch.object(mod, "supabase_admin", db), \
+         patch.object(admin_pkg, "_db_engine", _ConflictEngine(state)):
+        res = client.post(
+            f"/admin/courses/{COURSE}/lessons/import",
+            files={"file": ("course.zip", zip_bytes, "application/zip")},
+            data={"plan_hash": plan_hash},
+        )
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "lesson_conflict"

@@ -17,6 +17,7 @@ import tempfile
 import zipfile
 import zlib
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -172,11 +173,11 @@ def extract_and_validate_zip(zip_bytes: bytes, dest_dir: Path) -> tuple[Path | N
             target = (root_resolved.joinpath(*rel_parts)).resolve()
             if not target.is_relative_to(root_resolved):
                 return None, [_problem("/".join(parts), None, "đường dẫn thoát khỏi thư mục tạm")]
-            if is_dir:
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
             try:
+                if is_dir:
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info, "r") as src, target.open("wb") as dst:
                     while True:
                         chunk = src.read(_EXTRACT_CHUNK_BYTES)
@@ -298,6 +299,31 @@ def _normalize_bank_maps(banks: list[dict]) -> tuple[dict[str, list[str]], dict[
     return by_code, meta
 
 
+def _normalize_timestamp(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    except ValueError:
+        return raw
+
+
+def _normalize_uuid(value: Any) -> str | None:
+    if value is None:
+        return None
+    s = str(value).strip().lower()
+    return s or None
+
+
 def compute_plan_hash(
     *,
     zip_bytes: bytes,
@@ -309,7 +335,7 @@ def compute_plan_hash(
     lessons_norm = sorted(
         (
             {
-                "id": str(r["id"]),
+                "id": _normalize_uuid(r["id"]) or "",
                 "lesson_code": r.get("lesson_code"),
                 "lesson_no": r.get("lesson_no"),
                 "stage_no": r.get("stage_no"),
@@ -320,10 +346,10 @@ def compute_plan_hash(
                 "video_source": r.get("video_source"),
                 "video_ref": r.get("video_ref"),
                 "video_seconds": r.get("video_seconds"),
-                "practice_bank_id": str(r["practice_bank_id"]) if r.get("practice_bank_id") else None,
+                "practice_bank_id": _normalize_uuid(r.get("practice_bank_id")),
                 "is_published": bool(r.get("is_published")),
                 "is_preview": bool(r.get("is_preview")),
-                "updated_at": str(r["updated_at"]) if r.get("updated_at") is not None else None,
+                "updated_at": _normalize_timestamp(r.get("updated_at")),
             }
             for r in existing_lessons
         ),
@@ -332,7 +358,7 @@ def compute_plan_hash(
     banks_norm = sorted(
         (
             {
-                "id": str(r["id"]),
+                "id": _normalize_uuid(r["id"]) or "",
                 "code": r.get("code"),
                 "skill_area": r.get("skill_area"),
                 "is_published": bool(r.get("is_published")),

@@ -338,11 +338,29 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
     } catch (caught) {
       const status = (caught as { status?: unknown })?.status;
       const msg = messageOf(caught, 'Chưa ghi được bài học.');
-      if (status === 409) {
+      if (isDefinitiveLessonWriteRefusal(caught)) {
+        if (status === 409) {
+          setImportPlan((cur) => (cur ? { ...cur, plan_hash: null } : null));
+          setImportAck(false);
+        }
+        setImportError(msg);
+      } else {
+        console.warn('[admin-course-curriculum] import commit outcome unknown', caught);
+        setImportOpen(false);
         setImportPlan((cur) => (cur ? { ...cur, plan_hash: null } : null));
         setImportAck(false);
+        setUnknownWrite(true);
+        setBanner({ kind: 'error', text: UNKNOWN_WRITE_TEXT });
+        const { lessonsOk } = await reloadAll();
+        if (lessonsOk) {
+          setBanner({
+            kind: 'warning',
+            text: 'Chưa rõ đã lưu chưa lúc nạp tệp. Đã đọc lại trạng thái mới nhất từ máy chủ; kiểm tra trước khi thao tác tiếp.',
+          });
+        } else {
+          setBanner({ kind: 'error', text: UNKNOWN_WRITE_RETRY_TEXT });
+        }
       }
-      setImportError(msg);
     } finally {
       setImportBusy(false);
     }
