@@ -974,6 +974,11 @@ def _assemble_test_detail(test: dict) -> dict:
     # only post-submit via the chữa-bài review endpoint (Part C).
     _strip_solution_from_payload(questions)
 
+    # Mục 1297 — widen old matching_information rows missing choice lists when
+    # the passage runs consecutively from A past H (never shorten below A–H).
+    from services.mock_review_context import widen_matching_info_paragraph_labels_for_delivery
+    widen_matching_info_paragraph_labels_for_delivery(passages, questions)
+
     test["passages"] = passages
     test["questions"] = questions
     return test

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { courseRenewAction, courseRenewHref, onlineCoursesWithSkill, onlineSkillRenewOrder, selectOnlineSkillCourse } from '../lib/online-skill-course.mjs';
+import { courseRenewAction, courseRenewHref, onlineCoursesWithSkill, onlineSkillRenewOrder, selectExpiredSkillCourse, selectOnlineSkillCourse } from '../lib/online-skill-course.mjs';
 
 // CREDITS-EMPTY-WIRE-ONLINE-1 (D-325): the online course behind a metered skill.
 
@@ -139,4 +139,39 @@ test('two terms of the same course collapse to one; future term exposes nextStar
     nextStartsAt: '2027-02-05T23:59:59.999999+07:00',
     nextCredits: 40,
   });
+});
+
+test('1246: the one expired course to renew, only when nothing else is a possible answer', () => {
+  const ended = (over = {}) => course({
+    course_code: 'W65', product_slug: 'writing-65', state: 'expired', expires_at: '2026-12-01T00:00:00Z', ...over,
+  });
+  const pick = (...items) => selectExpiredSkillCourse({ items }, 'writing');
+  assert.deepEqual(pick(ended()), {
+    slug: 'writing-65', canRenew: true, renewOrderCode: null, renewCredits: null, nextStartsAt: null, nextCredits: null,
+  });
+  assert.equal(pick(ended({ course_code: null })).slug, 'writing-65');
+  assert.equal(pick(ended(), ended({ course_code: 'S65', features: ['speaking'] })).slug, 'writing-65');
+  for (const raw of [null, {}, { items: 'x' }, { items: [null] }]) assert.equal(selectExpiredSkillCourse(raw, 'writing'), null);
+
+  // Two courses: by code, and a row without a code is a course of its own.
+  assert.equal(pick(ended(), ended({ course_code: 'W70' })), null);
+  assert.equal(pick(ended(), ended({ course_code: null })), null);
+  assert.equal(pick(ended({ features: ['speaking'] })), null);
+  // Something runs or starts soon: a class, another skill, a later term, or a row only this device calls expired.
+  assert.equal(pick(ended(), course({ kind: 'class', course_code: 'C1' })), null);
+  assert.equal(pick(ended(), course({ kind: null, course_code: null })), null);
+  assert.equal(pick(ended(), course({ course_code: 'S65', features: ['speaking'] })), null);
+  assert.equal(pick(ended(), course({ course_code: 'W65', starts_at: '2099-01-01T00:00:00Z', expires_at: '2099-04-01T00:00:00Z' })), null);
+  assert.equal(pick(course({ course_code: 'W65', expires_at: '2020-01-01T00:00:00Z' })), null);
+  // A class that has ended does not count.
+  assert.equal(pick(ended(), ended({ kind: 'class', course_code: 'C1' })).slug, 'writing-65');
+
+  // The latest term decides; on the same end date the one that can be renewed.
+  const older = ended({ product_slug: 'writing-v1', expires_at: '2026-09-01T00:00:00Z' });
+  assert.equal(pick(older, ended({ product_slug: 'writing-v2' })).slug, 'writing-v2');
+  assert.equal(pick(older, ended({ can_renew: false })), null);
+  assert.equal(pick(ended({ can_renew: false }), ended({ product_slug: 'writing-v2' })).slug, 'writing-v2');
+  // An order on any term of the course: never a second purchase.
+  assert.equal(pick(older, ended({ renew_order_code: 'AV-1' })), null);
+  assert.equal(pick({ ...older, renew_order_code: 'AV-1' }, ended()), null);
 });
