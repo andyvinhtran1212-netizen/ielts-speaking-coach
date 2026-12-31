@@ -1192,3 +1192,59 @@ async def test_whisper_probe_duration_skips_probe_when_budget_already_exhausted(
     assert probe_calls == 0
     assert dur == 0.0
     assert attempts[-1]["audio_seconds"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_probe_duration_seconds_bounds_ffprobe_timeout_and_skips_when_expired(monkeypatch):
+    """Codex Medium 2 follow-up: subprocess.run inside _probe_duration_seconds
+    must receive timeout=min(20.0, remaining) and skip ffprobe completely once
+    deadline_mono has elapsed — and _run_stt_with_fallback forwards deadline_mono."""
+    import time
+    from services import whisper
+
+    now = [200.0]
+    monkeypatch.setattr(whisper.time, "monotonic", lambda: now[0])
+    seen_timeouts: list[float] = []
+
+    def _fake_run(cmd, *, input=None, capture_output=True, timeout=None):
+        seen_timeouts.append(float(timeout))
+        # Consume the remaining budget so the 2nd (pts_time) probe is skipped.
+        now[0] += 0.5
+        return SimpleNamespace(returncode=0, stdout=b"N/A\n", stderr=b"")
+
+    monkeypatch.setattr(whisper.subprocess, "run", _fake_run)
+
+    # (a) Already expired -> 0 subprocess calls, returns 0.0.
+    assert whisper._probe_duration_seconds(audio_bytes=b"x", model="whisper-1", deadline_mono=199.5) == 0.0
+    assert seen_timeouts == []
+
+    # (b) 0.35s remaining -> timeout bounded to 0.35s; 1st probe consumes budget so 2nd probe skipped.
+    assert whisper._probe_duration_seconds(audio_bytes=b"x", model="whisper-1", deadline_mono=200.35) == 0.0
+    assert seen_timeouts == [pytest.approx(0.35)]
+
+    # (c) _run_stt_with_fallback forwards deadline_mono=total_deadline_mono to lambda probe_duration_fn.
+    monkeypatch.setattr(whisper, "_fallback_stt_model", lambda: "gpt-4o-mini-transcribe")
+    cap = whisper._guard_stt_model("whisper-1")
+    forwarded: list[float | None] = []
+
+    async def _create(**_k):
+        return SimpleNamespace(text="hello", duration=0.0, segments=[], words=[])
+
+    client = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=_create)))
+
+    def _lambda_probe(_m, deadline_mono=None):
+        forwarded.append(deadline_mono)
+        return 0.0
+
+    await whisper._run_stt_with_fallback(
+        client,
+        "whisper-1",
+        cap,
+        lambda: io.BytesIO(b"audio"),
+        want_words=False,
+        probe_duration_fn=_lambda_probe,
+        attempt_timeout_seconds=0.5,
+        total_timeout_seconds=1.25,
+        max_attempts=1,
+    )
+    assert forwarded == [pytest.approx(now[0] + 1.25)]

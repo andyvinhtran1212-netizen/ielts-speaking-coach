@@ -32,6 +32,8 @@ import asyncio
 import contextlib
 import contextvars
 from dataclasses import dataclass
+import functools
+import inspect
 import io
 import logging
 import math
@@ -339,8 +341,14 @@ async def _run_stt_with_fallback(
                 dur = 0.0
             else:
                 try:
+                    if "deadline_mono" in inspect.signature(probe_duration_fn).parameters:
+                        probe_call = functools.partial(
+                            probe_duration_fn, cur_model, deadline_mono=total_deadline_mono
+                        )
+                    else:
+                        probe_call = functools.partial(probe_duration_fn, cur_model)
                     dur = await asyncio.wait_for(
-                        run_cpu_heavy(probe_duration_fn, cur_model),
+                        run_cpu_heavy(probe_call),
                         timeout=max(0.0, remaining),
                     )
                 except TimeoutError:
@@ -467,22 +475,31 @@ def _probe_duration_seconds(
     audio_bytes: bytes | None = None,
     path: str | None = None,
     model: str | None = None,
+    deadline_mono: float | None = None,
 ) -> float:
     """Best-effort audio duration via ffprobe (bytes over stdin, or a file path).
 
     Chrome MediaRecorder chunked WebM files often omit ``format=duration``
     (returning ``N/A``). When the header probe yields 0, fall back to the last
     audio packet's ``pts_time``. Returns 0.0 (and logs ``[stt] duration_unknown``)
-    if neither probe succeeds.
+    if neither probe succeeds. When ``deadline_mono`` is set, each subprocess
+    call is bounded by ``min(20.0, remaining)`` and skipped if already expired.
     """
     whitelist = "file" if path is not None else "pipe"
     target = path if path is not None else "pipe:0"
     stdin_bytes = None if path is not None else audio_bytes
 
     def _run_probe(entries: list[str]) -> str | None:
+        timeout = 20.0
+        if deadline_mono is not None:
+            rem = deadline_mono - time.monotonic()
+            if rem <= 0:
+                logger.warning("[whisper] ffprobe skipped — STT deadline exhausted")
+                return None
+            timeout = min(20.0, rem)
         cmd = ["ffprobe", "-v", "error", "-protocol_whitelist", whitelist, *entries, target]
         try:
-            proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=20)
+            proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=timeout)
         except FileNotFoundError:
             logger.warning("[whisper] ffprobe not found — duration unavailable for non-verbose STT")
             return None
@@ -653,7 +670,9 @@ async def transcribe_audio(
             cap,
             _file_arg,
             want_words=False,
-            probe_duration_fn=lambda m: _probe_duration_seconds(path=audio_file_path, model=m),
+            probe_duration_fn=lambda m, deadline_mono=None: _probe_duration_seconds(
+                path=audio_file_path, model=m, deadline_mono=deadline_mono
+            ),
             attempt_timeout_seconds=attempt_timeout_seconds,
             total_timeout_seconds=total_timeout_seconds,
             max_attempts=max_attempts,
@@ -747,7 +766,9 @@ async def transcribe_from_bytes(
         cap,
         lambda: (filename, io.BytesIO(audio_bytes)),
         want_words=want_words,
-        probe_duration_fn=lambda m: _probe_duration_seconds(audio_bytes=audio_bytes, model=m),
+        probe_duration_fn=lambda m, deadline_mono=None: _probe_duration_seconds(
+            audio_bytes=audio_bytes, model=m, deadline_mono=deadline_mono
+        ),
         attempt_timeout_seconds=attempt_timeout_seconds,
         total_timeout_seconds=total_timeout_seconds,
         max_attempts=max_attempts,
