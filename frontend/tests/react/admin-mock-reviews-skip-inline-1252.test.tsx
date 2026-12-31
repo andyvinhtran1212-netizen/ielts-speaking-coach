@@ -161,8 +161,8 @@ describe('AdminMockReviews inline skip-grading (1252 / D-1648)', () => {
     ]);
     expect(calledPaths.filter((p) => p.endsWith('/bulk-final-bands'))).toHaveLength(1);
     // Focus stays inside the skip panel rather than dropping to document.body.
-    expect(document.activeElement).not.toBe(document.body);
-    expect(skipBox.contains(document.activeElement)).toBe(true);
+    // It moves one render after the row goes, when the page stops being busy.
+    await waitFor(() => { expect(skipBox.contains(document.activeElement)).toBe(true); });
   });
 
   it('prompts inline confirmation listing all names for 2+ short essays in Release dialog, runs sequentially, keeps 409 failure with server reason, does not auto-release, and retains focus', async () => {
@@ -270,7 +270,7 @@ describe('AdminMockReviews inline skip-grading (1252 / D-1648)', () => {
     // Pre-release advisories remain role="status" (never role="alert") so #3897 alert test stays isolated.
     expect(within(dialog).queryByRole('alert')).toBeNull();
     // Focus stays inside the dialog.
-    expect(dialog.contains(document.activeElement)).toBe(true);
+    await waitFor(() => { expect(dialog.contains(document.activeElement)).toBe(true); });
   });
 
   it('guards against double-click sending duplicate POSTs and trusts reloaded roster on lost response', async () => {
@@ -330,6 +330,6 @@ describe('AdminMockReviews inline skip-grading (1252 / D-1648)', () => {
     expect(skipCalls).toBe(1);
     // Lost response is resolved via reloaded roster — NO error shown.
     expect(dialog.textContent).not.toContain('Failed to fetch');
-    expect(dialog.contains(document.activeElement)).toBe(true);
+    await waitFor(() => { expect(dialog.contains(document.activeElement)).toBe(true); });
   });
 });
