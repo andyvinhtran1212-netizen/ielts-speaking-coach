@@ -53,7 +53,13 @@ test('a removal can distinguish a 204 from a 401 while retaining the login redir
   await assert.rejects(expired.api.deleteWith(path, undefined, undefined, options), { status: 401 });
   assert.deepEqual(expired.nav, ['/login']);
 
+  // 1126 PR 2 (D-1461): non-GET writes now always reject on 401 (with the
+  // Vietnamese unsaved copy) even without opts.rejectUnauthorized so no caller
+  // mistakes the redirect/dialog return for a successful 204/null write.
   const legacy = load(401, { detail: 'Phiên đăng nhập đã kết thúc.' });
-  assert.equal(await legacy.api.delete(path), null);
+  await assert.rejects(
+    legacy.api.delete(path),
+    (e) => e.status === 401 && e.message === 'Phiên đăng nhập đã hết hạn, nội dung chưa được lưu.',
+  );
   assert.deepEqual(legacy.nav, ['/login']);
 });

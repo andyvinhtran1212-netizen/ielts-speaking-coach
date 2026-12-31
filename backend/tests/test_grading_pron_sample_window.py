@@ -213,12 +213,15 @@ def _entitled(monkeypatch):
 
 
 def _route(monkeypatch, *, part, duration, flag, responses=(), extract=lambda _a: b"WAV",
-           mode="test_part", fail_full_save=False):
+           mode="test_part", fail_full_save=False, save=None, grade_error=None):
     session = {"id": str(uuid4()), "user_id": str(uuid4()), "part": part, "mode": mode,
                "status": "in_progress", "full_test_attempt_id": None, "renderer_affinity": "next",
                "resume_expires_at": "2099-01-01T00:00:00Z"}
     question = {"id": str(uuid4()), "session_id": session["id"], "question_text": "Synthetic prompt"}
-    existing = [dict(r, session_id=session["id"]) for r in responses]
+    # question_id "this" = the question being answered (a re-record)
+    existing = [dict(r, session_id=session["id"],
+                     question_id=question["id"] if r.get("question_id") == "this" else r.get("question_id"))
+                for r in responses]
     db = _DB(sessions=[session], questions=[question], responses=existing)
     db.storage = MagicMock()
     monkeypatch.setattr(grading, "supabase_admin", db)
@@ -245,7 +248,7 @@ def _route(monkeypatch, *, part, duration, flag, responses=(), extract=lambda _a
         "band_fc": 6.0, "band_lr": 7.0, "band_gra": 6.0, "band_p": 9.0, "overall_band": 7.0,
         "fc_feedback": "", "lr_feedback": "", "gra_feedback": "", "p_feedback": "text-only guess",
         "grammar_issues": [], "vocabulary_issues": [], "strengths": [], "improvements": [],
-    }))
+    }, side_effect=grade_error))
     monkeypatch.setattr(grading, "get_judge", lambda: SimpleNamespace(judge=AsyncMock(return_value=None)))
     monkeypatch.setattr(grading, "get_grammar_check_service",
                         lambda: SimpleNamespace(check=AsyncMock(return_value=None)))
@@ -264,10 +267,10 @@ def _route(monkeypatch, *, part, duration, flag, responses=(), extract=lambda _a
         if fail_full_save and len(saved) == 1:
             raise RuntimeError("column does not exist")   # bản ghi đủ cột hỏng → đường lùi core-row
         return response_id
-    monkeypatch.setattr(grading, "save_response", fake_save)
+    monkeypatch.setattr(grading, "save_response", save or fake_save)
     result = asyncio.run(grading.grade_response_endpoint(
         session["id"], question["id"], UploadFile(BytesIO(b"fake audio"), filename="a.wav")))
-    return SimpleNamespace(result=result, row=saved[0], calls=calls, cuts=cuts, flags=flags,
+    return SimpleNamespace(result=result, row=saved[0] if saved else None, calls=calls, cuts=cuts, flags=flags,
                            question_id=question["id"], saved=saved, db=db, response_id=response_id)
 
 

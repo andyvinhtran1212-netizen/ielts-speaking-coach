@@ -68,6 +68,7 @@ describe('the start button follows the write right', () => {
     expect(startButton(container).disabled).toBe(true);
     fireEvent.click(startButton(container));
     expect(calls).toEqual([]);
+    await waitFor(() => expect(grant).not.toBeNull());
     act(() => { grant!(); });
     await waitFor(() => expect(startButton(container).disabled).toBe(false));
     fireEvent.click(startButton(container));

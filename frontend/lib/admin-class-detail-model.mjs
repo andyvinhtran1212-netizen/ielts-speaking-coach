@@ -113,17 +113,58 @@ export function normalizeLessonsPayload(value) {
 
 /** @param {Record<string, any> | null} [lesson] */
 export function lessonDraft(lesson = null) {
+  const attachments = Array.isArray(lesson?.attachments) ? lesson.attachments.map((item) => ({ ...item })) : [];
   return {
     id: lesson?.id || null,
     title: lesson?.title || '',
     lessonNo: lesson?.lesson_no == null ? '' : String(lesson.lesson_no),
     lessonDate: lesson?.lesson_date ? String(lesson.lesson_date).slice(0, 10) : '',
     body: lesson?.body_md || '',
-    attachments: Array.isArray(lesson?.attachments) ? lesson.attachments.map((item) => ({ ...item })) : [],
+    attachments,
     attachmentsTouched: false,
     isPublished: Boolean(lesson?.is_published),
     error: '',
+    baseline: lesson?.id ? {
+      title: text(lesson.title).trim(),
+      lesson_no: lesson.lesson_no == null || String(lesson.lesson_no).trim() === '' ? null : Number(lesson.lesson_no),
+      lesson_date: nullableText(lesson.lesson_date ? String(lesson.lesson_date).slice(0, 10) : ''),
+      body_md: nullableText(lesson.body_md),
+      is_published: Boolean(lesson.is_published),
+      attachments: attachments.map((attachment) => ({
+        label: text(attachment.label).trim(),
+        url: text(attachment.url).trim(),
+      })).filter((attachment) => attachment.label && attachment.url),
+    } : null,
   };
+}
+
+/** @param {Array<{label?: string, url?: string}>} left @param {Array<{label?: string, url?: string}>} right */
+export function sameAttachments(left, right) {
+  if (left.length !== right.length) return false;
+  return left.every((item, index) => item.label === right[index]?.label && item.url === right[index]?.url);
+}
+
+/**
+ * Mục 1260: diff normalized lesson PATCH body against the baseline snapshot
+ * captured when the edit dialog opened. Never sends untouched fields.
+ */
+export function changedLessonBody(draft) {
+  const validation = validateLessonDraft(draft);
+  if (!validation.ok || !validation.body) return validation;
+  const baseline = draft?.baseline;
+  if (!baseline || !draft?.id) return { ...validation, changed: true };
+  /** @type {Record<string, any>} */
+  const body = {};
+  for (const key of ['title', 'lesson_no', 'lesson_date', 'body_md', 'is_published']) {
+    if (validation.body[key] !== baseline[key]) body[key] = validation.body[key];
+  }
+  if (draft.attachmentsTouched && Array.isArray(validation.body.attachments)) {
+    const baseAttachments = Array.isArray(baseline.attachments) ? baseline.attachments : [];
+    if (!sameAttachments(validation.body.attachments, baseAttachments)) {
+      body.attachments = validation.body.attachments;
+    }
+  }
+  return { ok: true, body, changed: Object.keys(body).length > 0 };
 }
 
 export function validateLessonDraft(draft) {

@@ -727,7 +727,16 @@ def _missing_table(exc: BaseException) -> bool:
     return str(getattr(exc, "code", "") or "").upper() in _MISSING_TABLE_CODES
 
 
-def _rows_by_ids(table: str, columns: str, column: str, ids: Iterable[str], extra=None, *, db: Any = None) -> list[dict]:
+def _rows_by_ids(
+    table: str,
+    columns: str,
+    column: str,
+    ids: Iterable[str],
+    extra=None,
+    *,
+    tiebreaker: tuple[str, ...] = ("id",),
+    db: Any = None,
+) -> list[dict]:
     """Rows of ``table`` whose ``column`` is in ``ids``, read in chunks. A table
     that does not exist yet (migration not applied) reads as empty."""
     client = db if db is not None else supabase_admin
@@ -741,7 +750,11 @@ def _rows_by_ids(table: str, columns: str, column: str, ids: Iterable[str], extr
                 q = client.table(table).select(columns).in_(column, c)
                 if extra is not None:
                     q = extra(q)
-                return q.order(column)
+                q = q.order(column)
+                for tb in tiebreaker:
+                    if tb and tb != column:
+                        q = q.order(tb)
+                return q
 
             rows.extend(_paged(build))
     except Exception as exc:
@@ -782,7 +795,9 @@ def started_course_pairs(pairs: Iterable[tuple[str, str]], *, db: Any = None) ->
         return with_lessons, set()
     progress = _rows_by_ids(
         "course_lesson_progress", "user_id, lesson_id, opened_at, completed_at",
-        "user_id", active_users, db=db,
+        "user_id", active_users,
+        tiebreaker=("lesson_id",),
+        db=db,
     )
     started = {
         (str(r.get("user_id") or ""), course_of.get(str(r.get("lesson_id") or ""), ""))

@@ -43,6 +43,7 @@ export function LearnerCareNotesTab({
   const [editBody, setEditBody] = useState('');
   const [editAction, setEditAction] = useState('');
   const [editDueOn, setEditDueOn] = useState('');
+  const [editBaseline, setEditBaseline] = useState<{ body: string; next_action: string | null; due_on: string | null } | null>(null);
   const [editErrors, setEditErrors] = useState<Record<string, string>>({});
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -155,6 +156,11 @@ export function LearnerCareNotesTab({
     setEditBody(note.body);
     setEditAction(note.nextAction || '');
     setEditDueOn(note.dueOn || '');
+    setEditBaseline({
+      body: note.body.trim(),
+      next_action: (note.nextAction || '').trim() || null,
+      due_on: note.dueOn || null,
+    });
     setEditErrors({});
     setNotice(null);
   };
@@ -167,16 +173,28 @@ export function LearnerCareNotesTab({
       setEditErrors({ body: 'Nội dung ghi chú không được để trống.' });
       return;
     }
+    const normalized = {
+      body: trimmed,
+      next_action: editAction.trim() || null,
+      due_on: editDueOn || null,
+    };
+    const patch: Record<string, string | null> = {};
+    if (!editBaseline || normalized.body !== editBaseline.body) patch.body = normalized.body;
+    if (!editBaseline || normalized.next_action !== editBaseline.next_action) patch.next_action = normalized.next_action;
+    if (!editBaseline || normalized.due_on !== editBaseline.due_on) patch.due_on = normalized.due_on;
+    if (Object.keys(patch).length === 0) {
+      setEditingId(null);
+      setEditBaseline(null);
+      setEditErrors({});
+      return;
+    }
     setBusy(true);
     setNotice(null);
     setEditErrors({});
     try {
-      await patchCareNote(noteId, {
-        body: trimmed,
-        next_action: editAction.trim() || null,
-        due_on: editDueOn || null,
-      });
+      await patchCareNote(noteId, patch);
       setEditingId(null);
+      setEditBaseline(null);
       await loadNotes();
       await onChanged?.();
     } catch (caught) {
