@@ -1476,16 +1476,22 @@ async def grade_response_endpoint(
         # core-row retry that is the last line of defence for saving the response.
         _CORE_COLUMNS = {"session_id", "question_id", "audio_url", "audio_storage_path", "transcript",
                          "feedback", "overall_band", "stt_status", "grading_status"}
-        # 1169 / D-1527: pre-generate row id on INSERT only (both full and core
-        # fallback carry it) so a lost ack raising SubmissionReplay can be
-        # recognized unambiguously even when two duplicate requests produce
-        # identical feedback text.
+        # 1169 / D-1527: the row must say WHICH request wrote it, so a lost ack
+        # raising SubmissionReplay is told apart from a duplicate request that
+        # saved the same recording with the same feedback text. An INSERT carries
+        # its own row id; an UPDATE keeps the old id, so it carries a one-off
+        # mark inside `feedback`. Both survive the core fallback.
         planned_response_id: str | None = None
+        write_id: str | None = None
         core_columns = _CORE_COLUMNS
         if baseline is None:
             planned_response_id = str(uuid.uuid4())
             db_row["id"] = planned_response_id
             core_columns = _CORE_COLUMNS | {"id"}
+        else:
+            write_id = str(uuid.uuid4())
+            db_row["feedback"] = json.dumps(
+                {**json.loads(db_row["feedback"]), _WRITE_ID_KEY: write_id}, ensure_ascii=False)
 
         last_attempt_partial = False
 
@@ -1515,8 +1521,8 @@ async def grade_response_endpoint(
                 supabase_admin,
                 replay=replay,
                 planned_response_id=planned_response_id,
-                is_insert=baseline is None,
-                expected_feedback=db_row.get("feedback"),
+                write_id=write_id,
+                storage_path=storage_path,
             )
             if not recovered:
                 raise
@@ -1965,10 +1971,7 @@ def _classify_persist_error(exc: Exception) -> str:
     return "other"
 
 
-def _decode_feedback_json(raw):
-    if isinstance(raw, str):
-        return json.loads(raw)
-    return raw
+_WRITE_ID_KEY = "_write_id"
 
 
 def _recover_own_submission_replay(
@@ -1976,29 +1979,37 @@ def _recover_own_submission_replay(
     *,
     replay: SubmissionReplay,
     planned_response_id: str | None,
-    is_insert: bool,
-    expected_feedback,
+    write_id: str | None,
+    storage_path: str,
 ) -> bool:
-    """Return True iff the row behind ``replay`` was written by THIS request (1169 / D-1527)."""
+    """Return True iff the row behind ``replay`` was written by THIS request (1169 / D-1527).
+
+    Equal feedback is not proof: two requests for one recording can produce the
+    same text. The row must still hold this recording, plus this request's own
+    id (INSERT) or mark (UPDATE). Anything else stays a receipt-only replay.
+    """
     try:
         rows = (
             db.table("responses")
-            .select("id, feedback")
+            .select("id, feedback, audio_storage_path")
             .eq("id", replay.response_id)
             .limit(1)
             .execute()
         ).data or []
     except Exception:  # noqa: BLE001 — unreadable row must stay a replay
         return False
-    if not rows:
-        return False
+    if not rows or rows[0].get("audio_storage_path") != storage_path:
+        return False   # gone, or a newer take replaced this recording
     row = rows[0]
-    if is_insert:
-        return bool(planned_response_id and str(row.get("id") or "") == str(planned_response_id))
-    try:
-        return _decode_feedback_json(row.get("feedback")) == _decode_feedback_json(expected_feedback)
-    except (TypeError, ValueError):
-        return False
+    if planned_response_id:
+        return str(row.get("id") or "") == planned_response_id
+    feedback = row.get("feedback")
+    if isinstance(feedback, str):
+        try:
+            feedback = json.loads(feedback)
+        except ValueError:
+            return False
+    return bool(write_id and isinstance(feedback, dict) and feedback.get(_WRITE_ID_KEY) == write_id)
 
 
 def _persist_response_with_fallback(db_row, core_columns, upsert_fn, *,

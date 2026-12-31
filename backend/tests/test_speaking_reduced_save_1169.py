@@ -182,59 +182,40 @@ class _ReplayDB:
         return _Q()
 
 
-def test_recover_own_submission_replay_insert_compares_id_not_feedback():
-    same_feedback = json.dumps({"summary": "identical", "band": 6})
-    replay = SubmissionReplay("resp-mine")
-
-    # Insert with matching pre-generated UUID -> ours
-    assert _recover_own_submission_replay(
-        _ReplayDB({"id": "resp-mine", "feedback": same_feedback}),
-        replay=replay,
-        planned_response_id="resp-mine",
-        is_insert=True,
-        expected_feedback=same_feedback,
-    ) is True
-
-    # Duplicate insert with IDENTICAL feedback but DIFFERENT id -> NOT ours!
-    assert _recover_own_submission_replay(
-        _ReplayDB({"id": "resp-other", "feedback": same_feedback}),
-        replay=SubmissionReplay("resp-other"),
-        planned_response_id="resp-mine",
-        is_insert=True,
-        expected_feedback=same_feedback,
-    ) is False
-
-    # Unreadable DB -> NOT ours (fail closed)
-    assert _recover_own_submission_replay(
-        _ReplayDB({"id": "resp-mine", "feedback": same_feedback}, fail_select=True),
-        replay=replay,
-        planned_response_id="resp-mine",
-        is_insert=True,
-        expected_feedback=same_feedback,
-    ) is False
+PATH = _FULL_ROW["audio_storage_path"]
 
 
-def test_recover_own_submission_replay_update_compares_decoded_json_feedback():
-    replay = SubmissionReplay("resp-1")
-    # Postgres jsonb reorders keys and normalizes whitespace
-    stored_fb = {"band": 7, "summary": "great"}
-    incoming_fb = json.dumps({"summary": "great", "band": 7})
-    assert _recover_own_submission_replay(
-        _ReplayDB({"id": "resp-1", "feedback": stored_fb}),
-        replay=replay,
-        planned_response_id=None,
-        is_insert=False,
-        expected_feedback=incoming_fb,
-    ) is True
+def _recovered(row, *, planned=None, write_id=None, fail_select=False):
+    return _recover_own_submission_replay(
+        _ReplayDB(row, fail_select=fail_select), replay=SubmissionReplay("resp-1"),
+        planned_response_id=planned, write_id=write_id, storage_path=PATH,
+    )
 
-    # Different feedback -> duplicate, NOT ours
-    assert _recover_own_submission_replay(
-        _ReplayDB({"id": "resp-1", "feedback": {"band": 6, "summary": "old"}}),
-        replay=replay,
-        planned_response_id=None,
-        is_insert=False,
-        expected_feedback=incoming_fb,
-    ) is False
+
+def test_recover_insert_needs_this_requests_id_and_recording():
+    row = {"id": "resp-1", "feedback": "{}", "audio_storage_path": PATH}
+    assert _recovered(row, planned="resp-1") is True
+    assert _recovered(row, planned="resp-mine") is False
+    assert _recovered({**row, "audio_storage_path": "u/s1/newer-take.wav"}, planned="resp-1") is False
+    assert _recovered(row, planned="resp-1", fail_select=True) is False
+    assert _recovered(None, planned="resp-1") is False
+
+
+@pytest.mark.parametrize("encode", [json.dumps, lambda value: value], ids=["text", "jsonb"])
+def test_recover_update_needs_this_requests_mark_and_recording(encode):
+    row = {"id": "resp-1", "audio_storage_path": PATH,
+           "feedback": encode({"band": 7, "_write_id": "mine"})}
+    assert _recovered(row, write_id="mine") is True
+    assert _recovered(row, write_id="other") is False
+    # Same text, no mark at all: never proof.
+    assert _recovered({**row, "feedback": encode({"band": 7})}, write_id="mine") is False
+    assert _recovered({**row, "audio_storage_path": "u/s1/newer-take.wav"}, write_id="mine") is False
+
+
+def test_recover_update_with_unreadable_feedback_stays_a_receipt():
+    row = {"id": "resp-1", "audio_storage_path": PATH}
+    assert _recovered({**row, "feedback": "not json"}, write_id="mine") is False
+    assert _recovered({**row, "feedback": None}, write_id="mine") is False
 
 
 def test_insert_lost_ack_raises_replay_with_matching_pre_generated_id():
@@ -282,8 +263,8 @@ def test_insert_lost_ack_raises_replay_with_matching_pre_generated_id():
         db,
         replay=ei.value,
         planned_response_id=planned_id,
-        is_insert=True,
-        expected_feedback=incoming["feedback"],
+        write_id=None,
+        storage_path=storage_path,
     ) is True
 
 
@@ -328,14 +309,20 @@ class _Store:
         return _Q()
 
 
-def _run_route(monkeypatch, *, responses=(), before_insert=None):
-    seen = {"writes": 0, "marks": [], "settled": []}
+def _run_route(monkeypatch, *, responses=(), before_insert=None, before_save=None):
+    seen = {"writes": 0, "marks": [], "settled": [], "tokens": 0}
+
+    def count_tokens(*_a):
+        seen["tokens"] += 1
+    monkeypatch.setattr(grading, "_increment_tokens", count_tokens)
 
     async def settle(_hold, outcome, _reason=None):
         seen["settled"].append(outcome)
 
     def save(db, row, **kwargs):
         monkeypatch.setattr(grading, "_record_progress_mark", lambda rid, *_a: seen["marks"].append(rid))
+        if before_save:
+            before_save(db, row)
         return save_response(_Store(db, seen, before_insert), row, **kwargs)
 
     monkeypatch.setattr(grading, "_settle_speaking_attempt", settle)
@@ -364,6 +351,7 @@ def test_route_rerecord_with_a_lost_reply_finishes_as_a_normal_grade(monkeypatch
     assert r.result["response_id"] == "resp-old" and r.result["partial"] is False
     assert row["pronunciation_score"] == 80.0
     assert (seen["writes"], seen["marks"], seen["settled"][0]) == (1, ["resp-old"], "graded")
+    assert seen["tokens"] == 1
 
 
 def test_route_duplicate_submission_with_identical_feedback_stays_a_receipt(monkeypatch):
@@ -372,3 +360,39 @@ def test_route_duplicate_submission_with_identical_feedback_stays_a_receipt(monk
     assert r.result == {"response_id": "resp-other", "_replayed": True,
                         "backend_release_sha": r.result["backend_release_sha"]}
     assert seen["marks"] == [] and "graded" not in seen["settled"]
+
+
+_OLD_TAKE = {"id": "resp-old", "question_id": "this", "audio_storage_path": "u/s/old.webm",
+             "feedback": None, "pronunciation_score": 50.0}
+
+
+def _assert_receipt_only(r, seen, response_id="resp-old"):
+    assert r.result == {"response_id": response_id, "_replayed": True,
+                        "backend_release_sha": r.result["backend_release_sha"]}
+    assert seen["marks"] == [] and seen["tokens"] == 0 and "graded" not in seen["settled"]
+
+
+def test_route_two_rerecords_with_identical_feedback_count_once(monkeypatch):
+    """The other request of the same recording updated the row first, same text."""
+    def other_request_won(db, row):
+        text = {k: v for k, v in json.loads(row["feedback"]).items() if k != "_write_id"}
+        db.responses[0].update({**row, "feedback": json.dumps({**text, "_write_id": "other-request"})})
+
+    r, seen = _run_route(monkeypatch, responses=[_OLD_TAKE], before_save=other_request_won)
+    _assert_receipt_only(r, seen)
+    assert seen["writes"] == 0
+
+
+def test_route_newer_take_before_the_read_back_stays_a_receipt(monkeypatch):
+    """Our update landed and its reply was lost; a newer take replaces the row
+    after the replay is raised and before the row is read back."""
+    recover = grading._recover_own_submission_replay
+
+    def newer_take_first(db, **kwargs):
+        db.responses[0]["audio_storage_path"] = "u/s/newer-take.webm"
+        return recover(db, **kwargs)
+
+    monkeypatch.setattr(grading, "_recover_own_submission_replay", newer_take_first)
+    r, seen = _run_route(monkeypatch, responses=[_OLD_TAKE])
+    _assert_receipt_only(r, seen)
+    assert seen["writes"] == 1
