@@ -91,6 +91,7 @@ to `/`; the historical source file is not a separately served marketing page.
 | `/profile` | student | Profile, band target, study goals. |
 | `/account` | student | v2 Tài khoản: online and class courses (`GET /api/me/courses`, G04), the shared AI-credit balance and the server-labelled credit history (`GET /api/me/credits`); without G04 only the class group from `/api/class/me`. |
 | `/account/orders` | student | The signed-in learner’s enrollment orders, newest first, with the next action for each order. |
+| `/teacher-resources` | account with view access, or admin | Lesson packages for teachers: view the PDFs, download slides and sheets. Says "Kho chưa mở" while `TEACHER_RESOURCES_ENABLED` is off. |
 | `/enroll/[orderCode]` | student | Transfer instructions and status for one of the learner’s orders. Shows access details once payment is confirmed. |
 | `/progress` | student | v2 Tiến độ: one row per skill from `/sessions`, `/api/writing/my-essays`, `/api/listening/overview`, `/api/quiz/progress` (band only per FR-077); goal band and exam date via `PATCH /auth/profile`. |
 | `/help` | student | v2 Trợ giúp: static FAQ (six groups, `lib/help-faq.mjs`) with accent-insensitive search. |
@@ -240,6 +241,7 @@ to `/`; the historical source file is not a separately served marketing page.
 |---|---|---|
 | `/admin/users` | admin | All users (role, activation, sessions-today). |
 | `/admin/courses` · `/admin/courses/[id]` | admin | Online course products (item 347): list with open orders and active learners; edit tuition, status, public flag, length, AI credits, features, level. Saves send only changed fields after a confirm dialog and a fresh re-read; archived products are view-only. |
+| `/admin/teacher-resources` | admin | Teacher lesson packages: upload the four files, fill in the details, publish, grant or revoke view access by email, read the open log. |
 | `/admin/enrollments` · `/admin/enrollments/[orderCode]` | admin | Bank-transfer enrollment orders (D-221, D-275): status filter counts, email/code search, deep-linked order view (`/admin/enrollments/[orderCode]` opens on Tất cả and auto-selects the order), order detail + events, and confirm/request-info/cancel actions. |
 | `/admin/learners` | admin | Search and filter the learner directory in the new admin frame. |
 | `/admin/learners/[ref]` | admin | Read the learner's profile, shared summary, and five tabs in the new admin frame. Tổng quan reads `/admin/learners/{ref}/overview` and resolves conflicting goals through `…/goal/resolve`. |

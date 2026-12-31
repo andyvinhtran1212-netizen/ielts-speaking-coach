@@ -77,6 +77,15 @@ export function postBrowserJsonAt<Path extends ApiPostPath>(
   return window.api.post<ApiPostJson<Path>>(endpoint, body);
 }
 
+/** Typed multipart POST (file upload) for a concrete URL bound to an OpenAPI path template. */
+export function uploadBrowserFormAt<Path extends ApiPostPath>(
+  _contractPath: Path,
+  endpoint: string,
+  form: FormData,
+): Promise<ApiPostJson<Path>> {
+  return window.api.upload<ApiPostJson<Path>>(endpoint, form);
+}
+
 /**
  * Typed PATCH response for a concrete URL bound to an OpenAPI path template.
  * `keepalive` lets a save started while the page is being left finish.

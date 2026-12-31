@@ -33,6 +33,7 @@ export const V2_ROUTES = Object.freeze([
   '/privacy',
   '/progress',
   '/start',
+  '/teacher-resources',
   '/profile/v2-pilot',
   '/terms',
   '/ui-library',

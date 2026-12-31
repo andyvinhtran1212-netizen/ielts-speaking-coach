@@ -188,6 +188,7 @@ export const ADMIN_ROUTES = Object.freeze([
   r('/admin/mock-tests/[examId]', 'context', 'mock', 'mock-tests'),
   r('/admin/mock-tests/[examId]/setup', 'context', 'mock', 'mock-tests'),
   r('/admin/library', 'nav', 'content', 'library'),
+  r('/admin/teacher-resources', 'context', 'content', 'library'),
   r('/admin/reports', 'nav', 'reports', 'activity'),
   r('/admin/incidents', 'nav', 'system', 'incidents'),
   r('/admin/incidents/[source]/[fingerprint]', 'context', 'system', 'incidents'),

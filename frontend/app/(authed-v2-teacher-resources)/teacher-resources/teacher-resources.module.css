@@ -1,0 +1,33 @@
+/* /teacher-resources on the "Bản in" tokens (TEACHERKIT-0110). Only var(--av2-*). */
+.page { max-width: 960px; margin: 0 auto; padding: var(--av2-space-10) var(--av2-space-7) var(--av2-space-11); }
+.header { margin-bottom: var(--av2-space-9); }
+.eyebrow { margin: 0 0 var(--av2-space-4); font-size: var(--av2-fs-14); color: var(--av2-muted); }
+.title.title { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-40); font-weight: var(--av2-fw-strong); line-height: var(--av2-lh-tight); color: var(--av2-ink); }
+.lead { max-width: 60ch; margin: var(--av2-space-5) 0 0; color: var(--av2-muted); }
+
+.filters { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-bottom: var(--av2-space-8); }
+.filters button { min-height: var(--av2-control-md); padding: 0 var(--av2-space-6); border: var(--av2-rule-w) solid var(--av2-control-border); border-radius: var(--av2-radius); background: var(--av2-surface); color: var(--av2-ink); font: var(--av2-fw-strong) var(--av2-fs-14) / 1 var(--av2-font-sans); cursor: pointer; }
+.filters button[aria-pressed='true'] { background: var(--av2-ink); border-color: var(--av2-ink); color: var(--av2-paper); }
+.filters button:focus-visible, .idea summary:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+
+.list, .files { margin: 0; padding: 0; list-style: none; }
+.kit { padding: var(--av2-space-8) 0; border-top: var(--av2-rule-w) solid var(--av2-rule); }
+.meta, .source { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); overflow-wrap: anywhere; }
+.kitTitle.kitTitle { margin: var(--av2-space-2) 0 var(--av2-space-4); font-family: var(--av2-font-serif); font-size: var(--av2-fs-24); font-weight: var(--av2-fw-strong); line-height: var(--av2-lh-tight); color: var(--av2-ink); overflow-wrap: anywhere; }
+.summary { max-width: 65ch; margin: 0 0 var(--av2-space-6); overflow-wrap: anywhere; }
+.idea { max-width: 65ch; margin-bottom: var(--av2-space-6); }
+.idea summary { min-height: var(--av2-control-md); align-content: center; font-weight: var(--av2-fw-strong); cursor: pointer; }
+.idea p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+
+.files { margin-bottom: var(--av2-space-6); }
+.files li { display: flex; align-items: center; justify-content: space-between; gap: var(--av2-space-6); padding: var(--av2-space-4) 0; border-top: var(--av2-rule-w) solid var(--av2-rule); }
+.fileName { display: flex; flex-direction: column; min-width: 0; }
+.fileName small { font-size: var(--av2-fs-14); color: var(--av2-muted); overflow-wrap: anywhere; }
+.actions { display: flex; flex: none; gap: var(--av2-space-4); }
+
+@media (max-width: 767px) {
+  .page { padding: var(--av2-space-8) var(--av2-space-6) var(--av2-space-10); }
+  .title.title { font-size: var(--av2-fs-24); }
+  .kitTitle.kitTitle { font-size: var(--av2-fs-20); }
+  .files li { flex-direction: column; align-items: flex-start; gap: var(--av2-space-4); }
+}

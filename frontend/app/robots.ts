@@ -29,6 +29,7 @@ const PRIVATE_PREFIXES = [
   '/result',
   '/speaking',
   '/start',
+  '/teacher-resources',
   '/tests',
   '/vocabulary/exam',
   '/vocabulary/fill-in',
