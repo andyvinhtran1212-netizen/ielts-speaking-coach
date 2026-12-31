@@ -257,6 +257,9 @@ _ALL_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
     ("cache.get(key, () => load(\n  `/__selftest__/items/${id}`,\n));", _ALL_METHODS),
     ("fetch(`/__selftest__/items/${id}`, {\n  ...options,\n});", _ALL_METHODS),
     ("fetch(`/__selftest__/items/${id}`, {\n  method,\n});", _ALL_METHODS),
+    ("fetch(`/__selftest__/items/${id}`, {\n  method: a ? 'POST' : b ? 'PUT' : 'PATCH',\n});", _ALL_METHODS),
+    ("fetch(`/__selftest__/items/${id}`, {\n  method: 'POST',\n  ...options,\n});", _ALL_METHODS),
+    ("fetch(new Request(\n  `/__selftest__/items/${id}`,\n  options,\n));", _ALL_METHODS),
 ])
 def test_the_method_comes_from_the_whole_request_call(tmp_path, source, methods):
     rc = _load_tool()

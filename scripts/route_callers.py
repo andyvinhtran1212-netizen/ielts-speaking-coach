@@ -886,13 +886,16 @@ def _js_split_top(masked: str, start: int, end: int) -> list[tuple[int, int]]:
 
 
 def _js_method_values(expr: str) -> frozenset[str]:
-    """Methods named by ``'POST'`` or ``isNew ? 'POST' : 'PUT'``; empty when another value may be used."""
+    """Methods named by ``'POST'`` or ``isNew ? 'POST' : 'PUT'``; empty when another value may be used.
+
+    A second ``?`` in the expression (a nested choice, ``?.``, ``??``) also gives empty: every method then counts.
+    """
     expr = re.sub(r"\s+as\s+const\s*$", "", expr.strip())
     one = re.fullmatch(r"""['"`](DELETE|PATCH|PUT|POST|GET)['"`]""", expr, re.IGNORECASE)
     if one:
         return frozenset({one.group(1).upper()})
     two = re.fullmatch(
-        r"""[^;{}]*\?\s*['"`](DELETE|PATCH|PUT|POST|GET)['"`]\s*:\s*['"`](DELETE|PATCH|PUT|POST|GET)['"`]""",
+        r"""[^;{}?]*\?\s*['"`](DELETE|PATCH|PUT|POST|GET)['"`]\s*:\s*['"`](DELETE|PATCH|PUT|POST|GET)['"`]""",
         expr, re.IGNORECASE)
     return frozenset(m.upper() for m in two.groups()) if two else frozenset()
 
@@ -947,15 +950,19 @@ def _js_read_call(text: str, m: re.Match) -> _JsCall | None:
             continue
         blank = masked[a - open_at:b - open_at]
         lead = a + len(blank) - len(blank.lstrip())
-        for ka, kb in _js_split_top(view, 1, len(view) - 1):
+        entries = _js_split_top(view, 1, len(view) - 1)
+        for at, (ka, kb) in enumerate(entries):
             entry = text[lead + ka:lead + kb].strip()
             key = re.match(r"""(?:/\*.*?\*/\s*|//[^\n]*\n\s*)*['"]?method['"]?\s*(:)?""", entry, re.DOTALL)
             if key and (key.group(1) or key.end() == len(entry)):
-                call.methods = _js_method_values(entry[key.end():]) or None
+                overridden = any(view[x:y].strip().startswith("...") for x, y in entries[at + 1:])
+                call.methods = None if overridden else _js_method_values(entry[key.end():]) or None
                 call.opaque = call.methods is None
                 return call
             if view[ka:kb].strip().startswith("...") and (is_fetch or idx > 0):
                 call.opaque = True
+    if is_fetch and args and re.match(r"\s*new\s+Request\b", text[args[0][0]:args[0][1]]):
+        call.opaque = True  # the method is in the Request
     if is_fetch and not call.opaque:
         call.methods = frozenset({"GET"})  # the platform default when no method is given
     return call
