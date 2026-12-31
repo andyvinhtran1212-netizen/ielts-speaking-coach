@@ -853,6 +853,8 @@ export function MockExamRunner() {
   const stateRef = useRef<MockState | null>(null);
   const stateDeadlineRef = useRef(STATE_DEADLINE_MS);
   const stateReadGenerationRef = useRef(0);
+  const stateReadsOpenRef = useRef(0);
+  const stateReadSentAtRef = useRef(0);
   const bootRef = useRef(0);
   const ownerRef = useRef<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
@@ -996,13 +998,15 @@ export function MockExamRunner() {
     const id = sittingId || currentSittingRef.current;
     if (!id) throw new Error('missing-mock-sitting');
     const generation = ++stateReadGenerationRef.current;
+    stateReadsOpenRef.current += 1;
+    stateReadSentAtRef.current = performance.now();
     const payload = await apiRef.current.get(
       `/api/mock-exams/sittings/${encodeURIComponent(id)}`, signal, signal ? undefined : stateDeadlineRef.current,
     ).catch((caught: unknown) => {
       // Slow rather than lost: give the next read the full time.
       if ((caught as { timeout?: boolean })?.timeout) stateDeadlineRef.current = REQUEST_DEADLINE_MS;
       throw caught;
-    });
+    }).finally(() => { stateReadsOpenRef.current -= 1; });
     stateDeadlineRef.current = STATE_DEADLINE_MS;
     const next = normalizeMockExamState(payload, id) as MockState;
     if (generation !== stateReadGenerationRef.current) return next;
@@ -1672,7 +1676,10 @@ export function MockExamRunner() {
       if (!anchor) return;
       const next = Math.max(0, anchor.seconds - Math.floor((Date.now() - anchor.at) / 1_000));
       setTicked({ state: anchor.state, seconds: next });
-      if (clockWatch.jumped() && performance.now() >= clockRereadAtRef.current) {
+      // Never on top of a read still out: a newer read drops the older answer, so slow reads would never set the clock right.
+      // The older page's reads have no deadline: one that never comes back is no longer waited for after a while.
+      const readOut = stateReadsOpenRef.current > 0 && performance.now() - stateReadSentAtRef.current < REQUEST_DEADLINE_MS;
+      if (clockWatch.jumped() && !readOut && performance.now() >= clockRereadAtRef.current) {
         clockRereadAtRef.current = performance.now() + CLOCK_REREAD_MS;
         void loadState().then(() => { clockRereadAtRef.current = 0; }, noteAuthError);
       }

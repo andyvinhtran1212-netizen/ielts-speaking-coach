@@ -331,6 +331,45 @@ it('self-paced: "Submit section" with time left hands in at once, as before', as
   expect(server.handed[0].body.task1_text).toBe('mine');
 });
 
+function slowReads(delay: number) {
+  const api = (window as any).api;
+  const { get } = api;
+  const slow = async (...args: any[]) => {
+    const answer = await get(...args);
+    await new Promise<void>((done) => { setTimeout(done, delay); });
+    return answer;
+  };
+  Object.assign(api, { get: slow, getWith: slow });
+}
+
+it.each([5_500, 6_500])('every state read takes %d ms: the right time is back after one or two of them', async (delay) => {
+  const server = fakeServer('sequential', ['writing'], 2400);
+  await open('writing');
+  slowReads(delay);
+  await pass(500);
+  jump(7);
+  await pass(20 * SECOND);
+  // An answer this slow is itself some seconds old.
+  expect(Math.abs(seconds() - server.left())).toBeLessThanOrEqual(8);
+});
+
+it('every state read takes six seconds after the clock jumped: a collection and the next section still arrive', async () => {
+  const server = fakeServer('sequential', ['writing', 'reading'], 2400);
+  await open('writing');
+  type('mine');
+  slowReads(6_000);
+  await pass(500);
+  jump(7);
+  await pass(3 * SECOND);
+  server.collected = true;
+  // Second by second, so that every answer reaches the page as it comes.
+  for (let i = 0; i < 20 && !server.handed.length; i += 1) await pass(SECOND);
+  expect(server.handed.map((item) => item.body.task1_text)).toEqual(['mine']);
+  server.collected = false; // the invigilator opens the next section
+  for (let i = 0; i < 25; i += 1) await pass(SECOND);
+  expect(document.querySelector('iframe')?.src).toMatch(/reading/);
+});
+
 /** Every state read hangs from now on, except the ones let through. */
 function holdReads(pick: (index: number) => boolean) {
   const api = (window as any).api;
@@ -343,6 +382,16 @@ function holdReads(pick: (index: number) => boolean) {
   };
   Object.assign(api, { get: read, getWith: read });
 }
+
+it.each([['old room', false], ['new room', true]])('%s: a state read that never comes back does not keep the clock wrong', async (_name, room) => {
+  const server = fakeServer('sequential', ['writing'], 2400);
+  await open('writing', room as boolean);
+  holdReads((index) => index === 1); // the poll at 8 s
+  await pass(9 * SECOND);
+  jump(-7);
+  await pass(40 * SECOND);
+  correct(server);
+});
 
 describe.each([['old room', false], ['new room', true]])('%s: the question about the time gets no answer', (_name, room) => {
   it('the clock had jumped and the real end comes meanwhile: the poll answers instead, and it is handed in once', async () => {
