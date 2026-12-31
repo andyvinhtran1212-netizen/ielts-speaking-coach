@@ -1733,6 +1733,9 @@ async def admin_generate_d1_batch(
             status_code=502,
             detail="Không tạo được bài tập. Vui lòng thử lại.",
         ) from None
+    except HTTPException:
+        # AI_KILL_SWITCH refusal: keep its 503 and "paused" message.
+        raise
     except Exception as e:
         logger.error("[admin/exercises] batch job=%s unexpected error: %s", job_id, e, exc_info=True)
         raise HTTPException(

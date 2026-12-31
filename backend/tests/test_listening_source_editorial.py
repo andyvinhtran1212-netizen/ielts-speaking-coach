@@ -9,6 +9,9 @@ import pytest
 from services import listening_source_editorial as editorial
 from services.listening_source_collection import source_explanation
 from services.listening_programme_feedback import build_guided_feedback
+from tests.listening_80_days_samples import _sample_listening_store, sample_listening  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("sample_listening")
 
 
 ITEM = "80-days:day-03:main:q-23"

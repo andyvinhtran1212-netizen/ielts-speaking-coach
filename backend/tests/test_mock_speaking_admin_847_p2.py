@@ -398,3 +398,85 @@ def test_speaking_library_503_preserves_vietnamese_message_through_main_app():
         assert "Không đọc được kho chủ đề Speaking" in detail["message"]
         assert "Đã xảy ra lỗi nội bộ" not in detail["message"]
         assert detail.get("ref")
+
+
+def test_update_exam_resnapshot_rules_1327():
+    """Mục 1327 (D-1758): resnapshot only when the selected topic IDs actually change."""
+    p2_b = "00000000-0000-4000-8000-000000000202"
+    seed = _seed_library()
+    seed["topics"].append({"id": p2_b, "title": "Favorite book", "part": 2, "is_active": True})
+    seed["topic_questions"].append({
+        "id": f"{p2_b}-q1",
+        "topic_id": p2_b,
+        "part": 2,
+        "order_num": 1,
+        "question_text": "Describe a book you enjoyed",
+        "question_type": "cuecard",
+        "cue_card_bullets": ["title", "author"],
+        "cue_card_reflection": "lesson",
+        "is_active": True,
+    })
+
+    class _PersistingQuery(_FakeQuery):
+        def execute(self):
+            resp = super().execute()
+            if self._update is not None:
+                for row in self._rows:
+                    if any(str(row.get(c)) != str(v) for c, v in self._eq):
+                        continue
+                    row.update(self._update)
+            return resp
+
+    class _PersistingDB(_FakeDB):
+        def table(self, name):
+            return _PersistingQuery(
+                self._tables.get(name, []),
+                exc=self._errors.get(name),
+                log=self.log,
+                table_name=name,
+            )
+
+    def _selection(p2_id: str) -> dict:
+        return {
+            "part1": [{"topic_id": P1_A}, {"topic_id": P1_B}, {"topic_id": P1_C}],
+            "part2": {"topic_id": p2_id},
+            "part3": {"topic_id": P3_A},
+        }
+
+    with patch.object(svc, "supabase_admin", _PersistingDB(seed)):
+        initial_snap = svc.snapshot_speaking_topic_set(_selection(P2_A))
+
+    exam_row = {"id": "exam-1327", "title": "Mock 1327", "status": "draft", "speaking_topic_set": initial_snap}
+    db = _PersistingDB({**seed, "mock_exams": [exam_row], "mock_exam_sittings": []})
+
+    # Edit Part 1 Q1 text in the topic bank.
+    for q in db._tables["topic_questions"]:
+        if q["id"] == f"{P1_A}-q1":
+            q["question_text"] = "Updated P1 Q1 v2?"
+
+    with patch.object(svc, "supabase_admin", db):
+        # 1. Re-saving the exact same topic set keeps the old snapshotted question.
+        same = svc.admin_update_exam("exam-1327", {"speaking_topic_set": _selection(P2_A)})
+        assert same["speaking_topic_set"]["part1"][0]["questions"][0]["question_text"] == f"{P1_A} Q1?"
+
+        # 2. Changing only Part 2 re-snapshots all three parts so Part 1 gets v2.
+        swapped = svc.admin_update_exam("exam-1327", {"speaking_topic_set": _selection(p2_b)})
+        assert swapped["speaking_topic_set"]["part2"]["topic_id"] == p2_b
+        assert swapped["speaking_topic_set"]["part1"][0]["questions"][0]["question_text"] == "Updated P1 Q1 v2?"
+
+        # 3. Edit Part 1 Q1 again, swap away and back -> gets v3 while keeping original topic IDs.
+        for q in db._tables["topic_questions"]:
+            if q["id"] == f"{P1_A}-q1":
+                q["question_text"] = "Updated P1 Q1 v3?"
+
+        svc.admin_update_exam("exam-1327", {"speaking_topic_set": _selection(P2_A)})
+        assert db._tables["mock_exams"][0]["speaking_topic_set"]["part2"]["topic_id"] == P2_A
+        assert db._tables["mock_exams"][0]["speaking_topic_set"]["part1"][0]["questions"][0]["question_text"] == "Updated P1 Q1 v3?"
+
+        # 4. Edit to v4 and save exact same topic set again -> keeps v3.
+        for q in db._tables["topic_questions"]:
+            if q["id"] == f"{P1_A}-q1":
+                q["question_text"] = "Updated P1 Q1 v4?"
+
+        again = svc.admin_update_exam("exam-1327", {"speaking_topic_set": _selection(P2_A)})
+        assert again["speaking_topic_set"]["part1"][0]["questions"][0]["question_text"] == "Updated P1 Q1 v3?"

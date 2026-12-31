@@ -135,7 +135,7 @@ describe('AdminFrame', () => {
 describe('hidden import banner (FR-013)', () => {
   const concrete = ADMIN_ROUTES.filter((r) => !r.pattern.includes('['));
 
-  it('shows on exactly the four hidden routes', () => {
+  it('shows on exactly the six hidden routes', () => {
     const shown: string[] = [];
     for (const route of concrete) {
       nav.pathname = route.pattern;
@@ -144,7 +144,7 @@ describe('hidden import banner (FR-013)', () => {
       view.unmount();
     }
     expect(shown.sort()).toEqual(['/admin/listening/import-drills', '/admin/listening/import-fulltest',
-      '/admin/vocab/content', '/admin/vocab/quiz']);
+      '/admin/reading/import', '/admin/vocab/content', '/admin/vocab/quiz', '/admin/writing/tips/import']);
   });
 
   it('hides the page until "Vẫn mở", then remembers it for the tab and logs it', async () => {

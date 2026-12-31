@@ -257,6 +257,13 @@ export function starterChanges(items, drafts, candidatesBySkill = {}) {
   return changes;
 }
 
+/** @param {string | null | undefined} title @param {string | null | undefined} kind */
+export function formatStarterOptionLabel(title, kind) {
+  const base = String(title ?? '').trim();
+  const k = typeof kind === 'string' ? kind.trim() : '';
+  return k ? `${base} · ${k}` : base;
+}
+
 /** @param {Array<{skill:string, value:Record<string,string>|null}>} changes @param {string} reason */
 export function starterPatchBody(changes, reason) {
   return {

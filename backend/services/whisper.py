@@ -43,6 +43,7 @@ import httpx
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 
 from config import settings
+from services.io_threads import run_cpu_heavy
 from services.model_retirement import ModelRetiredError, guard_model
 
 logger = logging.getLogger(__name__)
@@ -277,7 +278,7 @@ async def _run_stt_with_fallback(
         dur: float = getattr(resp, "duration", 0.0) or 0.0
         if dur <= 0:
             # ffprobe is a blocking subprocess: keep it off the event loop.
-            dur = await asyncio.to_thread(probe_duration_fn, model)
+            dur = await run_cpu_heavy(probe_duration_fn, model)
         dur_rounded = round(dur, 2)
         attempts.append({
             "model": model,

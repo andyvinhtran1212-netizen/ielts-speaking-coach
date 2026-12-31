@@ -76,7 +76,7 @@ function readOpened(key: string) {
 }
 
 /**
- * FR-013: on the four manual import pages the content is hidden behind a
+ * FR-013: on the six manual import pages the content is hidden behind a
  * strip until "Vẫn mở" (remembered for this tab, logged). The import APIs are
  * not blocked.
  */

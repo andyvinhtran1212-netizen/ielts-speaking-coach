@@ -94,6 +94,14 @@ export type ListeningTestRoomProps = {
   errorLinks?: Array<{ href: string; label: string }> | null;
   /** Why the last "Start a new attempt" stopped. */
   startNotice?: string;
+  /** Another open attempt that a start closes (D-1245): asked first when this page has nothing to resume. */
+  startQuestion?: { title: string; body: string; confirm: string; cancel: string } | null;
+  /** Added to the question of "Start a new attempt". */
+  startWarning?: string;
+  /** Not 0: the server refused a start that would close more than the learner agreed to; the box opens by itself. */
+  askAgain?: number;
+  /** The start is refused: no question first, the press shows why. */
+  startBlocked?: boolean;
   title: string;
   practice: boolean;
   isFullTest: boolean;
@@ -219,7 +227,7 @@ export function ListeningRoomScreen({ children }: { children: ReactNode }) {
 
 export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const {
-    phase, error, errorLinks = null, startNotice = '', title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
+    phase, error, errorLinks = null, startNotice = '', startQuestion = null, startWarning = '', askAgain = 0, startBlocked = false, title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
     sectionNums, activeSection, questionsBySection, answers, saveStates, lastSavedAt, currentQuestion,
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, mayBeOpenElsewhere = false, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
@@ -227,6 +235,8 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize, closedElsewhere = null, tabGuardEnabled = true,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
+  const asksBeforeStart = !startBlocked && (resumeAvailable || Boolean(startQuestion));
+  useEffect(() => { if (askAgain) setConfirmNewOpen(asksBeforeStart); }, [askAgain, asksBeforeStart]);
   // The button that was pressed is gone by the time the notice comes, so the notice takes the focus.
   const startNoticeRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (phase === 'prestart' && startNotice) startNoticeRef.current?.focus(); }, [phase, startNotice]);
@@ -298,17 +308,20 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         {startNotice ? <p ref={startNoticeRef} tabIndex={-1} className={`ft-audio-error ${styles.startNotice}`} role="alert">{startNotice}</p> : null}
         <div className="listening-next-actions"><Button variant="secondary" href={backHref}>← Back</Button>
           {resumeAvailable ? <Button onClick={onResume}>Resume test</Button> : null}
-          {allowNewAttempt ? <Button variant={resumeAvailable ? 'secondary' : 'primary'} onClick={() => { if (resumeAvailable) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</Button> : null}
+          {allowNewAttempt ? <Button variant={resumeAvailable ? 'secondary' : 'primary'} onClick={() => { if (asksBeforeStart) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</Button> : null}
         </div>
       </section>}
       <ConfirmDialog
         open={confirmNewOpen}
         lang="en"
         tone="warning"
-        title="Start a new attempt?"
-        body={`Your current attempt will be discarded.${mayBeOpenElsewhere ? ' It may be open in another tab.' : ''}`}
-        confirmLabel="Start new attempt"
-        cancelLabel="Keep current attempt"
+        {...(startQuestion && !resumeAvailable ? {
+          title: startQuestion.title, body: startQuestion.body, confirmLabel: startQuestion.confirm, cancelLabel: startQuestion.cancel,
+        } : {
+          title: 'Start a new attempt?',
+          body: `Your current attempt will be discarded.${mayBeOpenElsewhere ? ' It may be open in another tab.' : ''}${startWarning ? ` ${startWarning}` : ''}`,
+          confirmLabel: 'Start new attempt', cancelLabel: 'Keep current attempt',
+        })}
         onCancel={() => setConfirmNewOpen(false)}
         onConfirm={() => { setConfirmNewOpen(false); onStartFresh(); }}
       />
