@@ -334,15 +334,15 @@ def test_essay_handed_in_mid_batch_is_seen(monkeypatch, blind, status, saved):
     _row(db, "writing_essays", essay_id)["status"] = status
     if not saved:
         db.tables["mock_exam_reviews"][1]["ai_draft"].pop("writing")   # blank Writing would be allowed
-    if blind:
-        db.tables["mock_exam_reviews"][1]["final_bands"] = (
-            {"writing": 6.5} if saved else {})
     _change_before_turn(db, sids[1], lambda: sitting.update(essay_task2_id=essay_id))
     monkeypatch.setattr(mrw, "supabase_admin", db)
     out = mrw.bulk_save_final_bands(sids, _ADMIN_1)
     assert (sids[1] in out["saved"]) is saved
     assert sids[0] in out["saved"] and sids[2] in out["saved"]
-    if not saved:
+    if saved:
+        # Blind trial: the draft band is kept, judged by the essays attached now.
+        assert db.tables["mock_exam_reviews"][1]["final_bands"]["writing"] == 6.5
+    else:
         assert "Writing chưa duyệt xong" in out["skipped"][0]["reason"]
         assert db.tables["mock_exam_reviews"][1]["status"] == "claimed"
 
