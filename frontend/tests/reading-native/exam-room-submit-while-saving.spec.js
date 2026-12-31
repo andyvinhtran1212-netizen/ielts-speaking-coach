@@ -82,10 +82,10 @@ const paper = {
   passages: [1, 2, 3].map((part) => ({ passage_order: part, title: `Invented title ${part}`, body_markdown: paragraph })),
   questions: Array.from({ length: 40 }, (_, i) => ({ q_num: i + 1, passage_order: i < 13 ? 1 : i < 26 ? 2 : 3, question_type: 'short_answer', prompt: `Invented question ${i + 1}.` })),
 };
-for (const width of [390, 600, 820, 1024, 1280]) {
+for (const [width, height] of [[390, 844], [600, 844], [820, 844], [1024, 844], [1280, 844], [667, 375], [844, 390]]) {
   for (const [name, given] of [['three questions', undefined], ['forty questions', paper]]) {
-    test(`Submit stays in its place before, during and after a save: ${name}, ${width} px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 844 });
+    test(`Submit stays in its place before, during and after a save: ${name}, ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
       await enter(page, { saveMs: 800, paper: given });
       const place = () => submit(page).boundingBox();
       if (given) await expect(page.getByText(/\b(Q1 of 40|Answered 0 of 40|Passage 3 · 0\/14)\b/).first()).toBeVisible();
@@ -115,9 +115,9 @@ const listening = {
 const LOST = 'Another tab is editing this test. Select “Use this tab” first.';
 const UNSAVED = 'Questions 3, 7, 12 are not saved yet. Select “Retry”, then submit again.';
 
-for (const width of [600, 820, 1280]) {
-  test(`a long reason is whole, on screen and over nothing: Listening, forty questions, ${width} px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
+for (const [width, height] of [[600, 844], [820, 844], [1280, 844], [667, 375], [844, 390]]) {
+  test(`a long reason is whole, on screen and over nothing: Listening, forty questions, ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
     await page.route('https://audio.fixture/**', (route) => route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.alloc(0) }));
     const root = '/api/listening/tests/LS-UI';
     await installReadingHarness(page, {

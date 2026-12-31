@@ -311,6 +311,11 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
   .submitGroup > button { grid-column: 2; }
   .reason { grid-column: 1 / -1; min-height: 1.25rem; line-height: 1.25rem; text-align: end; }
 }
+/* A phone on its side has no height to spare: there the reason keeps a column beside Submit. */
+@media (min-width: 481px) and (max-height: 500px) {
+  .bottomBar { grid-template-columns: minmax(0, max-content) auto minmax(8rem, 1fr); align-items: center; }
+  .reason { grid-column: 3; margin-inline-start: var(--av2-space-4); text-align: start; }
+}
 
 /* Phone: Submit drops to its own row when the navigator and Submit do not fit side by side, so the position
    ("Q 3 of 40") and the flag button keep their words instead of being squeezed (EXAMREAD-0067 H64). A bar that
