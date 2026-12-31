@@ -8,6 +8,8 @@ import pytest
 
 from scripts import private_content_rules as rules
 from services import advanced_vocab_service as service
+from services import private_content
+from tests import listening_80_days_samples as listening
 from tests import master30_samples as master30
 from tests.advanced_vocab_samples import sample_files, sample_lesson
 
@@ -24,8 +26,12 @@ def package() -> dict[str, bytes]:
 
 
 @pytest.fixture(autouse=True)
-def frontend(tmp_path, monkeypatch):
-    """Asset files for the first lesson only; other lessons skip that check."""
+def frontend(tmp_path, monkeypatch, package):
+    """A frontend folder with the samples' own checksum table and no asset check."""
+    table = tmp_path / "legacy-table.mjs"
+    rows = json.loads(package["advanced_vocab/core30-manifest.json"])["lessons"]
+    table.write_text("".join(f"  '{row['lesson_id']}': '{row['content_checksum']}',\n" for row in rows))
+    monkeypatch.setattr(rules, "FRONTEND_LEGACY_TABLE", table)
     monkeypatch.setattr(rules, "FRONTEND_PUBLIC", tmp_path)
     monkeypatch.setattr(rules, "_asset_errors", lambda lesson: iter(()))
     return tmp_path
@@ -76,6 +82,10 @@ def _graded_writing(lesson):
     _activity(lesson, "writing_reference")["submittable"] = True
 
 
+def _no_speaking_ladder(lesson):
+    _activity(lesson, "speaking_practice")["content"]["blocks"][1:] = []
+
+
 def _no_common_error(lesson):
     lesson["vocabulary"][3]["common_error"] = ""
 
@@ -93,6 +103,7 @@ def _wrong_shape(lesson):
     (_no_production, "practice: needs one recognition and one production item per word"),
     (_short_rewrite, "controlled_rewrite: needs 20 prompts"),
     (_graded_writing, "writing_reference: must stay reference only"),
+    (_no_speaking_ladder, "speaking_practice: has no Band 6, 7 or 8 line"),
     (_no_common_error, "a word has no common error"),
     (_wrong_shape, "a field is missing or has the wrong shape"),
 ])
@@ -127,6 +138,13 @@ def test_a_lesson_missing_from_the_manifest_is_named(package):
         {**package, "advanced_vocab/core30-manifest.json": json.dumps(manifest).encode()})
     assert "advanced_vocab/core30-manifest.json: must list lessons ADV-T01 to ADV-T30" in errors
     assert f"{PATH}: listed in one place only" in errors
+
+
+def test_a_stale_frontend_checksum_table_is_named(package):
+    table = rules.FRONTEND_LEGACY_TABLE
+    table.write_text(table.read_text().replace("ADV-T30", "ADV-T29"))
+    assert rules.check_advanced_vocab(package) == [
+        "advanced_vocab/core30-manifest.json: differs from frontend/tooling/legacy-table.mjs"]
 
 
 def test_every_audio_and_image_file_must_exist(frontend, monkeypatch):
@@ -169,3 +187,84 @@ def test_an_unreviewed_bank_edit_is_refused_without_quoting_it(banks):
     path = f"{master30.ROOT}/v3-banks/M30-B07.jsonl"
     errors = rules.check_master30({**banks, path: banks[path].replace(b"Reference answer.", b"Unreviewed text.")})
     assert errors == [f"{master30.ROOT}/v3.json: the server would refuse this package (ValueError)"]
+
+
+@pytest.fixture
+def listening_rules(monkeypatch):
+    """Size and ear-checked times belong to the real collection; use the samples' own."""
+    monkeypatch.setattr(rules, "LISTENING_TOTALS", {})
+    monkeypatch.setattr(rules, "CLIP_LANDMARKS", ((CLIP, 10.0, 10.0, 20.0, 20.1),))
+    monkeypatch.setattr(rules, "CLIP_ORDER", ((CLIP, NEXT_CLIP),))
+    monkeypatch.setattr(rules, "SHORT_PHRASE_CLIP", (CLIP, "Đoạn nghe bịa"))
+
+
+def test_the_listening_catalogues_pass_together_and_leave_the_live_store_alone(listening_rules):
+    live = private_content.store
+    assert rules.check_listening_80_days(encode(listening.catalogue_files())) == []
+    assert rules.check_listening_80_days({}) == []
+    assert private_content.store is live
+
+
+NATIVE, CLIPS = "listening/80-days-native-v1.json", "listening/80-days-original-clips-v1.json"
+EXTRA, SOUND = "listening/80-days-supplements-v1.json", "listening/80-days-audio-variants-v1.json"
+NOTES, FIXES = "listening/80-days-explanations-v2.json", "listening/80-days-text-overrides-v1.json"
+DRAWINGS = "listening/80-days-generated-figures-v1.json"
+CLIP, NEXT_CLIP = "80-days:day-01:main:q-06", "80-days:day-01:main:q-07"
+
+
+def _shown(files, block_id):
+    return files[NATIVE]["blocks"][block_id]["presentation"]
+
+
+def _clip(files, item_id=CLIP):
+    return next(row for row in files[CLIPS]["clips"] if row["item_id"] == item_id)
+
+
+def _move(files, item_id, start, end):
+    _clip(files, item_id).update(start=start, end=end, kept_intervals=[[start, end]])
+
+
+@pytest.mark.parametrize("break_it, message", [
+    (lambda f: f.pop(CLIPS), f"{CLIPS}: is missing"),
+    (lambda f: f[EXTRA].update(schema="other"), f"{EXTRA}: the server would refuse this file"),
+    (lambda f: _shown(f, listening.MAP)["figures"][0].update(svg="<svg/>"), f"{NATIVE}: the server would refuse"),
+    (lambda f: f[SOUND].update(days=[{"day": day} for day in range(1, 81)]), "wrong shape"),
+    (lambda f: f[NOTES].update(source_manifest_sha256="0" * 64), "different source manifests"),
+    (lambda f: f[NATIVE]["days"].pop(), "must cover days 1 to 80"),
+    (lambda f: f[NATIVE]["blocks"][listening.TABLE].update(answer="KEEP_OUT"), "holds a protected field"),
+    (lambda f: _shown(f, listening.TABLE).update(title="船"), "stray CJK"),
+    (lambda f: _shown(f, listening.TABLE)["rows"][0].pop(), f"{listening.TABLE}: a table row"),
+    (lambda f: _shown(f, listening.MAP)["figures"][0].update(
+        svg=_shown(f, listening.RESOURCE)["figures"][0]["svg"]), f"{listening.MAP}: its generated figure"),
+    (lambda f: _shown(f, listening.MAP)["figures"].clear(), "differ from the generated ones"),
+    (lambda f: f[NATIVE]["blocks"][listening.TABLE]["practice_question_sha256"].popitem(), "practice bindings"),
+    (lambda f: _shown(f, listening.TABLE)["questions"].append(_shown(f, listening.TABLE)["questions"][0]),
+     "a question is listed twice"),
+    (lambda f: f[EXTRA]["days"][1].update(response_field_count=9), "day 2: question or field count"),
+    (lambda f: _shown(f, "80-days:day-73:part-1:block-0").update(text=""), "day 73: needs one mock header"),
+    (lambda f: _shown(f, listening.DAY1).update(word_bank=[]), "q-09: has no choices"),
+    (lambda f: f[EXTRA]["questions"][0].update(block_id=listening.TABLE), "has no native question"),
+    (lambda f: f[CLIPS]["clips"].pop(), "clips do not cover exactly"),
+    (lambda f: _clip(f).update(source_sha256="0" * 64), f"{CLIP}: is not bound"),
+    (lambda f: _move(f, CLIP, 1.0, 20.0), f"{CLIP}: was cut from the full-day playback"),
+    (lambda f: _move(f, CLIP, 10.0, 15.0), f"{CLIP}: no longer matches what was checked by ear"),
+    (lambda f: _move(f, NEXT_CLIP, 9.0, 12.0), f"{CLIP}: the clips that follow it are out of order"),
+    (lambda f: _clip(f).update(note_vi=""), f"{CLIP}: does not say that the phrase is short"),
+    (lambda f: f[SOUND]["days"][0]["original"].pop("practice"), "wrong shape"),
+    (lambda f: f[NOTES]["items"].update({"80-days:day-01:main:q-99": {
+        "source_explanation_sha256": "0" * 64, "changes": {}}}), "is not a question of the collection"),
+    (lambda f: f[FIXES]["overrides"][0].update(block_id="80-days:day-55:other"), "day 55 keeps"),
+    (lambda f: f[FIXES]["overrides"][0].update(block_id="80-days:day-02:other"), "is not a block"),
+])
+def test_each_listening_break_is_reported_without_quoting_the_content(listening_rules, break_it, message):
+    files = listening.catalogue_files()
+    break_it(files)
+    errors = rules.check_listening_80_days(encode(files))
+    assert any(message in error for error in errors), errors
+    assert not any(quoted in error for error in errors for quoted in ("KEEP_OUT", "Invented", "船"))
+
+
+def test_a_collection_of_another_size_is_reported(monkeypatch, listening_rules):
+    monkeypatch.setattr(rules, "LISTENING_TOTALS", {"blocks": 1, "overrides": 7})
+    errors = rules.check_listening_80_days(encode(listening.catalogue_files()))
+    assert len(errors) == 1 and "blocks is" in errors[0] and "expected 1" in errors[0]

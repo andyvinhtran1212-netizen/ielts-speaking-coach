@@ -1944,3 +1944,16 @@ When `reopen_review_after_regrade` fails during post-grade settlement, the job n
 | Previous check (item 647) | Replacement |
 |---|---|
 | `backend/tests/test_instructor_regrade_647.py::test_bg_regrade_reopen_error_is_logged_and_does_not_fail_job`: expected job status `completed` on reopen failure | Same file: expects job status `running` so the sweep retries the reopen cleanly |
+
+## Lesson-content tests run on invented samples (item 1437, D-1918) — 2026-12-31
+
+Tests of the three lesson groups the server reads at run time no longer open the real files. Behaviour is tested on invented samples; rules about the real files moved to `backend/scripts/private_content_rules.py` and run with `publish_private_content.py --check` before an upload. They are not run by CI here.
+
+| Previous check | Replacement |
+|---|---|
+| `backend/tests/test_listening_source_{native,figures,supplements,audio,question_audio,text_overrides}.py`: totals, topology, clip times checked by ear | `check_listening_80_days`; broken cases in `backend/tests/test_private_content_rules.py` |
+| `backend/tests/test_advanced_vocab_{service,importer}.py`: all 30 lessons complete, media present | `check_advanced_vocab` |
+| MASTER30 package and bank checks | `check_master30` (the live reader's own validation) |
+| `frontend/tests/advanced-vocab-legacy-rewrites.test.mjs`: table equals `core30-manifest.json` | `check_advanced_vocab` compares the table; the test keeps the byte comparison of the media trees |
+| `frontend/tests/advanced-vocabulary-{next-behavior,model}.test.mjs`: loops over 30 lessons | invented reading and Speaking blocks; lesson rules in `check_advanced_vocab` |
+| `frontend/tests/react/listening-source-{native-display,editorial-unresolved}.test.tsx`: every real block | one invented block per presentation kind; totals in `check_listening_80_days` |

@@ -30,7 +30,9 @@ from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts._script_env import load_env  # noqa: E402
-from scripts.private_content_rules import check_advanced_vocab, check_master30  # noqa: E402
+from scripts.private_content_rules import (  # noqa: E402
+    check_advanced_vocab, check_listening_80_days, check_master30,
+)
 
 _NOT_CONTENT = {".DS_Store", "README.md"}
 BUCKET_OPTIONS = {
@@ -63,7 +65,8 @@ def check_json(files: dict[str, bytes]) -> list[str]:
 # Content rules that used to run in public CI. Each step that moves a group of
 # files adds its rules here; a rule takes {path: bytes} and returns messages
 # that name a path and a rule, never the content.
-CONTENT_CHECKS: list[Callable[[dict[str, bytes]], list[str]]] = [check_json, check_advanced_vocab, check_master30]
+CONTENT_CHECKS: list[Callable[[dict[str, bytes]], list[str]]] = [
+    check_json, check_advanced_vocab, check_master30, check_listening_80_days]
 
 
 def check(source: Path, manifest_path: Path) -> tuple[list[str], dict[str, bytes]]:

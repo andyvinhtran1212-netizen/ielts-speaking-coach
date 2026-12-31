@@ -137,7 +137,7 @@ def sample_lesson(lesson_id: str) -> dict:
                 "solutions": _solutions(listening),
             }) | {"reveal_policy": "after_guided_retry"},
             activity("writing_reference", submittable=False, content=_writing()) | {"grading_policy": "none"},
-            activity("speaking_practice", graded_by_default=False, content={"blocks": _blocks("Invented cue")}),
+            activity("speaking_practice", graded_by_default=False, content={"blocks": _blocks("Invented cue", "Band 7: The lamp was bright.", "Band 8: The lamp was dazzling.")}),
         ],
     }
     lesson["provenance"]["content_checksum"] = service.lesson_content_checksum(lesson)

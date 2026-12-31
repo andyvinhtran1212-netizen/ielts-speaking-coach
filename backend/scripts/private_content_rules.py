@@ -8,14 +8,21 @@ content. A group that is absent is reported by the manifest comparison.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Iterator
 
 FRONTEND_PUBLIC = Path(__file__).resolve().parents[2] / "frontend" / "public"
+FRONTEND_LEGACY_TABLE = FRONTEND_PUBLIC.parent / "tooling" / "advanced-vocab-legacy-table.mjs"
 
 _ADVANCED = "advanced_vocab"
+# The line the lesson page turns into an upgrade ladder (buildSpeakingLadders).
+_BAND_LINE = re.compile(r"(?:[→↗-]\s*)?Band\s+[678]\s*:\s*\S", flags=re.IGNORECASE)
 _EDITORIAL = re.compile(
     r"master\s+answer\s+key|answer\s+key|vocabulary\s+profile|quality\s+checks?|supplement\b|\b\d+[YNT]\s*\(",
     flags=re.IGNORECASE,
@@ -45,8 +52,12 @@ def _section_errors(lesson: dict) -> Iterator[str]:
     writing = activities["writing_reference"]
     if writing["submittable"] is not False or writing["grading_policy"] != "none":
         yield "writing_reference: must stay reference only"
-    if activities["speaking_practice"]["graded_by_default"] is not False:
+    speaking = activities["speaking_practice"]
+    if speaking["graded_by_default"] is not False:
         yield "speaking_practice: must not be graded by default"
+    if not any(_BAND_LINE.match(str(block.get("text") or "").strip()) for block in speaking["content"]["blocks"]
+               if block.get("type") != "heading"):
+        yield "speaking_practice: has no Band 6, 7 or 8 line to upgrade"
     tasks = writing["content"]["tasks"]
     if (set(tasks) != {"task_1", "task_2"} or len(tasks["task_1"]["illustrations"]) != 2
             or any(len(task["model_answers"]) != 2 for task in tasks.values())):
@@ -116,6 +127,12 @@ def _lesson_errors(lesson: dict) -> Iterator[str]:
     yield from _asset_errors(lesson)
 
 
+def _legacy_table() -> dict[str, str]:
+    """lesson id -> checksum, as the web server's rewrite table lists them."""
+    text = FRONTEND_LEGACY_TABLE.read_text(encoding="utf-8")
+    return dict(re.findall(r"'(ADV-T\d\d)': '([0-9a-f]{64})'", text))
+
+
 def check_advanced_vocab(files: dict[str, bytes]) -> list[str]:
     """Every current lesson is complete, and its frozen version is the same file."""
     manifest_path = f"{_ADVANCED}/core30-manifest.json"
@@ -128,6 +145,8 @@ def check_advanced_vocab(files: dict[str, bytes]) -> list[str]:
     expected = {f"{_ADVANCED}/ADV-T{number:02d}.json" for number in range(1, 31)}
     if set(listed) != expected or manifest["lesson_count"] != len(expected):
         errors.append(f"{manifest_path}: must list lessons ADV-T01 to ADV-T30")
+    if _legacy_table() != {row["lesson_id"]: row["content_checksum"] for row in manifest["lessons"]}:
+        errors.append(f"{manifest_path}: differs from frontend/tooling/{FRONTEND_LEGACY_TABLE.name}")
     errors += [f"{path}: listed in one place only" for path in sorted(present ^ set(listed))]
     for path in sorted(present & set(listed)):
         lesson, row = json.loads(files[path]), listed[path]
@@ -173,4 +192,221 @@ def check_master30(files: dict[str, bytes]) -> list[str]:
             read_version(version, read)
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
             errors.append(f"{_MASTER30}/{version}.json: the server would refuse this package ({type(exc).__name__})")
+    return errors
+
+
+_LISTENING = "listening"
+# What the reviewed collection holds. A change here is a content decision.
+LISTENING_TOTALS = {
+    "blocks": 453, "questions": 1676, "multi_field_questions": 12, "fields": 25, "figure_uses": 32,
+    "figures": 31, "practice_questions": 1572, "supplements": 104, "clips": 1615, "originals": 69,
+    "rewritten_instructions": 3, "next_actions": 43,
+    "overrides": 7,
+}
+# Checked by ear against the raw recording: (item, starts no earlier than, starts
+# no later than, ends no earlier than, ends before). Seconds; None is unbounded.
+CLIP_LANDMARKS = (
+    ("80-days:day-01:main:q-15", None, None, 90.94, 98.0),
+    ("80-days:day-03:main:q-19", None, 143.4, 186.4, None),
+    ("80-days:day-03:main:q-20", None, 155.1, 190.8, None),
+    ("80-days:day-11:main:q-01", 8.6, None, None, None),
+    ("80-days:day-15:main:q-01", 9.2, None, None, None),
+    ("80-days:day-18:main:q-18", None, 130.0, 137.14, None),
+    ("80-days:day-20:main:q-02", None, 14.04, 18.3, None),
+    ("80-days:day-33:main:q-01", None, None, 42.26, None),
+    ("80-days:day-78:main:q-21", None, 572.4, 580.02, None),
+)
+# Questions spoken one after the other: each clip starts after the previous one starts.
+CLIP_ORDER = (
+    tuple(f"80-days:day-02:main:q-{number:02d}" for number in range(1, 7)),
+    ("80-days:day-20:main:q-02", "80-days:day-20:main:q-03"),
+)
+# The original phrase is short on the recording itself, and the learner is told so.
+SHORT_PHRASE_CLIP = ("80-days:day-01:main:q-11", "chưa có trọn câu")
+_PROTECTED_KEYS = {"answer", "printed_key", "evidence", "explanation", "transcript", "reference_answer", "storage_path"}
+
+
+@contextmanager
+def _served(files: dict[str, bytes]) -> Iterator[None]:
+    """Let the live readers read ``files``, so their own validation runs too."""
+    from services import private_content
+
+    live = private_content.store
+    private_content.store = SimpleNamespace(read_json=lambda path: json.loads(files[path]))
+    try:
+        yield
+    finally:
+        private_content.store = live
+
+
+def _keys(value) -> Iterator[str]:
+    if isinstance(value, dict):
+        yield from value
+        value = list(value.values())
+    if isinstance(value, list):
+        for child in value:
+            yield from _keys(child)
+
+
+def _native_errors(content: dict, supplements: dict, drawings: dict) -> Iterator[str]:
+    from services.listening_source_text_overrides import CJK
+
+    if content["days"] != list(range(1, 81)):
+        yield "must cover days 1 to 80"
+    if _PROTECTED_KEYS & set(_keys(content)):
+        yield "holds a protected field"
+    text = json.dumps(content, ensure_ascii=False)
+    if CJK.search(text) or "topsage" in text.lower():
+        yield "holds a stray CJK fragment or a watermark"
+    extra = {row["item_id"] for row in supplements["questions"]}
+    counts, fields, headers, scored, ids, drawn = Counter(), Counter(), {}, [], [], set()
+    for block_id, row in content["blocks"].items():
+        shown, day = row["presentation"], int(block_id.split(":")[1].removeprefix("day-"))
+        if shown["columns"] and any(len(cells) != len(shown["columns"]) for cells in shown["rows"]):
+            yield f"{block_id}: a table row does not match its columns"
+        if "NUMBER OF QUESTIONS" in shown["text"]:
+            headers.setdefault(day, []).append(shown["text"])
+        for figure in shown["figures"]:
+            drawn.add(figure["figure_id"])
+            drawing = drawings["figures"].get(figure["figure_id"])
+            if not drawing or hashlib.sha256(figure["svg"].encode()).hexdigest() != drawing["source_svg_sha256"]:
+                yield f"{block_id}: its generated figure is missing or was drawn from another version"
+        own = {question["item_id"] for question in shown["questions"]}
+        ids += [question["item_id"] for question in shown["questions"]]
+        practised = set(row.get("practice_question_sha256") or {})
+        scored += practised
+        if practised != own - extra:
+            yield f"{block_id}: practice bindings do not match its questions"
+        counts[day] += len(own)
+        fields[day] += sum(len(question["fields"]) or 1 for question in shown["questions"])
+    if len(ids) != len(set(ids)) or len(scored) != len(set(scored)):
+        yield "a question is listed twice"
+    if drawn != set(drawings["figures"]):
+        yield "the figures shown differ from the generated ones"
+    for row in supplements["days"]:
+        if (row["source_position_count"], row["response_field_count"]) != (counts[row["day"]], fields[row["day"]]):
+            yield f"day {row['day']}: question or field count differs from the supplements file"
+    for day in range(71, 81):
+        found = headers.get(day, [])
+        if (len(found) != 1 or found[0].count("Instructions") != 1 or "different recordings" not in found[0]
+                or f"NUMBER OF QUESTIONS: {counts[day]}\n" not in found[0]):
+            yield f"day {day}: needs one mock header with the right number of questions"
+
+
+def _supplement_errors(content: dict, blocks: dict) -> Iterator[str]:
+    if len({row["item_id"] for row in content["questions"]}) != len(content["questions"]):
+        yield "a question is listed twice"
+    for row in content["questions"]:
+        shown = blocks.get(row["block_id"], {}).get("presentation", {})
+        question = next((q for q in shown.get("questions", ()) if q["item_id"] == row["item_id"]), None)
+        if not question or not question["prompt"]:
+            yield f"{row['item_id']}: has no native question"
+        elif (row["response_type"] in {"single_choice", "multiple_choice", "map_label"}
+                and not question["options"] and not shown["word_bank"]):
+            yield f"{row['item_id']}: has no choices"
+
+
+def _clip_errors(content: dict, audio: dict, supplements: dict, ids: set[str]) -> Iterator[str]:
+    originals = {row["day"]: row["original"] for row in audio["days"]}
+    silent = {row["item_id"] for row in supplements["questions"] if not originals[row["day"]]
+              or (originals[row["day"]]["partial"] and not row["part_id"].endswith((":part-1", ":part-2")))}
+    clips = {row["item_id"]: row for row in content["clips"]}
+    if set(clips) != ids - silent:
+        yield "clips do not cover exactly the questions that have an original recording"
+    root = f"source-collections/{content['package_id']}/{content['manifest_sha256']}/clips/original-v1"
+    spans = {}
+    for item_id, row in clips.items():
+        spans[item_id] = kept = row.get("kept_intervals") or [[row["start"], row["end"]]]
+        original, prefix = originals[row["day"]], f"80-days:day-{row['day']:02d}:"
+        if (not original or row["source_sha256"] != original["sha256"]
+                or row["storage_path"] != f"{root}/{row['sha256']}.mp3"
+                or not 0 <= row["start"] < row["end"] <= original["duration_seconds"] + .05
+                or not item_id.startswith(prefix) or not row["part_id"].startswith(prefix)):
+            yield f"{item_id}: is not bound to its original recording"
+        elif any(not any(first <= start < end <= last for first, last in original["practice"]["kept_intervals"])
+                 for start, end in kept):
+            yield f"{item_id}: was cut from the full-day playback"
+    for item_id, after, by, reaches, before in CLIP_LANDMARKS:
+        if not (kept := spans.get(item_id)):
+            yield f"{item_id}: a clip checked by ear is missing"
+            continue
+        start, end = kept[0][0], kept[-1][1]
+        if ((after is not None and start < after) or (by is not None and start > by)
+                or (reaches is not None and end < reaches) or (before is not None and end >= before)):
+            yield f"{item_id}: no longer matches what was checked by ear"
+    for order in CLIP_ORDER:
+        starts = [spans[item_id][0][0] for item_id in order if item_id in spans]
+        if len(starts) != len(order) or any(left >= right for left, right in zip(starts, starts[1:])):
+            yield f"{order[0]}: the clips that follow it are out of order"
+    item_id, words = SHORT_PHRASE_CLIP
+    if words not in clips.get(item_id, {}).get("note_vi", ""):
+        yield f"{item_id}: does not say that the phrase is short"
+
+
+def check_listening_80_days(files: dict[str, bytes]) -> list[str]:
+    """The seven catalogues of the 80-day collection fit each other."""
+    from services import (
+        listening_source_audio as audio, listening_source_editorial as editorial,
+        listening_source_figures as figures, listening_source_native as native,
+        listening_source_question_audio as question_audio, listening_source_supplements as supplements,
+        listening_source_text_overrides as text_overrides,
+    )
+
+    readers = {audio.CATALOG_PATH: audio.audio_catalog, editorial.CONTENT: editorial._revision,
+               figures.CONTENT: figures.figure_catalog, native.CONTENT: native.revision,
+               question_audio.CONTENT: question_audio.clip_catalog, supplements.CONTENT: supplements.catalog,
+               text_overrides.CONTENT: text_overrides.revision}
+    if not any(path.startswith(f"{_LISTENING}/80-days-") for path in files):
+        return []
+    errors = [f"{path}: is missing" for path in readers if path not in files]
+    if errors:
+        return errors
+    with _served(files):
+        for path, reader in readers.items():
+            try:
+                reader.__wrapped__()  # past the cache, which may hold the live files
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError, SyntaxError) as exc:
+                errors.append(f"{path}: the server would refuse this file ({type(exc).__name__})")
+    if errors:
+        return errors
+
+    data = {path: json.loads(files[path]) for path in readers}
+    sound, notes, drawings, shown, clips, extra, fixes = data.values()
+    if len({row.get("source_manifest_sha256", row.get("manifest_sha256")) for row in data.values()}) != 1:
+        errors.append(f"{_LISTENING}/80-days: the files belong to different source manifests")
+    try:
+        questions = [q for row in shown["blocks"].values() for q in row["presentation"]["questions"]]
+        ids = {question["item_id"] for question in questions}
+        errors += [f"{native.CONTENT}: {message}" for message in _native_errors(shown, extra, drawings)]
+        errors += [f"{supplements.CONTENT}: {message}" for message in _supplement_errors(extra, shown["blocks"])]
+        errors += [f"{question_audio.CONTENT}: {message}" for message in _clip_errors(clips, sound, extra, ids)]
+        for row in sound["days"]:
+            original = row["original"]
+            if original and not original.get("practice", {}).get("duration_seconds", 1e9) < original["duration_seconds"]:
+                errors.append(f"{audio.CATALOG_PATH}: day {row['day']}: has no trimmed playback")
+        if set(notes["items"]) - ids:
+            errors.append(f"{editorial.CONTENT}: an item is not a question of the collection")
+        for row in fixes["overrides"]:
+            if row["block_id"] not in shown["blocks"]:
+                errors.append(f"{text_overrides.CONTENT}: {row['block_id']}: is not a block of the collection")
+            if row["block_id"].startswith("80-days:day-55:"):
+                errors.append(f"{text_overrides.CONTENT}: day 55 keeps the printed punctuation")
+        totals = {
+            "blocks": len(shown["blocks"]), "questions": len(questions),
+            "multi_field_questions": sum(1 for q in questions if q["fields"]),
+            "fields": sum(len(q["fields"]) for q in questions),
+            "figure_uses": sum(len(row["presentation"]["figures"]) for row in shown["blocks"].values()),
+            "figures": len(drawings["figures"]),
+            "practice_questions": sum(len(row.get("practice_question_sha256") or {}) for row in shown["blocks"].values()),
+            "supplements": len(extra["questions"]), "clips": len(clips["clips"]),
+            "originals": sum(1 for row in sound["days"] if row["original"]),
+            "overrides": len(fixes["overrides"]),
+            "rewritten_instructions": sum(1 for row in shown["blocks"].values() if row.get("instruction_vi")),
+            "next_actions": sum(1 for row in notes["items"].values()
+                                if (row["changes"].get("next_action_vi") or "").strip()),
+        }
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError) as exc:
+        return [*errors, f"{_LISTENING}/80-days: a field is missing or has the wrong shape ({type(exc).__name__})"]
+    errors += [f"{_LISTENING}/80-days: {name} is {totals[name]}, expected {expected}"
+               for name, expected in LISTENING_TOTALS.items() if totals[name] != expected]
     return errors
