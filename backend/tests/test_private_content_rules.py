@@ -8,6 +8,7 @@ import pytest
 
 from scripts import private_content_rules as rules
 from services import advanced_vocab_service as service
+from tests import master30_samples as master30
 from tests.advanced_vocab_samples import sample_files, sample_lesson
 
 PATH = "advanced_vocab/ADV-T01.json"
@@ -140,3 +141,31 @@ def test_every_audio_and_image_file_must_exist(frontend, monkeypatch):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(b"x")
     assert list(rules._asset_errors(lesson)) == []
+
+
+# MASTER30 packages
+
+
+@pytest.fixture(scope="module")
+def banks() -> dict[str, bytes]:
+    return {f"{master30.ROOT}/{name}": data for name, data in master30.package_files().items()}
+
+
+def test_complete_master30_packages_pass(banks):
+    assert rules.check_master30(banks) == []
+    assert rules.check_master30({}) == []
+
+
+@pytest.mark.parametrize("name, refused", [
+    ("v1.json", ["v1.json"]), ("v2-review.json", ["v2.json", "v3.json"]), ("v3-exposure.json", ["v3.json"]),
+])
+def test_a_missing_master30_file_names_the_package_the_server_would_refuse(banks, name, refused):
+    kept = {path: data for path, data in banks.items() if path != f"{master30.ROOT}/{name}"}
+    errors = rules.check_master30(kept)
+    assert [error.split(":")[0] for error in errors] == [f"{master30.ROOT}/{path}" for path in refused]
+
+
+def test_an_unreviewed_bank_edit_is_refused_without_quoting_it(banks):
+    path = f"{master30.ROOT}/v3-banks/M30-B07.jsonl"
+    errors = rules.check_master30({**banks, path: banks[path].replace(b"Reference answer.", b"Unreviewed text.")})
+    assert errors == [f"{master30.ROOT}/v3.json: the server would refuse this package (ValueError)"]

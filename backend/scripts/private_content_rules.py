@@ -149,3 +149,28 @@ def check_advanced_vocab(files: dict[str, bytes]) -> list[str]:
         if frozen is None or json.loads(frozen) != lesson:
             errors.append(f"{path}: its frozen version is missing or differs")
     return errors
+
+
+_MASTER30 = "master30-assigned-practice"
+
+
+def check_master30(files: dict[str, bytes]) -> list[str]:
+    """The live readers accept packages v1, v2 and v3."""
+    from services.grammar_lesson_content import read_version
+
+    if not any(path.startswith(f"{_MASTER30}/") for path in files):
+        return []
+
+    def read(name: str) -> bytes:
+        try:
+            return files[f"{_MASTER30}/{name}"]
+        except KeyError:
+            raise FileNotFoundError(name) from None
+
+    errors = []
+    for version in ("v1", "v2", "v3"):
+        try:
+            read_version(version, read)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+            errors.append(f"{_MASTER30}/{version}.json: the server would refuse this package ({type(exc).__name__})")
+    return errors
