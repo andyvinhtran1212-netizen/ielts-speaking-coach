@@ -99,3 +99,61 @@ for (const width of [390, 600, 820, 1024, 1280]) {
     });
   }
 }
+
+// The long reasons of the Listening room use the same line. All questions are invented.
+const listening = {
+  id: 'LS-UI', test_id: 'LS-UI', title: 'Invented recording', test_type: 'practice', audio_url: 'https://audio.fixture/recording.wav',
+  sections: [0, 10, 20, 30].map((from, i) => ({
+    section_num: i + 1,
+    exercises: [{ id: `gap-${i}`, exercise_type: 'dictation', payload: {
+      template_kind: 'form_completion',
+      questions: Array.from({ length: 10 }, (_, n) => ({ q_num: from + n + 1, prompt: 'Invented ____' })),
+      template: { heading: 'Invented form', rows: Array.from({ length: 10 }, (_, n) => ({ label: `Detail ${from + n + 1}`, q_num: from + n + 1 })) },
+    } }],
+  })),
+};
+const LOST = 'Another tab is editing this test. Select “Use this tab” first.';
+const UNSAVED = 'Questions 3, 7, 12 are not saved yet. Select “Retry”, then submit again.';
+
+for (const width of [600, 820, 1280]) {
+  test(`a long reason is whole, on screen and over nothing: Listening, forty questions, ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.route('https://audio.fixture/**', (route) => route.fulfill({ status: 200, contentType: 'audio/wav', body: Buffer.alloc(0) }));
+    const root = '/api/listening/tests/LS-UI';
+    await installReadingHarness(page, {
+      route: '/listening/test/session?id=LS-UI', examRooms: ['listening'],
+      handleApi: async ({ route, url, request }) => {
+        const reply = (json, status = 200) => route.fulfill({ json, status, headers: cors }).then(() => true);
+        if (url.pathname === root) return reply(listening);
+        if (url.pathname === `${root}/attempts/in-progress`) {
+          return reply({ attempt: { attempt_id: ATTEMPT, started_at: new Date().toISOString(), renderer_affinity: 'next', attempt_purpose: 'practice', write_guarded: true, answers: [] } });
+        }
+        if (url.pathname.endsWith('/review-flags')) return reply({ attempt_id: ATTEMPT, protocol: 'question-cas-v1', review_flags: [] });
+        if (url.pathname.endsWith('/write-lease')) return reply({ lease_token: 'lease-1', expires_in_seconds: 60 });
+        if (request.method() === 'PATCH' && url.pathname.endsWith('/answers')) return reply({ detail: { reason: 'lease_lost' } }, 409);
+        return false;
+      },
+    });
+    await page.getByRole('button', { name: 'Resume test' }).click();
+    const first = page.locator('#listening-paper input').first();
+    await expect(first).toBeEditable();
+    await first.pressSequentially('made up');
+    const button = page.getByRole('button', { name: 'Submit answers', exact: true });
+    await expect(button).toHaveAccessibleDescription(LOST);
+    for (const words of [LOST, UNSAVED]) {
+      const seen = await button.evaluate((node, text) => {
+        const line = document.getElementById(node.getAttribute('aria-describedby'));
+        line.textContent = text;
+        const range = document.createRange(); range.selectNodeContents(line);
+        const r = range.getBoundingClientRect();
+        const bar = line.parentElement.parentElement;
+        const over = [...bar.querySelectorAll('button')].filter((b) => {
+          const c = b.getBoundingClientRect();
+          return c.width && c.left < r.right && c.right > r.left && c.top < r.bottom && c.bottom > r.top;
+        }).map((b) => b.textContent);
+        return { over, inside: r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight, wide: document.documentElement.scrollWidth <= window.innerWidth };
+      }, words);
+      expect(seen).toEqual({ over: [], inside: true, wide: true });
+    }
+  });
+}

@@ -282,7 +282,7 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
 
 /* The reason comes and goes with every save. Submit keeps its place: a button that moves between pointer down and
    pointer up gets no click (item 1028). So the reason has its own room, empty or not. */
-.submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; flex: 0 0 auto; }
+.submitGroup { display: inline-flex; align-items: center; gap: var(--av2-space-4); margin-inline-start: auto; }
 .reason { font-size: var(--av2-fs-13); color: var(--av2-muted); }
 .flagToggle[aria-pressed='true'] { border-bottom: var(--av2-rule-strong-w) solid var(--av2-mark); }
 
@@ -302,12 +302,14 @@ main:has(> .root .fill) { gap: 0; padding: 0; }
   .bottomBar { padding-inline: var(--av2-space-4); gap: var(--av2-space-4); }
 }
 
-/* Wider than a phone: the reason has a line under Submit. Beside it, a paper of 40 questions has no room left. */
+/* Wider than a phone: the reason has its own line under the strip, because beside Submit a paper of 40 questions has
+   no room left. A long one widens the bar to the right of Submit (third column), then wraps. */
 @media (min-width: 481px) {
-  .bottomBar { align-items: flex-start; }
-  .bottomBar > .navigator, .bottomBar > .compactBar { min-height: 44px; }
-  .submitGroup { position: relative; padding-bottom: 1.25rem; }
-  .reason { position: absolute; right: 0; bottom: 0; width: max-content; line-height: 1.25rem; }
+  .bottomBar { display: grid; grid-template-columns: minmax(0, max-content) auto 1fr; gap: 0; }
+  .bottomBar > :not(.submitGroup) { margin-inline-end: var(--av2-space-6); }
+  .submitGroup { display: contents; }
+  .submitGroup > button { grid-column: 2; }
+  .reason { grid-column: 1 / -1; min-height: 1.25rem; line-height: 1.25rem; text-align: end; }
 }
 
 /* Phone: Submit drops to its own row when the navigator and Submit do not fit side by side, so the position
