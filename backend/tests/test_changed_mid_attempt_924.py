@@ -321,7 +321,8 @@ def _seed_writing_assigned_db() -> _DefaultedStrictFakeDB:
             "assignment_group_id": None,
             "name": "Bai giao bia 924",
             "status": "in_progress",
-            "deadline": "2026-12-30T09:00:00+00:00",
+            # The edit guard reads the real clock: a past deadline is no longer "in use".
+            "deadline": (datetime.now(timezone.utc) + timedelta(days=5)).isoformat(),
             "instructions": "Viet theo de.",
             "created_at": FIXED_NOW_ISO,
             "submitted_at": None,
@@ -442,8 +443,12 @@ def _run_writing_assigned_edit_case(
 
     with block_network():
         # 1) Trigger prompt edit via real admin or instructor route
-        # (mục 936: đề đang có bài viết dở thì phải bấm "Vẫn lưu", tức confirm_in_progress)
         if edit_kind == "admin_patch":
+            guard_resp = client.patch(
+                f"/admin/writing/prompts/{PROMPT_ID}",
+                json={"prompt_text": PROMPT_V2},
+                headers={"Authorization": "Bearer fake-admin"},
+            )
             edit_resp = client.patch(
                 f"/admin/writing/prompts/{PROMPT_ID}",
                 json={"prompt_text": PROMPT_V2, "confirm_in_progress": True},
@@ -451,6 +456,11 @@ def _run_writing_assigned_edit_case(
             )
             edit_loc = "backend/routers/admin_writing_prompts.py:436"
         else:
+            guard_resp = client.patch(
+                f"/instructor/prompts/{PROMPT_ID}",
+                json={"prompt_text": PROMPT_V2},
+                headers={"Authorization": "Bearer fake-inst"},
+            )
             edit_resp = client.patch(
                 f"/instructor/prompts/{PROMPT_ID}",
                 json={"prompt_text": PROMPT_V2, "confirm_in_progress": True},
@@ -472,7 +482,7 @@ def _run_writing_assigned_edit_case(
             cham_theo_de="mới" if db_prompt_after_edit == PROMPT_V2 else "cũ",
             giao_vien_thay="có (nháp còn, đề hiện tại là V2)",
             man_viet_hien_de="chưa tải lại",
-            spec_quyet_dinh="Không kiểm bài đang mở khi sửa đề (lỗi chấm sai đề đếm 1 lần ở dòng nop)",
+            spec_quyet_dinh="Lần đầu trả 409 prompt_in_use; đây là lần đã xác nhận Vẫn lưu (lỗi chấm sai đề đếm 1 lần ở dòng nop)",
             tep_dong=edit_loc,
             ket_luan="Giữ" if edit_resp.status_code == 200 else "Chưa đo",
         ))
@@ -614,6 +624,7 @@ def _run_writing_assigned_edit_case(
     evidence = {
         "db": db,
         "grader_calls": grader_calls,
+        "guard_resp": guard_resp,
         "edit_resp": edit_resp,
         "save_resp": save_resp,
         "submit_resp": submit_resp,
@@ -706,6 +717,9 @@ def _pg_available() -> bool:
 @pytest.mark.parametrize("edit_kind", ["admin_patch", "instructor_patch"])
 def test_spot1_writing_assigned_prompt_edit_mid_attempt(monkeypatch, edit_kind):
     rows, ev = _run_writing_assigned_edit_case(edit_kind, monkeypatch=monkeypatch)
+    # The first save is refused while a learner is writing; the edit below is the confirmed one.
+    assert ev["guard_resp"].status_code == 409
+    assert ev["guard_resp"].json()["detail"]["code"] == "prompt_in_use"
     assert ev["edit_resp"].status_code == 200
     assert ev["save_resp"].status_code == 200
     assert ev["submit_resp"].status_code == 200
