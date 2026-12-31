@@ -36,6 +36,11 @@ type CommonProps = {
 type AsButton = CommonProps &
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'style' | 'className' | 'children' | 'disabled'> & {
     href?: undefined;
+    /**
+     * Looks locked but still gets the click and the focus: the page that passes
+     * it handles `onClick` itself. While `loading`, clicks stay ignored.
+     */
+    'aria-disabled'?: ButtonHTMLAttributes<HTMLButtonElement>['aria-disabled'];
     /** React 19 ref-as-prop, e.g. the initial focus of a dialog. */
     ref?: Ref<HTMLButtonElement>;
   };
@@ -106,7 +111,7 @@ export function Button(props: ButtonProps) {
       {...buttonRest}
       type={type}
       disabled={disabled}
-      aria-disabled={busy || undefined}
+      aria-disabled={busy || buttonRest['aria-disabled'] || undefined}
       aria-busy={busy || undefined}
       className={classes}
       onClick={busy ? (event: MouseEvent<HTMLButtonElement>) => event.preventDefault() : onClick}

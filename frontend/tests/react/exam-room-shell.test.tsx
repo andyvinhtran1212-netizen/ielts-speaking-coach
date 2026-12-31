@@ -276,7 +276,7 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     const submit = () => screen.getByRole('button', { name: label }) as HTMLButtonElement;
     const shows = ([line, reason]: readonly [string, string]) => {
       expect(screen.getByText(line)).toBeTruthy();
-      expect(submit().disabled).toBe(true);
+      expect(submit().disabled || submit().getAttribute('aria-disabled') === 'true').toBe(true);
       expect(document.getElementById(submit().getAttribute('aria-describedby')!)!.textContent).toBe(reason);
     };
     shows(words[0]);
@@ -290,6 +290,7 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     press('ack');
     expect(screen.getByText(savedLine)).toBeTruthy();
     expect(submit().disabled).toBe(false);
+    expect(submit().getAttribute('aria-disabled')).toBeNull();
     expect(submit().getAttribute('aria-describedby')).toBeNull();
   });
 
@@ -567,7 +568,11 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     await screen.findByRole('alertdialog');
     rerender(<ExamRoomShell {...props} saveStatus={{ state: 'saving', lastSavedAt: new Date(2026, 10, 23, 10, 42) }} />);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect((screen.getByRole('button', { name: 'Submit test' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Submit test' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
+    rerender(<ExamRoomShell {...props} />);
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
