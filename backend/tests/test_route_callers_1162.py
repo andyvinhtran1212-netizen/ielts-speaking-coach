@@ -239,3 +239,36 @@ def test_a_suffix_helper_call_that_wraps_after_the_open_bracket_is_followed(tmp_
     exact, first = rc._build_route_indexes([route])
     static_hits, _ = rc._scan_files_for_routes(tmp_path, [caller], [route], exact, first)
     assert static_hits.get(("POST", path)) == ["lease.ts:4"]
+
+
+_ALL_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
+
+
+@pytest.mark.parametrize("source, methods", [
+    ("fetch(BASE + '/__selftest__/items/' + encodeURIComponent(id), {\n  method: 'DELETE',\n  headers: h(),\n});", {"DELETE"}),
+    ("fetch(`/__selftest__/items/${id}`, {\n  headers: { method: 'POST' }, // method: 'PUT'\n  method: 'GET',\n});", {"GET"}),
+    ("fetch(`/__selftest__/items/${id}`, {\n  headers: h(),\n});", {"GET"}),
+    ("fetch(\n  `/__selftest__/items/${id}`,\n  {\n    body: '})',\n    method: isNew ? 'POST' : 'PUT',\n  },\n);", {"POST", "PUT"}),
+    ("api.patchWith<{ a?: string; b: () => void }>(\n  '/__selftest__/items/{item_id}',\n  `/__selftest__/items/${id}`,\n  body,\n);", {"PATCH"}),
+    ("window.api['delete'](\n  `/__selftest__/items/${id}`,\n);", {"DELETE"}),
+    ("client().post(\n  encode(\n    `/__selftest__/items/${id}`,\n  ),\n);", {"POST"}),
+    ("sendJson(\n  'PUT',\n  `/__selftest__/items/${id}`,\n);", {"PUT"}),
+    ("on ? api.patch(`/__selftest__/items/${id}`, b) : api.delete(`/__selftest__/items/${id}`);", {"PATCH", "DELETE"}),
+    ("cache.get(key, () => load(\n  `/__selftest__/items/${id}`,\n));", _ALL_METHODS),
+    ("fetch(`/__selftest__/items/${id}`, {\n  ...options,\n});", _ALL_METHODS),
+    ("fetch(`/__selftest__/items/${id}`, {\n  method,\n});", _ALL_METHODS),
+])
+def test_the_method_comes_from_the_whole_request_call(tmp_path, source, methods):
+    rc = _load_tool()
+    path = "/__selftest__/items/{item_id}"
+    regex, static_cnt, param_cnt, segs = rc._compile_route_pattern(path)
+    routes = [rc.RouteInfo(
+        method=method, path=path, endpoint_module="selftest", endpoint_name="stub",
+        endpoint_file="", endpoint_line=0, include_in_schema=True, docstring="",
+        regex=regex, static_segments=static_cnt, param_count=param_cnt, segments=segs,
+    ) for method in sorted(_ALL_METHODS)]
+    caller = tmp_path / "caller.tsx"
+    caller.write_text(f"const label = <p>Don't stop</p>;\n{source}\n", encoding="utf-8")
+    exact, first = rc._build_route_indexes(routes)
+    static_hits, dynamic_hits = rc._scan_files_for_routes(tmp_path, [caller], routes, exact, first)
+    assert {method for method, _ in {**static_hits, **dynamic_hits}} == methods

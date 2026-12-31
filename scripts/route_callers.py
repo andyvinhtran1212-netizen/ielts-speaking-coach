@@ -8,6 +8,14 @@ references, skips test files and ``legacy-html-retired`` (including symlinks
 pointing into it), and emits a deterministic Markdown table (+ optional JSON).
 
 Zero permission/authorization commentary is emitted into the output table.
+
+A frontend path takes its HTTP method from the whole request call it is written in, over any number of lines.
+Known limits, left out on purpose because they need a type checker; each one can only keep a route listed as called:
+- a path kept in a variable or returned by a helper (``const url = '/x'; fetch(url, {method: 'POST'})``) counts for
+  every method of that path;
+- so does a request whose method or options come from a variable or a spread;
+- a page address, type name or comment that spells the same path as an API route counts as a caller.
+``route_callers_overrides.json`` records the routes a person has read by hand.
 """
 from __future__ import annotations
 
@@ -753,6 +761,233 @@ def _detect_method_hint(line: str) -> str | None:
     return None
 
 
+_JS_CALL_RE = re.compile(
+    r"""(?<![\w$.])((?:(?<=[)\]])\s*\??\.\s*)?[A-Za-z_$][\w$]*(?:\s*[?!]?\.\s*[A-Za-z_$][\w$]*|\s*\[['"]\w+['"]\])*)"""  # a.b, a?.b, a!.b, a['b'], a().b
+    r"""\s*(?:\?\.\s*)?([(<])"""
+)
+_JS_TYPE_ARGS_MAX_CHARS = 600
+_JS_PLAIN_RUN_RE = re.compile(r"""[^'"`/()\[\]{}]+""")
+_JS_TEMPLATE_RUN_RE = re.compile(r"[^`$\\\n]+")
+_JS_NOT_CALLEES = frozenset({"if", "for", "while", "switch", "catch", "function", "return", "typeof", "await", "async"})
+_JS_CALLEE_METHODS = {
+    "get": "GET", "getWith": "GET", "post": "POST", "postWith": "POST", "put": "PUT", "putWith": "PUT",
+    "patch": "PATCH", "patchWith": "PATCH", "delete": "DELETE", "deleteWith": "DELETE", "del": "DELETE",
+}
+_JS_CALL_MAX_CHARS = 6000
+
+
+@dataclass
+class _JsCall:
+    """One ``callee(...)`` expression, read from the name to the matching closing bracket."""
+
+    start: int
+    open: int
+    end: int
+    args: list[tuple[int, int]]
+    methods: frozenset[str] | None  # None: this call says nothing about the HTTP method
+    opaque: bool = False  # a request whose method is decided elsewhere (a variable, a spread)
+
+
+def _js_mask(text: str, pos: int, limit: int) -> tuple[str, int]:
+    """Read from the opening bracket at ``pos`` to its match.
+
+    Returns the text with string bodies and comments blanked (same length, quotes kept) and the end offset,
+    or -1 when the bracket is not closed within ``limit`` characters.
+    """
+    out: list[str] = []
+    stack: list[str] = []
+    i, n = pos, min(len(text), pos + limit)
+    prev = ""  # last significant character, to tell a regex literal from a division
+    while i < n:
+        ch = text[i]
+        if stack and stack[-1] == "`":
+            if ch == "\\":
+                out.append("  ")
+                i += 2
+                continue
+            if ch == "`":
+                stack.pop()
+                out.append(ch)
+                prev = ch
+            elif text.startswith("${", i):
+                stack.append("}")
+                out.append(" {")
+                i += 2
+                prev = "{"
+                continue
+            else:
+                run = _JS_TEMPLATE_RUN_RE.match(text, i, n)
+                size = len(run.group(0)) if run else 1
+                out.append("\n" if ch == "\n" else " " * size)
+                i += size
+                continue
+            i += 1
+            continue
+        plain = _JS_PLAIN_RUN_RE.match(text, i, n)
+        if plain:
+            out.append(plain.group(0))
+            prev = plain.group(0).rstrip()[-1:] or prev
+            i = plain.end()
+            continue
+        if ch in "'\"":
+            j = i + 1
+            while j < n and text[j] not in (ch, "\n"):
+                j += 2 if text[j] == "\\" else 1
+            if j < n and text[j] == ch:
+                out.append(ch + " " * (j - i - 1) + ch)
+                i, prev = j + 1, ch
+                continue
+        elif ch == "`":
+            stack.append("`")
+        elif text.startswith("//", i) or text.startswith("/*", i):
+            j = text.find("\n", i) if text[i + 1] == "/" else text.find("*/", i) + 2
+            if j < i + 2:
+                return "", -1
+            out.append(re.sub(r"[^\n]", " ", text[i:j]))
+            i = j
+            continue
+        elif ch == "/" and prev and prev in "(,=:[!&|?{;>":
+            m = re.compile(r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/").match(text, i)
+            if m:
+                out.append(" " * len(m.group(0)))
+                i, prev = m.end(), "/"
+                continue
+        elif ch in "([{":
+            stack.append({"(": ")", "[": "]", "{": "}"}[ch])
+        elif ch in ")]}":
+            if not stack or stack[-1] != ch:
+                return "", -1
+            stack.pop()
+            if not stack:
+                out.append(ch)
+                return "".join(out), i + 1
+        out.append(ch)
+        prev = ch
+        i += 1
+    return "", -1
+
+
+def _js_split_top(masked: str, start: int, end: int) -> list[tuple[int, int]]:
+    """Split ``masked[start:end]`` on commas that are not inside a nested bracket or template."""
+    parts: list[tuple[int, int]] = []
+    depth, begin = 0, start
+    for i in range(start, end):
+        ch = masked[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append((begin, i))
+            begin = i + 1
+    if masked[begin:end].strip():
+        parts.append((begin, end))
+    return parts
+
+
+def _js_method_values(expr: str) -> frozenset[str]:
+    """Methods named by ``'POST'`` or ``isNew ? 'POST' : 'PUT'``; empty when another value may be used."""
+    expr = re.sub(r"\s+as\s+const\s*$", "", expr.strip())
+    one = re.fullmatch(r"""['"`](DELETE|PATCH|PUT|POST|GET)['"`]""", expr, re.IGNORECASE)
+    if one:
+        return frozenset({one.group(1).upper()})
+    two = re.fullmatch(
+        r"""[^;{}]*\?\s*['"`](DELETE|PATCH|PUT|POST|GET)['"`]\s*:\s*['"`](DELETE|PATCH|PUT|POST|GET)['"`]""",
+        expr, re.IGNORECASE)
+    return frozenset(m.upper() for m in two.groups()) if two else frozenset()
+
+
+def _js_skip_type_args(text: str, pos: int) -> int:
+    """Offset of the ``(`` after the type arguments opening at ``pos``, or -1 (a comparison, a JSX tag)."""
+    depth = 0
+    for i in range(pos, min(len(text), pos + _JS_TYPE_ARGS_MAX_CHARS)):
+        ch = text[i]
+        if ch == "<":
+            depth += 1
+        elif ch == ">" and text[i - 1] != "=":
+            depth -= 1
+            if depth == 0:
+                after = re.compile(r"\s*\(").match(text, i + 1)
+                return after.end() - 1 if after else -1
+        elif ch in "()" and depth == 0:
+            return -1
+    return -1
+
+
+def _js_read_call(text: str, m: re.Match) -> _JsCall | None:
+    open_at = m.end() - 1
+    if m.group(2) == "<":
+        open_at = _js_skip_type_args(text, open_at)
+        if open_at < 0:
+            return None
+    masked, end = _js_mask(text, open_at, _JS_CALL_MAX_CHARS)
+    if end < 0:
+        return None
+    args = [(open_at + a, open_at + b) for a, b in _js_split_top(masked, 1, len(masked) - 1)]
+    call = _JsCall(m.start(), open_at, end, args, None)
+    callee = re.sub(r"\[['\"](\w+)['\"]\]", r".\1", re.sub(r"[\s?!]", "", m.group(1)))
+    last = callee.rsplit(".", 1)[-1]
+    if "." in callee and last in _JS_CALLEE_METHODS:
+        call.methods = frozenset({_JS_CALLEE_METHODS[last]})
+        return call
+    m_json = re.match(r"(get|post|put|patch|delete)BrowserJson", last)
+    if m_json:
+        call.methods = frozenset({m_json.group(1).upper()})
+        return call
+    is_fetch = callee in ("fetch", "window.fetch", "globalThis.fetch", "self.fetch")
+    for idx, (a, b) in enumerate(args):
+        raw, view = text[a:b].strip(), masked[a - open_at:b - open_at].strip()
+        named = _js_method_values(raw) if re.search(r"['\"`](?:DELETE|PATCH|PUT|POST|GET)['\"`]", raw) else frozenset()
+        if named and not view.startswith("{"):
+            call.methods = named
+            return call
+        if not (view.startswith("{") and view.endswith("}")):
+            if is_fetch and idx == 1:
+                call.opaque = True
+            continue
+        blank = masked[a - open_at:b - open_at]
+        lead = a + len(blank) - len(blank.lstrip())
+        for ka, kb in _js_split_top(view, 1, len(view) - 1):
+            entry = text[lead + ka:lead + kb].strip()
+            key = re.match(r"""(?:/\*.*?\*/\s*|//[^\n]*\n\s*)*['"]?method['"]?\s*(:)?""", entry, re.DOTALL)
+            if key and (key.group(1) or key.end() == len(entry)):
+                call.methods = _js_method_values(entry[key.end():]) or None
+                call.opaque = call.methods is None
+                return call
+            if view[ka:kb].strip().startswith("...") and (is_fetch or idx > 0):
+                call.opaque = True
+    if is_fetch and not call.opaque:
+        call.methods = frozenset({"GET"})  # the platform default when no method is given
+    return call
+
+
+def _js_calls(text: str) -> list[_JsCall]:
+    found = []
+    for m in _JS_CALL_RE.finditer(text):
+        if m.group(1) in _JS_NOT_CALLEES:
+            continue
+        call = _js_read_call(text, m)
+        if call is not None:
+            found.append(call)
+    return found
+
+
+def _js_call_around(text: str, calls: list[_JsCall], pos: int) -> tuple[_JsCall, tuple[int, int]] | None:
+    """The innermost request call that has the literal at ``pos`` among its arguments."""
+    for call in sorted((c for c in calls if c.open < pos < c.end), key=lambda c: -c.open):
+        span = next(((a, b) for a, b in call.args if a <= pos < b), None)
+        if span is None or re.search(r"=>|\bfunction\b", text[span[0]:pos]):
+            # Inside a callback: the call around it is not the one sending this path. When it opened on an
+            # earlier line, do not let that line name the method either.
+            if span and "\n" in text[call.start:pos]:
+                close = text.find(text[pos], pos + 1)
+                return _JsCall(call.start, call.open, call.end, [], None, True), (pos, close + 1)  # this path only
+            return None
+        if call.methods or call.opaque:
+            return call, span
+    return None
+
+
 def _detect_legacy_flag(text: str) -> str | None:
     for needle, flag in _LEGACY_FLAG_PATTERNS:
         if needle in text:
@@ -819,6 +1054,12 @@ def _scan_files_for_routes(
                 hm_method = _detect_method_hint(hm.group(0)) or ""
                 suffix_helpers[hm.group(1)] = (_normalize_path(base_p), hm_method)
 
+        js_text = "" if is_py else "\n".join(lines)
+        js_calls: list[_JsCall] | None = None  # read on the first line that names a path
+        line_starts = [0]
+        for text_line in lines:
+            line_starts.append(line_starts[-1] + len(text_line) + 1)
+
         for ln, line in enumerate(lines, 1):
             if skip_own_route_def and is_py:
                 if re.match(r"^\s*@\w*router\.(?:get|post|put|patch|delete|api_route)\(", line):
@@ -855,8 +1096,11 @@ def _scan_files_for_routes(
             # Expand calls to suffix-wrapper helpers (e.g. `leaseRequest(id, '/renew', ...)`)
             for sh_name, (sh_base, sh_method) in suffix_helpers.items():
                 call_text = scan_line
-                if scan_line.rstrip().endswith(f"{sh_name}(") and ln < len(lines):
-                    call_text = scan_line.rstrip() + lines[ln].strip()  # arguments start on the next line
+                at = line.find(f"{sh_name}(")
+                if at >= 0:
+                    _, call_end = _js_mask(js_text, line_starts[ln - 1] + at + len(sh_name), _JS_CALL_MAX_CHARS)
+                    if call_end > 0:  # the arguments may run over several lines
+                        call_text = " ".join(js_text[line_starts[ln - 1] + at:call_end].split())
                 for cm in re.finditer(rf"""\b{re.escape(sh_name)}\s*\([^,\n]+,\s*['"](/[a-z0-9_/-]+)['"]""", call_text):
                     candidates.append((_normalize_path(sh_base + cm.group(1)), False, False))
                     if not method_hint and sh_method:
@@ -864,10 +1108,27 @@ def _scan_files_for_routes(
 
             if not candidates:
                 continue
+            # A path written inside a request call takes the method of that whole call, whatever line it is on.
+            by_call: dict[str, set[str | None]] = defaultdict(set)
+            if not is_py:
+                if js_calls is None:
+                    js_calls = _js_calls(js_text)
+                for lit in re.finditer(r"['\"`]", line):
+                    around = _js_call_around(js_text, js_calls, line_starts[ln - 1] + lit.start())
+                    if around is None:
+                        continue
+                    call, (arg_a, arg_b) = around
+                    arg_text = " ".join(js_text[arg_a:arg_b].split())
+                    for cand, _, _ in _extract_url_candidates_from_line(
+                            arg_text, is_python=False, file_consts=file_consts, string_unions=string_unions):
+                        by_call[cand].update(call.methods or {None})
             for cand, is_dyn, is_prefix in candidates:
-                matched, is_ambig = _match_candidate_to_routes(
-                    cand, is_dyn, is_prefix, routes, exact_by_path, by_first_seg, method_hint,
-                )
+                matched, is_ambig = [], False
+                for hint in sorted(by_call.get(cand) or {method_hint}, key=str):
+                    hits, ambig = _match_candidate_to_routes(
+                        cand, is_dyn, is_prefix, routes, exact_by_path, by_first_seg, hint,
+                    )
+                    matched, is_ambig = matched + hits, is_ambig or ambig
                 ref = f"{rel}:{ln}"
                 for r in matched:
                     key = (r.method, r.path)

@@ -193,5 +193,10 @@
     "label": "Không thấy ai gọi",
     "refs": [],
     "note": "đã đọc tay: hai trang học thẻ chỉ gọi GET"
+  },
+  "GET /admin/writing/assignments/{assignment_id}": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: trang gán bài chỉ gọi PATCH và DELETE; `admin-writing-navigation-model.mjs:102` là địa chỉ trang"
   }
 }
