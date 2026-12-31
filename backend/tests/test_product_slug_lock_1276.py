@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from postgrest.exceptions import APIError
 
 from routers import admin_commerce as ac
 
@@ -80,6 +81,7 @@ class _FakeDB:
         codes: list[dict] | None = None,
         alerts: list[dict] | None = None,
         fail_table: str | None = None,
+        missing_table: str | None = None,
     ):
         self.tables = {
             "course_products": [{
@@ -108,6 +110,7 @@ class _FakeDB:
             "course_open_alerts": list(alerts or []),
         }
         self.fail_table = fail_table
+        self.missing_table = missing_table
         self.updates: list[dict] = []
         self.limits_seen: list[tuple[str, int | None]] = []
 
@@ -129,6 +132,8 @@ class _FakeDB:
     def execute(self, q: _Query):
         if q.table == self.fail_table:
             raise RuntimeError(f"{q.table} down")
+        if q.table == self.missing_table:
+            raise APIError({"message": f"Could not find the table 'public.{q.table}'", "code": "PGRST205"})
         if q.op == "select":
             if q.table != "course_products":
                 self.limits_seen.append((q.table, q.limit_n))
@@ -236,6 +241,26 @@ def test_uppercase_path_id_still_locks_using_db_id(monkeypatch):
 @pytest.mark.parametrize("table", ["enrollment_orders", "entitlements", "access_codes", "course_open_alerts"])
 def test_read_failure_returns_503_and_does_not_write(monkeypatch, table):
     db = _FakeDB(fail_table=table)
+    _wire(monkeypatch, db)
+
+    with pytest.raises(HTTPException) as exc:
+        ac.update_product(PID_LOWER, {"slug": "ielts-new"})
+    assert exc.value.status_code == 503
+    assert db.updates == []
+
+
+def test_slug_can_change_without_the_optional_alert_table(monkeypatch):
+    """Migration 394 is applied on its own: where it is not, no alert was ever sent."""
+    db = _FakeDB(missing_table="course_open_alerts")
+    _wire(monkeypatch, db)
+
+    assert ac.update_product(PID_LOWER, {"slug": "ielts-new"})["slug"] == "ielts-new"
+    assert db.updates == [{"slug": "ielts-new"}]
+
+
+@pytest.mark.parametrize("table", ["enrollment_orders", "entitlements", "access_codes"])
+def test_missing_core_table_still_refuses_the_change(monkeypatch, table):
+    db = _FakeDB(missing_table=table)
     _wire(monkeypatch, db)
 
     with pytest.raises(HTTPException) as exc:

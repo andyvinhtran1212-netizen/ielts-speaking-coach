@@ -1518,19 +1518,22 @@ def _guard_slug_change(product_id: str, row: dict) -> None:
     # an uppercase UUID in the URL cannot miss rows.
     db_id = str(current["id"])
     checks = (
-        lambda: supabase_admin.table("enrollment_orders")
-            .select("id").eq("product_id", db_id).limit(1).execute(),
-        lambda: supabase_admin.table("entitlements")
-            .select("id").eq("product_id", db_id).limit(1).execute(),
-        lambda: supabase_admin.table("access_codes")
-            .select("id").eq("product_id", db_id).limit(1).execute(),
-        lambda: supabase_admin.table("course_open_alerts")
-            .select("id").eq("product_id", db_id).not_.is_("notified_at", "null").limit(1).execute(),
+        ("enrollment_orders", lambda: supabase_admin.table("enrollment_orders")
+            .select("id").eq("product_id", db_id).limit(1).execute()),
+        ("entitlements", lambda: supabase_admin.table("entitlements")
+            .select("id").eq("product_id", db_id).limit(1).execute()),
+        ("access_codes", lambda: supabase_admin.table("access_codes")
+            .select("id").eq("product_id", db_id).limit(1).execute()),
+        ("course_open_alerts", lambda: supabase_admin.table("course_open_alerts")
+            .select("id").eq("product_id", db_id).not_.is_("notified_at", "null").limit(1).execute()),
     )
-    for read in checks:
+    for table, read in checks:
         try:
             res = read()
         except Exception as exc:  # noqa: BLE001
+            # Migration 394 is a separate, optional group: no table, no alert ever sent.
+            if table == "course_open_alerts" and _is_missing_table(exc):
+                continue
             logger.warning("[admin-commerce] slug lock check failed: %s", exc.__class__.__name__)
             raise _admin_unavailable() from exc
         if res.data:
