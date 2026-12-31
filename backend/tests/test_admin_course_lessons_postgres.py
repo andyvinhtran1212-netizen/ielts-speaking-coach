@@ -221,3 +221,97 @@ def pg_engine(pg):
     """A second engine on the same throwaway database (the fixture's engine is bound to its loop)."""
     name = pg.sql("SELECT current_database() AS d")[0]["d"]
     return create_asyncpg_engine(_url(name, "postgresql+asyncpg"), poolclass=NullPool)
+
+
+# ── 1448: bulk publish (row lock ordering, atomicity, audit) ─────────────
+
+
+def _insert_course_lessons(pg, count=2, *, published=False, preview=False):
+    course = uuid4()
+    pg.sql("INSERT INTO public.courses (id) VALUES ($1)", course)
+    ids = []
+    for idx in range(1, count + 1):
+        lid = uuid4()
+        pg.sql("""INSERT INTO public.course_lessons (id, course_id, stage_no, stage_title, lesson_no,
+                    lesson_code, title, is_published, is_preview)
+                  VALUES ($1, $2, 1, 'S', $3, $4, $5, $6, $7)""",
+               lid, course, idx, f"B{idx:02d}", f"Bài {idx}", published, preview)
+        ids.append(str(lid))
+    return str(course), ids
+
+
+def test_bulk_publish_mid_batch_audit_failure_rolls_back_every_lesson(pg):
+    course, [l1, l2] = _insert_course_lessons(pg, count=2, published=False, preview=False)
+    ordered = sorted([l1, l2])
+    second = ordered[1]
+    pg.sql(f"""CREATE FUNCTION public.fail_second_audit() RETURNS trigger LANGUAGE plpgsql AS
+              $$ BEGIN
+                   IF NEW.detail LIKE '%{second}%' THEN
+                     RAISE EXCEPTION 'audit store down on second lesson';
+                   END IF;
+                   RETURN NEW;
+                 END $$""")
+    pg.sql("""CREATE TRIGGER fail_second_audit BEFORE INSERT ON public.governance_audit
+              FOR EACH ROW EXECUTE FUNCTION public.fail_second_audit()""")
+
+    body = mod.BulkPublishRequest(
+        is_published=True,
+        items=[
+            mod.BulkPublishItem(lesson_id=ordered[1], expected_is_published=False, expected_is_preview=False),
+            mod.BulkPublishItem(lesson_id=ordered[0], expected_is_published=False, expected_is_preview=False),
+        ],
+    )
+    engine = pg_engine(pg)
+
+    async def go():
+        try:
+            with patch.object(admin_pkg, "_db_engine", engine):
+                return await mod._bulk_publish_flags(ADMIN, course, body)
+        finally:
+            await engine.dispose()
+
+    with pytest.raises(HTTPException) as exc:
+        pg.run(go())
+    assert exc.value.status_code == 500
+    assert pg.flags(ordered[0]) == {"is_published": False, "is_preview": False}
+    assert pg.flags(ordered[1]) == {"is_published": False, "is_preview": False}
+    assert pg.audit() == []
+
+
+def test_bulk_publish_concurrent_opposite_orders_never_deadlock_and_keep_audit_exact(pg):
+    course, [l1, l2] = _insert_course_lessons(pg, count=2, published=False, preview=False)
+    body_a = mod.BulkPublishRequest(
+        is_published=True,
+        items=[
+            mod.BulkPublishItem(lesson_id=l1, expected_is_published=False, expected_is_preview=False),
+            mod.BulkPublishItem(lesson_id=l2, expected_is_published=False, expected_is_preview=False),
+        ],
+    )
+    body_b = mod.BulkPublishRequest(
+        is_published=True,
+        items=[
+            mod.BulkPublishItem(lesson_id=l2, expected_is_published=False, expected_is_preview=False),
+            mod.BulkPublishItem(lesson_id=l1, expected_is_published=False, expected_is_preview=False),
+        ],
+    )
+    engine = pg_engine(pg)
+
+    async def both():
+        try:
+            with patch.object(admin_pkg, "_db_engine", engine):
+                return await asyncio.gather(
+                    mod._bulk_publish_flags(ADMIN, course, body_a),
+                    mod._bulk_publish_flags(ADMIN, course, body_b),
+                    return_exceptions=True,
+                )
+        finally:
+            await engine.dispose()
+
+    r1, r2 = pg.run(both())
+    oks = [r for r in (r1, r2) if not isinstance(r, BaseException)]
+    conflicts = [r for r in (r1, r2) if isinstance(r, HTTPException) and r.status_code == 409]
+    assert len(oks) == 1 and oks[0].changed_count == 2
+    assert len(conflicts) == 1 and conflicts[0].detail["code"] == "lesson_changed"
+    assert pg.flags(l1) == {"is_published": True, "is_preview": False}
+    assert pg.flags(l2) == {"is_published": True, "is_preview": False}
+    assert len(pg.audit()) == 2

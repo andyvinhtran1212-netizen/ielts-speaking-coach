@@ -1792,7 +1792,53 @@ def _product_or_404(product_id: str) -> dict:
     return product
 
 
+_COURSE_HAS_NO_LESSONS_MSG = (
+    "Khoá chưa có bài nào được xuất bản nên chưa mở đăng ký được. "
+    "Xuất bản ít nhất một bài ở mục Chương trình rồi mở lại."
+)
+
+
+def _guard_published_lessons_for_open(course_id: str) -> None:
+    """Mục 1448 (FR-048 / D-1936): require at least one published lesson before
+    an online product becomes ``open`` (or switches ``course_id`` while open).
+
+    Check-then-write, NOT atomic: if another admin unpublishes the last lesson
+    concurrently, the write may slip through; ``GET /admin/courses/{id}/sell-check``
+    reports it afterwards. Read errors raise 503 with zero writes.
+    """
+    try:
+        rows = (
+            supabase_admin.table("course_lessons")
+            .select("id")
+            .eq("course_id", course_id)
+            .eq("is_published", True)
+            .limit(1)
+            .execute().data
+        ) or []
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[admin-commerce] published lesson check failed: %s", exc.__class__.__name__)
+        raise _admin_unavailable() from exc
+    if rows:
+        return
+    try:
+        course = (
+            supabase_admin.table("courses")
+            .select("id")
+            .eq("id", course_id)
+            .limit(1)
+            .execute().data
+        ) or []
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[admin-commerce] course existence check failed: %s", exc.__class__.__name__)
+        raise _admin_unavailable() from exc
+    if not course:
+        raise _error(404, "course_not_found", "Không tìm thấy khoá học.")
+    raise _error(409, "course_has_no_lessons", _COURSE_HAS_NO_LESSONS_MSG)
+
+
 def create_product(row: dict) -> dict:
+    if row.get("kind") == "online" and row.get("status") == "open":
+        _guard_published_lessons_for_open(str(row["course_id"]))
     data = _execute(supabase_admin.table("course_products").insert(row)).data or []
     if not data:
         raise RuntimeError("insert returned nothing")
@@ -1915,9 +1961,31 @@ def _guard_slug_change(product_id: str, row: dict) -> None:
             raise _error(409, "product_locked", _SLUG_LOCKED_MSG)
 
 
+def _guard_open_online_lessons(product_id: str, row: dict) -> None:
+    """Mục 1448 (FR-048 / D-1936): block transitioning to ``online`` + ``open``
+    (or changing ``course_id`` while ``online`` + ``open``) when the target
+    course has zero published lessons. ``class`` and ``repractice`` are not
+    blocked. Check-then-write, NOT atomic (see ``_guard_published_lessons_for_open``).
+    """
+    if not any(k in row for k in ("kind", "status", "course_id")):
+        return
+    current = _product_or_404(product_id)
+    if current.get("archived_at"):
+        raise _product_archived()
+    after_kind = row.get("kind", current.get("kind"))
+    after_status = row.get("status", current.get("status"))
+    was_open_online = current.get("kind") == "online" and current.get("status") == "open"
+    current_course_id = str(current.get("course_id") or "")
+    target_course_id = str(row["course_id"]) if "course_id" in row else current_course_id
+    course_changed = "course_id" in row and target_course_id.lower() != current_course_id.lower()
+    if after_kind == "online" and after_status == "open" and (not was_open_online or course_changed):
+        _guard_published_lessons_for_open(target_course_id)
+
+
 def update_product(product_id: str, row: dict) -> dict:
     _guard_slug_change(product_id, row)
     _guard_feature_removal(product_id, row)
+    _guard_open_online_lessons(product_id, row)
     if not row:
         if _product_or_404(product_id).get("archived_at"):
             raise _product_archived()
