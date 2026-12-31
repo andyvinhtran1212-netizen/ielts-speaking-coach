@@ -24,6 +24,14 @@ const run = (extra: any = {}) => ({
   full_test_attempt_id: null, ...extra,
 });
 const TOPICS = [{ id: 't1', title: 'Hometown', category: null, part: 1 }, { id: 't2', title: 'Work', category: null, part: 1 }];
+// Same filters, order and paging as GET /sessions, over the rows of `answer`.
+const paged = (rows: unknown, path: string) => {
+  if (!Array.isArray(rows)) return rows;
+  const query = new URLSearchParams(path.split('?')[1]);
+  const [page, size] = [Number(query.get('page')), Number(query.get('page_size'))];
+  const hits = rows.filter((row) => row.topic.toLowerCase().includes(query.get('search')!.toLowerCase()));
+  return { sessions: hits.slice((page - 1) * size, page * size), total: hits.length, page, page_size: size, total_pages: Math.ceil(hits.length / size) };
+};
 const post = vi.fn();
 const assign = vi.fn();
 let looks: string[];
@@ -41,7 +49,7 @@ beforeEach(() => {
   post.mockImplementation(async (_p: string, body: any) => ({ session_id: body.client_session_id }));
   const getWith = async (path: string, _h: unknown, opts: any) => {
     if (path === '/topics') return TOPICS;
-    if (path.startsWith('/sessions?')) { looks.push(path); return answer(opts.signal); }
+    if (path.startsWith('/sessions?')) { looks.push(path); return paged(await answer(opts.signal), path); }
     throw new Error(path);
   };
   (window as any).api = { get: getWith, getWith, post, postWith: post };
@@ -63,7 +71,7 @@ const busy = (title?: string) => topic(title).getAttribute('aria-disabled') === 
 it('asks before any request to start, and "Làm tiếp" opens the unfinished run', async () => {
   await open();
   await click(topic());
-  expect(looks).toEqual(['/sessions?status=in_progress&part=1&limit=50']);
+  expect(looks).toEqual(['/sessions?status=in_progress&part=1&search=Hometown&page=1&page_size=100']);
   expect(within(box()!).getByRole('heading').textContent).toBe('Bạn đang làm dở chủ đề này');
   expect(box()!.textContent).toContain('Bạn bắt đầu lúc 09:12 ngày 29/12. Làm tiếp thì vào lại bài đó và giữ các câu đã gửi.');
   expect(busy()).toBe(false);
@@ -97,9 +105,50 @@ it.each([
   expect(created()).toHaveLength(1);
 });
 
+const newer = (count: number, extra: any) => Array.from({ length: count }, (_, i) => run({ id: `newer-${i}`, started_at: '2026-12-30T02:12:00Z', ...extra }));
+
+it.each([
+  ['of other topics', 60, { topic: 'Work' }, 1], ['of the same topic practised another way', 100, { mode: 'test_part' }, 2],
+])('asks although newer unfinished runs %s come first', async (_why, count, extra, reads) => {
+  answer = () => [...newer(count, extra), run()];
+  await open();
+  await click(topic());
+  expect(looks).toHaveLength(reads);
+  expect(post).not.toHaveBeenCalled();
+  await choose('Làm tiếp');
+  expect(opened()).toEqual([OLD]);
+});
+
+it.each([
+  ['special characters', 'Food & drink: 50% off?', 'Food & drink: 50% off?'],
+  ['more than the 200 characters the server takes', 'a'.repeat(230), 'a'.repeat(200)],
+])('finds the run of a topic with %s', async (_why, title, sent) => {
+  TOPICS[1].title = title;
+  answer = () => [run({ topic: title })];
+  try {
+    await open();
+    await click(topic(title));
+    expect(new URL(looks[0], 'http://x').searchParams.get('search')).toBe(sent);
+    await choose('Làm tiếp');
+    expect(opened()).toEqual([OLD]);
+  } finally { TOPICS[1].title = 'Work'; }
+});
+
+it('still asks about a run it found when a later page fails', async () => {
+  answer = () => {
+    if (looks.length > 1) throw Object.assign(new Error('down'), { status: 500 });
+    return [run(), ...newer(100, { mode: 'test_part' })];
+  };
+  await open();
+  await click(topic());
+  expect(looks).toHaveLength(2);
+  await choose('Làm tiếp');
+  expect(opened()).toEqual([OLD]);
+});
+
 it.each([
   ['fails', () => { throw Object.assign(new Error('down'), { status: 500 }); }],
-  ['has another shape', () => ({ sessions: [run()] })],
+  ['has another shape', () => ({ sessions: { 0: run() } })],
 ])('starts as before when the look %s', async (_why, reply) => {
   answer = reply;
   await open();
