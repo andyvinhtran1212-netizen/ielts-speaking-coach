@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from types import SimpleNamespace
@@ -576,6 +577,10 @@ def test_submit_http_503_preserves_structured_vietnamese_message_through_safe_de
             "/api/reading/test/attempts/att-http-503/submit",
             json={"answers": [{"q_num": 1, "user_answer": "FALSE"}]},
         )
+        # The row is written by a background thread after the response is sent.
+        deadline = time.monotonic() + 5
+        while not error_log_rows and time.monotonic() < deadline:
+            time.sleep(0.01)
     assert resp.status_code == 503
     assert resp.json()["detail"] == {
         "error_code": "reading_reimport_in_progress",
