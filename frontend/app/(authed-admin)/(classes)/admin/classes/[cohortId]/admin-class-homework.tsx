@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import { ExerciseBookAdminEntry } from '@/components/exercise-book/exercise-book-entry';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { normalizeCohortsPayload } from '@/lib/admin-classes-model.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
@@ -571,6 +572,10 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const submitHomework = async (event: FormEvent) => {
     event.preventDefault();
     if (!editor || busy) return;
+    if (editor.kind !== 'lesson') {
+      const yearError = checkDueDateYear(editor.dueDate);
+      if (yearError) { setEditor({ ...editor, error: yearError }); return; }
+    }
     const validation = validateHomeworkDraft(editor, catalog, questions, questionsPerGive) as { ok: boolean; error?: string; body?: Record<string, unknown> };
     if (!validation.ok || !validation.body) { setEditor({ ...editor, error: validation.error || 'Bài giao không hợp lệ.' }); return; }
     // Same request id for a retry of the SAME (cohort, content) give (lost reply / 5xx);
@@ -749,6 +754,8 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const saveDue = async () => {
     if (!dueEditor || busy) return;
     const date = dueEditor.dueDate || null;
+    const yearError = checkDueDateYear(date);
+    if (yearError) { setDueEditor({ ...dueEditor, error: yearError }); return; }
     const time = date ? dueEditor.dueTime || '19:00' : null;
     const confirmed = dueEditor.confirmed?.date === date && dueEditor.confirmed?.time === time ? dueEditor.confirmed : null;
     setBusy(true);

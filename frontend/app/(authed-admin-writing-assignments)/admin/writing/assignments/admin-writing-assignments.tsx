@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import {
   assignmentFilters, assignmentHref, assignmentMatches, assignmentPrefill, buildAssignmentDeadlinePatch,
   cohortDeadlineExtendWarning, filterAssignmentPrompts, filterAssignmentStudents, groupAssignments, isAssignmentDeadlineEditable, isAssignmentDeletable,
@@ -213,6 +214,10 @@ export function AdminWritingAssignments() {
   const closeExtend = () => { if (!extending) { setExtendTarget(null); setExtendError(null); } };
   const saveExtend = async (clear: boolean) => {
     const target = extendTarget; const account = profile.id; if (!target || mutationLock.current) return;
+    if (!clear) {
+      const yearError = checkDueDateYear(extendDate);
+      if (yearError) { setExtendError(yearError); return; }
+    }
     const patchResult = buildAssignmentDeadlinePatch({ clear, date: extendDate, time: extendTime }) as { ok: true; body: components['schemas']['AssignmentUpdate'] } | { ok: false; error: string };
     if (!patchResult.ok) { setExtendError(patchResult.error); return; }
     const body: components['schemas']['AssignmentUpdate'] = patchResult.body;
@@ -249,6 +254,10 @@ export function AdminWritingAssignments() {
     const account = profile.id; if (mutationLock.current) return;
     if (pendingReceipt) { mutationLock.current = true; setBusy(true); setDialogError(null); try { await reconcile(pendingReceipt, account); } catch (caught) { setDialogError(`Biên nhận đã có nhưng chưa đối chiếu xong: ${messageOf(caught)}`); } finally { mutationLock.current = false; setBusy(false); } return; }
     if (!pendingRequest && !validation.ok) { setDialogError(validation.error || 'Kiểm tra lại dữ liệu giao bài.'); return; }
+    if (!pendingRequest) {
+      const yearError = checkDueDateYear(draft.deadline);
+      if (yearError) { setDialogError(yearError); return; }
+    }
     mutationLock.current = true; setBusy(true); setDialogError(null); setBanner(null);
     const common = { prompt_ids: [...selectedPrompts], name: draft.name.trim() || null, allow_soft_check: draft.allowSoftCheck, deadline: validation.deadline, instructions: draft.instructions.trim() || null, is_timed: draft.isTimed, time_limit_minutes: validation.timeLimitMinutes, analysis_level: draft.analysisLevel };
     try {
