@@ -64,6 +64,11 @@
     "refs": [],
     "note": "đã đọc tay: không thấy lời gọi API trong kho"
   },
+  "POST /admin/mock-exams/{exam_id}/room-message": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: cảnh báo từ `bulk-${kind}` trùng tiền tố; chưa nối giao diện"
+  },
   "GET /admin/writing/cohorts/{cohort_id}/students/{student_id}/essays": {
     "label": "Không thấy ai gọi",
     "refs": [],
