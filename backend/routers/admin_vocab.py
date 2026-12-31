@@ -210,7 +210,7 @@ async def list_vocab(
             query = query.eq("category", category)
         if q:
             query = query.ilike("headword", f"%{q}%")
-        res = query.order("updated_at", desc=True).range(offset, offset + limit - 1).execute()
+        res = query.order("updated_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1).execute()
         return {
             "words":  res.data or [],
             "total":  getattr(res, "count", None),

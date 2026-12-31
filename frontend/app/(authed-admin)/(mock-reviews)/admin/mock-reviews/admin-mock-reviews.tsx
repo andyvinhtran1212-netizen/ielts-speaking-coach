@@ -162,6 +162,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
   const [essayErrors, setEssayErrors] = useState<Record<string, string>>({});
   const [skillResults, setSkillResults] = useState<Record<string, SkillReview>>({});
   const [skillErrors, setSkillErrors] = useState<Record<string, string>>({});
+  const alertRef = useRef<HTMLDivElement | null>(null);
   const overallCommentRef = useRef<HTMLTextAreaElement | null>(null);
   const [skipErrors, setSkipErrors] = useState<Record<string, string>>({});
   const [bulkSkipConfirmScope, setBulkSkipConfirmScope] = useState<'skips' | 'dialog' | null>(null);
@@ -619,6 +620,14 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
   // A refusal is shown inside the dialog, so it must not start with an older message.
   useEffect(() => { if (releaseTarget) setNotice(null); }, [releaseTarget]);
 
+  // The save button sits at the end of a long review and the notice at its top:
+  // bring a refusal into view, or the button looks dead. Scrolling also works in
+  // the Mock Test hub, where this page is an iframe as tall as its content.
+  useEffect(() => {
+    if (detail && notice?.kind === 'error' && !releaseTarget) alertRef.current?.scrollIntoView?.({ block: 'center' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per new notice, not on every edit of the review
+  }, [notice]);
+
   const confirmRelease = async () => {
     if (!releaseTarget || releaseCheck.loading) return;
     if (releaseTarget.kind === 'bulk') { await reconcileBulk('release', releaseTarget.ids); return; }
@@ -839,7 +848,7 @@ export function AdminMockReviews({ examId, embedded, sittingId = '', reviewId = 
       ? <h1 className={styles.hidden}>Nhận bài, chấm nháp & trả kết quả</h1>
       : <><AdminV2Header eyebrow="Mock Test · Bàn chấm" title="Nhận bài, chấm nháp & trả kết quả" subtitle="Nhận hồ sơ cho giám khảo, đối chiếu từng kỹ năng, chốt band; chỉ trả kết quả khi hệ thống đã xác nhận." /><MockWorkflow current="review" /></>}
     <section className="mrr-context"><div><span>Kỳ thi đang duyệt</span><strong>{examTitle || (examId ? 'Đang tải định danh…' : 'Chưa chọn')}</strong></div><Button variant="secondary" disabled={!examId || loading || Boolean(busy)} onClick={() => { setNotice(null); void loadRoster(); void loadSummary(); }}>{loading ? 'Đang tải…' : '↻ Tải lại'}</Button></section>
-    {notice && <Notice kind={notice.kind} live={notice.kind === 'error' ? 'alert' : 'status'} action={readbackFailed ? <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void retryReadback()}>Kiểm tra lại</Button> : undefined}>{notice.message}</Notice>}
+    {notice && <div ref={alertRef}><Notice kind={notice.kind} live={notice.kind === 'error' ? 'alert' : 'status'} action={readbackFailed ? <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void retryReadback()}>Kiểm tra lại</Button> : undefined}>{notice.message}</Notice></div>}
     {detailError && <Notice kind="error" action={<Button variant="secondary" onClick={() => setDetailError('')}>Đóng</Button>}>{detailError}</Notice>}
     {!detail && <>
       {rosterLoaded && !loading && !rosterError ? <section className="mrr-pipeline" aria-label="Tiến độ bàn chấm"><article><span>Chờ nhận</span><strong>{reviewCounts.queued}</strong><small>hồ sơ chưa có giám khảo</small></article><article><span>Đang chấm nháp</span><strong>{reviewCounts.working}</strong><small>đã nhận hoặc đang sửa</small></article><article><span>Sẵn sàng trả</span><strong>{reviewCounts.reviewed}</strong><small>đã chốt band cuối</small></article><article className="is-done"><span>Đã trả kết quả</span><strong>{reviewCounts.released}</strong><small>học viên đã xem được</small></article></section> : null}

@@ -29,6 +29,7 @@ from contextlib import contextmanager, suppress
 from functools import lru_cache
 from datetime import datetime, timezone
 
+import httpx
 from fastapi import APIRouter, BackgroundTasks, Form, Header, HTTPException, UploadFile, File
 
 from config import settings
@@ -1475,26 +1476,58 @@ async def grade_response_endpoint(
         # core-row retry that is the last line of defence for saving the response.
         _CORE_COLUMNS = {"session_id", "question_id", "audio_url", "audio_storage_path", "transcript",
                          "feedback", "overall_band", "stt_status", "grading_status"}
+        # 1169 / D-1527: the row must say WHICH request wrote it, so a lost ack
+        # raising SubmissionReplay is told apart from a duplicate request that
+        # saved the same recording with the same feedback text. An INSERT carries
+        # its own row id; an UPDATE keeps the old id, so it carries a one-off
+        # mark inside `feedback`. Both survive the core fallback.
+        planned_response_id: str | None = None
+        write_id: str | None = None
+        core_columns = _CORE_COLUMNS
+        if baseline is None:
+            planned_response_id = str(uuid.uuid4())
+            db_row["id"] = planned_response_id
+            core_columns = _CORE_COLUMNS | {"id"}
+        else:
+            write_id = str(uuid.uuid4())
+            db_row["feedback"] = json.dumps(
+                {**json.loads(db_row["feedback"]), _WRITE_ID_KEY: write_id}, ensure_ascii=False)
+
+        last_attempt_partial = False
 
         def _upsert_response(row: dict) -> str | None:
+            nonlocal last_attempt_partial
+            last_attempt_partial = row is not db_row
             return save_response(
                 supabase_admin, row, baseline=baseline, token=submission_id,
                 storage_path=storage_path, expected_revision=expected_revision,
             )
 
-        # Persist with full-row → core-row fallback → FAIL LOUD if both fail.
-        # Extracted to a module-level helper so the exact branch semantics are
-        # unit-testable (P0-2). Same upsert + retry mechanism as before.
+        # Persist with full-row → (single retry on transient/timeout) → core-row fallback → FAIL LOUD.
         def _persist() -> tuple[str, bool]:
             nonlocal grade_saved
-            response_id, partial = _persist_response_with_fallback(
-                db_row, _CORE_COLUMNS, _upsert_response,
+            saved = _persist_response_with_fallback(
+                db_row, core_columns, _upsert_response,
                 session_id=session_id, question_id=question_id,
             )
             grade_saved = bool(grading)
-            return response_id, partial
+            return saved
 
-        response_id, partial = await _to_thread_until_done(_persist)
+        try:
+            response_id, partial = await _to_thread_until_done(_persist)
+        except SubmissionReplay as replay:
+            recovered = await asyncio.to_thread(
+                _recover_own_submission_replay,
+                supabase_admin,
+                replay=replay,
+                planned_response_id=planned_response_id,
+                write_id=write_id,
+                storage_path=storage_path,
+            )
+            if not recovered:
+                raise
+            response_id, partial = replay.response_id, last_attempt_partial
+            grade_saved = bool(grading)   # this request's own row landed; only the reply was lost
 
         # Đường lùi core-row BỎ mọi cột ngoài `_CORE_COLUMNS`, kể cả hai lệnh
         # xoá `final_*` vừa đặt ở nhánh chấm hỏng. Ghi âm lại một câu từng chấm
@@ -1903,27 +1936,101 @@ _PRONUNCIATION_CLEAR_COLUMNS = (
 )
 
 
+_TRANSIENT_PGRST_CODES = frozenset({"PGRST000", "PGRST001", "PGRST002", "PGRST003"})
+_TRANSIENT_PG_EXACT_CODES = frozenset({"40001", "40P01"})
+_TRANSIENT_PG_PREFIXES = ("08", "53", "57")
+
+
+def _classify_persist_error(exc: Exception) -> str:
+    """Classify a full-row response persist error for retry vs core fallback (1169 / D-1527).
+
+    Returns:
+      - ``"timeout"``   : httpx timeout (retry full row once immediately, then 500 — no core fallback)
+      - ``"transient"`` : httpx transport/connect error, HTTP 5xx without a Postgres SQLSTATE code,
+                          PGRST000..PGRST003, SQLSTATE class 08/53/57, or 40001/40P01
+      - ``"other"``     : schema mismatch (42703/PGRST204), type/constraint error, empty return,
+                          or unrecognized error (fall back to core columns immediately)
+    """
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(exc, httpx.TransportError):
+        return "transient"
+    code_raw = getattr(exc, "code", None)
+    code = str(code_raw).strip().upper() if code_raw is not None else ""
+    if code in _TRANSIENT_PGRST_CODES or code in _TRANSIENT_PG_EXACT_CODES:
+        return "transient"
+    if any(code.startswith(prefix) for prefix in _TRANSIENT_PG_PREFIXES):
+        return "transient"
+    if code.isdigit() and 500 <= int(code) <= 599:
+        return "transient"
+    status_code = getattr(exc, "status_code", None)
+    if isinstance(status_code, int) and 500 <= status_code <= 599 and not code:
+        return "transient"
+    if isinstance(exc, httpx.HTTPStatusError) and 500 <= exc.response.status_code <= 599:
+        return "transient"
+    return "other"
+
+
+_WRITE_ID_KEY = "_write_id"
+
+
+def _recover_own_submission_replay(
+    db,
+    *,
+    replay: SubmissionReplay,
+    planned_response_id: str | None,
+    write_id: str | None,
+    storage_path: str,
+) -> bool:
+    """Return True iff the row behind ``replay`` was written by THIS request (1169 / D-1527).
+
+    Equal feedback is not proof: two requests for one recording can produce the
+    same text. The row must still hold this recording, plus this request's own
+    id (INSERT) or mark (UPDATE). Anything else stays a receipt-only replay.
+    """
+    try:
+        rows = (
+            db.table("responses")
+            .select("id, feedback, audio_storage_path")
+            .eq("id", replay.response_id)
+            .limit(1)
+            .execute()
+        ).data or []
+    except Exception:  # noqa: BLE001 — unreadable row must stay a replay
+        return False
+    if not rows or rows[0].get("audio_storage_path") != storage_path:
+        return False   # gone, or a newer take replaced this recording
+    row = rows[0]
+    if planned_response_id:
+        return str(row.get("id") or "") == planned_response_id
+    feedback = row.get("feedback")
+    if isinstance(feedback, str):
+        try:
+            feedback = json.loads(feedback)
+        except ValueError:
+            return False
+    return bool(write_id and isinstance(feedback, dict) and feedback.get(_WRITE_ID_KEY) == write_id)
+
+
 def _persist_response_with_fallback(db_row, core_columns, upsert_fn, *,
                                     session_id, question_id):
-    """Save the response row with full-row → core-row fallback (P0-2).
+    """Save the response row with full-row → (retry on transient/timeout) → core-row fallback.
 
     Returns ``(response_id, partial)``:
       • full row saved      → (id, False)
       • only core row saved → (id, True)   ← full metadata lost; caller flags partial
-      • BOTH inserts failed → raise HTTPException(500, response_persist_failed)
+      • timeout twice       → raise HTTPException(500, response_persist_failed) (2 writes total)
+      • BOTH paths failed   → raise HTTPException(500, response_persist_failed)
 
-    Failing loud is the whole point: the old code logged and returned 200/None,
-    so the grade was silently lost and PATCH /complete then saw 0 responses → 422.
+    Never sleeps — this helper runs directly on the request path / event loop.
     ``upsert_fn`` is injected so the exact branch semantics are unit-testable.
     """
+    first_kind: str | None = None
+    first_exc: Exception | None = None
     try:
         rid = upsert_fn(db_row)
         if not rid:
-            # Mục 4 (B2): a save that yields no row id is NOT a success. Returning
-            # it would drop downstream grammar-rec/vocab persistence and let
-            # PATCH /complete see a "saved" response with a null id. Treat it as a
-            # failure → core-row fallback (which re-reads and recovers the id if
-            # the row actually persisted, else fails loud).
+            # Mục 4 (B2): a save that yields no row id is NOT a success.
             raise ValueError("response upsert returned no row id (empty insert representation)")
         return rid, False
     except (SubmissionReplay, HTTPException):
@@ -1931,28 +2038,67 @@ def _persist_response_with_fallback(db_row, core_columns, upsert_fn, *,
     except Exception as e:
         if is_active_player_expired_error(e):
             raise HTTPException(410, ACTIVE_PLAYER_EXPIRED_DETAIL) from e
-        logger.warning("[grading] DB save failed with full row (%s) — retrying with core columns only", e)
-        core_row = {k: v for k, v in db_row.items() if k in core_columns}
+        first_exc = e
+        first_kind = _classify_persist_error(e)
+
+    if first_kind in ("timeout", "transient"):
+        logger.warning(
+            "[grading] DB save failed with full row (kind=%s: %s) — retrying full row once",
+            first_kind, first_exc,
+        )
         try:
-            rid = upsert_fn(core_row)
+            rid = upsert_fn(db_row)
             if not rid:
-                raise ValueError("core-row response upsert returned no row id")
-            # observability (Part D #2) — greppable metric; aggregate by tag.
-            logger.warning("[grading][metric] response_persist_partial=1 session=%s question=%s — core row only, full metadata lost; run migrations 006/007/008",
-                           session_id, question_id)
-            return rid, True
+                raise ValueError("response upsert returned no row id (empty insert representation)")
+            return rid, False
         except (SubmissionReplay, HTTPException):
             raise
-        except Exception as e2:
-            if is_active_player_expired_error(e2):
-                raise HTTPException(410, ACTIVE_PLAYER_EXPIRED_DETAIL) from e2
-            logger.error("[grading][metric] response_persist_failed=1 session=%s question=%s: %s",
-                         session_id, question_id, e2, exc_info=True)
-            raise HTTPException(
-                status_code=500,
-                detail={"error_code": "response_persist_failed",
-                        "message": "Lỗi lưu phản hồi, vui lòng thử lại."},
-            ) from e2
+        except Exception as retry_exc:
+            if is_active_player_expired_error(retry_exc):
+                raise HTTPException(410, ACTIVE_PLAYER_EXPIRED_DETAIL) from retry_exc
+            if first_kind == "timeout":
+                logger.error(
+                    "[grading][metric] response_persist_failed=1 session=%s question=%s error_kind=%s: %s",
+                    session_id, question_id, first_kind, retry_exc, exc_info=True,
+                )
+                raise HTTPException(
+                    status_code=500,
+                    detail={"error_code": "response_persist_failed",
+                            "message": "Lỗi lưu phản hồi, vui lòng thử lại."},
+                ) from retry_exc
+            first_exc = retry_exc
+            first_kind = _classify_persist_error(retry_exc)
+
+    logger.warning(
+        "[grading] DB save failed with full row (kind=%s: %s) — retrying with core columns only",
+        first_kind, first_exc,
+    )
+    core_row = {k: v for k, v in db_row.items() if k in core_columns}
+    try:
+        rid = upsert_fn(core_row)
+        if not rid:
+            raise ValueError("core-row response upsert returned no row id")
+        # observability (Part D #2) — greppable metric; aggregate by tag.
+        logger.warning(
+            "[grading][metric] response_persist_partial=1 session=%s question=%s error_kind=%s "
+            "— core row only, full metadata lost; run migrations 006/007/008",
+            session_id, question_id, first_kind,
+        )
+        return rid, True
+    except (SubmissionReplay, HTTPException):
+        raise
+    except Exception as e2:
+        if is_active_player_expired_error(e2):
+            raise HTTPException(410, ACTIVE_PLAYER_EXPIRED_DETAIL) from e2
+        logger.error(
+            "[grading][metric] response_persist_failed=1 session=%s question=%s error_kind=%s: %s",
+            session_id, question_id, first_kind, e2, exc_info=True,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail={"error_code": "response_persist_failed",
+                    "message": "Lỗi lưu phản hồi, vui lòng thử lại."},
+        ) from e2
 
 
 def _build_response_payload(is_practice, *, response_id, partial, transcript,

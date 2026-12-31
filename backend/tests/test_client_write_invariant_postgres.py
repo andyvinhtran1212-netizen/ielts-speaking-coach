@@ -480,7 +480,22 @@ def _pre_320_history() -> str:
                       "SET search_path = public, pg_temp;",
                       (MIGRATIONS / "198_class_action_log.sql").read_text(encoding="utf-8"),
                       (MIGRATIONS / "116_writing_grade_ratings.sql").read_text(encoding="utf-8"),
-                      _trial_evidence_shape()))
+                      # 538 replaces 224's terminal guard and refuses to run without it.
+                      m326._function(
+                          (MIGRATIONS / "224_active_player_resume_ttl.sql").read_text(encoding="utf-8"),
+                          "fn_guard_active_player_terminal_mutation"),
+                      _public_practice_shape(), _trial_evidence_shape()))
+
+
+def _public_practice_shape() -> str:
+    """306's catalogue check, verbatim with its grants: 536 replaces it and refuses to create it."""
+    body = re.search(r"CREATE OR REPLACE FUNCTION public.fn_mock_public_practice_allowed\(.*?^END \$\$;",
+                     (MIGRATIONS / "306_mock_paper_policy_and_admission.sql").read_text(encoding="utf-8"),
+                     re.S | re.M)[0]
+    return body + """
+        REVOKE ALL ON FUNCTION public.fn_mock_public_practice_allowed(text, uuid) FROM PUBLIC, anon, authenticated;
+        GRANT EXECUTE ON FUNCTION public.fn_mock_public_practice_allowed(text, uuid) TO service_role;
+    """
 
 
 def _trial_evidence_shape() -> str:

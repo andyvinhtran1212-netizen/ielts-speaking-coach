@@ -65,10 +65,11 @@ export function normalizeTipDelete(raw, id) {
 export function normalizeTipImport(raw) {
   const row = objectOf(raw); const parsed = objectOf(row?.parsed_data); const errors = Array.isArray(row?.validation_errors) ? row.validation_errors.map((value) => objectOf(value)).filter(Boolean).map((value) => ({ field: textOf(value.field) || 'file', message: textOf(value.message) || 'Lỗi không xác định' })) : null;
   if (!row || !errors || typeof row.dry_run !== 'boolean') return null;
+  const warnings = Array.isArray(row.warnings) ? row.warnings.map((value) => textOf(value)).filter(Boolean) : [];
   const preview = parsed ? { contentType: textOf(parsed.content_type), title: textOf(parsed.title), slug: textOf(parsed.slug), taskType: textOf(parsed.task_type), category: optionalText(parsed.category), published: Boolean(parsed.published), displayOrder: Number(parsed.display_order) || 0, typeData: objectOf(parsed.type_data) || {}, bodyMarkdown: textOf(parsed.body_markdown) } : null;
   const committedId = optionalText(row.committed_id); const action = optionalText(row.action);
   if (!row.dry_run && !errors.length && (!committedId || !['created', 'updated'].includes(action))) return null;
-  return { preview, errors, dryRun: row.dry_run, committedId, action };
+  return { preview, errors, warnings, dryRun: row.dry_run, committedId, action };
 }
 
 const TIP_FIELD_CHECKS = {

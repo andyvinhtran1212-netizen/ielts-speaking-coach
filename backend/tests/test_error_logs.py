@@ -99,8 +99,7 @@ class _TableQuery:
         self.in_filter: tuple[str, list] | None = None
         self.limit_n = None
         self._range = None
-        self._order_field = None
-        self._order_desc = False
+        self._orders: list[tuple[str, bool]] = []
         self._count_mode = None
         self._head = False
 
@@ -154,8 +153,7 @@ class _TableQuery:
         return self
 
     def order(self, field, desc=False):
-        self._order_field = field
-        self._order_desc = bool(desc)
+        self._orders.append((field, bool(desc)))
         return self
 
     def execute(self):
@@ -184,12 +182,8 @@ class _TableQuery:
         # select — exact count reflects ALL rows matching the filters, before
         # range/limit paging (mirrors PostgREST's Content-Range count).
         count = len(matched) if self._count_mode else None
-        if self._order_field:
-            matched = sorted(
-                matched,
-                key=lambda r: r.get(self._order_field) or "",
-                reverse=self._order_desc,
-            )
+        for field, desc in reversed(self._orders):
+            matched = sorted(matched, key=lambda r: r.get(field) or "", reverse=desc)
         if self._range is not None:
             start, end = self._range
             matched = matched[start:end + 1]

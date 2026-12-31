@@ -507,14 +507,20 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
       active_section: 'not_started',
     });
     apiPostWith.mockImplementation((path: string, body: any) => {
+      if (path.endsWith('/sittings')) return Promise.resolve({ id: 'sit-new-6', created: true });
       if (path.endsWith('/integrity')) integrityCalls.push({ path, body });
       return Promise.resolve(path.endsWith('/MOCK-NEW-W6/sittings') ? { id: 'sit-new-6', created: true } : {});
     });
 
     const createdView = render(<MockExamRunner />);
     await waitFor(() => expect(debt.retryAll).toHaveBeenCalledTimes(1));
-    // 1127: a signed-out answer must throw, never read as an opened sitting.
-    expect(apiPostWith).toHaveBeenCalledWith('/api/mock-exams/MOCK-NEW-W6/sittings', {}, undefined, { rejectUnauthorized: true });
+    // 1127 + 972: signed-out answer throws and legacy open-sitting keeps 60s timeout.
+    expect(apiPostWith).toHaveBeenCalledWith(
+      '/api/mock-exams/MOCK-NEW-W6/sittings',
+      {},
+      undefined,
+      { timeoutMs: 60_000, rejectUnauthorized: true },
+    );
     expect(integrityCalls).toHaveLength(0);
     expect(localStorage.getItem('mock-integrity:sit-new-6')).toBeNull();
     createdView.unmount();

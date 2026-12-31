@@ -219,10 +219,33 @@ def _published_error(fm: dict) -> list[dict]:
              f"published phải là true hoặc false, không đặt trong dấu nháy; nhận {value!r}."}]
 
 
+def _display_order_error(fm: dict) -> list[dict]:
+    """Reject non-integer display_order instead of silently coercing to 0 (1315)."""
+    value = fm.get("display_order")
+    if value is None:
+        return []
+    if isinstance(value, bool):
+        return [{"field": "display_order", "message":
+                 f"display_order phải là số nguyên; nhận {value!r}."}]
+    if isinstance(value, int):
+        return []
+    if isinstance(value, str):
+        if re.fullmatch(r"-?\d+", value.strip()):
+            return []
+    return [{"field": "display_order", "message":
+             f"display_order phải là số nguyên; nhận {value!r}."}]
+
+
 def parse_markdown_with_frontmatter(text: str) -> ParsedContent:
     """Split frontmatter + body, then route type-specific keys into
     type_data. Raises FrontmatterError when no frontmatter block exists."""
     fm, body = _split_frontmatter(text)
+
+    # `display_order: ""` means "left blank", like a bare `display_order:`. Settled
+    # here so preview, update payload and coercion cannot read it as an explicit 0.
+    order = fm.get("display_order")
+    if isinstance(order, str) and not order.strip():
+        fm["display_order"] = None
 
     type_data = {k: fm[k] for k in _TYPE_KEYS if k in fm}
 
@@ -249,6 +272,7 @@ def validate_content(p: ParsedContent) -> list[dict]:
 
     # ── Common fields ──
     errors.extend(_published_error(p.raw_frontmatter))
+    errors.extend(_display_order_error(p.raw_frontmatter))
     if p.content_type not in CONTENT_TYPES:
         err("content_type", f"Phải là một trong: {', '.join(CONTENT_TYPES)}.")
     if not p.title or len(p.title) < 2:
@@ -292,21 +316,29 @@ def validate_content(p: ParsedContent) -> list[dict]:
     return errors
 
 
-def build_db_payload(p: ParsedContent, slug: str) -> dict:
+def build_db_payload(p: ParsedContent, slug: str, *, existing: bool = False) -> dict:
     """Map a validated ParsedContent to a writing_tips row payload.
-    `created_by` is stamped by the router on INSERT only (preserved on
-    update)."""
-    return {
+
+    `created_by` is stamped by the router on INSERT only (preserved on update).
+    When updating an existing slug (1315, D-1742), omitting or leaving
+    `published` / `display_order` blank drops the key from the UPDATE payload so
+    the DB keeps its live value instead of hiding the tip or resetting order.
+    Explicit `false` and `0` are still written.
+    """
+    payload = {
         "content_type":  p.content_type,
         "title":         p.title,
         "slug":          slug,
         "task_type":     p.task_type,
         "category":      p.category,
-        "published":     p.published,
-        "display_order": p.display_order,
         "body_markdown": p.body_markdown,
         "type_data":     p.type_data,
     }
+    if not existing or p.raw_frontmatter.get("published") is not None:
+        payload["published"] = p.published
+    if not existing or p.raw_frontmatter.get("display_order") is not None:
+        payload["display_order"] = p.display_order
+    return payload
 
 
 # ── Sprint 20.1/20.3 — Reading-module passage import (L1 + L2) ───────
@@ -1117,13 +1149,17 @@ def build_reading_question_payloads(questions: list, passage_id: str) -> list[di
     return rows
 
 
-def build_reading_passage_payload(p: ParsedReadingPassage, slug: str) -> dict:
+def build_reading_passage_payload(p: ParsedReadingPassage, slug: str, *, existing: bool = False) -> dict:
     """Map a validated passage to a reading_passages row payload. library is
     DERIVED from content_type (Sprint 20.3 generalisation): L1 → 'l1_vocab',
     L2 → 'l2_skill'. The `published` bool maps to the status enum. skill_focus
     is persisted for L2 (the schema CHECK in mig 086 allows it for L1/L3 too
     but the column is L2-meaningful). `created_by` is stamped by the router on
-    INSERT only."""
+    INSERT only.
+
+    When updating an existing slug (1315 PR 2, D-1742), omitting or leaving
+    `published` blank drops `status` from the UPDATE payload so the live status
+    is preserved; explicit `false` still writes `'draft'`."""
     payload = {
         "library":           p.library,
         "slug":              slug,
@@ -1140,8 +1176,9 @@ def build_reading_passage_payload(p: ParsedReadingPassage, slug: str) -> dict:
         "skill_focus":       p.skill_focus,
         "word_count":        p.word_count,
         "estimated_minutes": p.estimated_minutes,
-        "status":            "published" if p.published else "draft",
     }
+    if not existing or (getattr(p, "raw_frontmatter", None) or {}).get("published") is not None:
+        payload["status"] = "published" if p.published else "draft"
     # Full Vietnamese translation + grammar_focus live in the metadata JSONB (no
     # schema change — reading_passages.metadata is the catch-all, Pattern #15).
     # Built as ONE dict so a passage carrying BOTH doesn't clobber the other;
@@ -1319,6 +1356,345 @@ def _effective_reading_totals(p: ParsedReadingTest) -> tuple[int, int]:
     return total_questions, time_limit_minutes
 
 
+READING_WORD_LIMIT_TYPES = frozenset({
+    "sentence_completion", "summary_completion", "notes_completion",
+    "table_completion", "form_completion", "flow_chart_completion",
+    "diagram_label_completion", "short_answer",
+})
+_SINGLE_PARAGRAPH_LETTER_RE = re.compile(r"\W*([A-Za-z])\W*")
+_SUSPECT_MULTI_VARIANT_RE = re.compile(r"[;_]|,\s|\bor\b|hoặc", re.IGNORECASE)
+_NUMERIC_SLASH_RE = re.compile(r"^\d+(?:/\d+)+$")
+_CHOOSE_COUNT_RE = re.compile(r"\b(TWO|THREE)\b", re.IGNORECASE)
+_MULTI_VARIANT_HINT = (
+    "có vẻ chứa nhiều cách viết. Ngăn các cách viết bằng dấu gạch chéo có "
+    "khoảng trắng hai bên (ví dụ '30 / thirty')."
+)
+
+
+def _extract_reading_answer_forms(q: dict) -> tuple[Any, list[str]]:
+    raw = q.get("answer")
+    if isinstance(raw, dict):
+        primary = raw.get("answer")
+        alts = raw.get("alternatives") or q.get("alternatives") or []
+    else:
+        primary = raw
+        alts = q.get("alternatives") or []
+    # Runs before validate_reading_test: a scalar here (``alternatives: 30``) is
+    # reported by the validator, so it must not raise first.
+    if not isinstance(alts, list):
+        alts = []
+    forms: list[str] = []
+    if isinstance(primary, list):
+        forms.extend(str(item) for item in primary if item is not None)
+    elif primary is not None:
+        forms.append(str(primary))
+    forms.extend(str(item) for item in alts if item is not None)
+    return primary, forms
+
+
+def _option_list(q: dict) -> dict:
+    options = q.get("options")
+    return {"options": options if isinstance(options, list) else []}
+
+
+def _has_non_numeric_tight_slash(text: str) -> bool:
+    for token in text.split():
+        if "/" not in token or len(token) == 1:
+            continue
+        cleaned = token.strip(".,;:!?()[]")
+        if "/" in cleaned and not _NUMERIC_SLASH_RE.fullmatch(cleaned):
+            return True
+    return False
+
+
+_DEFAULT_PARAGRAPH_LABELS = ("A", "B", "C", "D", "E", "F", "G", "H")
+
+
+def _extract_choice_letters(raw: Any, *, allow_option_dicts: bool = False) -> list[str] | None:
+    """Return uppercased labels if ``raw`` is a non-empty list of labels."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    out: list[str] = []
+    for item in raw:
+        if isinstance(item, str):
+            val = item.strip()
+        elif allow_option_dicts and isinstance(item, dict):
+            raw_val = item.get("label") if item.get("label") is not None else item.get("text")
+            val = raw_val.strip() if isinstance(raw_val, str) else ""
+        else:
+            return None
+        if not val:
+            return None
+        out.append(val.upper())
+    return out
+
+
+def _matching_info_has_authored_labels(q: dict) -> bool:
+    """True when any label/options key is explicitly present (even empty/malformed)."""
+    if "paragraph_labels" in q or "options" in q:
+        return True
+    tpl = q.get("template")
+    return isinstance(tpl, dict) and "paragraph_labels" in tpl
+
+
+def _effective_matching_info_labels(q: dict) -> list[str] | None:
+    """Exam-room precedence: paragraph_labels -> template.paragraph_labels -> options -> A–H."""
+    if "paragraph_labels" in q:
+        return _extract_choice_letters(q["paragraph_labels"])
+    tpl = q.get("template")
+    if isinstance(tpl, dict) and "paragraph_labels" in tpl:
+        return _extract_choice_letters(tpl["paragraph_labels"])
+    if "options" in q:
+        return _extract_choice_letters(q["options"], allow_option_dicts=True)
+    return list(_DEFAULT_PARAGRAPH_LABELS)
+
+
+def _format_q_num_ranges(q_nums: list[int]) -> str:
+    ordered = sorted(set(q_nums))
+    if not ordered:
+        return ""
+    parts: list[str] = []
+    start = prev = ordered[0]
+    for n in ordered[1:]:
+        if n == prev + 1:
+            prev = n
+        else:
+            parts.append(f"{start}" if start == prev else f"{start}–{prev}")
+            start = prev = n
+    parts.append(f"{start}" if start == prev else f"{start}–{prev}")
+    return ", ".join(parts)
+
+
+def fill_matching_info_paragraph_labels(passages: list) -> list[str]:
+    """Fill missing ``paragraph_labels`` on ``matching_information`` from passage bodies (Mục 1297).
+
+    Reuses ``passage_paragraph_previews`` (from 1281). Only fills when:
+      1. The passage has a consecutive run starting at ``'A'``.
+      2. The question has NONE of ``paragraph_labels``, ``template.paragraph_labels``,
+         or ``options`` present (empty/null/wrong-type keys stay untouched for validation).
+      3. Every accepted answer form of every candidate question in that passage is
+         a valid single letter inside that run (non-string/malformed answers abort safely).
+    Returns human-readable import notes naming the derived range per passage.
+    """
+    from services.mock_review_context import passage_paragraph_previews
+
+    if not isinstance(passages, list):
+        return []
+    notes: list[str] = []
+    for pas in passages:
+        if not isinstance(pas, dict):
+            continue
+        qs = pas.get("questions")
+        if not isinstance(qs, list):
+            continue
+        previews = passage_paragraph_previews(pas.get("body_markdown"))
+        if not previews or previews[0]["label"] != "A":
+            continue
+        labels = [row["label"] for row in previews]
+        label_set = set(labels)
+        candidates = [
+            q for q in qs
+            if isinstance(q, dict)
+            and q.get("question_type") == "matching_information"
+            and not _matching_info_has_authored_labels(q)
+        ]
+        if not candidates:
+            continue
+        safe = True
+        for q in candidates:
+            raw_ans = q.get("answer")
+            if isinstance(raw_ans, dict):
+                raw_primary = raw_ans.get("answer")
+                raw_alts = raw_ans.get("alternatives")
+                if not raw_alts:
+                    q_alts = q.get("alternatives")
+                    if raw_alts is not None and not isinstance(raw_alts, list):
+                        safe = False
+                        break
+                    raw_alts = q_alts
+            else:
+                raw_primary = raw_ans
+                raw_alts = q.get("alternatives")
+            if raw_primary is None:
+                safe = False
+                break
+            if raw_alts is not None and not isinstance(raw_alts, list):
+                safe = False
+                break
+            _primary, forms = _extract_reading_answer_forms(q)
+            if isinstance(raw_primary, list):
+                check_raw = raw_primary + (raw_alts or [])
+            else:
+                check_raw = [raw_primary] + (raw_alts or [])
+            if any(not isinstance(item, str) for item in check_raw):
+                safe = False
+                break
+            if not forms:
+                safe = False
+                break
+            for raw_form in forms:
+                shown = raw_form.strip()
+                m = _SINGLE_PARAGRAPH_LETTER_RE.fullmatch(shown)
+                if not m or m.group(1).upper() not in label_set:
+                    safe = False
+                    break
+            if not safe:
+                break
+        if not safe:
+            continue
+        q_nums: list[int] = []
+        for q in candidates:
+            q["paragraph_labels"] = list(labels)
+            qn = q.get("q_num")
+            if isinstance(qn, int) and not isinstance(qn, bool):
+                q_nums.append(qn)
+        if q_nums:
+            span = _format_q_num_ranges(q_nums)
+            notes.append(f"Câu {span}: phòng thi sẽ cho chọn {labels[0]} đến {labels[-1]}, đọc từ thân bài.")
+    return notes
+
+
+def reading_test_key_warnings(passages: list) -> list[str]:
+    """Non-blocking answer-key warnings shared by prose-bundle and YAML imports (Mục 1281 + 1297).
+
+    Checks:
+      1. Matching Information keys are single letters present in the effective
+         exam-room choice list (``paragraph_labels`` -> ``template.paragraph_labels``
+         -> ``options`` -> default A–H) and exist in the passage's consecutive
+         labelled paragraphs when using the default list.
+      2. Word-limit completion answers do not appear to pack multiple variants
+         using commas/semicolons/underscores/or/hoặc or non-numeric tight slashes.
+      3. Choose TWO/THREE groups (both ``mcq_multi`` lists and grouped
+         ``mcq_single`` rows using the grader's grouping rule) do not repeat
+         the same answer letter.
+    """
+    from services.mock_review_context import passage_paragraph_previews
+    from services.reading_test_grader import _option_fingerprint
+
+    if not isinstance(passages, list):
+        return []
+    warnings: list[str] = []
+    for pas in passages:
+        if not isinstance(pas, dict):
+            continue
+        qs = pas.get("questions")
+        if not isinstance(qs, list):
+            continue
+        previews = passage_paragraph_previews(pas.get("body_markdown"))
+        passage_letters = {row["label"] for row in previews} if previews else None
+        ordered = sorted(
+            (q for q in qs if isinstance(q, dict) and isinstance(q.get("q_num"), int)),
+            key=lambda item: item["q_num"],
+        )
+        for q in ordered:
+            q_num = q["q_num"]
+            qtype = q.get("question_type")
+            primary, forms = _extract_reading_answer_forms(q)
+            if qtype == "matching_information":
+                effective = _effective_matching_info_labels(q)
+                effective_set = set(effective) if effective is not None else None
+                for raw_form in forms:
+                    shown = raw_form.strip()
+                    if not shown:
+                        continue
+                    m = _SINGLE_PARAGRAPH_LETTER_RE.fullmatch(shown)
+                    if not m:
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' không phải một chữ cái, "
+                            "học viên chỉ chọn được một chữ cái nên sẽ sai hết."
+                        )
+                        continue
+                    letter = m.group(1).upper()
+                    if effective is None:
+                        continue
+                    if letter not in effective_set:
+                        if effective == list(_DEFAULT_PARAGRAPH_LABELS):
+                            warnings.append(
+                                f"Câu {q_num}: đáp án '{shown}' không hợp lệ — "
+                                "phòng thi chỉ cho chọn A đến H."
+                            )
+                        else:
+                            warnings.append(
+                                f"Câu {q_num}: đáp án '{shown}' không hợp lệ — "
+                                f"phòng thi chỉ cho chọn {effective[0]} đến {effective[-1]}."
+                            )
+                    elif passage_letters is not None and letter not in passage_letters:
+                        allowed = ", ".join(sorted(passage_letters))
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' không có đoạn '{letter}' "
+                            f"trong bài (chỉ có {allowed})."
+                        )
+            elif qtype in READING_WORD_LIMIT_TYPES:
+                for raw_form in forms:
+                    shown = raw_form.strip()
+                    if not shown:
+                        continue
+                    if _SUSPECT_MULTI_VARIANT_RE.search(shown):
+                        warnings.append(f"Câu {q_num}: đáp án '{shown}' {_MULTI_VARIANT_HINT}")
+                    elif _has_non_numeric_tight_slash(shown):
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' có dấu gạch chéo viết liền "
+                            "(có vẻ gộp nhiều cách viết) — nên viết dấu gạch chéo có "
+                            "khoảng trắng hai bên (ví dụ '30 / thirty')."
+                        )
+            elif qtype == "mcq_multi":
+                # Mục 1281 (Điều 6): skip mcq_multi where each row holds the full letter set.
+                continue
+
+        # Grouped mcq_single Choose TWO/THREE (consecutive rows, same prompt & options,
+        # sliced into groups of size `choose`; check duplicates inside each group only).
+        idx = 0
+        while idx < len(ordered):
+            first = ordered[idx]
+            prompt = str(first.get("prompt") or "").strip()
+            match = _CHOOSE_COUNT_RE.search(prompt)
+            choose = 2 if match and match.group(1).upper() == "TWO" else (
+                3 if match and match.group(1).upper() == "THREE" else 0
+            )
+            if first.get("question_type") != "mcq_single" or not choose:
+                idx += 1
+                continue
+            first_opts = _option_fingerprint(_option_list(first))
+            end = idx + 1
+            while end < len(ordered):
+                cur = ordered[end]
+                prev = ordered[end - 1]
+                cur_opts = _option_fingerprint(_option_list(cur))
+                if (
+                    cur.get("question_type") != "mcq_single"
+                    or str(cur.get("prompt") or "").strip() != prompt
+                    or cur_opts != first_opts
+                    or cur["q_num"] != prev["q_num"] + 1
+                ):
+                    break
+                end += 1
+            run = ordered[idx:end]
+            full_len = (len(run) // choose) * choose
+            for start in range(0, full_len, choose):
+                candidate = run[start : start + choose]
+                seen_group: set[str] = set()
+                dup_letters: list[str] = []
+                for item in candidate:
+                    primary, _forms = _extract_reading_answer_forms(item)
+                    text = str(primary).strip() if primary is not None else ""
+                    lm = _SINGLE_PARAGRAPH_LETTER_RE.fullmatch(text) if text else None
+                    if not lm:
+                        continue
+                    key = lm.group(1).upper()
+                    if key in seen_group and key not in dup_letters:
+                        dup_letters.append(key)
+                    seen_group.add(key)
+                if dup_letters:
+                    label = ", ".join(str(item["q_num"]) for item in candidate)
+                    word = "TWO" if choose == 2 else "THREE"
+                    warnings.append(
+                        f"Câu {label}: nhóm Choose {word} bị trùng đáp án "
+                        f"({', '.join(dup_letters)}) — học viên chọn đúng vẫn không đủ điểm."
+                    )
+            idx = end
+    return warnings
+
+
 def parse_reading_test(text: str) -> ParsedReadingTest:
     """Parse an L3 full-test markdown file (YAML-only frontmatter). The body of
     the .md is unused for L3 — all test data lives in frontmatter."""
@@ -1335,6 +1711,8 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         if raw_time_limit is not None
         else default_reading_time_limit_minutes(effective_total)
     )
+    warnings = fill_matching_info_paragraph_labels(passages)
+    warnings.extend(reading_test_key_warnings(passages))
     return ParsedReadingTest(
         content_type       = _as_str(fm.get("content_type")),
         test_id            = _as_str(fm.get("test_id")),
@@ -1348,6 +1726,7 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         passages           = passages,
         raw_frontmatter    = fm,
         written_frontmatter = written_frontmatter(text),
+        warnings           = warnings,
         time_limit_minutes_explicit = raw_time_limit is not None,
     )
 

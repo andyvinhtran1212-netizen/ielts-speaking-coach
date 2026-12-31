@@ -11,6 +11,7 @@ import { normalizeScopedRepeatErrorsPayload } from '@/lib/admin-class-detail-mod
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import {
   ASSIGNMENT_COPY,
   AUTH_SETTLE_TIMEOUT_MS,
@@ -145,6 +146,7 @@ export function InstructorDashboard() {
   const accountRef = useRef(accountKey);
   accountRef.current = accountKey;
   const mainRef = useRef<HTMLElement>(null);
+  const stickyTopRef = useRef<HTMLDivElement>(null);
   // FR-014: an inactive 403 after load replaces the workspace (typed text is kept).
   const { inactive, drafts, deny, reset: resetInactive } = useInstructorInactiveGuard(mainRef);
 
@@ -411,9 +413,17 @@ export function InstructorDashboard() {
     // BL-19: the form is noValidate, so these app messages replace the browser's own bubble.
     const missing = (field: string, message: string) => {
       setBanner({ tone: 'danger', message });
-      (form.elements.namedItem(field) as HTMLElement | null)?.focus();
+      const control = form.elements.namedItem(field) as HTMLElement | null;
+      control?.focus();
+      // focus() does not scroll a field that is on screen but under the sticky header and its error strip.
+      requestAnimationFrame(() => {
+        const hidden = (stickyTopRef.current?.getBoundingClientRect().bottom ?? 0) - ((control?.closest('label') ?? control)?.getBoundingClientRect().top ?? Infinity);
+        if (hidden > 0) window.scrollBy({ top: -(hidden + 8) });
+      });
     };
     if (!promptId) return missing('prompt_id', 'Chưa chọn đề bài.');
+    const yearError = checkDueDateYear(deadlineValue);
+    if (yearError) return missing('deadline', yearError);
     const promptTitle = data.prompts.find((prompt) => prompt.id === promptId)?.title || '';
     // W-06: re-giving is allowed (ALLOW + WARN) but must be a deliberate choice.
     const confirmRegive = async (existing: unknown) => !existing || askConfirm(duplicateGiveConfirmMessage(existing, promptTitle, target as 'cohort' | 'student'));
@@ -571,18 +581,35 @@ export function InstructorDashboard() {
 
   return (
     <>
-      <header className="ins-top">
-        <a href="/home" className="ins-brand">Aver<span>.</span>Learning</a>
-        <span className="ins-role">Giảng viên</span>
-        {/* Beside the brand, not in the actions row: at 360px that row holds four items (PC-J580). */}
-        <QuickSearchButton className="ins-top__search" />
-        <div className="ins-top__actions">
-          <a href="/home">← Về trang học</a>
-          <button type="button" onClick={() => void refresh()} disabled={!!pending}>{pending === 'refresh' ? 'Đang tải…' : 'Làm mới'}</button>
-          <button type="button" onClick={() => void signOut()}>Đăng xuất</button>
-          <ThemeToggleButton />
-        </div>
-      </header>
+      <div className="ins-sticky-top" ref={stickyTopRef}>
+        <header className="ins-top">
+          <a href="/home" className="ins-brand">Aver<span>.</span>Learning</a>
+          <span className="ins-role">Giảng viên</span>
+          {/* Beside the brand, not in the actions row: at 360px that row holds four items (PC-J580). */}
+          <QuickSearchButton className="ins-top__search" />
+          <div className="ins-top__actions">
+            <a href="/home">← Về trang học</a>
+            <button type="button" onClick={() => void refresh()} disabled={!!pending}>{pending === 'refresh' ? 'Đang tải…' : 'Làm mới'}</button>
+            <button type="button" onClick={() => void signOut()}>Đăng xuất</button>
+            <ThemeToggleButton />
+          </div>
+        </header>
+        {banner && banner.tone === 'danger' && (
+          <div className="ins-banner is-danger is-sticky-error" role="alert">
+            <span>{banner.message}</span>
+            <button type="button" onClick={() => setBanner(null)}>Đóng</button>
+          </div>
+        )}
+        {loadError && (
+          <div className="ins-banner is-danger is-sticky-error" role="alert">
+            <span>Không thể làm mới; đang giữ snapshot trước đó. {loadError}</span>
+            <div className="ins-banner__actions">
+              <button type="button" onClick={() => void refresh()}>Thử lại</button>
+              <button type="button" onClick={() => setLoadError(null)}>Đóng</button>
+            </div>
+          </div>
+        )}
+      </div>
 
       <nav className="ins-tabs" aria-label="Không gian giảng viên">
         {([['roster', 'Học viên'], ['classes', 'Lớp & Mã'], ['assign', 'Giao bài'], ['grade', 'Chấm bài']] as const).map(([key, label]) => (
@@ -592,8 +619,7 @@ export function InstructorDashboard() {
 
       <main className="ins-main" ref={mainRef}>
         {asInstructor && <aside className="ins-banner is-warning"><span>Đang xem như giảng viên <code>{asInstructor}</code>. Mỗi request được backend ghi audit.</span><a href="/admin/instructors">Thoát impersonation</a></aside>}
-        {banner && <div className={`ins-banner is-${banner.tone}`} role={banner.tone === 'danger' ? 'alert' : 'status'}>{banner.message}</div>}
-        {loadError && <div className="ins-banner is-danger" role="alert"><span>Không thể làm mới; đang giữ snapshot trước đó. {loadError}</span><button type="button" onClick={() => void refresh()}>Thử lại</button></div>}
+        {banner && banner.tone !== 'danger' && <div className={`ins-banner is-${banner.tone}`} role="status">{banner.message}</div>}
 
         {tab === 'roster' && <section aria-labelledby="roster-title">
           <div className="ins-heading"><div><p>Danh sách phụ trách</p><h1 id="roster-title">Học viên của tôi</h1></div><strong>{data.students.length}</strong></div>

@@ -13,7 +13,7 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from services.learner_text_clean import strip_trap_code
 
@@ -52,11 +52,11 @@ def reviewed_content_sha256(lesson: dict[str, Any]) -> str:
     return content_sha256({key: lesson[key] for key in REVIEW_FIELDS})
 
 
-def _validate_v2_review(data: dict[str, Any]) -> None:
+def _validate_v2_review(data: dict[str, Any], read: Callable[[str], bytes]) -> None:
     expected = {f"M30-B{number:02d}" for number in range(1, 31)}
     if set(data["lessons"]) != expected:
         raise ValueError("MASTER30 v2 needs all thirty reviewed lessons")
-    review = json.loads(_read("v2-review.json"))
+    review = json.loads(read("v2-review.json"))
     if (review.get("version") != "v2" or review.get("decision") != "approved"
             or review.get("reviewer_role") != "senior_content_gate"
             or set(review.get("lessons", {})) != expected):
@@ -78,16 +78,21 @@ def _validate_v2_review(data: dict[str, Any]) -> None:
 
 @lru_cache(maxsize=8)
 def load_version(version: str = CURRENT_VERSION) -> dict[str, Any]:
+    return read_version(version, _read)
+
+
+def read_version(version: str, read: Callable[[str], bytes]) -> dict[str, Any]:
+    """Validate one package from any source; ``load_version`` is the cached live one."""
     if not _VERSION_RE.fullmatch(version):
         raise ValueError("Invalid Grammar lesson practice version")
     if version == "v3":
         from services.grammar_lesson_full_content import load_full_package
-        return load_full_package(_read, load_version("v2"))
-    data = json.loads(_read(f"{version}.json"))
+        return load_full_package(read, read_version("v2", read))
+    data = json.loads(read(f"{version}.json"))
     if data.get("version") != version or not isinstance(data.get("lessons"), dict):
         raise ValueError("Grammar lesson practice package is invalid")
     if version == "v2":
-        _validate_v2_review(data)
+        _validate_v2_review(data, read)
     all_question_ids: set[str] = set()
     for lesson_id, lesson in data["lessons"].items():
         if not _LESSON_RE.fullmatch(lesson_id):

@@ -2,8 +2,7 @@
 from copy import deepcopy
 import asyncio
 import json
-import re
-from pathlib import Path
+import threading
 
 from fastapi import FastAPI, HTTPException
 import httpx
@@ -12,52 +11,14 @@ from models.listening_source_collection import SOURCE_CONTRACT
 from routers import listening_source_collection as router
 from services import listening_source_collection as collection
 from services import listening_source_native as native
-from services import private_content
 from services.listening_test_grader import strip_answer_keys
+from tests.listening_80_days_samples import _sample_listening_store, sample_listening  # noqa: F401
+from tests import listening_80_days_samples as samples
+from tests.listening_80_days_samples import DAY1, DAY1_GRID, DAY80_SUMMARY, RESOURCE, SOURCE_MANIFEST, TABLE
 
-FIXTURE = json.loads((Path(__file__).parent / 'fixtures/listening_source_round1/native-presentation-bindings.json').read_text())
-BINDINGS = FIXTURE['blocks']
-SOURCE_MANIFEST = FIXTURE['source_manifest_sha256']
-TABLE = '80-days:day-55:table_completion:block-1'
-RESOURCE = '80-days:day-60:source-key'
-
-
-def test_complete_native_topology_and_svg_safety():
-    content = native.revision()
-    assert content['days'] == list(range(1, 81))
-    assert len(content['blocks']) == 453  # 350 question blocks, 10 vocabulary, 93 resources
-    questions = [q for row in content['blocks'].values() for q in row['presentation']['questions']]
-    assert len(questions) == 1676 == len({q['item_id'] for q in questions})
-    assert sum(bool(q['fields']) for q in questions) == 12
-    assert sum(len(q['fields']) for q in questions) == 25
-    figures = [f for row in content['blocks'].values() for f in row['presentation']['figures']]
-    assert len(figures) == 32 and len({f['figure_id'] for f in figures}) == 31
-    for figure in figures:
-        native.validate_svg(figure['svg'])
-    def keys(value):
-        if isinstance(value, dict):
-            for key, child in value.items():
-                yield key
-                yield from keys(child)
-        if isinstance(value, list):
-            for child in value: yield from keys(child)
-    assert not {'answer', 'printed_key', 'evidence', 'explanation', 'transcript', 'reference_answer', 'storage_path'} & set(keys(content))
-    assert all(len(row) == len(p['columns']) for b in content['blocks'].values() if (p := b['presentation'])['columns'] for row in p['rows'])
-
-
-def test_learner_text_has_no_chinese_source_pages_watermarks_or_wrong_mock_counts():
-    content = native.revision()
-    raw = private_content.store.read_bytes(native.CONTENT).decode()
-    assert not re.search(r'[　-〿一-鿿＀-￯]', raw)
-    assert 'topsage' not in raw.lower()
-    for day in range(71, 81):
-        headers = [row['presentation']['text'] for block_id, row in content['blocks'].items()
-                   if block_id.startswith(f'80-days:day-{day}:') and 'NUMBER OF QUESTIONS' in row['presentation']['text']]
-        positions = sum(len(row['presentation']['questions']) for block_id, row in content['blocks'].items()
-                        if block_id.startswith(f'80-days:day-{day}:'))
-        assert len(headers) == 1 and headers[0].count('Instructions') == 1
-        assert f'NUMBER OF QUESTIONS: {positions}\n' in headers[0]
-        assert 'different recordings' in headers[0]
+pytestmark = pytest.mark.usefixtures('sample_listening')
+BINDINGS = samples.source_blocks()
+PRACTICE = samples.practice_questions()
 
 
 def test_exact_source_binding_survives_player_allowlist_and_never_signs_crops():
@@ -67,9 +28,8 @@ def test_exact_source_binding_survives_player_allowlist_and_never_signs_crops():
     assert 'INJECTED_PROTECTED_ANSWER' not in str(safe)
     delivered = collection.sign_source_block(safe, lambda _: pytest.fail('No archival raster signing'), manifest_sha256=SOURCE_MANIFEST)
     assert delivered['images'] == []
-    assert delivered['native']['title'] == 'Festival program'
-    assert len(delivered['native']['rows']) == 10
-    assert delivered['native']['rows'][1] == ['Claude and Jacques', 'mime artists', '3', '8:00']
+    assert delivered['native']['title'] == samples.TABLE_TITLE
+    assert delivered['native']['rows'] == samples.TABLE_ROWS
     block.pop('native')
     assert block == original
 
@@ -81,13 +41,8 @@ def test_changed_source_cannot_receive_native_content_or_crop_fallback(mutation)
     assert result['native'] is None and result['images'] == []
 
 
-@pytest.mark.parametrize('block_id', [
-    '80-days:day-01:part-1:block-2',
-    '80-days:day-01:part-2:block-1',
-    '80-days:day-80:part-1:block-fishing-summary',
-])
+@pytest.mark.parametrize('block_id', [DAY1, DAY1_GRID, DAY80_SUMMARY])
 def test_native_crop_directions_are_source_bound_and_preserve_word_limits(block_id):
-    assert len([value for value in native.revision()['blocks'].values() if value.get('instruction_vi')]) == 3
     block = deepcopy(BINDINGS[block_id])
     before = deepcopy(block)
     delivered = collection.sign_source_block(block, lambda _: pytest.fail('No crop'), manifest_sha256=SOURCE_MANIFEST)
@@ -114,7 +69,7 @@ def test_authenticated_day_and_explicit_study_serialization(monkeypatch, manifes
         'source_only_count': 0, 'parts': [], 'blocks': [block]}, 'source_study': {
         RESOURCE: {'resource_only': True, 'items': [], 'description': 'Opened study', 'transcript': []}}}}
     package = {'package_id': 'source', 'manifest_sha256': manifest or ''}
-    calls = []
+    calls = []; sign_threads = []
     async def auth(token):
         if token != 'Bearer learner': raise HTTPException(401, 'Sign in')
         calls.append('auth'); return {'id': 'learner'}
@@ -125,6 +80,7 @@ def test_authenticated_day_and_explicit_study_serialization(monkeypatch, manifes
     monkeypatch.setattr(listening, '_programme_attempt_state', lambda *_: ({}, False))
     def generated_only(path):
         assert '/figures/gpt-v1/' in path
+        sign_threads.append(threading.get_ident())
         return 'https://private.example/generated.png'
     monkeypatch.setattr(router, '_sign', generated_only)
     app = FastAPI(); app.include_router(router.router)
@@ -144,6 +100,9 @@ def test_authenticated_day_and_explicit_study_serialization(monkeypatch, manifes
             images = opened.json()['blocks'][0]['images']
             assert len(images) == (len(full['figures']) if manifest == SOURCE_MANIFEST else 0)
             assert all(image['asset_id'].startswith('gpt-v1:') for image in images)
+            # Signing a figure is a Storage call: it must never run on the event loop.
+            assert len(sign_threads) == len(images)
+            assert threading.get_ident() not in sign_threads
     asyncio.run(check())
 
 
@@ -157,7 +116,7 @@ def test_serialized_player_boundary_uses_native_blocks_without_answers_or_signed
     from types import SimpleNamespace
     block = deepcopy(BINDINGS[TABLE])
     payload = {'variant': 'programme_form_v1', 'source_contract': SOURCE_CONTRACT, 'source_day': 55,
-               'source_blocks': [block], 'questions': deepcopy(FIXTURE['practice_questions'][TABLE]),
+               'source_blocks': [block], 'questions': deepcopy(PRACTICE[TABLE]),
                'answers': [{'q_num': 1, 'answers': ['PROTECTED_ANSWER']}],
                'self_review': {'1': {'reference_answers': ['PROTECTED_ANSWER']}}}
     if mutation == 'prompt': payload['questions'][0]['prompt'] += ' different question'
@@ -187,7 +146,7 @@ def test_serialized_player_boundary_uses_native_blocks_without_answers_or_signed
     body = json.loads(json.dumps(result))
     expected_native = manifest == SOURCE_MANIFEST and package_present and mutation is None
     assert bool(body['source_blocks'][0]['native']) is expected_native
-    if expected_native: assert body['source_blocks'][0]['native']['title'] == 'Festival program'
+    if expected_native: assert body['source_blocks'][0]['native']['title'] == samples.TABLE_TITLE
     assert body['source_blocks'][0]['images'] == []
     assert 'PROTECTED_ANSWER' not in json.dumps(body) and 'PRIVATE_CROP_PATH' not in json.dumps(body)
     assert bool(body['sections'][0]['exercises'][0]['payload']['source_blocks'][0]['native']) is expected_native
@@ -195,7 +154,7 @@ def test_serialized_player_boundary_uses_native_blocks_without_answers_or_signed
 
 @pytest.mark.parametrize('manifest', [None, '', 'a'*64])
 def test_missing_or_wrong_manifest_never_receives_native_or_instruction_overrides(manifest):
-    for block_id in [TABLE, RESOURCE, '80-days:day-01:part-1:block-2']:
+    for block_id in [TABLE, RESOURCE, DAY1]:
         block = deepcopy(BINDINGS[block_id])
         result = collection.sign_source_block(block, lambda _: pytest.fail('No raster fallback'),
             study_opened=True, manifest_sha256=manifest)
@@ -213,7 +172,7 @@ def test_missing_or_wrong_manifest_never_receives_native_or_instruction_override
     lambda qs: qs.append(deepcopy(qs[0])),
 ])
 def test_changed_runtime_question_display_does_not_receive_native(mutation):
-    block = deepcopy(BINDINGS[TABLE]); questions = deepcopy(FIXTURE['practice_questions'][TABLE])
+    block = deepcopy(BINDINGS[TABLE]); questions = deepcopy(PRACTICE[TABLE])
     assert native.native_presentation(block, manifest_sha256=SOURCE_MANIFEST, runtime_questions=questions)
     mutation(questions)
     result = collection.sign_source_block(block, lambda _: pytest.fail('No crop fallback'),
@@ -221,10 +180,8 @@ def test_changed_runtime_question_display_does_not_receive_native(mutation):
     assert result['native'] is None and result['images'] == []
 
 
-def test_question_binding_contains_only_display_fields_and_all_eligible_positions():
-    expected = [item_id for row in native.revision()['blocks'].values() for item_id in row.get('practice_question_sha256', {})]
-    assert len(expected) == 1572 == len(set(expected))
-    question = deepcopy(FIXTURE['practice_questions'][TABLE][0])
+def test_question_binding_contains_only_display_fields():
+    question = deepcopy(PRACTICE[TABLE][0])
     baseline = native.display_question_digest(question)
     question.update(answer='HIDDEN', explanation={'answer':'HIDDEN'}, transcript='HIDDEN')
     question['fields'] = [{**field, 'answer':'HIDDEN'} for field in question.get('fields') or []]

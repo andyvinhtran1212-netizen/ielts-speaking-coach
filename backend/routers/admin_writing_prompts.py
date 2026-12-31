@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 
 from database import supabase_admin
 from models.writing_feedback import PromptImageAnalysis
+from services.errors import safe_error
 from routers.admin import require_admin
 from services import writing_prompt_analysis
 from services.errors import (
@@ -491,7 +492,11 @@ def _update_prompt_sync(
         except mock_exam_service.SittingConflictError as e:
             raise HTTPException(409, str(e))
         except mock_exam_service.MockExamError as e:
-            raise HTTPException(503, str(e))
+            raise safe_error(
+                e, status_code=503, error_code="prompt_unreserve_check_failed",
+                message="Chưa kiểm tra được đề này có đang dùng cho kỳ thi nào không, nên chưa đổi. Bạn thử lại sau giây lát.",
+                context="admin_writing_prompts.update_prompt",
+            )
 
     conflict_msg = "Nội dung này vừa được sửa ở nơi khác. Chép phần bạn đang viết rồi mở lại để xem bản mới."
     base_patch = dict(patch)

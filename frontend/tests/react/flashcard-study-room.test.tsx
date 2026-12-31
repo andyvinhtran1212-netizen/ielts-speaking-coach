@@ -756,7 +756,8 @@ describe('flag off: the page as today', () => {
     reviewResponse = () => new Response(JSON.stringify({ detail: 'Từ này không còn trong sổ từ của bạn.' }), { status: 404 });
     render(<FlashcardStudyPlayer />);
     await screen.findAllByText('resilient');
-    fireEvent.keyDown(document.body, { key: '3' });
+    // The button, not the key: the key listener is attached after the card is drawn, so a key sent at once can be lost.
+    fireEvent.click(rate('Nhớ'));
     await screen.findByText(/Chưa lưu được đánh giá: Từ này không còn trong sổ từ của bạn\./);
     expect(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' })).toBeNull();
   });
