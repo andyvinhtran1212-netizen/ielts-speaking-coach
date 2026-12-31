@@ -30,6 +30,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from typing import Any, Literal, Optional
@@ -43,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
+from services.errors import safe_error
 from services.writing_word_count import writing_word_count
 from services.maintenance_guard import ablock_new_work, ablock_new_work_unless_resuming, block_new_work
 from services.maintenance_guard import MAINTENANCE_RESPONSES
@@ -1619,6 +1621,37 @@ def _persist_flagged_submission(
     }
 
 
+_TIER_READ_RETRY_DELAYS = (0.3, 1.0)
+_TIER_LOOKUP_UNAVAILABLE_DETAIL = "Chưa nộp được bài. Bài viết vẫn còn, bạn bấm nộp lại."
+
+
+def _tier_read_with_retry(label: str, read_fn):
+    """Run one synchronous tier-routing DB read up to 3 times (0.3s, 1.0s).
+
+    Must only run off the event loop (``_assignment_grading_tier`` is called
+    via ``asyncio.to_thread``). Raises HTTP 503 after all attempts fail so the
+    submit stops before creating an essay row, holding a credit, or enqueueing
+    grading (Mục 1192 · D-1553).
+    """
+    last_exc: Exception | None = None
+    for attempt in range(len(_TIER_READ_RETRY_DELAYS) + 1):
+        try:
+            return read_fn()
+        except Exception as exc:
+            last_exc = exc
+            if attempt < len(_TIER_READ_RETRY_DELAYS):
+                time.sleep(_TIER_READ_RETRY_DELAYS[attempt])
+    # A plain string detail on a 5xx is replaced by the generic message in
+    # main.py; only a structured one reaches the learner.
+    raise safe_error(
+        last_exc,
+        status_code=503,
+        error_code="grading_tier_unavailable",
+        message=_TIER_LOOKUP_UNAVAILABLE_DETAIL,
+        context=f"[writing-student] {label} failed after {len(_TIER_READ_RETRY_DELAYS) + 1} attempts",
+    ) from last_exc
+
+
 def _assignment_grading_tier(assignment: dict) -> str:
     """Fix-1 (D-A) — decide the grading tier for a student submission from
     WHO created the assignment.
@@ -1637,26 +1670,26 @@ def _assignment_grading_tier(assignment: dict) -> str:
         untouched — a non-null assigned_by is NOT enough since admins also
         fan-out assignments, so we must check the role and the origin).
     Self-practice has no assignment and never reaches here.
+
+    Mục 1192 (D-1553): a failed role/ownership/receipt lookup is retried up to
+    3 times (0.3s, 1.0s off-loop) and raises HTTP 503 if still failing, so the
+    submission never silently downgrades to 'standard' before the essay row,
+    credit hold, or grading job is created. A successful empty `users` lookup
+    still returns 'standard'.
     """
     assigned_by = assignment.get("assigned_by")
     if not assigned_by:
         return "standard"
-    try:
-        r = (
+    r = _tier_read_with_retry(
+        f"assigned_by role lookup assigned_by={assigned_by}",
+        lambda: (
             supabase_admin.table("users")
             .select("role")
             .eq("id", str(assigned_by))
             .limit(1)
             .execute()
-        )
-    except Exception as exc:
-        # Fail-safe to 'standard': a role-lookup blip must not misroute the
-        # essay into the instructor queue, and must never block the submit.
-        logger.warning(
-            "[writing-student] assigned_by role lookup failed assigned_by=%s: %s",
-            assigned_by, exc,
-        )
-        return "standard"
+        ),
+    )
     role = (r.data or [{}])[0].get("role")
     if role == "instructor":
         return "instructor"
@@ -1676,42 +1709,50 @@ def _admin_gave_via_instructor_workflow(assignment: dict, admin_id: str) -> bool
       2. it was NOT created by the admin writing tools, which always go through
          the idempotent RPC and leave a `writing_assignment_requests` receipt
          carrying the give's group_id (late-joiner copies keep that group_id).
-    Any lookup failure → False ('standard'), never a blocked submit."""
-    try:
-        owns = False
-        student_id = assignment.get("student_id")
-        if student_id:
-            owns = bool((
-                supabase_admin.table("students").select("id")
-                .eq("id", str(student_id)).eq("instructor_id", admin_id)
-                .limit(1).execute()
-            ).data)
-        cohort_id = assignment.get("cohort_id")
-        if not owns and cohort_id:
-            owns = bool((
-                supabase_admin.table("cohorts").select("id")
-                .eq("id", str(cohort_id)).eq("created_by", admin_id)
-                .limit(1).execute()
-            ).data)
-        if not owns:
-            return False
-        group_id = assignment.get("assignment_group_id")
-        if group_id:
-            receipt = (
+    Mục 1192 (D-1553): each lookup retries up to 3 times (0.3s, 1.0s off-loop);
+    a lookup still failing after 3 attempts raises HTTP 503 before any submit
+    write instead of silently returning False ('standard')."""
+    assignment_id = assignment.get("id")
+    owns = False
+    student_id = assignment.get("student_id")
+    if student_id:
+        owns = bool(
+            _tier_read_with_retry(
+                f"admin instructor-origin students lookup assignment={assignment_id}",
+                lambda: (
+                    supabase_admin.table("students").select("id")
+                    .eq("id", str(student_id)).eq("instructor_id", admin_id)
+                    .limit(1).execute()
+                ),
+            ).data
+        )
+    cohort_id = assignment.get("cohort_id")
+    if not owns and cohort_id:
+        owns = bool(
+            _tier_read_with_retry(
+                f"admin instructor-origin cohorts lookup assignment={assignment_id}",
+                lambda: (
+                    supabase_admin.table("cohorts").select("id")
+                    .eq("id", str(cohort_id)).eq("created_by", admin_id)
+                    .limit(1).execute()
+                ),
+            ).data
+        )
+    if not owns:
+        return False
+    group_id = assignment.get("assignment_group_id")
+    if group_id:
+        receipt = _tier_read_with_retry(
+            f"admin instructor-origin receipt lookup assignment={assignment_id}",
+            lambda: (
                 supabase_admin.table("writing_assignment_requests").select("id")
                 .eq("assigned_by", admin_id).eq("receipt->>group_id", str(group_id))
                 .limit(1).execute()
-            ).data
-            if receipt:
-                return False
-        return True
-    except Exception as exc:
-        logger.warning(
-            "[writing-student] admin instructor-origin lookup failed "
-            "assignment=%s: %s",
-            assignment.get("id"), exc,
-        )
-        return False
+            ),
+        ).data
+        if receipt:
+            return False
+    return True
 
 
 # ── Class archive (CLASSARCHIVE-0030 FR-004, Variant A + D3) ─────────────

@@ -6,6 +6,7 @@
 // payload, sorts inside a group, writes the copy and filters in the browser.
 import { formatBand } from '@/components/ui/band-score';
 import { awaitingWriting, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
+import { FAILED_ASSIGNED } from '@/lib/writing-essay-list.mjs';
 import { formatDeadlineDate } from '@/lib/writing-assignment-deadline.mjs';
 
 export type AssignedGroup = 'overdue' | 'todo' | 'awaiting_review' | 'returned';
@@ -157,10 +158,18 @@ export function statusCopy(entry: AssignedItem): string {
       if (entry.row.courseAction === 'retry_full') return 'Chưa đạt · làm lại toàn bộ';
       return entry.row.state === 'opened' || entry.row.courseAction === 'continue' ? 'Đang làm' : 'Chưa làm';
     case 'awaiting_review':
-      return entry.row.isFlagged ? 'Bị đánh dấu' : 'Chờ giáo viên duyệt';
+      return entry.row.isFlagged ? 'Bị đánh dấu' : entry.row.gradingFailed ? 'Chưa chấm được' : 'Chờ giáo viên duyệt';
     default:
       return 'Đã trả kết quả';
   }
+}
+
+/** Optional explanatory note shown below the status line (Mục 1178 · D-1537). */
+export function statusNote(entry: AssignedItem): string | null {
+  if (entry.group === 'awaiting_review' && !entry.row.isFlagged && entry.row.gradingFailed) {
+    return FAILED_ASSIGNED;
+  }
+  return null;
 }
 
 /** Whether the whole list comes from two classes or more, counted by id: only then is a class named. */

@@ -401,6 +401,9 @@ def _writing_give_row(wa: Dict[str, Any], now: datetime,
     prompt = wa.get("writing_prompts") or {}
     title = wa.get("name") or prompt.get("title") or "Bài viết"
     submitted = bool(wa.get("submitted_at"))
+    # Mục 1178 · D-1537: surface failed grading separately without altering
+    # writing_review_state (shared with the teacher board).
+    grading_failed = submitted and (essay or {}).get("status") == "failed"
     return {
         "item_id":         wa["id"],
         "state":           wa.get("status") or "assigned",
@@ -412,6 +415,7 @@ def _writing_give_row(wa: Dict[str, Any], now: datetime,
         "is_late":         is_late,
         "is_missing":      is_missing,
         "is_flagged":      is_flagged,
+        "grading_failed":  grading_failed,
         "review_state":    review_state,
         "band":            band if review_state == RETURNED else None,
         "result_path":     writing_result_path(wa.get("essay_id")) if submitted else None,
