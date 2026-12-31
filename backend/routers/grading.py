@@ -734,6 +734,7 @@ async def grade_response_endpoint(
     # settled as ``failed`` in `finally` unless it was settled ``graded``
     # after the save (fn_credit_settle_attempt, migration 503).
     credit_hold: credits.CreditHold | None = None
+    settlement_task: asyncio.Task | None = None
     credit_release_reason = "request_failed"
     grade_saved = False   # True once a grade is stored: from then on the attempt settles ``graded``
     owned_slot = None
@@ -1752,8 +1753,10 @@ async def grade_response_endpoint(
         # hold for a covered answer). A failed settle is logged and the hold
         # is left to the expiry sweep (the grade is already the learner's;
         # never 5xx it). Sealed mock sittings are never metered.
-        await _settle_speaking_attempt(credit_hold, "graded")
+        hold = credit_hold
         credit_hold = None
+        settlement_task = asyncio.ensure_future(_settle_speaking_attempt(hold, "graded"))
+        await asyncio.shield(settlement_task)
         slot_outcome = InFlightOutcome(kind="succeeded", response_id=response_id)
 
         # Sealed 4-skill mock speaking: grading is fully persisted above (the
@@ -1817,13 +1820,23 @@ async def grade_response_endpoint(
         # saved settles ``graded``: the learner has the result.
         # Mục 973 (Bản 1.1 #4): release the in-flight slot AFTER credit settlement.
         try:
-            if credit_hold is not None:
+            if settlement_task is None and credit_hold is not None:
+                hold = credit_hold
+                credit_hold = None
                 if grade_saved:
-                    await asyncio.shield(_settle_speaking_attempt(credit_hold, "graded"))
-                else:
-                    await asyncio.shield(
-                        _settle_speaking_attempt(credit_hold, "failed", credit_release_reason)
+                    settlement_task = asyncio.ensure_future(
+                        _settle_speaking_attempt(hold, "graded")
                     )
+                else:
+                    settlement_task = asyncio.ensure_future(
+                        _settle_speaking_attempt(hold, "failed", credit_release_reason)
+                    )
+            if settlement_task is not None:
+                while not settlement_task.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.wait({settlement_task})
+                if not settlement_task.cancelled():
+                    settlement_task.exception()
         finally:
             if owned_slot is not None:
                 complete_slot(owned_slot, slot_outcome or InFlightOutcome(kind="cancelled"))

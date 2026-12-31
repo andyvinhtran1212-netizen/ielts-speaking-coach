@@ -328,8 +328,27 @@ async def _run_stt_with_fallback(
         durations_ms.append(elapsed_ms)
         dur: float = getattr(resp, "duration", 0.0) or 0.0
         if dur <= 0:
-            # ffprobe is a blocking subprocess: keep it off the event loop.
-            dur = await run_cpu_heavy(probe_duration_fn, cur_model)
+            # ffprobe is a blocking subprocess: keep it off the event loop and
+            # bounded by the remaining STT total budget.
+            remaining = total_deadline_mono - time.monotonic()
+            if remaining <= 0:
+                logger.warning(
+                    "[stt] probe_duration_skipped model=%s reason=deadline_exhausted",
+                    cur_model,
+                )
+                dur = 0.0
+            else:
+                try:
+                    dur = await asyncio.wait_for(
+                        run_cpu_heavy(probe_duration_fn, cur_model),
+                        timeout=max(0.0, remaining),
+                    )
+                except TimeoutError:
+                    logger.warning(
+                        "[stt] probe_duration_timeout model=%s remaining_s=%.3f",
+                        cur_model, max(0.0, remaining),
+                    )
+                    dur = 0.0
         dur_rounded = round(dur, 2)
         attempts.append({
             "model": cur_model,

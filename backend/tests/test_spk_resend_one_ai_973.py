@@ -1052,3 +1052,143 @@ def test_ban_1_4_regen_grounded_answer_respects_shared_deadline(monkeypatch, mod
     assert seen_timeouts == [pytest.approx(20.0)]
     assert res_d[sample_key] == grounded
     assert status_key not in res_d
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_success_settle_calls_settle_once_and_waits_before_releasing_slot(monkeypatch):
+    """Codex Medium 1: cancelling mid-settle on the success path must NOT call
+    _settle_speaking_attempt twice and must wait for settlement to finish before
+    releasing the in-flight slot."""
+    events: list[str] = []
+    settle_entered = asyncio.Event()
+    allow_settle_finish = asyncio.Event()
+
+    async def _stt(*_a, **_k):
+        return {
+            "transcript": "I live in Hanoi and enjoy reading books.",
+            "duration_seconds": 15.0,
+            "confidence": 0.9,
+            "transcript_model": "whisper-1",
+            "segments": [],
+        }
+
+    async def _grade(**_k):
+        return {
+            "overall_band": 6.5,
+            "fluency": 6.5,
+            "lexical": 6.5,
+            "grammar": 6.5,
+            "pronunciation": 6.5,
+            "feedback": "Good.",
+        }
+
+    _patch_endpoint_deps(monkeypatch, db_rows={}, stt_fn=_stt, grade_fn=_grade, use_credits=True)
+    orig_complete = grading.complete_slot
+
+    async def _slow_settle(hold, outcome, reason=None):
+        events.append(f"settle_start:{outcome}")
+        settle_entered.set()
+        await allow_settle_finish.wait()
+        events.append(f"settle_done:{outcome}")
+
+    def _tracked_complete(slot, outcome):
+        events.append("release_slot")
+        return orig_complete(slot, outcome)
+
+    monkeypatch.setattr(grading, "_settle_speaking_attempt", _slow_settle)
+    monkeypatch.setattr(grading, "complete_slot", _tracked_complete)
+
+    task = asyncio.create_task(
+        grading.grade_response_endpoint(
+            "s1", question_id="q1", audio_file=_make_upload(),
+            authorization="Bearer u1", submission_id=SUB_A, expected_revision="absent",
+        )
+    )
+    await asyncio.wait_for(settle_entered.wait(), timeout=2.0)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    # While settlement is still running, slot must NOT be released and no 2nd settle launched.
+    assert events == ["settle_start:graded"]
+    allow_settle_finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=2.0)
+    assert events == ["settle_start:graded", "settle_done:graded", "release_slot"]
+
+
+@pytest.mark.asyncio
+async def test_whisper_probe_duration_respects_remaining_stt_budget(monkeypatch):
+    """Codex Medium 2: ffprobe fallback duration check must respect remaining STT
+    budget and fall back to 0.0 on timeout rather than blocking past the deadline."""
+    import time
+    from services import whisper
+
+    monkeypatch.setattr(whisper, "_fallback_stt_model", lambda: "gpt-4o-mini-transcribe")
+    cap = whisper._guard_stt_model("whisper-1")
+
+    async def _create(**_k):
+        return SimpleNamespace(text="hello", duration=0.0, segments=[], words=[])
+
+    client = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=_create)))
+
+    def _slow_probe(_model):
+        time.sleep(1.0)
+        return 42.0
+
+    t0 = time.monotonic()
+    _model, _cap, _resp, _use_words, dur, attempts = await whisper._run_stt_with_fallback(
+        client,
+        "whisper-1",
+        cap,
+        lambda: io.BytesIO(b"audio"),
+        want_words=False,
+        probe_duration_fn=_slow_probe,
+        attempt_timeout_seconds=0.5,
+        total_timeout_seconds=0.25,
+        max_attempts=1,
+    )
+    elapsed = time.monotonic() - t0
+    assert dur == 0.0
+    assert attempts[-1]["status"] == "success"
+    assert attempts[-1]["audio_seconds"] == 0.0
+    assert elapsed < 0.8
+
+
+@pytest.mark.asyncio
+async def test_whisper_probe_duration_skips_probe_when_budget_already_exhausted(monkeypatch):
+    """Codex Medium 2: when the STT call already exhausted total_budget_seconds,
+    skip probe_duration_fn completely and return audio_seconds=0.0."""
+    import time
+    from services import whisper
+
+    monkeypatch.setattr(whisper, "_fallback_stt_model", lambda: "gpt-4o-mini-transcribe")
+    cap = whisper._guard_stt_model("whisper-1")
+    now = [100.0]
+    monkeypatch.setattr(whisper.time, "monotonic", lambda: now[0])
+    probe_calls = 0
+
+    async def _create(**_k):
+        # Simulate the transcription returning right after total_budget_seconds elapsed.
+        now[0] += 1.0
+        return SimpleNamespace(text="hello", duration=0.0, segments=[], words=[])
+
+    client = SimpleNamespace(audio=SimpleNamespace(transcriptions=SimpleNamespace(create=_create)))
+
+    def _probe(_model):
+        nonlocal probe_calls
+        probe_calls += 1
+        return 12.0
+
+    _model, _cap, _resp, _use_words, dur, attempts = await whisper._run_stt_with_fallback(
+        client,
+        "whisper-1",
+        cap,
+        lambda: io.BytesIO(b"audio"),
+        want_words=False,
+        probe_duration_fn=_probe,
+        attempt_timeout_seconds=0.5,
+        total_timeout_seconds=0.5,
+        max_attempts=1,
+    )
+    assert probe_calls == 0
+    assert dur == 0.0
+    assert attempts[-1]["audio_seconds"] == 0.0
