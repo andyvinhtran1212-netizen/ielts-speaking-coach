@@ -31,7 +31,9 @@ Rules for a reader:
 3. Before the new manifest reaches an environment, the owner approves the upload
    for that environment, then run the same script with
    `--execute --project-ref <ref>`. It runs the content check first and stops
-   when the check is red. Use `--create-bucket` the first time only.
+   when the check is red. Migration 545 creates the bucket and its guard policy
+   and goes first; `--create-bucket` makes the bucket without that guard, so use
+   it on a throwaway project only.
 4. As an admin, open `/health/runtime` and check that `private_content` shows
    `storage_complete: true`. The server log also prints
    `[private-content] storage verified n/n`.
