@@ -89,6 +89,7 @@
   cursor: pointer;
 }
 .notes > button:disabled { color: var(--av2-muted); cursor: not-allowed; }
+.closed { margin-top: var(--av2-space-6); }
 /* The chosen way of practising is filled like the player's chosen speed, not marked by a faint tint alone. */
 .main :global(.programme-segmented button[aria-pressed='true']) { background: var(--av2-ink); color: var(--av2-surface); }
 
