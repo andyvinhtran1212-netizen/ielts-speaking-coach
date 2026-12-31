@@ -32,9 +32,16 @@ export function hiddenImportPattern(pathname) {
   return isHiddenImportRoute(pathname) ? adminRouteFor(pathname).pattern : null;
 }
 
+const HIDDEN_IMPORT_BACK = Object.freeze({
+  '/admin/reading/import': '/admin/reading?tab=items',
+  '/admin/writing/tips/import': '/admin/writing?tab=items&type=tips',
+});
+
 /** Where "Về trang nội dung" goes from a hidden import page. */
 export function hiddenImportBack(pattern) {
-  return String(pattern || '').startsWith('/admin/vocab') ? '/admin/vocab' : '/admin/listening';
+  const key = String(pattern || '');
+  if (Object.hasOwn(HIDDEN_IMPORT_BACK, key)) return HIDDEN_IMPORT_BACK[key];
+  return key.startsWith('/admin/vocab') ? '/admin/vocab' : '/admin/listening';
 }
 
 /** Analytics event of a "Vẫn mở" click (POST /api/analytics/events). */

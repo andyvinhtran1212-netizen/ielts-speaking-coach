@@ -146,7 +146,7 @@ def _wire(monkeypatch, db: _FakeDB, *, band: float = 8.0, incomplete=None, on_re
             "band_p": band,
         },
     )
-    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid: list(incomplete or []))
+    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid, **_k: list(incomplete or []))
     monkeypatch.setattr(
         admin,
         "_run_regrade_response",

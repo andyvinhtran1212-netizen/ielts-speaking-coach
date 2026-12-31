@@ -58,6 +58,90 @@ export function readingEvidenceMatchesTarget(target, currentPassageOrder, select
     && selectedPassageOrder === passageOrder;
 }
 
+const filled = (value) => Array.isArray(value) ? value.length > 0
+  : Boolean(value && typeof value === 'object' && Object.keys(value).length > 0);
+
+/** Every question number that is a gap somewhere in a completion template: a `{{N}}` marker or a `q_num` field. */
+function templateGaps(value, gaps = new Set()) {
+  if (typeof value === 'string') {
+    for (const match of value.matchAll(numberedBlankPattern())) gaps.add(Number(match[1]));
+  } else if (value && typeof value === 'object') {
+    for (const [key, part] of Object.entries(value)) {
+      const number = key === 'q_num' ? finiteNumber(part) : null;
+      if (number !== null) gaps.add(number); else templateGaps(part, gaps);
+    }
+  }
+  return gaps;
+}
+
+/** A template with something to show; one that only carries an image or a setting is not a block. */
+const hasOwnBlock = (context) => {
+  const template = context?.template;
+  return Boolean(text(template?.summary_text) || text(template?.heading))
+    || ['headers', 'rows', 'steps', 'groups'].some((key) => filled(template?.[key]));
+};
+
+/** The question's context with `keys` taken from the lender's, and their provenance with them. */
+function borrowContext(context, lender, keys) {
+  const next = { ...context, context_provenance: { ...context.context_provenance } };
+  for (const key of keys) {
+    next[key] = lender[key];
+    next.context_provenance[key] = lender.context_provenance?.[key];
+  }
+  return next;
+}
+
+const IMAGE_TYPES = new Set(['diagram_label_completion', 'flow_chart_completion']);
+
+/** True when a question starts its own rubric, as `readingDisplayQuestionRuns` splits groups in the exam room. */
+function startsOwnRubric(context, first) {
+  const limit = (value) => text(value?.word_limit).toUpperCase();
+  const instruction = text(context.instruction);
+  return Boolean((instruction && instruction !== text(first.instruction))
+    || (limit(context) && limit(context) !== limit(first)));
+}
+
+/**
+ * READING-REVIEW-SHARED-BLOCK-1: a paper stores the summary, notes, table or steps of a group, its word bank and
+ * its diagram on the group's first question only; the exam room shows them once for the whole group. A review
+ * card stands alone, so give them to each question of the group. What a question has of its own is kept, and the
+ * payload is not changed.
+ */
+function shareGroupContext(review, isOrphanPassage) {
+  const lenders = [];
+  /** The open diagram group: the question that opened it, the one before this, and the last one with an image. */
+  let group = null;
+  return review.map((item) => {
+    const own = item.question_context;
+    if (!own || typeof own !== 'object') { group = null; return item; }
+    const sameKind = (other) => other.question_type === item.question_type && other.passage_order === item.passage_order;
+    const ownBlock = hasOwnBlock(own);
+    let context = own;
+    if (ownBlock) {
+      const gaps = templateGaps(own.template);
+      if (gaps.size) lenders.unshift({ item, gaps });
+    } else {
+      const lender = lenders.find((row) => row.gaps.has(item.q_num) && sameKind(row.item));
+      if (lender) {
+        context = borrowContext(context, lender.item.question_context, ['template',
+          ...(text(own.instruction) ? [] : ['instruction']), ...(filled(own.options) ? [] : ['options'])]);
+      }
+    }
+
+    if (!IMAGE_TYPES.has(item.question_type) || isOrphanPassage(item.passage_order)) group = null;
+    else {
+      if (!group || item.q_num !== group.last.q_num + 1 || !sameKind(group.first)
+          || startsOwnRubric(own, group.first.question_context)) group = { first: item, last: item, image: null };
+      group.last = item;
+      if (text(own.image_url)) group.image = own;
+      else if (ownBlock) group.image = null;
+      else if (group.image) context = borrowContext(context, group.image, ['image_url', 'image_alt']);
+    }
+
+    return context === own ? item : { ...item, question_context: context };
+  });
+}
+
 /**
  * Fail closed on a malformed answer-key payload. A partially rendered review
  * can tell a learner that a missing answer is the canonical answer, so invalid
@@ -102,7 +186,7 @@ export function normalizeReadingReview(payload) {
     return orphanPassageOrder;
   };
   const seenQuestions = new Set();
-  const review = payload.review.map((row) => {
+  const rows = payload.review.map((row) => {
     if (!row || typeof row !== 'object') throw new Error('invalid-reading-review-item');
     const qNum = Number(row.q_num);
     const passageOrder = Number(row.passage_order);
@@ -130,6 +214,7 @@ export function normalizeReadingReview(payload) {
       stepper: row.stepper && typeof row.stepper === 'object' ? row.stepper : null,
     };
   }).sort((a, b) => a.q_num - b.q_num);
+  const review = shareGroupContext(rows, (order) => order === orphanPassageOrder);
 
   const skills = {};
   if (payload.skill_breakdown && typeof payload.skill_breakdown === 'object') {
@@ -302,6 +387,10 @@ export function readingReviewPrompt(item) {
   if (prompt && !PLACEHOLDER_PROMPT.test(prompt)) return prompt.replace(numberedBlankPattern(), '____');
   const authored = text(item?.solution?.question_text)
     .replace(/^["“”']+/, '').replace(/["“”']+$/, '').trim();
+  // The card shows the block itself, also when it is folded it must still name its gap.
+  if (!authored && templateGaps(item?.question_context?.template).has(item?.q_num)) {
+    return `Chỗ trống ${item.q_num} trong đoạn chung.`;
+  }
   return (authored || prompt).replace(numberedBlankPattern(), '____');
 }
 

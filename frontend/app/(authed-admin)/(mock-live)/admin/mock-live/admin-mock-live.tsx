@@ -31,7 +31,7 @@ type Rollup = { submitted: number; working: number; absent: number; missed: numb
 type Snapshot = {
   exam: { id: string; code: string; title: string; examMode: string; status: string; isOpen: boolean; activeSection: string; collectedSection: string | null; collectionSweepCompletedSection: string | null; collectingForSeconds: number | null; sectionTimeLeftSeconds: number | null; configuredSections: string[] };
   roster: { expected: number | null; started: number; notStarted: string[]; offRoster: string[] };
-  sections: Record<string, Rollup>; students: Student[]; serverTime: string | null;
+  sections: Record<string, Rollup>; students: Student[]; droppedStudents: number; serverTime: string | null;
 };
 type LiveNotice = { kind: 'success' | 'warning' | 'error'; message: string };
 type VoidTarget = { sittingId: string; studentName: string };
@@ -375,6 +375,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
         >{notice.message}</Notice>
       )}
       {refreshError && <Notice kind="error" className="mlv-alert is-error">{refreshError}</Notice>}
+      {snapshot && snapshot.droppedStudents > 0 && <Notice kind="warning" className="mlv-alert is-warning">{snapshot.droppedStudents} học viên chưa đọc được dữ liệu nên không có trong bảng. Tải lại trang; vẫn còn thì nhắn kỹ thuật.</Notice>}
       {loading && !snapshot && <PageState kind="loading" title="Đang tải dữ liệu phòng thi…" />}
       {!loading && !snapshot && !notice && !refreshError && <p className={adminV2Styles.muted}>Chưa có kỳ thi để hiển thị.</p>}
 

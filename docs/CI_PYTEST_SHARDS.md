@@ -15,7 +15,38 @@ afterward, and actual per-shard test seconds plus longest/mean in the aggregate
 job summary. The balance target is longest <= 1.3 times the mean; compare job
 wall times too, since setup can vary independently.
 
-## Snapshot provenance (CI-SHARD4-TIMEOUT, 2026-11-10)
+## Two pytest processes per shard (item 1328)
+
+Each shard job, main and PG17, runs `run --lane-ports 5432 5433`: two pytest
+processes ("lanes") on one runner, split by the same LPT rule and weights. Check
+names, shard counts and runners are unchanged, and `verify` still sees one
+`shard-<n>.json` per job with every test exactly once.
+
+- **One cluster per lane.** Tests create roles and databases, which a cluster
+  shares, so lane 2 uses the `postgres-lane-2` service on port 5433. Every
+  environment variable that holds a Postgres URL is moved to the lane's port.
+  A URL without a port, on another port, on another host, or not on its own in
+  the variable stops the shard before any test; so do `PGHOST`, `PGPORT` and
+  the other libpq defaults. A new Postgres variable needs `localhost:5432`
+  written out.
+- **Own temp directory.** Each lane has its own `TMPDIR`. A test that writes to
+  a fixed path, port or a file in the checkout can meet the other lane's test.
+- **Log.** Lines arrive as they are written, starting with `[lane 1]` or
+  `[lane 2]`. A test that prints nothing for a minute is named in a
+  `still running:` line, so a job stopped at its time limit shows where it hung.
+- **To go back to one process,** remove `--lane-ports 5432 5433`; the second
+  service then does nothing and can go too.
+
+## Snapshot provenance (item 1328, 2026-12-29)
+
+Source: [Tests run 52530128282](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/52530128282),
+attempt 1, staging push `fabae0671`, all jobs green, parity passed; both files
+are the candidates that run uploaded. The previous main snapshot had no weight
+for 357 of the 1,160 files and the PG17 one for 55 of 154. The new weights
+predict 849 seconds of test phases per main shard (425 per lane) and 687 per
+PG17 shard (344 per lane).
+
+## Previous snapshot provenance (CI-SHARD4-TIMEOUT, 2026-11-10)
 
 Source: [Tests run 42447937193](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/42447937193),
 attempt 1, head `cf87f7292013c4d91b3dbd8d5f2208b2e9bf689d`. All four shards
@@ -41,7 +72,7 @@ The refreshed weights predict 696 seconds of test phases per shard on this
 run's timings. Run 42642548055 (green `9e5083469`, slower timings) predicts at
 most 863 seconds per shard with this snapshot.
 
-## Previous snapshot provenance (PC-J515)
+## Older snapshot provenance (PC-J515)
 
 Source: [Tests run 41373304720](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/41373304720),
 head `bfd9ba8148f3882a214a5fb069a50b23997f8280`. Its four shard reports passed
@@ -102,7 +133,7 @@ as three shards (`backend-pg17`, matrix 1–3) with
 `ci_pytest_shards.py run --files ... --weights scripts/ci_pytest_pg17_shard_weights.json`.
 `backend-pg17-verify` collects the same files and runs `verify --total 3`.
 Both jobs stay advisory: `continue-on-error`, not in `backend.needs`, branch
-protection or `staging-promotion-gate.yml`, 20-minute timeout per shard.
+protection or `staging-promotion-gate.yml`, 30-minute timeout per shard.
 
 When it runs (item 1335): on a PR or a push that changes a path in the
 `run_pg17` filter of `backend-tests.yml`, and on the first staging push run of
@@ -112,7 +143,7 @@ finished, because a waiting run is dropped when a newer push arrives.
 `Changed paths (CI gate)` job; when it cannot decide, the suite runs. To force a
 run on a branch, change a listed path in a PR.
 
-Snapshot source: [Tests run 41603286450](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/41603286450),
+Current snapshot: the item 1328 run above. First snapshot source: [Tests run 41603286450](https://github.com/andyvinhtran1212-netizen/ielts-speaking-coach/actions/runs/41603286450),
 attempt 2, head `9891da738`, 1,999 tests in 99 files, all passed. That serial
 run uploaded no shard report, so each file's seconds are the gaps between
 consecutive `PASSED` log timestamps (1,109 seconds in total), which include

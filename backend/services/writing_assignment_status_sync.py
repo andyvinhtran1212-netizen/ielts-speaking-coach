@@ -39,23 +39,27 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def mark_assignment_graded(essay_id) -> None:
-    """submitted → graded (+ graded_at) once AI grading has persisted."""
+def mark_assignment_graded(essay_id) -> bool:
+    """submitted → graded (+ graded_at) once AI grading has persisted.
+    Returns True on success (including 0-row no-op), False on error."""
     try:
         supabase_admin.table("writing_assignments").update({
             "status":    "graded",
             "graded_at": _now_iso(),
         }).eq("essay_id", str(essay_id)).eq("status", "submitted").execute()
+        return True
     except Exception as exc:  # noqa: BLE001 — best-effort, never break grading
         logger.warning(
             "[assignment-sync] mark graded failed essay=%s: %s", essay_id, exc,
         )
+        return False
 
 
-def mark_assignment_delivered(essay_id) -> None:
+def mark_assignment_delivered(essay_id) -> bool:
     """submitted|graded → delivered (+ delivered_at); back-fills graded_at when
     the assignment skipped the graded step (e.g. delivered before this sync
-    existed, or the graded hook failed)."""
+    existed, or the graded hook failed).
+    Returns True on success (including 0-row no-op), False on error."""
     try:
         now = _now_iso()
         flipped = supabase_admin.table("writing_assignments").update({
@@ -70,10 +74,12 @@ def mark_assignment_delivered(essay_id) -> None:
             }).eq("essay_id", str(essay_id)).eq(
                 "status", "delivered",
             ).is_("graded_at", "null").execute()
+        return True
     except Exception as exc:  # noqa: BLE001 — best-effort, never break delivery
         logger.warning(
             "[assignment-sync] mark delivered failed essay=%s: %s", essay_id, exc,
         )
+        return False
 
 
 def revert_assignment_delivery(essay_id) -> None:

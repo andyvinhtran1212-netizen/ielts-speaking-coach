@@ -39,6 +39,9 @@ test('buildLegacyMockRedirectTarget preserves params and skips embed=1', () => {
     null,
   );
   assert.equal(buildLegacyMockRedirectTarget('mock-live', {}), '/admin/mock-tests');
+  assert.equal(buildLegacyMockRedirectTarget('mock-reviews', {}), '/admin/mock-tests');
+  assert.equal(buildLegacyMockRedirectTarget('mock-exams', {}), null, 'the paper library stays reachable');
+  assert.equal(buildLegacyMockRedirectTarget('mock-exams', { mock_exam_id: ' ' }), null);
 });
 
 // Shape of backend `analysis()` (mục 840): a figure under the minimum is null.

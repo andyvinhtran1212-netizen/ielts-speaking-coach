@@ -422,3 +422,10 @@ def test_execute_stops_before_storage_when_the_check_is_red_or_the_project_diffe
     assert published == []
     assert run(source, green, "--execute", "--project-ref", "samplestaging") == 0
     assert len(published) == 1
+
+
+def test_the_setting_names_the_checkout_root_like_the_import_scripts(make_store, tmp_path):
+    put(tmp_path / "checkout", "backend/content/lessons/a.json", LESSON)
+    root = pc.content_override_root(str(tmp_path / "checkout"))
+    assert make_store({"lessons/a.json": LESSON}, override_root=root).read_bytes("lessons/a.json") == LESSON
+    assert pc.content_override_root("") is None
