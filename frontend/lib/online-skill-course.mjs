@@ -6,39 +6,150 @@
 // skill. Only an unambiguous answer is used: with none or several such courses
 // the caller gets `null` and shows the generic line, never a guess.
 
+import { latestExpiredTermByCode } from './account-model.mjs';
+
 function expired(expiresAt, now) {
   if (typeof expiresAt !== 'string' || !expiresAt) return false;
   const ms = Date.parse(expiresAt);
   return !Number.isNaN(ms) && ms <= now;
 }
 
+function futureStart(startsAt, now) {
+  if (typeof startsAt !== 'string' || !startsAt.trim()) return false;
+  const ms = Date.parse(startsAt.trim());
+  return !Number.isNaN(ms) && ms > now;
+}
+
+function hasCourseSkill(row, skill) {
+  return Boolean(
+    row && typeof row === 'object'
+    && row.kind === 'online'
+    && row.state === 'active'
+    && Array.isArray(row.features) && row.features.includes(skill),
+  );
+}
+
 /**
- * The active online courses of the payload that include `skill`.
+ * The active, started online courses of the payload that include `skill`,
+ * merged by `course_code` so two terms of one course count as one course.
  * `raw`: body of `GET /api/me/courses`; anything else gives `[]`.
  */
 export function onlineCoursesWithSkill(raw, skill, now = Date.now()) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return [];
-  return raw.items.filter((row) => (
-    row && typeof row === 'object'
-    && row.kind === 'online'
-    && row.state === 'active'
-    && !expired(row.expires_at, now)
-    && Array.isArray(row.features) && row.features.includes(skill)
-  ));
+  const futureCodes = new Set();
+  const running = [];
+  for (const row of raw.items) {
+    if (!hasCourseSkill(row, skill) || expired(row.expires_at, now)) continue;
+    if (futureStart(row.starts_at, now)) {
+      if (typeof row.course_code === 'string' && row.course_code.trim()) {
+        futureCodes.add(row.course_code.trim());
+      }
+      continue;
+    }
+    running.push(row);
+  }
+  const byCode = new Map();
+  const out = [];
+  for (const row of running) {
+    const code = typeof row.course_code === 'string' && row.course_code.trim() ? row.course_code.trim() : null;
+    if (!code) {
+      out.push(row);
+      continue;
+    }
+    const prev = byCode.get(code);
+    if (!prev) {
+      const copy = {
+        ...row,
+        can_renew: futureCodes.has(code) ? false : row.can_renew === true,
+      };
+      byCode.set(code, copy);
+      out.push(copy);
+    } else {
+      // The enroll page is the one of the term that can be renewed.
+      if (!prev.product_slug || (row.can_renew === true && prev.can_renew !== true)) {
+        prev.product_slug = row.product_slug || prev.product_slug;
+      }
+      prev.can_renew = futureCodes.has(code) ? false : (prev.can_renew === true || row.can_renew === true);
+      if ((!prev.renew_order_code || typeof prev.renew_order_code !== 'string')
+          && typeof row.renew_order_code === 'string' && row.renew_order_code) {
+        prev.renew_order_code = row.renew_order_code;
+      }
+      if (!(Number.isInteger(prev.ai_credits) && prev.ai_credits > 0)
+          && Number.isInteger(row.ai_credits) && row.ai_credits > 0) {
+        prev.ai_credits = row.ai_credits;
+      }
+    }
+  }
+  return out;
 }
 
 /**
  * The one online course behind `skill`, or `null` when there is none or more
  * than one. `renewCredits` is the row's `ai_credits` when the server sends it.
+ * When a future term exists for the same course, `nextStartsAt` / `nextCredits`
+ * expose the earliest future term's start date and credit balance.
  */
 export function selectOnlineSkillCourse(raw, skill, now = Date.now()) {
   const rows = onlineCoursesWithSkill(raw, skill, now);
   if (rows.length !== 1) return null;
   const row = rows[0];
+  const code = typeof row.course_code === 'string' && row.course_code.trim() ? row.course_code.trim() : null;
+  let nextStartsAt = null;
+  let nextCredits = null;
+  if (code && Array.isArray(raw?.items)) {
+    const futures = raw.items
+      .filter((r) => (
+        hasCourseSkill(r, skill)
+        && !expired(r.expires_at, now)
+        && futureStart(r.starts_at, now)
+        && typeof r.course_code === 'string' && r.course_code.trim() === code
+      ))
+      .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+    if (futures.length > 0) {
+      nextStartsAt = futures[0].starts_at;
+      const bal = futures[0].credits && typeof futures[0].credits === 'object' ? futures[0].credits.balance : null;
+      nextCredits = Number.isInteger(bal) ? bal : null;
+    }
+  }
   return {
+    slug: typeof row.product_slug === 'string' && row.product_slug.trim() ? row.product_slug.trim() : null,
     canRenew: row.can_renew === true,
     renewOrderCode: typeof row.renew_order_code === 'string' && row.renew_order_code ? row.renew_order_code : null,
     renewCredits: Number.isInteger(row.ai_credits) && row.ai_credits > 0 ? row.ai_credits : null,
+    nextStartsAt,
+    nextCredits,
+  };
+}
+
+/**
+ * WRITING-RESULT-RENEW-EXPIRED-1 (item 1246): the one expired online course to
+ * renew for `skill`, or `null`. Only when the answer is not a guess: nothing is
+ * running or about to start (online or class), exactly one course with the skill
+ * has expired, and its latest term can be renewed with no order open. "Expired"
+ * is the server's `state`, never this device's clock.
+ */
+export function selectExpiredSkillCourse(raw, skill) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
+  const rows = raw.items.filter((row) => row && typeof row === 'object');
+  if (rows.some((row) => row.state === 'active')) return null;
+  const terms = rows.filter((row) => row.kind === 'online' && row.state === 'expired').map((row) => ({
+    code: typeof row.course_code === 'string' ? row.course_code.trim() : '',
+    expiresAt: typeof row.expires_at === 'string' ? row.expires_at : null,
+    canRenew: row.can_renew === true,
+    row,
+  }));
+  const withSkill = [...latestExpiredTermByCode(terms).values(), ...terms.filter((term) => !term.code)]
+    .filter(({ row }) => Array.isArray(row.features) && row.features.includes(skill));
+  if (withSkill.length !== 1 || !withSkill[0].canRenew) return null;
+  const { code, row } = withSkill[0];
+  if (terms.some((term) => term.row.renew_order_code && (term.row === row || (code && term.code === code)))) return null;
+  return {
+    slug: typeof row.product_slug === 'string' && row.product_slug.trim() ? row.product_slug.trim() : null,
+    canRenew: true,
+    renewOrderCode: null,
+    renewCredits: Number.isInteger(row.ai_credits) && row.ai_credits > 0 ? row.ai_credits : null,
+    nextStartsAt: null,
+    nextCredits: null,
   };
 }
 

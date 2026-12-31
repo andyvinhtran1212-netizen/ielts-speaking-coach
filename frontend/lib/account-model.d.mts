@@ -1,8 +1,10 @@
 export type MyCourse = {
   code: string;
+  slug: string | null;
   title: string;
   kind: unknown;
   state: unknown;
+  startsAt?: string | null;
   expiresAt: string | null;
   daysLeft: number | null;
   canRenew: boolean;
@@ -11,6 +13,13 @@ export type MyCourse = {
   usableFrom: string | null;
   carryBalance: number | null;
   carryExpiresAt: string | null;
+};
+export type RenewalStartFormatted = {
+  dayMonth: string;
+  fullDate: string;
+  short: string;
+  full: string;
+  isMidnight: boolean;
 };
 export type MyCourses = {
   online: MyCourse[];
@@ -25,8 +34,10 @@ export type MyCourses = {
 export type CreditRow = { at: string | null; label: string; delta: number | null; balanceAfter: number | null };
 export function formatVnDate(iso: unknown): string | null;
 export function formatVnDayMonth(iso: unknown): string | null;
-export function normalizeMyCourses(raw: unknown): MyCourses | null;
-export function courseTimeLine(course: MyCourse): string | null;
+export function formatRenewalStart(iso: unknown): RenewalStartFormatted | null;
+export function latestExpiredTermByCode<T extends { code: string; expiresAt: string | null; canRenew: boolean }>(rows: T[]): Map<string, T>;
+export function normalizeMyCourses(raw: unknown, nowMs?: number): MyCourses | null;
+export function courseTimeLine(course: MyCourse, nowMs?: number): string | null;
 export function courseCreditsLine(course: MyCourse, nowMs?: number): string | null;
 export function carryLine(course: MyCourse): string | null;
 export function contentVisibleLine(courses: { contentVisibleUntil: string | null } | null): string | null;

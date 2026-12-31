@@ -58,6 +58,11 @@ _BAND_MAP_ACADEMIC: list[tuple[int, float]] = [
 ]
 
 
+def has_band_table(max_score: int, module: str = "academic") -> bool:
+    """True when a Reading paper has a published band conversion table."""
+    return max_score == 40 and module == "academic"
+
+
 def band_estimate(score: int, module: str = "academic") -> float | None:
     """Return the IELTS Reading band for a 0–40 raw score, or None when the
     score is below the published table (under 4). Academic only in Phase 1
@@ -443,7 +448,7 @@ def grade_attempt(
         # The published IELTS conversion table is defined for 40 questions.
         # Applying it directly to a seven-question mini reports 7/7 as Band
         # 3.0, so short or structurally incomplete tests must not emit a band.
-        "band_estimate":   band_estimate(score, module=module) if max_score == 40 else None,
+        "band_estimate":   band_estimate(score, module=module) if has_band_table(max_score, module) else None,
         "per_question":    per_question,
         "skill_breakdown": rollup_skill_breakdown(per_question),
         "by_part":         by_part_breakdown(per_question),

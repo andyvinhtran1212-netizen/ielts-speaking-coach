@@ -9,7 +9,7 @@ vi.mock('next/font/google', () => ({
   Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
 }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('sitting=sit-1&session_id=s1') }));
-vi.mock('next/dynamic', () => ({ default: () => () => <p>v2 page</p> }));
+vi.mock('@/components/learner/lazy-page', () => ({ lazyPage: () => () => <p>v2 page</p> }));
 vi.mock('@/components/learner/learner-frame', () => ({
   LearnerFrame: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
 }));
@@ -22,6 +22,7 @@ vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   sharedAuthMe: vi.fn(),
 }));
 
+import { FullTestResultBehavior } from '@/app/(authed-full-test-result)/speaking/full-test/result/full-test-result-behavior';
 import { FullTestResultPageV2 } from '@/app/(authed-full-test-result)/speaking/full-test/result/full-test-result-page-v2';
 import { FullTestResultSwitch } from '@/app/(authed-full-test-result)/speaking/full-test/result/full-test-result-switch';
 import { MockResultPageV2 } from '@/app/(authed-mock-result)/tests/mock/result/mock-result-page-v2';
@@ -205,4 +206,14 @@ it.each([
   render(<Switch><p>old page</p></Switch>);
   expect(screen.getByText('v2 page')).toBeTruthy();
   expect(screen.queryByText('old page')).toBeNull();
+});
+
+// Item 1039: a Full Test stores the topics of Part 1 joined by "|||".
+it.each([['new page', FullTestResultPageV2], ['current page', FullTestResultBehavior]])('the three-Part result shows topic names, never the stored separator: %s', async (_name, Page) => {
+  const topics = ['Hometown|||Hometown|||Custom questions', ' ||| ', ''];
+  answers['/sessions/s1/full-test-summary'] = { ...FULL_TEST, parts: FULL_TEST.parts.map((part, index) => ({ ...part, topic: topics[index] })) };
+  const { container } = render(<Page />);
+  await waitFor(() => expect(container.textContent).toContain('Hometown · Câu hỏi tự soạn'));
+  expect(container.textContent).not.toContain('|||');
+  expect(container.textContent!.match(/Chưa có chủ đề/g)).toHaveLength(2);
 });

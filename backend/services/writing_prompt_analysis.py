@@ -12,25 +12,66 @@ no second copy of that logic to keep in sync.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
 
 from config import settings
-from models.writing_feedback import PromptImageAnalysis
-from services.gemini_writing_grader import get_grader
+from models.writing_feedback import (
+    ExtractedPromptImageAnalysis,
+    MAX_DATA_LABEL_CHARS,
+    MAX_DATA_UNIT_CHARS,
+    MAX_DATA_VALUE_CHARS,
+    MAX_FEATURE_CHARS,
+    MAX_KEY_FEATURES,
+    MAX_NOTABLE_DATA,
+    PromptImageAnalysis,
+    _coerce_to_text,
+)
+from services.gemini_writing_grader import GeminiWritingGrader, get_grader
 from services.writing_prompt_image import detect_format
 
 
 logger = logging.getLogger(__name__)
 
 _FETCH_TIMEOUT_S = 20.0
+_MAX_OVERVIEW_CHARS = 2000
+_MAX_AXES_CHARS = 1500
+_MAX_GRADING_NOTE_CHARS = 1000
+_WARNING_FOOTER = "So lại với hình trước khi duyệt."
+STUCK_PENDING_TIMEOUT_SECONDS = 15 * 60
+STUCK_PENDING_ERROR_MESSAGE = (
+    "Máy chủ khởi động lại khi đang phân tích. Bấm phân tích lại."
+)
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_ts(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _same_revision(stored: str | None, expected: str) -> bool:
+    """Compare revision tokens as instants: Postgres drops trailing zeros of the
+    fraction (``.123400`` comes back as ``.1234``), so equal tokens can differ as text."""
+    if stored == expected:
+        return True
+    parsed = _parse_ts(stored)
+    return parsed is not None and parsed == _parse_ts(expected)
+
 
 _SYSTEM_PROMPT = (
     "You are an IELTS Academic Writing Task 1 examiner. Read the prompt IMAGE and "
@@ -113,12 +154,107 @@ def prompt_analysis_usage_context(
     }
 
 
+def _extraction_warnings(raw_text: str) -> list[str]:
+    """Count trimmed/dropped items directly from the raw AI JSON before validation."""
+    first = raw_text.find("{")
+    if first == -1 or raw_text.rfind("}") < first:
+        return []
+    try:
+        data, _ = json.JSONDecoder(strict=False).raw_decode(raw_text, first)
+    except (json.JSONDecodeError, ValueError):
+        json_slice = raw_text[first:]
+        cleaned = GeminiWritingGrader._strip_trailing_json_commas(json_slice)
+        if cleaned == json_slice:
+            return []
+        try:
+            data, _ = json.JSONDecoder(strict=False).raw_decode(cleaned, 0)
+        except (json.JSONDecodeError, ValueError):
+            return []
+    if not isinstance(data, dict):
+        return []
+
+    warnings: list[str] = []
+    overview = _coerce_to_text(data.get("overview"), _MAX_OVERVIEW_CHARS + 1)
+    if overview and len(overview) > _MAX_OVERVIEW_CHARS:
+        warnings.append(f"Đã rút gọn tổng quan ({_MAX_OVERVIEW_CHARS} ký tự).")
+    axes = _coerce_to_text(data.get("axes_or_categories"), _MAX_AXES_CHARS + 1)
+    if axes and len(axes) > _MAX_AXES_CHARS:
+        warnings.append(f"Đã rút gọn trục/nhóm ({_MAX_AXES_CHARS} ký tự).")
+    grading_note = _coerce_to_text(data.get("grading_note"), _MAX_GRADING_NOTE_CHARS + 1)
+    if grading_note and len(grading_note) > _MAX_GRADING_NOTE_CHARS:
+        warnings.append(f"Đã rút gọn ghi chú chấm ({_MAX_GRADING_NOTE_CHARS} ký tự).")
+
+    raw_features = data.get("key_features")
+    if isinstance(raw_features, list):
+        non_empty = [
+            (str(item).strip() if isinstance(item, str) else (_coerce_to_text(item, MAX_FEATURE_CHARS + 1) or "").strip())
+            for item in raw_features
+        ]
+        kept_candidates = [x for x in non_empty if x]
+        if len(kept_candidates) > MAX_KEY_FEATURES:
+            warnings.append(
+                f"AI đọc được {len(kept_candidates)} ý chính, chỉ giữ {MAX_KEY_FEATURES} ý đầu."
+            )
+        dropped_empty = len(raw_features) - len(kept_candidates)
+        if dropped_empty > 0:
+            warnings.append(f"Đã bỏ {dropped_empty} dòng ý chính trống.")
+        long_features = sum(1 for x in kept_candidates[:MAX_KEY_FEATURES] if len(x) > MAX_FEATURE_CHARS)
+        if long_features > 0:
+            warnings.append(
+                f"Đã rút gọn {long_features} ý chính quá dài ({MAX_FEATURE_CHARS} ký tự)."
+            )
+
+    raw_data = data.get("notable_data")
+    if isinstance(raw_data, list):
+        valid_rows = []
+        dropped_rows = 0
+        for row in raw_data:
+            if not isinstance(row, dict):
+                dropped_rows += 1
+                continue
+            label = (_coerce_to_text(row.get("label"), MAX_DATA_LABEL_CHARS + 1) or "").strip()
+            value = (_coerce_to_text(row.get("value"), MAX_DATA_VALUE_CHARS + 1) or "").strip()
+            if not label or not value:
+                dropped_rows += 1
+                continue
+            unit = (_coerce_to_text(row.get("unit"), MAX_DATA_UNIT_CHARS + 1) or "").strip()
+            valid_rows.append((label, value, unit))
+        if len(valid_rows) > MAX_NOTABLE_DATA:
+            warnings.append(
+                f"AI đọc được {len(valid_rows)} số liệu, chỉ giữ {MAX_NOTABLE_DATA} số liệu đầu."
+            )
+        if dropped_rows > 0:
+            warnings.append(
+                f"Đã bỏ {dropped_rows} dòng số liệu thiếu nhãn hoặc giá trị."
+            )
+        truncated_units = sum(
+            1 for _l, _v, u in valid_rows[:MAX_NOTABLE_DATA] if len(u) > MAX_DATA_UNIT_CHARS
+        )
+        if truncated_units > 0:
+            warnings.append(
+                f"Đã rút gọn đơn vị dài ở {truncated_units} dòng số liệu."
+            )
+        truncated_lv = sum(
+            1
+            for l, v, _u in valid_rows[:MAX_NOTABLE_DATA]
+            if len(l) > MAX_DATA_LABEL_CHARS or len(v) > MAX_DATA_VALUE_CHARS
+        )
+        if truncated_lv > 0:
+            warnings.append(
+                f"Đã rút gọn nhãn hoặc giá trị quá dài ở {truncated_lv} dòng số liệu."
+            )
+    if warnings:
+        warnings.append(_WARNING_FOOTER)
+    return warnings
+
+
 async def analyze_prompt_image(
     *,
     image_url: str,
     prompt_text: Optional[str] = None,
     model: Optional[str] = None,
     usage_context: Optional[dict] = None,
+    warnings_out: Optional[list[str]] = None,
 ) -> tuple[PromptImageAnalysis, str]:
     """Download the prompt chart and extract its verified answer key.
 
@@ -158,10 +294,12 @@ async def analyze_prompt_image(
         system_prompt=_SYSTEM_PROMPT,
         user_prompt=user_prompt,
         image=(resp.content, mime),
-        parse_schema=PromptImageAnalysis,
+        parse_schema=ExtractedPromptImageAnalysis,
         usage_context=usage_context,
     )
-    analysis = grader._parse_response(text, schema=PromptImageAnalysis)
+    if warnings_out is not None:
+        warnings_out.extend(_extraction_warnings(text))
+    analysis = grader._parse_response(text, schema=ExtractedPromptImageAnalysis)
     return analysis, resolved_model
 
 
@@ -232,17 +370,20 @@ async def run_and_store_analysis(
             return
         if (
             expected_pending_at is not None
-            and p.get("prompt_image_analysis_at") != expected_pending_at
+            and not _same_revision(p.get("prompt_image_analysis_at"), expected_pending_at)
         ):
             logger.info("[prompt-analysis] stale request skipped prompt=%s", prompt_id)
             return
 
+        extraction_warnings: list[str] = []
         analysis, model = await analyze_prompt_image(
             image_url=p["prompt_image_url"], prompt_text=p.get("prompt_text"),
             usage_context=prompt_analysis_usage_context(
                 prompt_id, requested_by=requested_by, trigger=trigger,
             ),
+            warnings_out=extraction_warnings,
         )
+        warning_text = " ".join(extraction_warnings).strip()
         # Compare-and-set on the storage fingerprint. The chart can be replaced
         # while the model is running; an old result must never become the answer
         # key for the new image.
@@ -252,7 +393,7 @@ async def run_and_store_analysis(
             "prompt_image_analysis_reviewed":  False,
             "prompt_image_analysis_model":     model,
             "prompt_image_analysis_public_id": p.get("prompt_image_public_id"),
-            "prompt_image_analysis_error":     None,
+            "prompt_image_analysis_error":     warning_text[:500] if warning_text else None,
             "prompt_image_analysis_at":        _now_iso(),
         }).eq("id", prompt_id).eq(
             "prompt_image_public_id", p.get("prompt_image_public_id")
@@ -288,3 +429,93 @@ async def run_and_store_analysis(
                 failure_query.execute()
         except Exception:  # noqa: BLE001 — best effort
             pass
+
+
+def reap_stuck_prompt_analyses(
+    *,
+    now: datetime | None = None,
+    timeout_seconds: int = STUCK_PENDING_TIMEOUT_SECONDS,
+) -> dict:
+    """Flip Task 1 prompt image analyses stuck in 'pending' past timeout to 'failed'.
+
+    Never calls AI. Uses a compare-and-set on both status='pending' and the
+    observed ``prompt_image_analysis_at`` token, and writes a NEW token on
+    transition so a late AI result from the old run cannot overwrite a manual
+    answer key saved after the prompt unlocks.
+    """
+    from database import supabase_admin
+
+    current = (
+        datetime.now(timezone.utc)
+        if now is None
+        else (now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc))
+    )
+    cutoff = current - timedelta(seconds=timeout_seconds)
+    summary = {"candidates": 0, "failed": 0, "skipped": 0}
+
+    try:
+        rows = (
+            supabase_admin.table("writing_prompts")
+            .select("id, prompt_image_analysis_at")
+            .eq("prompt_image_analysis_status", "pending")
+            .execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[prompt-analysis-reaper] candidate query failed: %s", exc)
+        return {**summary, "read_failed": True}
+
+    summary["candidates"] = len(rows)
+    for row in rows:
+        prompt_id = row.get("id")
+        pending_at = row.get("prompt_image_analysis_at")
+        if not prompt_id:
+            summary["skipped"] += 1
+            continue
+        if not pending_at:
+            logger.warning(
+                "[prompt-analysis-reaper] skipping prompt=%s with missing prompt_image_analysis_at",
+                prompt_id,
+            )
+            summary["skipped"] += 1
+            continue
+        pending_ts = _parse_ts(pending_at)
+        if pending_ts is None:
+            logger.warning(
+                "[prompt-analysis-reaper] skipping prompt=%s with invalid prompt_image_analysis_at=%r",
+                prompt_id, pending_at,
+            )
+            summary["skipped"] += 1
+            continue
+        if pending_ts > cutoff:
+            summary["skipped"] += 1
+            continue
+        try:
+            new_token = current.isoformat()
+            res = (
+                supabase_admin.table("writing_prompts")
+                .update({
+                    "prompt_image_analysis_status": "failed",
+                    "prompt_image_analysis_error":  STUCK_PENDING_ERROR_MESSAGE,
+                    "prompt_image_analysis_at":     new_token,
+                })
+                .eq("id", prompt_id)
+                .eq("prompt_image_analysis_status", "pending")
+                .eq("prompt_image_analysis_at", pending_at)
+                .execute()
+            )
+            if not (res.data or []):
+                summary["skipped"] += 1
+                continue
+            summary["failed"] += 1
+            logger.warning(
+                "[prompt-analysis-reaper] marked stuck pending prompt=%s failed",
+                prompt_id,
+            )
+        except Exception as exc:  # noqa: BLE001 — one bad row must not stop the sweep
+            logger.exception(
+                "[prompt-analysis-reaper] recovery failed prompt=%s: %s",
+                prompt_id, exc,
+            )
+            summary["skipped"] += 1
+
+    return summary

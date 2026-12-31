@@ -37,6 +37,7 @@ from urllib.parse import parse_qs, urlparse
 
 from services import listening_convert as lc
 from services.listening_grader import build_turn_segments
+from services.listening_test_grader import _expected_letters, _letter_set, _optional_paren_variants
 from services.mock_response_policy import authored_response_policies
 
 # Tolerance for the audio:// ↔ timings cross-check (seconds). Generous enough
@@ -107,16 +108,111 @@ def parse_audio_link(url: str) -> dict | None:
 _QAK_CELL_RE = re.compile(r"\*\*(\d+)\.\*\*\s*([^|]+?)\s*(?=\||$)")
 
 
-def split_answer_variants(raw: str) -> tuple[str, list[str]]:
-    """A Quick-Answer-Key cell → (canonical, alternatives) for the grader.
-    Handles the two authoring conventions:
-      • `"12 / twelve"`   → ("12", ["twelve"])         — slash = accepted forms
-      • `"(the) police"`  → ("police", ["the police"]) — (x) = optional word
-    The grader normalises case/spacing, so we only enumerate word-level forms."""
+_NUMERIC_SLASH_RE = re.compile(r"(?<![\d.,:])\d+(?:/\d+)+(?![.,:]?\d)")
+_SPACED_SLASH_RE = re.compile(r"\s+/\s+|\s+/|/\s+")
+_PAREN_ALT_RE = re.compile(
+    r"\s*\*{0,2}\(\s*(?:hoặc|or)\b:?\s*((?:[^()]|\([^()]*\))+?)\s*\)\*{0,2}",
+    re.IGNORECASE,
+)
+_EMPTY_PAREN_ALT_RE = re.compile(r"\(\s*(?:hoặc|or)\b\s*:?\s*\)(?!\w)", re.IGNORECASE)
+_BARE_ALT_WORD_RE = re.compile(r"\bhoặc\b|\s+or\s+", re.IGNORECASE)
+_NON_NUMERIC_COMMA_RE = re.compile(r"(?<!\d),(?!\d)")
+
+
+def split_slash_parts(raw: str, *, include_literal: bool = True) -> tuple[list[str], list[str]]:
+    """Shared slash splitter for fulltest and drill importers (LISTENING-KEY-SLASH-LITERAL-1).
+
+    Returns ``(parts, warnings)``:
+      0. Inline parenthetical alternatives "(hoặc …)" / "(or …)" (including
+         optional markdown * / **, optional ':', and one level of nested parens)
+         are extracted as separate forms before slash splitting (Mục 1280).
+      1. A slash with whitespace on at least one side splits as before.
+      2. Digit/digit sequences (even inside a phrase: "1/2 kilometre", "open 24/7")
+         stay whole; digits touching '.', ',' or ':' ("2.30/2:30", "1,000/1000") still split.
+      3. Other tight slashes ("km/h", "$15/hour", "12/twelve") still split; when
+         ``include_literal`` is True (fulltest only), the whole chunk is prepended
+         as the canonical form unless all pieces are single letters ("A/D") or the
+         chunk contains parentheses ("car(s)/van(s)").
+      4. Preview warnings describe every tight-slash chunk and malformed
+         "hoặc"/"or" forms checked on the resulting parts after splitting.
+    """
     raw = (raw or "").strip()
     if not raw:
-        return "", []
-    parts = [p.strip() for p in raw.split("/") if p.strip()]
+        return [], []
+    warnings: list[str] = []
+    paren_alts: list[str] = []
+
+    def _extract_paren_alt(match: re.Match[str]) -> str:
+        alt = match.group(1).strip()
+        if alt:
+            paren_alts.append(alt)
+        return " "
+
+    cleaned = re.sub(r"\s+", " ", _PAREN_ALT_RE.sub(_extract_paren_alt, raw)).strip()
+    segments = [seg for seg in (cleaned, *paren_alts) if seg]
+    parts: list[str] = []
+    for segment in segments:
+        for chunk in _SPACED_SLASH_RE.split(segment):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            if "/" not in chunk:
+                parts.append(chunk)
+                continue
+            saved: list[str] = []
+
+            def _mask(match: re.Match[str]) -> str:
+                token = f"\x00NUMSLASH{len(saved)}\x00"
+                saved.append(match.group(0))
+                return token
+
+            masked = _NUMERIC_SLASH_RE.sub(_mask, chunk)
+            if "/" not in masked:
+                parts.append(chunk)
+                warnings.append(
+                    f"'{chunk}' có dấu '/' viết liền giữa số — máy đang hiểu là MỘT đáp án '{chunk}'."
+                )
+                continue
+            sub_parts: list[str] = []
+            for piece in masked.split("/"):
+                for idx, lit in enumerate(saved):
+                    piece = piece.replace(f"\x00NUMSLASH{idx}\x00", lit)
+                piece = piece.strip()
+                if piece:
+                    sub_parts.append(piece)
+            if not sub_parts:
+                continue
+            all_single_letters = all(len(p) == 1 and p.isalpha() for p in sub_parts)
+            has_parens = "(" in chunk and ")" in chunk
+            if include_literal and not all_single_letters and not has_parens:
+                parts.append(chunk)
+            parts.extend(sub_parts)
+            if not all_single_letters:
+                shown_list = ", ".join(f"'{p}'" for p in sub_parts)
+                warnings.append(
+                    f"'{chunk}' có dấu '/' viết liền — máy đang hiểu là nhiều đáp án "
+                    f"({shown_list}); nếu là hai đáp án thì viết ' / '."
+                )
+    for alt in paren_alts:
+        if _NON_NUMERIC_COMMA_RE.search(alt):
+            warnings.append(
+                f"'{alt}' trong ngoặc 'hoặc'/'or' có dấu phẩy — máy đang hiểu là MỘT đáp án "
+                f"'{alt}'; nếu là nhiều đáp án thì tách bằng ' / '."
+            )
+    for part in parts:
+        if _EMPTY_PAREN_ALT_RE.search(part):
+            warnings.append(
+                f"'{part}' có '(hoặc)'/'(or)' rỗng — kiểm tra lại đáp án thay thế."
+            )
+        elif _BARE_ALT_WORD_RE.search(part):
+            warnings.append(
+                f"'{part}' có từ nối 'hoặc'/'or' không nằm trong ngoặc — máy đang hiểu là "
+                f"MỘT đáp án '{part}'; nếu là đáp án thay thế thì viết ' / ' hoặc '(hoặc ...)'."
+            )
+    return parts, warnings
+
+
+def _expand_answer_forms(parts: list[str]) -> list[str]:
     forms: list[str] = []
     for p in parts:
         # optional words in parentheses → both with and without
@@ -125,11 +221,26 @@ def split_answer_variants(raw: str) -> tuple[str, list[str]]:
             with_opt = re.sub(r"\s+", " ", with_opt).strip()
             without_opt = re.sub(r"\s*\([^)]*\)\s*", " ", p)
             without_opt = re.sub(r"\s+", " ", without_opt).strip()
-            for f in (without_opt, with_opt):
+            combos = [without_opt, with_opt]
+            if without_opt and p.count("(") > 1:
+                # "(the) 24(th) (of) March": each optional word stands or falls
+                # alone, so "24th of March" is right too. Same expansion as the grader.
+                combos += [" ".join(v.split()) for v in _optional_paren_variants(p)]
+            for f in combos:
                 if f and f not in forms:
                     forms.append(f)
         elif p not in forms:
             forms.append(p)
+    return forms
+
+
+def split_answer_variants(raw: str) -> tuple[str, list[str]]:
+    """A Quick-Answer-Key cell → (canonical, alternatives) for the grader."""
+    raw = (raw or "").strip()
+    if not raw:
+        return "", []
+    parts, _warnings = split_slash_parts(raw, include_literal=True)
+    forms = _expand_answer_forms(parts)
     if not forms:
         return raw, []
     return forms[0], forms[1:]
@@ -326,6 +437,9 @@ def _spoken_tokens(text: str, strip_speaker: bool = False) -> list[str]:
     return [t for t in text.lower().split() if t]
 
 
+_TRANSCRIPT_FENCE_RE = re.compile(r"^[ \t]*```\w*[ \t]*$|```", re.MULTILINE)
+
+
 def parse_display_transcript(solution_text: str) -> dict[int, list[str]]:
     """`# Transcript (bản đọc)` → {section_num: [paragraph, …]} verbatim (label
     + spoken text kept; the frontend renders the **bold** label). {} if absent."""
@@ -336,7 +450,10 @@ def parse_display_transcript(solution_text: str) -> dict[int, list[str]]:
     out: dict[int, list[str]] = {}
     for i in range(1, len(parts), 2):
         sec = int(parts[i])
-        paras = [p.strip() for p in re.split(r"\n[ \t]*\n", parts[i + 1]) if p.strip()]
+        # De-fence before splitting: a fence standing alone would otherwise count as a
+        # paragraph for the anchors and then vanish from the stored transcript.
+        body = _TRANSCRIPT_FENCE_RE.sub("", parts[i + 1])
+        paras = [p.strip() for p in re.split(r"\n[ \t]*\n", body) if p.strip()]
         if paras:
             out[sec] = paras
     return out
@@ -484,6 +601,143 @@ def answer_outside_options(
     return invalid
 
 
+def _mcq_multi_range_label(rows: list[dict[str, Any]]) -> str:
+    q_nums = sorted(int(r["q_num"]) for r in rows if isinstance(r.get("q_num"), int))
+    if not q_nums:
+        return "?"
+    if q_nums[0] == q_nums[-1]:
+        return str(q_nums[0])
+    return f"{q_nums[0]}-{q_nums[-1]}"
+
+
+def _is_single_ascii_letter(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 1 and value.isascii() and value.isalpha()
+
+
+def _alternatives_match_letter_set(answer: Any, alternatives: Any) -> bool:
+    ans_set = _letter_set(answer) if isinstance(answer, str) else None
+    if not isinstance(alternatives, list) or ans_set is None:
+        return False
+    target = sorted(ans_set)
+    for alt in alternatives:
+        alt_set = _letter_set(alt) if isinstance(alt, str) else None
+        if alt_set is None or sorted(alt_set) != target:
+            return False
+    return True
+
+
+def mcq_multi_key_issue(rows: list[dict[str, Any]]) -> str | None:
+    """Validate that the grader's ``_expected_letters`` can score an mcq_multi group.
+
+    Skips empty groups, groups containing ``self_check`` rows, and groups that
+    still have a blank answer (reported separately). Returns one Vietnamese
+    error message for the whole group, or ``None`` when valid.
+    """
+    if not rows:
+        return None
+    if any(r.get("scoring") == "self_check" for r in rows):
+        return None
+    if any(not str(r.get("answer") or "").strip() for r in rows):
+        return None
+
+    label = _mcq_multi_range_label(rows)
+    scope = "cả hai câu" if len(rows) == 2 else f"tất cả {len(rows)} câu"
+    for row in rows:
+        alts = row.get("alternatives") or []
+        if alts and not _alternatives_match_letter_set(row.get("answer"), alts):
+            return (
+                f"Câu {label}: khoá mcq_multi có cách viết khác (alternatives) mà máy chấm nhóm không đọc. "
+                f"Ghi khoá 'A, D' ở {scope}, hoặc mỗi câu một chữ khác nhau, và bỏ cách viết khác khác bộ chữ."
+            )
+
+    expected = _expected_letters(rows)
+    if (
+        len(expected) != len(rows)
+        or not all(_is_single_ascii_letter(item) for item in expected)
+        or len(set(expected)) != len(expected)
+    ):
+        return (
+            f"Câu {label}: khoá mcq_multi chưa đọc được bởi máy chấm nhóm — "
+            f"ghi khoá 'A, D' ở {scope}, hoặc mỗi câu một chữ khác nhau."
+        )
+    return None
+
+
+def mcq_multi_answer_form_error(answer: Any, alternatives: Any, group_size: int) -> str | None:
+    """Validate a single mcq_multi row edited in the admin audit editor."""
+    text = answer.strip() if isinstance(answer, str) else ""
+    if not _is_single_ascii_letter(text):
+        ans_set = _letter_set(text)
+        if not ans_set or len(ans_set) != group_size or len(set(ans_set)) != group_size:
+            return (
+                f"Câu mcq_multi: ghi một chữ cái (vd 'A') hoặc bộ {group_size} chữ cái khác nhau "
+                f"cách nhau bằng dấu phẩy (vd 'A, D')."
+            )
+    alts = alternatives or []
+    if alts and not _alternatives_match_letter_set(text, alts):
+        return (
+            "Câu mcq_multi: máy chấm nhóm không đọc ô cách viết khác (Alternatives) khác bộ chữ đáp án. "
+            "Xoá ô cách viết khác (Alternatives) rồi lưu lại."
+        )
+    return None
+
+
+_CHOOSE_LETTERS_QUOTE_RE = re.compile(
+    r"\bchoose\s+(?:two|three|2|3)\s+letters?\b",
+    re.IGNORECASE,
+)
+_BOLD_SUBRANGE_RE = re.compile(
+    r"^[ \t]*(?:>\s*)?\*\*\s*Questions?\s+(\d+)(?:\s*[-–—]\s*|\s+and\s+)(\d+)\s*\*\*[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def _check_mcq_multi_raw_section(
+    section_num: int,
+    section_text: str,
+    blocks: list[dict],
+    res: FullTestParseResult,
+) -> None:
+    """Validate Choose TWO/THREE blocks against raw section text without changing parser splitting."""
+    cleaned_section = lc._LESSON_FOOTER_RE.split(section_text, maxsplit=1)[0]
+    block_matches = list(lc._QUESTION_BLOCK_RE.finditer(cleaned_section))
+    raw_sub_bodies: list[tuple[int, int, str]] = []
+    for i, match in enumerate(block_matches):
+        lo = int(match.group(1))
+        hi = int(match.group(2)) if match.group(2) else lo
+        start = match.end()
+        end = block_matches[i + 1].start() if i + 1 < len(block_matches) else len(cleaned_section)
+        body = cleaned_section[start:end]
+        for sub_match in _BOLD_SUBRANGE_RE.finditer(body):
+            line = sub_match.group(0)
+            if lc._SUBGROUP_MARKER_RE.match(line):
+                continue
+            s_lo, s_hi = int(sub_match.group(1)), int(sub_match.group(2))
+            if s_lo <= s_hi and lo <= s_lo and s_hi <= hi and (s_lo, s_hi) != (lo, hi):
+                res.warnings.append(
+                    f"Section {section_num}, câu {lo}-{hi}: tiêu đề con '{line.strip()}' "
+                    f"chưa đúng định dạng tách nhóm; sửa thành `> **Questions {s_lo} and {s_hi}**`."
+                )
+        raw_sub_bodies.extend(lc._split_subgroups(body, lo, hi))
+
+    if len(raw_sub_bodies) != len(blocks):
+        return
+    for block, (sub_lo, sub_hi, sub_body) in zip(blocks, raw_sub_bodies):
+        if block.get("q_type") == "mcq_multi":
+            continue
+        for raw_line in sub_body.splitlines():
+            if not raw_line.lstrip().startswith(">"):
+                continue
+            stripped = re.sub(r"[*_`]+", "", raw_line)
+            if _CHOOSE_LETTERS_QUOTE_RE.search(stripped):
+                res.errors.append(
+                    f"Section {section_num}, câu {sub_lo}-{sub_hi}: khối không phải "
+                    f"mcq_multi nhưng dòng trích dẫn có 'Choose TWO/THREE letters'. "
+                    f"Hãy tách riêng nhóm bằng `> **Questions {sub_lo} and {sub_hi}**`."
+                )
+                break
+
+
 # ── Public entry point ─────────────────────────────────────────────────────
 
 def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestParseResult:
@@ -534,9 +788,26 @@ def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestP
         except ValueError as exc:
             res.errors.append(f"Section {section_num}: {exc}")
             continue
+        _check_mcq_multi_raw_section(section_num, qp_sections[section_num], blocks, res)
         sec_id = f"S{section_num}"
         sec_qcount = 0
         for block in blocks:
+            if block.get("q_type") == "mcq_multi":
+                lo, hi = block["q_range"]
+                choose = (block.get("metadata") or {}).get("choose")
+                q_count = len(block.get("questions", []))
+                if q_count > 0 and isinstance(choose, int) and q_count != choose:
+                    if q_count > choose:
+                        split_hi = lo + choose - 1
+                        res.errors.append(
+                            f"Câu {lo}-{hi}: đề ghi chọn {choose} nhưng nhóm có {q_count} câu. "
+                            f"Hãy tách nhóm bằng dòng `> **Questions {lo} and {split_hi}**`."
+                        )
+                    else:
+                        res.errors.append(
+                            f"Câu {lo}-{hi}: đề ghi chọn {choose} nhưng nhóm chỉ có {q_count} câu. "
+                            f"Hãy kiểm mỗi số câu nằm trên một dòng `**N.** ___`, hoặc sửa số đáp án trong đề."
+                        )
             if block.get("q_type") == "keep_change":
                 lo, hi = block["q_range"]
                 extracted = [q["q_num"] for q in block.get("questions", [])]
@@ -553,15 +824,19 @@ def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestP
                     f"(thiếu marker <!-- qtype --> và không khớp regex) — "
                     f"web sẽ render fallback, cần kiểm tra."
                 )
+            block_rows: list[dict[str, Any]] = []
             for q in block.get("questions", []):
                 q_num = q["q_num"]
                 seen_q.add(q_num)
                 sec_qcount += 1
-                canonical, alternatives = split_answer_variants(qak.get(q_num) or "")
+                raw_qak = qak.get(q_num) or ""
+                canonical, alternatives = split_answer_variants(raw_qak)
+                for warn in split_slash_parts(raw_qak, include_literal=True)[1]:
+                    res.warnings.append(f"Q{q_num}: {warn}")
                 keep_change = {}
                 if block["q_type"] == "keep_change":
                     try:
-                        action, canonical, alternatives = parse_keep_change_answer(qak.get(q_num) or "", q_num)
+                        action, canonical, alternatives = parse_keep_change_answer(raw_qak, q_num)
                         keep_change = {"keep_change_action": action, "printed_value": q["printed_value"]}
                         solution_answer = (sol_blocks.get(q_num) or {}).get("answer")
                         sol_action, _, _ = parse_keep_change_answer(solution_answer or "", q_num)
@@ -616,7 +891,12 @@ def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestP
                     {"start": win["start"], "end": win["end"], "section": win.get("section") or sec_id}
                     if win else None
                 )
+                block_rows.append(merged)
                 res.questions.append(merged)
+            if block.get("q_type") == "mcq_multi":
+                multi_err = mcq_multi_key_issue(block_rows)
+                if multi_err:
+                    res.errors.append(multi_err)
         res.sections.append({"id": sec_id, "section_num": section_num, "question_count": sec_qcount})
 
     res.questions.sort(key=lambda x: x["q_num"])
@@ -681,6 +961,38 @@ def build_cue_points(section_offsets: dict) -> list[dict]:
     return sorted(out, key=lambda c: c["section_num"])
 
 
+def join_section_transcript(
+    display_transcript: dict[int, list[str]] | None,
+    questions: list[dict],
+    section_num: int,
+    *,
+    placeholder: str = "",
+) -> str:
+    """Assemble and de-fence one section's transcript (shared by persistence and dup-check).
+
+    Strips markdown triple-backtick fences (whole fence lines and stray inline
+    triple-backtick markers) so both stored transcripts and duplicate detection
+    see identical text (Mục 1280).
+    """
+    disp = (display_transcript or {}).get(section_num)
+    if disp:
+        raw = "\n\n".join(disp)
+    else:
+        by_q = {
+            q["q_num"]: q
+            for q in questions
+            if isinstance(q, dict) and q.get("q_num") is not None
+        }
+        script_bits = [
+            (by_q[q].get("solution") or {}).get("script")
+            for q in sorted(by_q)
+            if by_q[q].get("section_num") == section_num
+        ]
+        raw = "\n\n".join(s for s in script_bits if s)
+    cleaned = _TRANSCRIPT_FENCE_RE.sub("", raw).strip()
+    return cleaned or placeholder
+
+
 def build_section_persistence(res: "FullTestParseResult", qp_text: str) -> list[dict]:
     """Per section → {section_num, content_row, exercise_rows}. Exercises are
     BLOCK-SHAPED (one row per Question-Paper block, via the existing
@@ -734,14 +1046,12 @@ def build_section_persistence(res: "FullTestParseResult", qp_text: str) -> list[
         # v1.2: the full DISPLAY transcript (bản đọc) is the source of truth for
         # the pane. v1.1 fallback: synthesise from the per-question script
         # extracts (the review still shows them per question).
-        disp = (res.display_transcript or {}).get(section_num)
-        if disp:
-            transcript = "\n\n".join(disp)
-        else:
-            script_bits = [by_q[q]["solution"].get("script")
-                           for q in sorted(by_q) if by_q[q]["section_num"] == section_num]
-            transcript = "\n\n".join(s for s in script_bits if s) \
-                or TRANSCRIPT_PLACEHOLDER
+        transcript = join_section_transcript(
+            res.display_transcript,
+            res.questions,
+            section_num,
+            placeholder=TRANSCRIPT_PLACEHOLDER,
+        )
         theme = topic.get(sec_id.lower()) or topic.get(f"s{section_num}") or ""
         theme_slug = re.sub(r"[^a-z0-9]+", "-", theme.lower()).strip("-")
 

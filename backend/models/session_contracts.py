@@ -134,12 +134,20 @@ class SessionResponseReceipt(BaseModel):
     submission_revision: str | None = None
 
 
+class SessionClassExpiredWork(BaseModel):
+    session_id: str
+    started_at: str | None = None
+    saved: int
+    reviewable: bool
+
+
 class SessionClassTask(BaseModel):
     item_id: str
     title: str | None
     due_at: str | None
     submitted_at: str | None
     accepting: bool
+    expired_work: SessionClassExpiredWork | None = None
 
 
 class SessionPreviousSameTopic(BaseModel):
@@ -153,6 +161,13 @@ class SessionPreviousSameTopic(BaseModel):
     band_p: float | None = None
 
 
+class SessionFullTestPart(BaseModel):
+    id: str
+    part: int | None = None
+    status: str | None = None
+    resume_expires_at: str | None = None
+
+
 class SessionDetailResponse(SessionRow):
     session_id: str
     questions: list[SessionQuestion]
@@ -162,8 +177,13 @@ class SessionDetailResponse(SessionRow):
     question_lookup_failed: bool
     response_lookup_failed: bool
     results_sealed: bool
+    full_test_parts: list[SessionFullTestPart] | None = None
+    full_test_parts_lookup_failed: bool = False
+    # Part 1 of a finished, complete three-Part attempt; None in every other case.
+    full_test_p1_id: str | None = None
     class_task: SessionClassTask | None = None
     previous_same_topic: SessionPreviousSameTopic | None = None
+    followup_enabled: bool = False
 
 
 class SessionAudioUrl(BaseModel):

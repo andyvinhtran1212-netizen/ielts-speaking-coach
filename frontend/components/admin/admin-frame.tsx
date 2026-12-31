@@ -23,6 +23,7 @@ import {
   HIDDEN_IMPORT_COPY,
   adminCurrentHref,
   adminStaffNav,
+  attentionAtLeast,
   attentionCounts,
   hiddenImportBack,
   hiddenImportEvent,
@@ -41,13 +42,14 @@ import styles from './admin-frame.module.css';
 import { ThresholdsProvider } from './thresholds-provider';
 
 type Counts = Record<string, number | null>;
+type AtLeastMap = Record<string, boolean>;
 
 /**
  * Sidebar numbers from GET /admin/attention (plan 5.4). On failure: no numbers, logged.
  * Item 161: shares the request (and a 30 s answer) with the Việc cần làm page.
  */
-function useAttentionCounts(enabled: boolean, userId: string | null): Counts {
-  const [counts, setCounts] = useState<Counts>({});
+function useAttentionCounts(enabled: boolean, userId: string | null): { counts: Counts; atLeast: AtLeastMap } {
+  const [state, setState] = useState<{ counts: Counts; atLeast: AtLeastMap }>({ counts: {}, atLeast: {} });
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
@@ -58,15 +60,15 @@ function useAttentionCounts(enabled: boolean, userId: string | null): Counts {
           load: (_signal, assertSessionOwner) => getBrowserJson('/admin/attention', undefined, undefined, { assertSessionOwner }),
           userId,
         });
-        if (live) setCounts(attentionCounts(body));
+        if (live) setState({ counts: attentionCounts(body), atLeast: attentionAtLeast(body) });
       } catch (caught) {
         console.warn('[admin-frame] attention counts unavailable', caught);
-        if (live) setCounts({});
+        if (live) setState({ counts: {}, atLeast: {} });
       }
     })();
     return () => { live = false; };
   }, [enabled, userId]);
-  return counts;
+  return state;
 }
 
 function readOpened(key: string) {
@@ -74,7 +76,7 @@ function readOpened(key: string) {
 }
 
 /**
- * FR-013: on the four manual import pages the content is hidden behind a
+ * FR-013: on the six manual import pages the content is hidden behind a
  * strip until "Vẫn mở" (remembered for this tab, logged). The import APIs are
  * not blocked.
  */
@@ -115,7 +117,7 @@ export function AdminFrame({ children }: { children: ReactNode }) {
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
   // Item 161: a session change drops the shared /admin/attention answer and any read still waiting.
   useEffect(() => { noteAttentionAccount(accountId); }, [accountId]);
-  const counts = useAttentionCounts(!embed && status === 'signed-in', accountId);
+  const { counts, atLeast } = useAttentionCounts(!embed && status === 'signed-in', accountId);
   const [environment, setEnvironment] = useState<StaffEnvironment>('production');
   // The frame can mount before /js/runtime-config.js has run (it is outside
   // SupabaseRuntimeBoundary): read now and again when the config is ready, so
@@ -127,7 +129,7 @@ export function AdminFrame({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('aver:runtime-config-ready', read);
   }, []);
 
-  const nav = useMemo(() => adminStaffNav(counts), [counts]);
+  const nav = useMemo(() => adminStaffNav(counts, undefined, atLeast), [counts, atLeast]);
   const current = adminCurrentHref(pathname, search);
   const hidden = hiddenImportPattern(pathname);
   const content = hidden ? <HiddenImportBanner pattern={hidden}>{children}</HiddenImportBanner> : children;

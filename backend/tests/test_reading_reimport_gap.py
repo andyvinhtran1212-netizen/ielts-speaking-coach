@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from types import SimpleNamespace
@@ -577,6 +578,10 @@ def test_submit_http_503_preserves_structured_vietnamese_message_through_safe_de
             "/api/reading/test/attempts/att-http-503/submit",
             json={"answers": [{"q_num": 1, "user_answer": "FALSE"}]},
         )
+        # The row is written by a background thread after the response is sent.
+        deadline = time.monotonic() + 5
+        while not error_log_rows and time.monotonic() < deadline:
+            time.sleep(0.01)
     assert resp.status_code == 503
     assert resp.json()["detail"] == {
         "error_code": "reading_reimport_in_progress",
@@ -626,7 +631,7 @@ def test_l3_reimport_blocked_with_409_when_active_attempt_exists(monkeypatch):
     parsed = _wire_admin_l3(monkeypatch, db)
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert exc.value.status_code == 409
     assert exc.value.detail == "Đề đang có 1 người làm, hãy nhập lại sau."
     assert db.writes("reading_tests") == []
@@ -651,7 +656,7 @@ def test_l3_reimport_allowed_for_expired_attempt(monkeypatch):
     })
     parsed = _wire_admin_l3(monkeypatch, db)
 
-    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert out["action"] == "updated"
 
 
@@ -673,7 +678,7 @@ def test_l3_reimport_allowed_when_within_24h_ttl_but_past_time_limit_plus_grace(
     })
     parsed = _wire_admin_l3(monkeypatch, db)
 
-    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert out["action"] == "updated"
 
 
@@ -694,7 +699,7 @@ def test_l3_reimport_allowed_when_only_mock_sitting_attempt_is_in_progress(monke
     })
     parsed = _wire_admin_l3(monkeypatch, db)
 
-    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert out["action"] == "updated"
 
 
@@ -713,7 +718,7 @@ def test_l3_dry_run_not_blocked_by_active_attempt(monkeypatch):
     })
     parsed = _wire_admin_l3(monkeypatch, db)
 
-    out = asyncio.run(ar._commit_l3_parsed(parsed, True, {"id": "admin-1"}))
+    out = asyncio.run(ar._commit_l3_parsed(parsed, True, {"id": "admin-1"}, audience="exam_only"))
     assert out["dry_run"] is True
     assert out["validation_errors"] == []
 
@@ -748,7 +753,7 @@ def test_l3_reimport_blocked_when_active_attempt_is_past_first_page(monkeypatch)
     parsed = _wire_admin_l3(monkeypatch, db)
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert exc.value.status_code == 409
     assert exc.value.detail == "Đề đang có 1 người làm, hãy nhập lại sau."
 
@@ -776,7 +781,7 @@ def test_l3_reimport_preserves_template_images_in_single_read_and_restores_full_
     monkeypatch.setattr(ar, "validate_reading_test", lambda _p: [])
     monkeypatch.setattr(ar, "build_reading_test_payloads", lambda _p: plan_ok)
 
-    out = asyncio.run(ar._commit_l3_parsed(parsed_ok, False, {"id": "admin-1"}))
+    out = asyncio.run(ar._commit_l3_parsed(parsed_ok, False, {"id": "admin-1"}, audience="exam_only"))
     assert out["action"] == "updated"
     rq_selects = [op for t, op in db_ok.ops if t == "reading_questions" and op == "select"]
     assert len(rq_selects) == 1
@@ -793,7 +798,7 @@ def test_l3_reimport_preserves_template_images_in_single_read_and_restores_full_
     )
     monkeypatch.setattr(ar, "supabase_admin", db_fail)
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(parsed_ok, False, {"id": "admin-1"}))
+        asyncio.run(ar._commit_l3_parsed(parsed_ok, False, {"id": "admin-1"}, audience="exam_only"))
     assert exc.value.status_code == 500
     assert db_fail.rows["reading_questions"] == [old_q1]
 
@@ -812,7 +817,7 @@ def test_l3_import_restores_previous_questions_with_original_ids_on_insert_error
     parsed = _wire_admin_l3(monkeypatch, db)
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert exc.value.status_code == 500
     assert [r["id"] for r in db.rows["reading_questions"]] == ["keep-id-1", "keep-id-2"]
 
@@ -831,7 +836,7 @@ def test_l3_import_logs_error_when_restore_also_fails(monkeypatch, caplog):
 
     with caplog.at_level(logging.ERROR):
         with pytest.raises(HTTPException) as exc:
-            asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+            asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert exc.value.status_code == 500
     error_messages = [rec.getMessage() for rec in caplog.records if rec.levelno >= logging.ERROR]
     assert any("CAM-1" in msg and "p1-id" in msg for msg in error_messages)
@@ -937,7 +942,7 @@ def test_l3_reimport_preserves_only_image_template_keys_by_q_num(monkeypatch):
         },
     )
 
-    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}, audience="exam_only"))
     assert out["action"] == "updated"
 
     inserted = {r["q_num"]: r for r in db.rows["reading_questions"]}

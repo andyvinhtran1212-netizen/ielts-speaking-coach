@@ -173,6 +173,10 @@ class _FakeQuery:
         self._filters.append(("lt", col, val))
         return self
 
+    def gte(self, col, val):
+        self._filters.append(("gte", col, val))
+        return self
+
     def ilike(self, col, val):
         self._filters.append(("ilike", col, val))
         return self
@@ -361,6 +365,7 @@ async def test_bg_grade_essay_happy_path_writes_feedback_and_marks_graded():
          patch.object(essay_service, "get_grader", return_value=fake_grader), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "observe_writing_background", side_effect=observe), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", return_value=True), \
          patch.object(essay_service, "get_band_trajectory",  return_value=None):
         await essay_service._bg_grade_essay(_ESSAY_ID, _JOB_ID)
 
@@ -403,7 +408,8 @@ async def test_bg_grade_essay_safety_block_marks_failed():
     with patch.object(essay_service, "supabase_admin", fake), \
          patch.object(essay_service, "get_grader", return_value=fake_grader), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
-         patch.object(essay_service, "get_band_trajectory",  return_value=None):
+         patch.object(essay_service, "get_band_trajectory",  return_value=None), \
+         patch.object(essay_service.credits, "release_for_resource_verified", return_value="no_hold"):
         await essay_service._bg_grade_essay(_ESSAY_ID, _JOB_ID)
 
     final_essay = [c for c in fake.calls if c["table"] == "writing_essays" and c["op"] == "update"][-1]
@@ -822,6 +828,7 @@ async def test_bg_grade_essay_instructor_tier_creates_review_row():
          patch.object(essay_service, "get_grader", return_value=fake_grader), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "get_band_trajectory",  return_value=None), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", return_value=True), \
          patch("services.instructor_workflow.create_review") as mock_create_review:
         await essay_service._bg_grade_essay(_ESSAY_ID, _JOB_ID)
 
@@ -856,6 +863,7 @@ async def test_bg_grade_essay_standard_tier_does_not_create_review_row():
          patch.object(essay_service, "get_grader", return_value=fake_grader), \
          patch.object(essay_service, "get_recurring_patterns", return_value=None), \
          patch.object(essay_service, "get_band_trajectory",  return_value=None), \
+         patch.object(essay_service.writing_assignment_status_sync, "mark_assignment_graded", return_value=True), \
          patch("services.instructor_workflow.create_review") as mock_create_review:
         await essay_service._bg_grade_essay(_ESSAY_ID, _JOB_ID)
 
@@ -1240,7 +1248,8 @@ async def test_reap_terminal_fails_when_attempts_exhausted():
         job_overrides={"attempt_count": 3, "max_attempts": 3}))
     requeue = MagicMock()
     with patch.object(essay_service, "supabase_admin", fake), \
-         patch.object(essay_service, "_schedule_requeue", requeue):
+         patch.object(essay_service, "_schedule_requeue", requeue), \
+         patch.object(essay_service.credits, "release_for_resource_verified", return_value="no_hold"):
         summary = await essay_service.reap_stuck_grading_jobs(now=_FIXED_NOW)
 
     assert summary["failed"] == 1 and summary["requeued"] == 0
@@ -1293,6 +1302,7 @@ async def test_reaper_observes_once_after_all_recovery_writes(monkeypatch):
     monkeypatch.setattr(essay_service, "supabase_admin", fake)
     monkeypatch.setattr(essay_service, "_schedule_requeue", MagicMock())
     monkeypatch.setattr(essay_service, "observe_writing_batch", observer)
+    monkeypatch.setattr(essay_service.credits, "release_for_resource_verified", lambda *_: "no_hold")
     summary = await essay_service.reap_stuck_grading_jobs(now=_FIXED_NOW)
     assert summary == {"candidates": 2, "requeued": 1, "failed": 1, "skipped": 0}
     observer.assert_awaited_once_with([_ESSAY_ID])

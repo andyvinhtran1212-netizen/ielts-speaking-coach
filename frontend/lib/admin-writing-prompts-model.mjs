@@ -1,3 +1,4 @@
+import { foldVietnamese } from './vi-fold.mjs';
 import { matchesPromptCourse, promptCourseFilter } from './writing-prompt-courses.mjs';
 
 const TASK_TYPES = new Set(['task1_academic', 'task1_general', 'task2']);
@@ -13,6 +14,9 @@ const validDate = (value) => {
   return text && !Number.isNaN(Date.parse(text)) ? text : null;
 };
 
+export const MAX_KEY_FEATURES = 24;
+export const MAX_NOTABLE_DATA = 40;
+
 export function normalizePromptAnalysis(raw) {
   const data = objectOf(raw);
   if (!data) return null;
@@ -20,7 +24,7 @@ export function normalizePromptAnalysis(raw) {
   if (!overview) return null;
   const chartType = CHART_TYPES.has(data.chart_type) ? data.chart_type : 'mixed';
   const keyFeatures = Array.isArray(data.key_features)
-    ? data.key_features.map((value) => stringOf(value).trim()).filter(Boolean).slice(0, 12)
+    ? data.key_features.map((value) => stringOf(value).trim()).filter(Boolean).slice(0, MAX_KEY_FEATURES)
     : [];
   const notableData = Array.isArray(data.notable_data)
     ? data.notable_data.map((value) => {
@@ -30,7 +34,7 @@ export function normalizePromptAnalysis(raw) {
       const datum = stringOf(row.value).trim();
       if (!label || !datum) return null;
       return { label, value: datum, unit: nullableString(row.unit) };
-    }).filter(Boolean).slice(0, 40)
+    }).filter(Boolean).slice(0, MAX_NOTABLE_DATA)
     : [];
   return {
     chartType,
@@ -170,8 +174,8 @@ export function promptMatches(row, filters) {
   if (!matchesPromptCourse(row.tags, filters?.course)) return false;
   if (filters?.visibility === 'student' && row.examOnly) return false;
   if (filters?.visibility === 'exam' && !row.examOnly) return false;
-  const q = stringOf(filters?.q).trim().toLocaleLowerCase('vi');
-  return !q || `${row.title} ${row.promptText} ${row.tags.join(' ')}`.toLocaleLowerCase('vi').includes(q);
+  const q = foldVietnamese(filters?.q);
+  return !q || foldVietnamese(`${row.title} ${row.promptText} ${row.tags.join(' ')}`).includes(q);
 }
 
 export function promptAnalysisState(row) {

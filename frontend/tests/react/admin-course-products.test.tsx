@@ -103,6 +103,8 @@ const reloadButton = () => screen.getAllByRole('button', { name: 'Tải lại' }
 const reads = () => api.getWith.mock.calls.length;
 /** What the browser would do on a document exit: true = it asks first. */
 const leavingAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+/** After an awaited reply: the text can be on the page a moment before the effect that drops the listener. */
+const leavesFreely = () => waitFor(() => expect(leavingAsks()).toBe(false));
 
 // COURSE-EDIT-UNSAVED-1 (D-735)
 describe('AdminCourseEdit: unsaved changes', () => {
@@ -122,7 +124,7 @@ describe('AdminCourseEdit: unsaved changes', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Tải lại và bỏ thay đổi' }));
     await waitFor(() => expect(input('Mô tả ngắn').value).toBe('Khoá bốn kỹ năng.'));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(leavingAsks()).toBe(false);
+    await leavesFreely();
   });
 
   it('a read that fails after "bỏ thay đổi" still leaves the text in the form', async () => {
@@ -183,7 +185,7 @@ describe('AdminCourseEdit: unsaved changes', () => {
     fireEvent.change(input('Lượt chấm AI'), { target: { value: '80' } });
     await save();
     await screen.findByText(/^Đã lưu khoá lúc \d{2}:\d{2}\.$/);
-    expect(leavingAsks()).toBe(false);
+    await leavesFreely();
   });
 
   it('saved but the re-read failed: no question and no "chưa lưu"; Tải lại shows the saved values', async () => {
@@ -196,7 +198,7 @@ describe('AdminCourseEdit: unsaved changes', () => {
     });
     await save();
     expect(await screen.findByText(/^Đã lưu khoá lúc \d{2}:\d{2}, nhưng chưa tải lại được bản mới/)).toBeTruthy();
-    expect(leavingAsks()).toBe(false);
+    await leavesFreely();
     fireEvent.click(reloadButton());
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(input('Lượt chấm AI').matches(':disabled')).toBe(false));
@@ -223,7 +225,7 @@ describe('AdminCourseEdit: unsaved changes', () => {
     await loseTheReply((body) => { server[0] = { ...server[0], ...body, updated_at: '2026-12-20T03:00:00Z' }; });
     expect(await screen.findByText(/^Đã lưu khoá lúc \d{2}:\d{2} \(máy chủ trả lời lỗi/)).toBeTruthy();
     expect(input('Học phí').value).toBe('4000000');
-    expect(leavingAsks()).toBe(false);
+    await leavesFreely();
   });
 
   it('unknown result, Tải lại finds nothing changed: keeps the text, and it can be saved again', async () => {
@@ -444,6 +446,18 @@ describe('AdminCourseEdit', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
     expect(await within(dialog).findByText(/Không bỏ được kỹ năng Writing: khoá đang có 1 học viên/)).toBeTruthy();
     expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('shows server 409 feature_in_use message verbatim when unused activation codes block removal (1283)', async () => {
+    server[0] = { ...server[0], open_orders: 0, active_learners: 0 };
+    const msg = 'Khoá đang có 0 học viên, 0 đơn đang mở và 3 mã kích hoạt chưa dùng: chưa bỏ được kỹ năng, vì người đã mua, đã đặt hoặc đang cầm mã sẽ mất kỹ năng đó. Thêm kỹ năng thì được.';
+    api.patch.mockRejectedValueOnce(Object.assign(new Error(msg), { status: 409, code: 'feature_in_use' }));
+    await openEdit();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Writing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+    expect(await within(dialog).findByText(msg)).toBeTruthy();
   });
 
   it('an untouched form does not call the server', async () => {

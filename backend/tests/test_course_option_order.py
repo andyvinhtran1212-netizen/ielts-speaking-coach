@@ -2,23 +2,12 @@
 
 from __future__ import annotations
 
-import glob
 import itertools
-import json
-from pathlib import Path
 from unittest.mock import patch
 
 from services.quiz_service import _common as common
 from services.quiz_service import analytics
-
-
-_BANKS_GLOB = str(
-    Path(__file__).resolve().parent.parent
-    / "content"
-    / "master30-assigned-practice"
-    / "v3-banks"
-    / "*.jsonl"
-)
+from tests.master30_samples import bank_rows
 
 
 def _best_four_letter_cycle(answers: list[int]) -> int:
@@ -28,41 +17,20 @@ def _best_four_letter_cycle(answers: list[int]) -> int:
     )
 
 
-def _load_all_bank_mcqs() -> list[tuple[str, list[dict]]]:
-    banks: list[tuple[str, list[dict]]] = []
-    for path in sorted(glob.glob(_BANKS_GLOB)):
-        items: list[dict] = []
-        with open(path, encoding="utf-8") as fh:
-            for line in fh:
-                if not line.strip():
-                    continue
-                q = json.loads(line)
-                if not isinstance(q.get("dap_an"), int):
-                    continue
-                items.append({
-                    "qid": q["id"],
-                    "type": "mcq",
-                    "prompt": q["de"],
-                    "options": q["pa"],
-                    "answer": q["dap_an"],
-                    "explain": q["giai_thich"],
-                    "why_wrong": {
-                        str(i): t for i, t in enumerate(q.get("bay") or []) if t
-                    },
-                })
-        banks.append((Path(path).name, items))
-    return banks
+def _bank_mcqs(number: int) -> list[dict]:
+    return [{
+        "qid": row["id"], "type": "mcq", "prompt": row["de"], "options": row["pa"],
+        "answer": row["dap_an"], "explain": row["giai_thich"],
+        "why_wrong": {str(i): text for i, text in enumerate(row["bay"]) if text},
+    } for row in bank_rows(number) if isinstance(row.get("dap_an"), int)]
 
 
-def test_all_bank_questions_keep_correct_grading_traps_and_382_authored_orders():
-    banks = _load_all_bank_mcqs()
-    assert banks, "expected course bank jsonl fixtures"
-
+def test_bank_questions_keep_correct_grading_traps_and_authored_orders():
     total = 0
     fixed_ids: set[str] = set()
-    for _name, questions in banks:
+    for number in range(1, 31):
         shown_answers: list[int] = []
-        for row in questions:
+        for row in _bank_mcqs(number):
             total += 1
             order = common.course_option_order(row)
             if order is None:
@@ -81,9 +49,8 @@ def test_all_bank_questions_keep_correct_grading_traps_and_382_authored_orders()
         assert best * 5 < len(shown_answers) * 3
 
     assert total == 2700
-    assert len(fixed_ids) == 382
-    assert "B09-D4-04" in fixed_ids
-    assert "B10-B2-05" in fixed_ids
+    # Explanations that name an option by letter keep the authored order.
+    assert fixed_ids == {f"B{number:02d}-A1-{i:03d}" for number in range(1, 31) for i in range(0, 90, 10)}
 
 
 def test_letter_reference_cases_stay_in_authored_order():

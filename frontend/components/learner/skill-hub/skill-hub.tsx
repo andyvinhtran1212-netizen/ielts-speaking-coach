@@ -21,11 +21,13 @@ import '@/styles/av2/base.css';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { resumeClassNote } from '@/components/learner/resume-class-due';
 import { LearnerFrame } from '@/components/learner/learner-frame';
 import { SpeakingProgress4wCard } from '@/components/learner/speaking-progress-4w-card';
 import { SpeakingRepeatedPhrasesCard } from '@/components/learner/speaking-repeated-phrases-card';
 import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
+import { PendingSubmissions } from '@/components/learner/writing-essays/pending-submissions';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -35,6 +37,7 @@ import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice'
 import { av2FontClass } from '@/styles/av2/fonts';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { resolveCorePlayerAdmissionForNavigation } from '@/lib/core-player-affinity.mjs';
+import { secureRandomUuid } from '@/lib/secure-uuid.mjs';
 import {
   SKILLS,
   SKILL_HUB_HREFS,
@@ -119,21 +122,43 @@ function SkillTabs({ skill }: { skill: Skill }) {
 function StarterButton({ starter }: { starter: SkillHubStarter }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  // The ID of a session that may already exist although its answer was lost: pressing again asks
+  // for that one, not a second one.
+  const pending = useRef<{ key: string; id: string } | null>(null);
+  const run = useRef(0);
+  useEffect(() => {
+    // The router keeps this page behind the player, and so may the browser: on the way back the
+    // button is free. A start still running then no longer opens a page or reports.
+    const release = () => { run.current += 1; setBusy(false); };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) release(); };
+    window.addEventListener('pageshow', onShow);
+    return () => { window.removeEventListener('pageshow', onShow); release(); };
+  }, []);
   const params = starter.sessionParams;
   if (!params) return <Button href={starter.href} variant="primary">Bắt đầu</Button>;
   const start = async () => {
     if (busy) return;
     setBusy(true);
+    const mine = ++run.current;
+    const key = JSON.stringify(params);
+    if (pending.current?.key !== key) pending.current = { key, id: secureRandomUuid() };
+    const request = pending.current;
     try {
-      const created = await postBrowserJsonAt('/sessions', '/sessions', params);
+      const created = await postBrowserJsonAt('/sessions', '/sessions', { ...params, client_session_id: request.id });
       const session = created && typeof created === 'object' ? created as Record<string, unknown> : null;
       const id = typeof session?.id === 'string' && session.id.trim() ? session.id.trim()
         : typeof session?.session_id === 'string' && session.session_id.trim() ? session.session_id.trim() : '';
       if (!id) throw new Error('Máy chủ không trả về buổi học hợp lệ.');
       const destination = await resolveCorePlayerAdmissionForNavigation('speaking', { session_id: id });
+      if (run.current !== mine) return;
+      pending.current = null;
       if (destination.startsWith('/practice/session?')) router.push(destination);
       else window.location.assign(destination);
     } catch (caught) {
+      // A refused ID stays refused; a lost, cancelled, 429 or 5xx answer may still have made the session.
+      const status = Number((caught as { status?: unknown } | null)?.status);
+      if (status >= 400 && status < 500 && status !== 429 && pending.current === request) pending.current = null;
+      if (run.current !== mine) return;
       const message = learnerErrorMessage(caught);
       if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       setBusy(false);
@@ -160,6 +185,7 @@ function Resume({ hub, retry }: { hub: Hub; retry: Retry }) {
                   {item.state === 'draft' ? 'Bản nháp chưa nộp' : 'Đang làm dở'}
                   {vnDateCopy(item.updatedAt) ? ` · ${vnDateCopy(item.updatedAt)}` : ''}
                 </span>
+                {resumeClassNote(item) ? <span className={styles.meta}>{resumeClassNote(item)}</span> : null}
               </div>
               <Button href={item.href} variant="secondary">Làm tiếp</Button>
             </li>
@@ -305,10 +331,10 @@ function CreditsLine({ hub }: { hub: Hub }) {
 
 /** Remounts for another skill or account, so nobody sees the previous data even for one frame. */
 export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string }) {
-  return <SkillHubPage key={`${skill}:${accountId}`} skill={skill} />;
+  return <SkillHubPage key={`${skill}:${accountId}`} skill={skill} accountId={accountId} />;
 }
 
-function SkillHubPage({ skill }: { skill: Skill }) {
+function SkillHubPage({ skill, accountId }: { skill: Skill; accountId: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [reloading, setReloading] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -419,6 +445,7 @@ function SkillHubPage({ skill }: { skill: Skill }) {
               <SkillTabs skill={skill} />
               {phase.kind === 'ready' ? <CreditsLine hub={phase.hub} /> : null}
             </header>
+            {skill === 'writing' ? <PendingSubmissions accountId={accountId} onSettled={load} /> : null}
             {body}
           </div>
         </div>

@@ -1,3 +1,5 @@
+import { foldVietnamese } from './vi-fold.mjs';
+
 const TASKS = new Set(['task_1', 'task_2', 'both']);
 const CONTENT_TYPES = new Set(['tip', 'knowledge', 'sample', 'outline']);
 const objectOf = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -27,10 +29,10 @@ export function writingTipsFilters(raw = {}) {
   return { taskType: TASKS.has(taskType) ? taskType : '', published: ['true', 'false'].includes(published) ? published : '', q };
 }
 
-export function writingTipsHref(raw = {}) {
+export function writingTipsHref(raw = {}, basePath = '/admin/writing/tips') {
   const filters = writingTipsFilters(raw); const params = new URLSearchParams();
   if (filters.taskType) params.set('task_type', filters.taskType); if (filters.published) params.set('published', filters.published); if (filters.q) params.set('q', filters.q);
-  const query = params.toString(); return `/admin/writing/tips${query ? `?${query}` : ''}`;
+  const query = params.toString(); return `${basePath}${query ? `?${query}` : ''}`;
 }
 
 export function writingTipsPath(raw = {}, unfiltered = false) {
@@ -45,8 +47,11 @@ export function writingTipSlugPath(slug) {
 }
 
 export function writingTipMatches(row, filters) {
-  const q = textOf(filters?.q).toLocaleLowerCase('vi');
-  return !q || [row?.title, row?.slug, row?.category, row?.bodyMarkdown].some((value) => textOf(value).toLocaleLowerCase('vi').includes(q));
+  const rawQ = textOf(filters?.q).toLocaleLowerCase('vi');
+  const q = foldVietnamese(filters?.q);
+  return !q
+    || (rawQ && textOf(row?.slug).toLocaleLowerCase('vi').includes(rawQ))
+    || [row?.title, row?.slug, row?.category, row?.bodyMarkdown].some((value) => foldVietnamese(value).includes(q));
 }
 
 export function slugifyWritingTip(value) {
@@ -66,15 +71,60 @@ export function normalizeTipImport(raw) {
   return { preview, errors, dryRun: row.dry_run, committedId, action };
 }
 
+const TIP_FIELD_CHECKS = {
+  slug: (tip, expected) => tip.slug === expected.slug,
+  title: (tip, expected) => tip.title === expected.title,
+  published: (tip, expected) => tip.published === expected.published,
+  bodyMarkdown: (tip, expected) => tip.bodyMarkdown === expected.bodyMarkdown,
+  taskType: (tip, expected) => tip.taskType === expected.taskType,
+  contentType: (tip, expected) => tip.contentType === expected.contentType,
+  category: (tip, expected) => tip.category === expected.category,
+  displayOrder: (tip, expected) => tip.displayOrder === expected.displayOrder,
+  typeData: (tip, expected) => stableJson(tip.typeData) === stableJson(expected.typeData),
+};
+
+/**
+ * @param {Record<string, any>} before
+ * @param {Record<string, any>} after
+ * @returns {{ patch: Record<string, any>, changedFields: string[] }}
+ */
+export function diffWritingTipPayload(before, after) {
+  /** @type {Record<string, any>} */
+  const patch = {};
+  /** @type {string[]} */
+  const changedFields = [];
+  const pairs = [
+    ['title', 'title'],
+    ['slug', 'slug'],
+    ['body_markdown', 'bodyMarkdown'],
+    ['task_type', 'taskType'],
+    ['category', 'category'],
+    ['published', 'published'],
+    ['display_order', 'displayOrder'],
+  ];
+  for (const [wireKey, field] of pairs) {
+    if (before[wireKey] !== after[wireKey]) {
+      patch[wireKey] = after[wireKey];
+      changedFields.push(field);
+    }
+  }
+  return { patch, changedFields };
+}
+
 export function pendingTipOperation(raw, account) {
   const row = objectOf(raw); const owner = textOf(row?.account); const action = textOf(row?.action); const expected = objectOf(row?.expected);
   if (owner !== textOf(account) || !['create', 'update', 'publish', 'delete', 'import'].includes(action) || !expected) return null;
   const id = optionalText(row.id); const slug = textOf(expected.slug); const title = textOf(expected.title); const bodyMarkdown = textOf(expected.bodyMarkdown); const taskType = textOf(expected.taskType); const contentType = textOf(expected.contentType); const category = optionalText(expected.category); const displayOrder = Number(expected.displayOrder); const typeData = objectOf(expected.typeData);
   if (!slug || !title || !bodyMarkdown || !TASKS.has(taskType) || !CONTENT_TYPES.has(contentType) || typeof expected.published !== 'boolean' || !Number.isInteger(displayOrder) || displayOrder < 0 || !typeData || (['update', 'publish', 'delete'].includes(action) && !id)) return null;
-  return { account: owner, action, id, expected: { slug, title, published: expected.published, bodyMarkdown, taskType, contentType, category, displayOrder, typeData }, startedAt: dateOf(row.startedAt) || new Date(0).toISOString() };
+  const changedFields = Array.isArray(row.changedFields) ? row.changedFields.filter((f) => typeof f === 'string' && f in TIP_FIELD_CHECKS) : undefined;
+  return { account: owner, action, id, expected: { slug, title, published: expected.published, bodyMarkdown, taskType, contentType, category, displayOrder, typeData }, ...(changedFields?.length ? { changedFields } : {}), startedAt: dateOf(row.startedAt) || new Date(0).toISOString() };
 }
 
 export function tipOperationMatches(operation, tip) {
   if (!operation || !tip) return false; if (operation.id && tip.id !== operation.id) return false;
-  const expected = operation.expected; return tip.slug === expected.slug && tip.title === expected.title && tip.published === expected.published && tip.bodyMarkdown === expected.bodyMarkdown && tip.taskType === expected.taskType && tip.contentType === expected.contentType && tip.category === expected.category && tip.displayOrder === expected.displayOrder && stableJson(tip.typeData) === stableJson(expected.typeData);
+  const expected = operation.expected;
+  const fields = Array.isArray(operation.changedFields) && operation.changedFields.length
+    ? operation.changedFields
+    : Object.keys(TIP_FIELD_CHECKS);
+  return fields.every((field) => !TIP_FIELD_CHECKS[field] || TIP_FIELD_CHECKS[field](tip, expected));
 }

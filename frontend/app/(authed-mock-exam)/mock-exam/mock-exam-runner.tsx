@@ -20,10 +20,12 @@ import { FullTestPhoneBlock } from '@/components/exam-room/full-test-phone-block
 import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
+import { createClockWatch } from '@/lib/clock-jump.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import {
   MOCK_LIVE_STATUSES,
+  MOCK_OPEN_BLOCK_COPY,
   MOCK_SECTION_LABELS,
   MOCK_SUBMIT_AUTO_RETRIES,
   MOCK_WRITING_GUIDANCE,
@@ -35,14 +37,17 @@ import {
   holdBlockedMockSubmit,
   isMockSubmitSettled,
   keptFinalWriting,
+  mockBlockingSitting,
   mockExamParams,
   mockExamView,
   mockFrameQuestions,
+  mockOpenRefusal,
   mockPlayerHref,
   mockSpeakingHref,
   mockSpeakingTopic,
   mockSubmitOutcome,
   mockWordCount,
+  mockWritingTasks,
   mockWritingTimeAllocation,
   normalizeIntegrity,
   normalizeMockExamState,
@@ -62,6 +67,10 @@ import type { MockWritingBridge } from './mock-writing-room';
 const MockExamRoom = lazyLegacyRoom<MockExamRoomProps>(() => import('./mock-exam-room').then((m) => m.MockExamRoom));
 
 export type Section = 'listening' | 'reading' | 'writing';
+/** Why the server did not seat the learner: their other live sitting, or its own words. */
+export type MockOpenBlock =
+  | { kind: 'other-test'; sittingId: string; name: string | null }
+  | { kind: 'denied'; note: string | null };
 export type ConnectionState = null | 'offline' | 'submitting' | 'submit_failed';
 type SaveCue = 'idle' | 'saving' | 'saved' | 'failed';
 type Layout = 'left' | 'right' | 'top' | 'bottom';
@@ -85,10 +94,14 @@ export interface MockState {
   exam: {
     listeningTestId: string | null;
     readingTestCode: string | null;
+    examTitle?: string;
     readingTitle: string;
     writingTask1: Prompt | null;
     writingTask2: Prompt | null;
+    /** Slots the exam set; null or absent when the server does not say. */
+    writingTasksSet?: ReadonlyArray<'task1' | 'task2'> | null;
     speakingTopicSet: Record<string, unknown>;
+    hasSpeaking?: boolean;
     writingMinutes: number;
     reviewSlaDays: number;
   };
@@ -100,6 +113,12 @@ export interface MockState {
   sectionDurationSeconds: number | null;
   /** EXAMMOCK-0071 FR-014: back-to-back state of a self-paced sitting, else null. */
   selfPaced?: MockSelfPaced | null;
+  /** Mục 847 (D-1075): active/expired Speaking Part 1 summary from server. */
+  speakingResume?: {
+    hasInProgress: boolean;
+    expiredRestart: boolean;
+    sessionId: string | null;
+  } | null;
 }
 
 export interface MockSelfPaced {
@@ -131,6 +150,12 @@ interface WritingBridge {
 }
 
 const POLL_MS = 8_000;
+/** The server refuses a section handed in with more time than this left (`_EARLY_SUBMIT_GRACE_SECONDS`). */
+const TIME_UP_GRACE_SECONDS = 5;
+/** The question about the time before a timed submit waits this long, in both rooms: a silent server must not hold the submit. */
+const TIME_CHECK_DEADLINE_MS = 5_000;
+/** After the device clock jumped, a failed state read is tried again this often. */
+const CLOCK_REREAD_MS = 5_000;
 const WARN_SECONDS = 120;
 const EMBED_FLUSH_TIMEOUT_MS = 8_000;
 /** Two sends started by a returning connection are at least this far apart. */
@@ -299,6 +324,28 @@ export function ErrorCard({ message, retry, back }: { message: string; retry?: (
   );
 }
 
+function OpenBlockCard({ block, retry }: { block: MockOpenBlock; retry: () => void }) {
+  const copy = MOCK_OPEN_BLOCK_COPY;
+  const other = block.kind === 'other-test';
+  const vi = other ? copy.otherVi : block.note;
+  return (
+    <main className="me-center">
+      <section className="me-card me-status-card" role="alert">
+        <div className="me-status-icon" aria-hidden="true">!</div>
+        <h1 className="me-h1">{other ? copy.otherTitle : 'Unable to open the test'}</h1>
+        <p className="me-muted">{other ? copy.otherBody(block.name) : copy.denied}</p>
+        {vi ? <p className="me-muted" lang="vi">{vi}</p> : null}
+        <div className="me-checklist">
+          {other
+            ? <a className="av-button av-button-primary" href={`/mock-exam?sitting=${encodeURIComponent(block.sittingId)}`}>{copy.otherAction}</a>
+            : <button className="av-button av-button-primary" type="button" onClick={retry}>Retry</button>}
+          <a className="av-button av-button-secondary" href={copy.backHref}>{copy.back}</a>
+        </div>
+      </section>
+    </main>
+  );
+}
+
 function Checklist({ state, retake, onStart, starting }: {
   state: MockState;
   retake: boolean;
@@ -336,7 +383,7 @@ function WaitingRoom({ state, code, onStart, starting, startError }: {
   startError: string | null;
 }) {
   const retake = state.examMode === 'retake';
-  const title = `${retake ? 'Retake' : 'Mock test'}: ${state.exam.readingTitle || code || 'IELTS'}`;
+  const title = `${retake ? 'Retake' : 'Mock test'}: ${state.exam.examTitle || state.exam.readingTitle || code || 'IELTS'}`;
   const message = retake
     ? 'Select a section to start. Each section has its own timer and is submitted automatically when time runs out.'
     : state.activeSection === 'not_started'
@@ -370,9 +417,13 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
         </p>
         {speakingPending ? (
           <div className="me-submitted-extra">
-            <p className="me-muted">Complete the three-part <strong>Speaking</strong> section to finish the test.</p>
+            <p className="me-muted">
+              {state.speakingResume?.expiredRestart
+                ? 'Your previous Speaking attempt expired after 24 hours. Starting again will begin a new attempt.'
+                : <>Complete the three-part <strong>Speaking</strong> section to finish the test.</>}
+            </p>
             <button className="av-button av-button-primary" disabled={openingSpeaking} type="button" onClick={onSpeaking}>
-              {openingSpeaking ? 'Opening…' : 'Start Speaking →'}
+              {openingSpeaking ? 'Opening…' : (state.speakingResume?.hasInProgress ? 'Continue Speaking →' : 'Start Speaking →')}
             </button>
           </div>
         ) : <p className="me-muted me-submitted-extra">Your results are awaiting examiner review.</p>}
@@ -394,7 +445,8 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
     const task2 = chooseWritingDraft(state.sitting.writingSubmission.task2, readLocalDraft(sittingId, 'task2'));
     return { task1, task2 };
   }, [sittingId]);
-  const [task, setTask] = useState<'task1' | 'task2'>('task1');
+  const tasks = mockWritingTasks(state);
+  const [task, setTask] = useState<'task1' | 'task2'>(tasks[0].slot);
   const [task1, setTask1] = useState(initial.task1.text);
   const [task2, setTask2] = useState(initial.task2.text);
   const [saveCue, setSaveCue] = useState<SaveCue>('idle');
@@ -410,7 +462,9 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
   const [split, setSplit] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('mock-writing-split'));
-      return Number.isFinite(saved) ? Math.max(25, Math.min(75, saved)) : 45;
+      if (saved > 0) return Math.max(25, Math.min(75, saved));
+      // Below 860px the question always sits above the answer, which needs the height.
+      return window.matchMedia('(max-width: 860px)').matches ? 25 : 45;
     } catch { return 45; }
   });
   const task1Ref = useRef(task1);
@@ -608,10 +662,12 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
   const prompt = task === 'task1' ? state.exam.writingTask1 : state.exam.writingTask2;
   const value = task === 'task1' ? task1 : task2;
   const counts = { task1: mockWordCount(task1), task2: mockWordCount(task2) };
-  const guidance = MOCK_WRITING_GUIDANCE[task];
+  const current = tasks.find((item) => item.slot === task) || tasks[0];
+  const guidance = MOCK_WRITING_GUIDANCE[current.kind];
   const timeAllocation = mockWritingTimeAllocation(
     state.sectionDurationSeconds,
     state.exam.writingMinutes,
+    tasks,
   );
   const recommendedMinutes = task === 'task1'
     ? timeAllocation.task1Minutes
@@ -621,21 +677,21 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
     : `Suggested time: ${recommendedMinutes} minutes`;
   const currentCount = counts[task];
   const targetReached = currentCount >= guidance.minWords;
-  const taskVariant = task === 'task1' && prompt?.taskType === 'task1_academic' ? 'Academic'
-    : task === 'task1' && prompt?.taskType === 'task1_general' ? 'General Training' : null;
-  const taskInstruction = task === 'task2'
+  const taskVariant = prompt?.taskType === 'task1_academic' ? 'Academic'
+    : prompt?.taskType === 'task1_general' ? 'General Training' : null;
+  const taskInstruction = current.kind === 'task2'
     ? 'Present a clear position, develop your ideas and support them with relevant examples.'
     : prompt?.taskType === 'task1_academic'
       ? 'Summarise and compare the main features. Do not include personal opinions.'
       : prompt?.taskType === 'task1_general'
         ? 'Write a letter using the appropriate role, purpose and tone. Address all bullet points.'
         : 'Follow the instructions and write a complete response.';
-  const shortTasks = (['task1', 'task2'] as const).filter((name) => (
-    counts[name] < MOCK_WRITING_GUIDANCE[name].minWords
+  const shortTasks = tasks.filter(({ slot, kind }) => (
+    counts[slot] < MOCK_WRITING_GUIDANCE[kind].minWords
   ));
-  const taskStatus = (name: 'task1' | 'task2') => {
-    const count = counts[name];
-    const target = MOCK_WRITING_GUIDANCE[name].minWords;
+  const taskStatus = ({ slot, kind }: (typeof tasks)[number]) => {
+    const count = counts[slot];
+    const target = MOCK_WRITING_GUIDANCE[kind].minWords;
     if (count === 0) return 'Not started';
     if (count >= target) return 'Minimum reached';
     return `${count}/${target} words`;
@@ -646,17 +702,17 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
     <div className="me-writing">
       <div className="mw-toolbar">
         <div className="me-wtabs" role="tablist" aria-label="Select task">
-          {(['task1', 'task2'] as const).map((name, index) => (
+          {tasks.map((item) => (
             <button
-              aria-selected={task === name}
-              className={`me-tab${task === name ? ' active' : ''}`}
-              key={name}
+              aria-selected={task === item.slot}
+              className={`me-tab${task === item.slot ? ' active' : ''}`}
+              key={item.slot}
               role="tab"
               type="button"
-              onClick={() => setTask(name)}
+              onClick={() => setTask(item.slot)}
             >
-              <span className="me-tab__label">Task {index + 1}</span>
-              <span className="me-tab__status">{taskStatus(name)}</span>
+              <span className="me-tab__label">{item.label}</span>
+              <span className="me-tab__status">{taskStatus(item)}</span>
             </button>
           ))}
         </div>
@@ -687,7 +743,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
         <div className="mw-time-guidance">
           <strong>{formatMockTime(remaining)} remaining</strong>
           <span>
-            {shortTasks.map((name) => `Task ${name === 'task1' ? '1' : '2'} needs ${MOCK_WRITING_GUIDANCE[name].minWords - counts[name]} more words`).join(' · ')}.
+            {shortTasks.map(({ slot, kind, label }) => `${label} needs ${MOCK_WRITING_GUIDANCE[kind].minWords - counts[slot]} more words`).join(' · ')}.
              This is a word count guideline, not an assessment of writing quality.
           </span>
         </div>
@@ -695,13 +751,13 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
       <div className="mw-split" data-layout={layout} ref={splitRef} style={splitStyle}>
         <section className="mw-pane mw-pane--prompt" aria-label="Question">
           <header className="mw-prompt-head">
-            <p>WRITING TASK {task === 'task1' ? '1' : '2'}</p>
-            <h1>{prompt?.title || `Task ${task === 'task1' ? '1' : '2'}`}</h1>
+            <p>WRITING {current.label.toUpperCase()}</p>
+            <h1>{prompt?.title || current.label}</h1>
             <div className="mw-task-meta" aria-label="Task information">
               <span>At least {guidance.minWords} words</span>
               <span>{timeGuidance}</span>
               {taskVariant ? <span>{taskVariant}</span> : null}
-              {guidance.scoreWeight === 2 ? <span>Worth twice as much as Task 1</span> : null}
+              {guidance.scoreWeight === 2 && tasks.some((item) => item.kind === 'task1') ? <span>Worth twice as much as Task 1</span> : null}
             </div>
           </header>
           <aside className="mw-instructions">
@@ -709,10 +765,10 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
             <p>{taskInstruction}</p>
           </aside>
           <div className="me-prompt-text">
-            {prompt?.promptText || `(No question available for ${task === 'task1' ? 'Task 1' : 'Task 2'})`}
+            {prompt?.promptText || `(No question available for ${current.label})`}
           </div>
-          {task === 'task1' && prompt?.promptImageUrl ? <img className="me-prompt-image" src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
-          {task === 'task1' && prompt?.promptImageLookupFailed ? <p className="me-prompt-image-failed" role="alert">The Task 1 chart could not be loaded. Retrying automatically — tell your invigilator if it does not appear.</p> : null}
+          {current.kind === 'task1' && prompt?.promptImageUrl ? <img className="me-prompt-image" src={prompt.promptImageUrl} alt="Task 1 chart or illustration" /> : null}
+          {current.kind === 'task1' && prompt?.promptImageLookupFailed ? <p className="me-prompt-image-failed" role="alert">The Task 1 chart could not be loaded. Retrying automatically — tell your invigilator if it does not appear.</p> : null}
         </section>
         <div
           aria-label="Resize question and answer panels"
@@ -731,17 +787,17 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
         />
         <section className="mw-pane mw-pane--editor" aria-label="Your answer">
           <header className="mw-editor-head">
-            <div><span>YOUR ANSWER</span><strong>Task {task === 'task1' ? '1' : '2'}</strong></div>
+            <div><span>YOUR ANSWER</span><strong>{current.label}</strong></div>
             <span className={`mw-target-state${targetReached ? ' is-ready' : ''}`}>
               {targetReached ? 'Minimum word count reached' : `${guidance.minWords - currentCount} more words to reach the minimum`}
             </span>
           </header>
           <textarea
-            aria-label={`Answer for ${task === 'task1' ? 'Task 1' : 'Task 2'}`}
+            aria-label={`Answer for ${current.label}`}
             aria-describedby={`mock-writing-count-${task}`}
             autoCorrect="off"
             className="me-essay"
-            placeholder={`Write your answer for ${task === 'task1' ? 'Task 1' : 'Task 2'}…`}
+            placeholder={`Write your answer for ${current.label}…`}
             readOnly={locked}
             spellCheck={false}
             value={value}
@@ -752,7 +808,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
             <span>Minimum: {guidance.minWords} words</span>
           </div>
           <div
-            aria-label={`Word count progress for Task ${task === 'task1' ? '1' : '2'}`}
+            aria-label={`Word count progress for ${current.label}`}
             aria-valuemax={guidance.minWords}
             aria-valuemin={0}
             aria-valuenow={Math.min(currentCount, guidance.minWords)}
@@ -777,6 +833,7 @@ export function MockExamRunner() {
   }, [queryKey]);
   const [state, setState] = useState<MockState | null>(null);
   const [fatal, setFatal] = useState<string | null>(params.error);
+  const [openBlock, setOpenBlock] = useState<MockOpenBlock | null>(null);
   // G02-T11: a link without a code or sitting goes back to Full Test with a
   // notice (shown there in Vietnamese); the English card above is only what
   // flashes while the browser leaves.
@@ -784,7 +841,9 @@ export function MockExamRunner() {
     if (params.error) leaveForParent('/tests');
   }, [params.error]);
   const [connection, setConnection] = useState<ConnectionState>(null);
-  const [remaining, setRemaining] = useState(0);
+  // The countdown belongs to the state it was counted from. Until the first tick of a new state, the server's own
+  // number is shown: never the 0 this starts with, nor what was left of the section before.
+  const [ticked, setTicked] = useState<{ state: MockState; seconds: number } | null>(null);
   const [starting, setStarting] = useState<Section | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [openingSpeaking, setOpeningSpeaking] = useState(false);
@@ -794,6 +853,8 @@ export function MockExamRunner() {
   const stateRef = useRef<MockState | null>(null);
   const stateDeadlineRef = useRef(STATE_DEADLINE_MS);
   const stateReadGenerationRef = useRef(0);
+  const stateReadsOpenRef = useRef(0);
+  const stateReadSentAtRef = useRef(0);
   const bootRef = useRef(0);
   const ownerRef = useRef<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
@@ -818,7 +879,16 @@ export function MockExamRunner() {
   /** A Writing submit was sent and the server has not answered that it took it. */
   const writingSubmitOpenRef = useRef(false);
   const finalWritingBodyRef = useRef<{ task1_text: string; task2_text: string } | null>(null);
-  const timerAnchorRef = useRef({ section: null as Section | null, seconds: 0, at: 0 });
+  /** Set with every state read that is taken in, also when its number of seconds is the one before. */
+  const timerAnchorRef = useRef<{ state: MockState; seconds: number; at: number } | null>(null);
+  const [clockWatch] = useState(() => createClockWatch());
+  const clockRereadAtRef = useRef(0);
+  /** The section whose submit was started by the end of its time. Every retry of it asks the server for the time first. */
+  const timeUpSubmitRef = useRef<Section | null>(null);
+  /** The question put to the server before such a submit; `answer` takes the state another read brought meanwhile. A question no longer waited for is dropped. */
+  const timeCheckRef = useRef<{ readonly answer: (state: MockState) => void } | null>(null);
+  /** The section whose paper this tab has locked to hand in: there is no way back from that, so no more questions. */
+  const handInStartedRef = useRef<Section | null>(null);
   const timerSubmitTriggeredRef = useRef<Section | null>(null);
   /** FR-013: a submit refused for lack of the write right, with its retry turn, run once it is granted. */
   const blockedSubmitRef = useRef<{ readonly section: string; readonly attempt: number } | null>(null);
@@ -864,6 +934,7 @@ export function MockExamRunner() {
   // section, but it opens after the countdown, so nothing runs before then.
   const inGap = Boolean(examRoom && state && selfPacedView(state) === 'gap');
   const activeSection = view === 'section' && !inGap ? state?.activeSection as Section : null;
+  const remaining = ticked && ticked.state === state ? ticked.seconds : Math.max(0, state?.sectionTimeLeftSeconds ?? 0);
   const pendingCollectionSection = state
     && (state.collectedSection === 'listening'
       || state.collectedSection === 'reading'
@@ -914,24 +985,28 @@ export function MockExamRunner() {
       }
     }
     stateRef.current = next;
+    timerAnchorRef.current = next.sectionTimeLeftSeconds == null ? null : { state: next, seconds: next.sectionTimeLeftSeconds, at: Date.now() };
+    clockWatch.mark();
     setState(next);
     if (next.sitting.status === 'released') {
       window.location.replace(`/tests/mock/result?sitting=${encodeURIComponent(next.sitting.id)}`);
     }
     return next;
-  }, []);
+  }, [clockWatch]);
 
   const loadState = useCallback(async (sittingId?: string, signal?: AbortSignal) => {
     const id = sittingId || currentSittingRef.current;
     if (!id) throw new Error('missing-mock-sitting');
     const generation = ++stateReadGenerationRef.current;
+    stateReadsOpenRef.current += 1;
+    stateReadSentAtRef.current = performance.now();
     const payload = await apiRef.current.get(
       `/api/mock-exams/sittings/${encodeURIComponent(id)}`, signal, signal ? undefined : stateDeadlineRef.current,
     ).catch((caught: unknown) => {
       // Slow rather than lost: give the next read the full time.
       if ((caught as { timeout?: boolean })?.timeout) stateDeadlineRef.current = REQUEST_DEADLINE_MS;
       throw caught;
-    });
+    }).finally(() => { stateReadsOpenRef.current -= 1; });
     stateDeadlineRef.current = STATE_DEADLINE_MS;
     const next = normalizeMockExamState(payload, id) as MockState;
     if (generation !== stateReadGenerationRef.current) return next;
@@ -1032,6 +1107,7 @@ export function MockExamRunner() {
     controllerRef.current = controller;
     integrityRef.current = null;
     setFatal(null);
+    setOpenBlock(null);
     setConnection(null);
     setState(null);
 
@@ -1052,10 +1128,29 @@ export function MockExamRunner() {
         let sittingId = params.value.sittingId;
         let createdNow = false;
         if (!sittingId) {
-          const created = await retryIdempotent<any>(() => apiRef.current.post(
-            `/api/mock-exams/${encodeURIComponent(params.value!.code!)}/sittings`,
-            {},
-          ));
+          const code = params.value.code!;
+          let created: any;
+          try {
+            created = await retryIdempotent<any>(() => apiRef.current.post(
+              `/api/mock-exams/${encodeURIComponent(code)}/sittings`,
+              {},
+            ));
+          } catch (caught) {
+            // Only creating the sitting can be refused for another exam; an error
+            // later in the test keeps the messages of `userMessage`.
+            const refusal = mockOpenRefusal(caught);
+            if (!refusal || controller.signal.aborted || boot !== bootRef.current) throw caught;
+            // The server answers 409 for more than one reason, so the learner's own
+            // list decides. It is a help, not a condition: unread means "denied".
+            const mine = statusOf(caught) === 409
+              ? await bounded((own) => apiRef.current.get('/api/mock-exams/my-sittings', own), controller.signal, STATE_DEADLINE_MS).catch(() => null)
+              : null;
+            if (controller.signal.aborted || boot !== bootRef.current) return;
+            const blocking = mockBlockingSitting(mine, code);
+            setOpenBlock(blocking ? { kind: 'other-test', ...blocking } : { kind: 'denied', note: refusal.note });
+            setFatal(blocking ? MOCK_OPEN_BLOCK_COPY.otherBody(blocking.name) : MOCK_OPEN_BLOCK_COPY.denied);
+            return;
+          }
           sittingId = String(created?.id || '').trim();
           createdNow = created?.created === true;
           if (!sittingId) throw new Error('invalid-open-sitting-response');
@@ -1294,7 +1389,8 @@ export function MockExamRunner() {
     if (submittingRef.current) {
       // A request is out: wait for its answer. Between two retries nothing is,
       // and the invigilator waits 15 seconds at most, so send now instead.
-      if (!submitTimersRef.current.size) throw new Error('mock-submit-in-flight');
+      // A retry that is still asking for the time has sent nothing either.
+      if (!submitTimersRef.current.size && !timeCheckRef.current) throw new Error('mock-submit-in-flight');
       for (const timer of submitTimersRef.current) window.clearTimeout(timer);
       submitTimersRef.current.clear();
     }
@@ -1307,6 +1403,7 @@ export function MockExamRunner() {
       flushSecuredRef.current.add('writing');
       return;
     }
+    timeCheckRef.current = null;
     submittingRef.current = true;
     owedSubmitRef.current = null;
     manualRetryRef.current = null;
@@ -1423,6 +1520,22 @@ export function MockExamRunner() {
     });
   }, [flushEmbed, loadState, postFinalWriting, requestPostTestCapture, user?.id]);
 
+  /** The server says there is time left: nothing was sent or locked, so nothing of the submit may stay behind. */
+  const reopenSection = useCallback((section: Section) => {
+    for (const timer of submitTimersRef.current) window.clearTimeout(timer);
+    submitTimersRef.current.clear();
+    submittingRef.current = false;
+    owedSubmitRef.current = null;
+    manualRetryRef.current = null;
+    blockedSubmitRef.current = null;
+    timeUpSubmitRef.current = null;
+    timerSubmitTriggeredRef.current = null;
+    observedSubmitRef.current.delete(section);
+    noteConnectionLost(false);
+    setSubmitTrack(null);
+    setConnection(null);
+  }, [noteConnectionLost]);
+
   const submitSection = useCallback(async (section: Section, attempt = 0) => {
     if (submittingRef.current && attempt === 0) return;
     // FR-013: only the tab holding the write right submits; the writer submits as usual.
@@ -1441,6 +1554,50 @@ export function MockExamRunner() {
       setConnection(null);
       return;
     }
+    // The end of the time was read on this device, whose clock may have jumped. Ask the server before anything is
+    // locked or sent; a question that fails counts as a failed try and is put again by the next one. When the last
+    // read itself said the time is up, that is the server's own number and there is nothing to ask.
+    let timeError: unknown = null;
+    const known = timerAnchorRef.current;
+    const saidTimeUp = known?.state.activeSection === section && known.seconds <= TIME_UP_GRACE_SECONDS;
+    if (timeUpSubmitRef.current === section && handInStartedRef.current !== section && !saidTimeUp) {
+      if (timeCheckRef.current) return;
+      let answer: (state: MockState) => void = () => {};
+      const meanwhile = new Promise<MockState>((resolve) => { answer = resolve; });
+      const question = { answer };
+      timeCheckRef.current = question;
+      // "Try again" shows at once that it is working.
+      if (examRoomRef.current && manualRetryRef.current === section) setSubmitTrack({ section, retries: attempt, error: null });
+      let fresh: MockState | null = null;
+      try {
+        fresh = await (withDeadline(Promise.race([loadState(), meanwhile]), {
+          timeoutMs: TIME_CHECK_DEADLINE_MS, message: 'Request timed out.',
+        }) as Promise<MockState>);
+      } catch (caught) { timeError = caught ?? new Error('mock-state-unavailable'); }
+      if (timeCheckRef.current !== question) return;
+      timeCheckRef.current = null;
+      if (fresh) {
+        const open = mockExamView(fresh) === 'section' && fresh.activeSection === section
+          && !(examRoomRef.current && selfPacedView(fresh) === 'gap');
+        if (!open || isMockSubmitSettled(stateRef.current, section)) {
+          // Closed, handed in, or being collected meanwhile: the collection has its own way.
+          submittingRef.current = false;
+          owedSubmitRef.current = null;
+          setConnection(null);
+          return;
+        }
+        if (fresh.sectionTimeLeftSeconds != null && fresh.sectionTimeLeftSeconds > TIME_UP_GRACE_SECONDS) {
+          reopenSection(section);
+          return;
+        }
+      }
+      if (examRoomRef.current && !canWriteRef.current) {
+        blockedSubmitRef.current = holdBlockedMockSubmit(blockedSubmitRef.current, section, attempt);
+        if (attempt > 0) submittingRef.current = false;
+        return;
+      }
+    }
+    timeCheckRef.current = null;
     submittingRef.current = true;
     if (attempt === 0) manualRetryRef.current = null;
     const track = examRoomRef.current;
@@ -1453,6 +1610,8 @@ export function MockExamRunner() {
       setSubmitTrack({ section, retries: attempt, error: null });
     }
     try {
+      if (timeError) throw timeError;
+      handInStartedRef.current = section;
       await doSubmit(section);
       owedSubmitRef.current = null;
       setConnection(null);
@@ -1495,7 +1654,7 @@ export function MockExamRunner() {
       if (track) manualRetryRef.current = section;
       setConnection('submit_failed');
     }
-  }, [doSubmit, loadState, noteAuthError]);
+  }, [doSubmit, loadState, noteAuthError, reopenSection]);
   submitRef.current = submitSection;
 
   useEffect(() => () => {
@@ -1512,22 +1671,44 @@ export function MockExamRunner() {
         && timerSubmitTriggeredRef.current === activeSection) {
       timerSubmitTriggeredRef.current = null;
     }
-    timerAnchorRef.current = { section: activeSection, seconds: state.sectionTimeLeftSeconds, at: Date.now() };
     const tick = () => {
       const anchor = timerAnchorRef.current;
-      if (anchor.section !== activeSection) return;
+      if (!anchor) return;
       const next = Math.max(0, anchor.seconds - Math.floor((Date.now() - anchor.at) / 1_000));
-      setRemaining(next);
+      setTicked({ state: anchor.state, seconds: next });
+      // Never on top of a read still out: a newer read drops the older answer, so slow reads would never set the clock right.
+      // The older page's reads have no deadline: one that never comes back is no longer waited for after a while.
+      const readOut = stateReadsOpenRef.current > 0 && performance.now() - stateReadSentAtRef.current < REQUEST_DEADLINE_MS;
+      if (clockWatch.jumped() && !readOut && performance.now() >= clockRereadAtRef.current) {
+        clockRereadAtRef.current = performance.now() + CLOCK_REREAD_MS;
+        void loadState().then(() => { clockRereadAtRef.current = 0; }, noteAuthError);
+      }
       if (next === 0) {
         const alreadyTriggered = timerSubmitTriggeredRef.current === activeSection;
         timerSubmitTriggeredRef.current = activeSection;
-        if (!alreadyTriggered && !submittingRef.current) void submitRef.current(activeSection);
+        if (!alreadyTriggered && !submittingRef.current) {
+          timeUpSubmitRef.current = activeSection;
+          void submitRef.current(activeSection);
+        }
       }
     };
     tick();
     const interval = window.setInterval(tick, 500);
     return () => window.clearInterval(interval);
-  }, [activeSection, state?.sectionTimeLeftSeconds]);
+  }, [activeSection, clockWatch, loadState, noteAuthError, state]);
+
+  // Any state read answers the question about the time, not only the one the submit sent: that one may hang, or the
+  // connection may be back for one read and gone for the next. Time left opens the paper again.
+  useEffect(() => {
+    if (!activeSection || timeUpSubmitRef.current !== activeSection || handInStartedRef.current === activeSection) return;
+    if (state?.sectionTimeLeftSeconds == null) return;
+    if (state.sectionTimeLeftSeconds <= TIME_UP_GRACE_SECONDS) { timeCheckRef.current?.answer(state); return; }
+    timeCheckRef.current = null;
+    reopenSection(activeSection);
+  }, [activeSection, reopenSection, state]);
+
+  // Another section, or none: what was noted about the last one's submit goes.
+  useEffect(() => () => { timeUpSubmitRef.current = null; handInStartedRef.current = null; }, [activeSection]);
 
   // FR-014 gap > 0: a fixed countdown from the server's relative seconds; at
   // zero the state is read again, and the server stamps and opens the section.
@@ -1733,6 +1914,7 @@ export function MockExamRunner() {
       <MockExamRoom
         loading={status === 'initial-loading' || (!state && !fatal)}
         fatal={fatal}
+        openBlock={openBlock}
         linkError={Boolean(params.error)}
         onReload={() => setReloadNonce((value) => value + 1)}
         state={state}
@@ -1793,6 +1975,7 @@ export function MockExamRunner() {
   }
 
   if (status === 'initial-loading' || (!state && !fatal)) return <MockExamRunnerLoading />;
+  if (fatal && openBlock) return <OpenBlockCard block={openBlock} retry={() => setReloadNonce((value) => value + 1)} />;
   if (fatal) {
     return params.error
       ? <ErrorCard message={fatal} back={{ href: '/tests', label: 'Back to Mock Tests' }} />

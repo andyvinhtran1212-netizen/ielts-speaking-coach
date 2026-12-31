@@ -12,6 +12,8 @@ import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
 import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '../lib/auth/learner-v2-hint.mjs';
 import { clearUnsentGrammarAnswers } from '../lib/grammar-lesson-unsent.mjs';
 import { clearGrammarDrafts } from '../lib/auth/sign-out-state.mjs';
+import { startErrorMessage } from '../lib/class-start-error.mjs';
+import { boundedExamSave, EXAM_READ_DEADLINE_MS, EXAM_SUBMIT_DEADLINE_MS } from '../lib/exam-save-deadline.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
 const files = {
@@ -118,6 +120,7 @@ test('actual Listening submit changes hint when saved answer snapshot changes, a
   const h = harness(), calls = [], answersRef = { current: new Map([[1, 'A']]) };
   const scope = { user: h.user, attempt: h.attempt, phase: 'inprogress', params: {}, answersRef, testData: null,
     closedElsewhereRef: { current: false },
+    boundedExamSave, EXAM_SUBMIT_DEADLINE_MS,
     coreOperationRequest: h.request, coordinatorRef: { current: { flush: async () => true } },
     setSubmitOpen() {}, setSubmitBlocked() {}, setPhase() {}, setError() {}, setResult() {}, audioRef: { current: null },
     window: { api: { postWith: async (path, body, headers) => { calls.push({ path, body, headers }); throw Error('lost response'); } } },
@@ -184,6 +187,7 @@ test('actual Dictation reconciliation forwards the existing durable request ID a
   try {
     const reconcile = actualHandler('dictation', 'reconcile', {
       sectionRunRef: { current: 1 }, accountRef: { current: h.user.id }, setSaveState() {}, setPendingReceipt() {},
+      boundedExamSave, EXAM_READ_DEADLINE_MS,
       coreOperationHeaders, confirmReceipt: async () => { throw Error('missing'); }, isMissingReceipt: () => true,
       confirmAttemptReport: (_payload, actual) => assert.equal(actual, receipt),
       window: { api: { postWith: async (...args) => { calls.push(args); return { ok: true }; } } },
@@ -224,7 +228,8 @@ test('actual Writing submit forwards its existing receipt unchanged across lost 
   } finally { globalThis.window = previous; }
 });
 
-for (const file of ['reading', 'listening']) {
+// The Listening start is checked through the page: tests/react/listening-new-attempt-guarded.test.tsx.
+for (const file of ['reading']) {
   test(`actual ${file} start preserves path/body/access headers and retries the unacknowledged intent`, async () => {
     const h = harness(), calls = [];
     let expiredError = null;
@@ -232,6 +237,7 @@ for (const file of ['reading', 'listening']) {
       resumeAvailable: false, setPhase() {}, setError() {}, setExpiredError: value => { expiredError = value; }, stopSampleCheck() {}, coreOperationRequest: h.request,
       queryWithClassItem: (path, item) => `${path}?class_item=${item}`,
       withQuery: (path, entries) => path + '?' + new URLSearchParams(entries),
+      startErrorMessage,
       READING_RENDERER_AFFINITY_PROTOCOL: { renderer_affinity_protocol: 'claim-v1' },
       passwordHeaders: () => ({ 'X-Reading-Password': 'test-only-password' }),
       window: { api: { postWith: async (...args) => { calls.push(args); throw Error('lost reply'); } } },

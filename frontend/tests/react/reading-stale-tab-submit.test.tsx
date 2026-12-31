@@ -476,7 +476,11 @@ describe('ReadingExamSession non-room submit()', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
     await screen.findAllByRole('textbox');
 
+    // The page counts on the monotonic clock too: the fake one starts at 0, so it is carried on from the real one.
+    const monotonicNow = performance.now();
     vi.useFakeTimers();
+    const fakeNow = performance.now.bind(performance);
+    const monotonic = vi.spyOn(performance, 'now').mockImplementation(() => monotonicNow + fakeNow());
     try {
       // Start manual submit before countdown expires.
       fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
@@ -521,6 +525,7 @@ describe('ReadingExamSession non-room submit()', () => {
       });
       expect(submitAttempts).toBe(2);
     } finally {
+      monotonic.mockRestore();
       vi.useRealTimers();
     }
   });

@@ -472,4 +472,64 @@ describe('learnerCreditsSide (mục 136 · D-474)', () => {
     assert.equal(empty.creditsText, '0 lượt');
     assert.deepEqual(empty.carried, []);
   });
+
+  it('shows future starts_at/usable_from without changing server total (1007 · D-1291)', () => {
+    const startsFuture = '2027-02-04T17:00:00Z'; // 05/02/2027 00:00 VN
+    const beforeStart = '2027-02-04T16:59:59Z';
+    const access = {
+      items: [
+        {
+          entitlement_id: 'e-old',
+          kind: 'online',
+          short_title: 'Kỳ cũ',
+          state: 'active',
+          starts_at: '2026-11-01T00:00:00Z',
+          expires_at: '2027-02-04T16:59:59Z',
+          credits: { balance: 0, usable_from: '2026-11-01T00:00:00Z', carry_balance: 0, carry_expires_at: null },
+        },
+        {
+          entitlement_id: 'e-new',
+          kind: 'online',
+          short_title: 'Kỳ mới',
+          state: 'active',
+          starts_at: startsFuture,
+          expires_at: '2027-05-05T10:00:00Z',
+          credits: { balance: 40, usable_from: startsFuture, carry_balance: 0, carry_expires_at: null },
+        },
+        {
+          entitlement_id: 'e-nopool',
+          kind: 'class',
+          short_title: 'Lớp sắp mở',
+          state: 'active',
+          starts_at: startsFuture,
+          expires_at: '2027-05-05T10:00:00Z',
+          credits: null,
+        },
+        {
+          entitlement_id: null,
+          kind: 'class',
+          short_title: 'Mã lớp cũ',
+          state: 'active',
+          starts_at: null,
+          expires_at: null,
+          credits: null,
+        },
+      ],
+    };
+
+    const before = learnerCreditsSide(access, { balance: 0 }, `u-${UID}`, UID, beforeStart);
+    assert.deepEqual(before.courses.map((c) => c.text), [
+      'Kỳ cũ · Còn hiệu lực · 04/02/2027',
+      'Kỳ mới · Chưa bắt đầu · dùng được từ 05/02/2027 · 05/05/2027',
+      'Lớp sắp mở · Chưa bắt đầu · từ 05/02/2027 · 05/05/2027',
+      'Mã lớp cũ · Còn hiệu lực',
+    ]);
+    assert.equal(before.courses[3].balanceText, 'Không có kho lượt');
+    assert.equal(before.creditsText, '0 lượt');
+
+    const atStart = learnerCreditsSide(access, { balance: 40 }, `u-${UID}`, UID, startsFuture);
+    assert.equal(atStart.courses[1].text, 'Kỳ mới · Còn hiệu lực · 05/05/2027');
+    assert.equal(atStart.courses[2].text, 'Lớp sắp mở · Còn hiệu lực · 05/05/2027');
+    assert.equal(atStart.creditsText, '40 lượt');
+  });
 });

@@ -11,6 +11,7 @@ import {
   belowTuitionWarning,
   buildConfirmedOrdersCsv,
   buildOrderConfigStrips,
+  buildRefundCheckView,
   buildSevenDayCardView,
   canCancelOrder,
   canConfirmOrder,
@@ -438,6 +439,8 @@ test('ORDER-DAILY-RECONCILE-1: VN day helpers, date-range query, today summary, 
       tuition_vnd: 3200000,
       received_vnd: null,
       confirmed_at: '2026-12-18T09:00:00Z',
+      entitlement_revoked_at: '2026-12-20T03:00:00Z',
+      entitlement_revoke_reason: '=Hoàn 3.200.000 đ, "đơn AVER-LATE22"',
       learner_note: 'secret-learner-note',
       user: { id: 'u2', email: 'pii2@example.com', display_name: 'Nguyễn Văn B' },
     },
@@ -449,6 +452,8 @@ test('ORDER-DAILY-RECONCILE-1: VN day helpers, date-range query, today summary, 
       tuition_vnd: 2500000,
       received_vnd: 2500000,
       confirmed_at: '2026-12-18T02:30:00Z',
+      entitlement_revoked_at: null,
+      entitlement_revoke_reason: null,
       learner_note: 'other-note',
       user: { id: 'u1', email: 'pii1@example.com', display_name: 'Trần Thị A' },
     },
@@ -463,10 +468,19 @@ test('ORDER-DAILY-RECONCILE-1: VN day helpers, date-range query, today summary, 
 
   const lines = csv.slice(1).trim().split('\r\n');
   assert.equal(lines.length, 3);
-  assert.match(lines[0], /chưa trừ hoàn tiền/);
+  assert.equal(
+    lines[0],
+    'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái,Ngày thu hồi quyền,Lý do thu hồi',
+  );
+  const cols = lines[0].split(',');
+  assert.doesNotMatch(cols[6], /hoàn tiền/i);
+  assert.doesNotMatch(cols[7], /hoàn tiền/i);
   // Sorted ascending by confirmed_at (02:30Z -> 09:30 VN first, then 09:00Z -> 16:00 VN):
-  assert.equal(lines[1], "'=AVER-EARLY1,'@Writing 6.5,2500000,2500000,18/12/2026 09:30:00,Đã xác nhận");
-  assert.equal(lines[2], 'AVER-LATE22,"\'+Khoá nâng cao, B2",3200000,,18/12/2026 16:00:00,Đã xác nhận');
+  assert.equal(lines[1], "'=AVER-EARLY1,'@Writing 6.5,2500000,2500000,18/12/2026 09:30:00,Đã xác nhận,,");
+  assert.equal(
+    lines[2],
+    'AVER-LATE22,"\'+Khoá nâng cao, B2",3200000,,18/12/2026 16:00:00,Đã xác nhận,20/12/2026 10:00:00,"\'=Hoàn 3.200.000 đ, ""đơn AVER-LATE22"""',
+  );
 });
 
 test('normalizeOrderConfigStatus whitelists names and codes; buildOrderConfigStrips covers every state', () => {
@@ -676,4 +690,134 @@ test('ADMIN-ORDERS-7DAY-COPY-1: channel note fallback is plain and never doubles
   }
   const fromBackend = buildSevenDayCardView({ window_summary: { ...base, channels_note: 'thẻ này chưa tính nguồn khách.' } });
   assert.equal(fromBackend.channelsNote, 'Kênh: thẻ này chưa tính nguồn khách.');
+});
+
+test('1266: buildRefundCheckView formats every Điều 4.1 state without concluding eligibility', () => {
+  assert.equal(buildRefundCheckView({ status: 'transfer_reported' }), null);
+
+  const errView = buildRefundCheckView({ status: 'confirmed', refund_check_lookup_failed: true });
+  assert.equal(errView?.kind, 'error');
+  assert.match(errView?.errorLine ?? '', /Chưa đọc được dữ liệu điều kiện hoàn tiền/);
+
+  const baseRc = {
+    anchor_at: '2026-01-10T03:00:00Z',
+    anchor_source: 'confirmed_at',
+    anchor_vn_date: '2026-01-10',
+    renewal_starts_later: false,
+    deadline_at: '2026-01-17T16:59:59.999999Z',
+    deadline_vn_date: '2026-01-17',
+    past_deadline: false,
+    received_vnd: 1500000,
+    received_vnd_missing: false,
+    entitlement: null,
+    entitlement_lookup_failed: false,
+    first_submission_status: 'none',
+    first_submission_at: null,
+    first_submission_source: null,
+    writing: { status: 'ok', count: 0, first_at: null, error: null },
+    speaking: { status: 'ok', count: 0, first_at: null, error: null },
+    ai_usage_logs: { status: 'ok', count: 0, first_at: null, error: null },
+    course_writing: { status: 'ok', count: 2, first_at: '2026-01-11T02:00:00Z', error: null },
+    course_pronunciation: { status: 'ok', count: 3, first_at: '2026-01-11T03:00:00Z', error: null },
+    course_activity_note: 'người bán tự quyết',
+  };
+
+  const now = new Date('2026-01-19T02:00:00Z');
+  const pastView = buildRefundCheckView(
+    {
+      status: 'confirmed',
+      order_code: 'AVER-7K2QXM',
+      refund_check: {
+        ...baseRc,
+        past_deadline: true,
+        renewal_starts_later: true,
+        anchor_vn_date: '2026-01-20',
+        deadline_vn_date: '2026-01-27',
+        received_vnd: null,
+        received_vnd_missing: true,
+        entitlement: {
+          id: 'e1',
+          revoked_at: '2026-01-14T09:30:00Z',
+          revoke_reason: 'Hoàn theo yêu cầu ngày 14/01',
+        },
+      },
+    },
+    now,
+  );
+  assert.equal(pastView?.kind, 'ready');
+  assert.equal(pastView?.deadlineLine, 'Yêu cầu gửi trước hết ngày 27/01/2026 thì còn trong hạn');
+  assert.equal(
+    pastView?.pastDeadlineLine,
+    'Đã qua hạn xin hoàn ngày 27/01/2026. Nếu học viên gửi yêu cầu trước đó thì vẫn tính.',
+  );
+  assert.equal(
+    pastView?.renewalNoteLine,
+    'Kỳ mới bắt đầu ngày 20/01/2026, 7 ngày tính từ ngày đó. Bài nộp trước ngày này không tính.',
+  );
+  assert.equal(pastView?.firstSubmissionLine, 'Bài đầu tiên nộp để chấm: chưa có');
+  assert.equal(pastView?.receivedLine, 'Số tiền đã nhận: chưa có số');
+  assert.equal(pastView?.courseWritingLine, 'Bài viết trong khoá: 2 (người bán tự quyết)');
+  assert.equal(pastView?.coursePronLine, 'Lượt phát âm trong khoá: 3 (người bán tự quyết)');
+  assert.match(pastView?.revokedLine ?? '', /14\/01\/2026 16:30:00/);
+  assert.equal(pastView?.revokeReasonLine, 'Lý do thu hồi: Hoàn theo yêu cầu ngày 14/01');
+  assert.equal(pastView?.revokeReasonTemplate, 'Hoàn {số} đ ngày 19/01/2026, đơn AVER-7K2QXM');
+
+  const manualView = buildRefundCheckView(
+    {
+      status: 'confirmed',
+      order_code: 'AVER-7K2QXM',
+      refund_check: {
+        ...baseRc,
+        first_submission_status: 'needs_manual_review',
+        ai_usage_logs: { status: 'ok', count: 1, first_at: '2026-01-12T08:00:00Z', error: null },
+      },
+    },
+    now,
+  );
+  assert.equal(manualView?.firstSubmissionLine, 'Bài đầu tiên nộp để chấm: cần xem tay');
+  assert.match(manualView?.manualReviewDetail ?? '', /12\/01\/2026 15:00:00/);
+  assert.equal(manualView?.revokeReasonTemplate, 'Hoàn 1.500.000 đ ngày 19/01/2026, đơn AVER-7K2QXM');
+
+  const brokenView = buildRefundCheckView(
+    {
+      status: 'confirmed',
+      order_code: 'AVER-7K2QXM',
+      refund_check: {
+        ...baseRc,
+        first_submission_status: 'unavailable',
+        speaking: { status: 'error', count: null, first_at: null, error: 'chưa đọc được' },
+        course_writing: { status: 'error', count: null, first_at: null, error: 'chưa đọc được' },
+      },
+    },
+    now,
+  );
+  assert.equal(brokenView?.firstSubmissionLine, 'Bài đầu tiên nộp để chấm: chưa đọc được');
+  assert.deepEqual(brokenView?.sourceWarnings, ['Speaking: chưa đọc được']);
+  assert.equal(brokenView?.courseWritingLine, 'Bài viết trong khoá: chưa đọc được');
+});
+
+test('1266: a submission date is not called the first one while an earlier one may exist', () => {
+  const ok = (first_at = null) => ({ status: 'ok', count: first_at ? 1 : 0, first_at, error: null });
+  const error = { status: 'error', count: null, first_at: null, error: 'chưa đọc được' };
+  const view = (sources) => buildRefundCheckView({
+    status: 'confirmed',
+    order_code: 'AVER-7K2QXM',
+    refund_check: {
+      first_submission_status: 'found',
+      first_submission_at: '2026-01-14T08:00:00Z',
+      first_submission_source: 'writing',
+      writing: ok('2026-01-14T08:00:00Z'), speaking: ok(), ai_usage_logs: ok(),
+      ...sources,
+    },
+  });
+  const first = 'Bài đầu tiên nộp để chấm: 14/01/2026 15:00:00 (Writing)';
+  const unsure = 'Bài sớm nhất đọc được: 14/01/2026 15:00:00 (Writing). Có thể có bài sớm hơn, cần xem tay.';
+
+  assert.equal(view({}).firstSubmissionLine, first);
+  assert.equal(view({ ai_usage_logs: ok('2026-01-14T07:58:00Z') }).firstSubmissionLine, first);
+  assert.equal(view({ speaking: error }).firstSubmissionLine, unsure);
+  assert.equal(view({ ai_usage_logs: error }).firstSubmissionLine, unsure);
+  const older = view({ ai_usage_logs: ok('2026-01-12T08:00:00Z') });
+  assert.equal(older.firstSubmissionLine, unsure);
+  assert.match(older.manualReviewDetail ?? '', /12\/01\/2026 15:00:00/);
 });

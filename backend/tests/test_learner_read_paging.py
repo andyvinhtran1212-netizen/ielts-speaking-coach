@@ -270,7 +270,7 @@ def test_list_published_listening_tests_counts_over_1000_user_attempts(monkeypat
     monkeypatch.setattr(listening_router, "supabase_admin", fake_db)
     monkeypatch.setattr(listening_router, "_hidden_listening_ids", lambda _user: (set(), set()))
     monkeypatch.setattr(listening_router.cambridge_access_gate, "hidden_cambridge_ids", lambda *_a, **_kw: set())
-    monkeypatch.setattr(listening_router, "_select_reviewable_latest_attempt_ids", lambda *_a, **_kw: {})
+    monkeypatch.setattr(listening_router, "select_reviewable_attempt_ids", lambda *_a, **_kw: set())
     monkeypatch.setattr(listening_router.test_data_visibility, "hide_for", lambda *_a, **_kw: False)
 
     out = asyncio.run(
@@ -392,8 +392,10 @@ def test_auth_get_profile_reads_over_1000_sessions_for_total_and_avg_band(monkey
 
     assert out["stats"]["total_sessions"] == 1250
     assert out["stats"]["avg_band"] == 6.5
-    assert sess_tbl.range_calls == [(0, 999), (1000, 1999)]
-    assert orders and orders[0] == [("started_at", False), ("id", False)]
+    # Two independent paged passes: learner_speaking_summary (desc) + avg_band (asc).
+    assert sess_tbl.range_calls == [(0, 999), (1000, 1999), (0, 999), (1000, 1999)]
+    assert [("started_at", True), ("id", False)] in orders
+    assert [("started_at", False), ("id", False)] in orders
 
 
 def test_fetch_all_deduplicates_id_on_concurrent_insert_between_pages():
@@ -427,3 +429,57 @@ def test_select_reviewable_latest_attempt_ids_batches_over_1000_captures(monkeyp
 
     selected = student_fulltest._select_reviewable_latest_attempt_ids({"t-1": candidates})
     assert selected == {"t-1": ids[-1]}
+
+
+def test_select_reviewable_latest_attempt_ids_pages_explanation_objects_past_1000_rows(monkeypatch):
+    """Mục 1314 (D-1741): 28 tests x 40 explanation rows exceeds PostgREST's 1,000-row cap."""
+    from routers.listening import student_fulltest
+
+    tids = [f"t-{i:02d}" for i in range(28)]
+    exp_orders: list[list[tuple[str, bool]]] = []
+    exp_tbl = _PagedTable(
+        [
+            {"id": f"{tid}-{q:02d}", "listening_test_id": tid, "is_current": True}
+            for tid in tids
+            for q in range(1, 41)
+        ],
+        recorded_orders=exp_orders,
+    )
+    fake_db = _FakeDB({
+        "web_explanation_objects": exp_tbl,
+        "mock_post_test_captures": _PagedTable([]),
+        "listening_tests": _PagedTable([{"id": tid, "web_explanation_mode": "required"} for tid in tids]),
+    })
+    monkeypatch.setattr(student_fulltest, "supabase_admin", fake_db)
+    candidates = {tid: [((1.0, 1.0, i), {"id": f"a-{tid}"})] for i, tid in enumerate(tids)}
+
+    selected = student_fulltest._select_reviewable_latest_attempt_ids(candidates)
+
+    assert selected == {}
+    assert exp_tbl.range_calls == [(0, 999), (1000, 1999)]
+    assert exp_orders == [[("id", False)], [("id", False)]]
+
+
+def test_select_reviewable_latest_attempt_ids_keeps_tests_without_explanations_reviewable(monkeypatch):
+    """Mục 1314: tests without web_explanation_objects stay reviewable unchanged."""
+    from routers.listening import student_fulltest
+
+    fake_db = _FakeDB({
+        "web_explanation_objects": _PagedTable([
+            {"id": "t-exp-01", "listening_test_id": "t-exp", "is_current": True},
+        ]),
+        "mock_post_test_captures": _PagedTable([]),
+        "listening_tests": _PagedTable([
+            {"id": "t-exp", "web_explanation_mode": "required"},
+            {"id": "t-no-exp", "web_explanation_mode": "required"},
+        ]),
+    })
+    monkeypatch.setattr(student_fulltest, "supabase_admin", fake_db)
+    candidates = {
+        "t-exp": [((1.0, 1.0, 0), {"id": "a-exp"})],
+        "t-no-exp": [((1.0, 1.0, 1), {"id": "a-no-exp"})],
+    }
+
+    selected = student_fulltest._select_reviewable_latest_attempt_ids(candidates)
+
+    assert selected == {"t-no-exp": "a-no-exp"}

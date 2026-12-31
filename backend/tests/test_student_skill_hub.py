@@ -397,8 +397,8 @@ ST = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 
 def _reading_paper(**over):
-    row = {"id": RT, "test_id": "R-01", "title": "Cambridge 19 Test 1", "status": "published",
-           "exam_only": False, "is_public": True, "public_practice_enabled": True}
+    row = {"id": RT, "test_id": "R-01", "title": "Cambridge 19 Test 1", "test_type": "full",
+           "status": "published", "exam_only": False, "is_public": True, "public_practice_enabled": True}
     return {**row, **over}
 
 
@@ -417,8 +417,43 @@ def test_reading_starter_shows_for_a_first_visit(wire):
     wire["starters"] = {**wire["starters"], "reading": {"test_uuid": RT}}
     out = _run(_DB(_with_starter_papers(_base_tables())), "reading")
     assert out["starter"] == {
-        "title": "Cambridge 19 Test 1", "meta": "Reading · đề đầy đủ", "uses_credit": False,
+        "title": "Cambridge 19 Test 1", "meta": "Reading · Full test", "uses_credit": False,
         "href": "/core-player/launch?surface=reading_exam&test_id=R-01"}
+
+
+@pytest.mark.parametrize("test_type,expected_meta", [
+    ("full", "Listening · Full test"),
+    ("mini", "Listening · Mini test"),
+    ("drill", "Listening · Bài luyện"),
+    ("practice", "Listening · Bài luyện"),
+    ("", "Listening"),
+    ("unknown_type", "Listening"),
+    (None, "Listening"),
+])
+def test_listening_starter_meta_reflects_test_type(wire, test_type, expected_meta):
+    wire["starters"] = {**wire["starters"], "listening": {"test_uuid": RT}}
+    tables = _base_tables()
+    tables["listening_public_practice_catalog"] = [{
+        "id": RT, "title": "Listening Sample", "test_type": test_type, "status": "published",
+        "exam_only": False, "is_public": True, "public_practice_enabled": True,
+        "full_audio_storage_path": "a.mp3", "assembled_audio_storage_path": None,
+    }]
+    out = _run(_DB(tables), "listening")
+    assert out["starter"]["meta"] == expected_meta
+
+
+@pytest.mark.parametrize("test_type,expected_meta", [
+    ("full", "Reading · Full test"),
+    ("mini", "Reading · Mini test"),
+    ("", "Reading"),
+    ("weird", "Reading"),
+])
+def test_reading_starter_meta_reflects_test_type(wire, test_type, expected_meta):
+    wire["starters"] = {**wire["starters"], "reading": {"test_uuid": RT}}
+    tables = _with_starter_papers(_base_tables())
+    tables["reading_public_practice_catalog"] = [_reading_paper(test_type=test_type)]
+    out = _run(_DB(tables), "reading")
+    assert out["starter"]["meta"] == expected_meta
 
 
 def test_starter_is_null_after_the_paper_closes(wire):
@@ -661,6 +696,19 @@ def test_speaking_full_test_with_a_part_still_grading_is_pending(wire):
     assert history[0]["result"]["band"] is None
 
 
+def test_speaking_part_with_its_own_attempt_id_keeps_its_band_and_link(wire):
+    t = _base_tables()
+    t["sessions"] = [
+        {"id": f"old{p}", "user_id": UID, "status": "completed", "part": p, "mode": "test_full",
+         "full_test_attempt_id": f"solo-{p}", "overall_band": 6.0, "completed_at": _ts(minutes=10 - p)}
+        for p in (1, 2, 3)
+    ]
+    history = _run(_DB(t), "speaking")["history"]
+    assert [h["title"] for h in history] == [f"Speaking Full Test Part {p}" for p in (3, 2, 1)]
+    assert all(h["result"]["band"] == 6.0 and h["result"]["pending"] is False for h in history)
+    assert [h["href"] for h in history] == [f"/result?id=old{p}" for p in (3, 2, 1)]
+
+
 def test_speaking_history_shows_vietnamese_label_for_custom_topic(wire):
     """D-340 (item 317): /speaking history reads the learner label, the stored topic is untouched."""
     t = _base_tables()
@@ -725,10 +773,138 @@ def test_history_five_newest_with_source_and_valid_result(wire):
     assert len(out["history"]) == 5
     first, second = out["history"][0], out["history"][1]
     assert first["source"] == "auto" and first["kind"] == "Mini test"
-    assert first["result"] == {"band": None, "correct": 6, "total": 10, "pending": False}
+    assert first["result"] == {"band": None, "correct": 6, "total": 10, "pending": False, "state": None}
     assert second["result"]["band"] == 7.0
     assert first["href"] == "/listening/review?attempt_id=la0&from=mini"
     assert second["href"] == "/listening/review?attempt_id=la1&from=full"
+
+
+def test_dictation_history_interleaves_by_real_ts_and_uses_accuracy_label(wire):
+    t = _base_tables()
+    t["listening_tests"].append({"id": "L-hidden", "title": "Hidden Paper", "test_type": "full",
+                                 "status": "archived", "is_public": False})
+    t["listening_test_attempts"] = [
+        {"id": "la1", "user_id": UID, "status": "submitted", "test_id": "L1", "score": 30,
+         "band_estimate": 7.0, "grading_details": [{"q_num": n} for n in range(40)],
+         "submitted_at": "2026-11-23T02:00:00+00:00"},
+        {"id": "la2", "user_id": UID, "status": "submitted", "test_id": "L2", "score": 6,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 10,
+         "submitted_at": "2026-11-23T00:00:00+00:00"},
+    ]
+    t["dictation_sessions"] = [
+        # 09:30+07:00 == 02:30+00:00 -> NEWEST (beats la1 at 02:00+00:00 despite string comparison!)
+        {"id": "ds-new", "user_id": UID, "test_id": "L1", "section_num": 2,
+         "accuracy": 0.845, "total_sentences": 12, "completed_at": "2026-11-23T09:30:00+07:00",
+         "class_assignment_item_id": None, "results": [{"user_text": "secret"}]},
+        # Homework session (still included, carries class_item) on hidden/archived test
+        {"id": "ds-hw", "user_id": UID, "test_id": "L-hidden", "section_num": None,
+         "accuracy": 1.0, "total_sentences": 5, "completed_at": "2026-11-23T01:30:00+00:00",
+         "class_assignment_item_id": "ci-9"},
+        # Total 0 sentences -> plain kind without accuracy
+        {"id": "ds-zero", "user_id": UID, "test_id": "L2", "section_num": 1,
+         "accuracy": 0, "total_sentences": 0, "completed_at": "2026-11-23T01:00:00+00:00",
+         "class_assignment_item_id": None},
+        # Older session that should be pushed out by cap 5
+        {"id": "ds-old", "user_id": UID, "test_id": "L1", "section_num": 3,
+         "accuracy": 0.5, "total_sentences": 4, "completed_at": "2026-11-22T20:00:00+00:00",
+         "class_assignment_item_id": None},
+        # Another user's session must never leak
+        {"id": "ds-other", "user_id": "u2", "test_id": "L1", "section_num": 1,
+         "accuracy": 0.9, "total_sentences": 10, "completed_at": "2026-11-23T02:59:00+00:00",
+         "class_assignment_item_id": None},
+    ]
+    selects = []
+
+    class _SpyDB(_DB):
+        def table(self, name):
+            q = super().table(name)
+            orig = q.select
+            def spy_select(cols="*", **kw):
+                selects.append((name, cols))
+                return orig(cols, **kw)
+            q.select = spy_select
+            return q
+
+    out = _run(_SpyDB(t), "listening")
+    hist = out["history"]
+    assert len(hist) == 5
+    assert [h["href"] for h in hist] == [
+        "/listening/dictation/session?test_id=L1&session_id=ds-new",
+        "/listening/review?attempt_id=la1&from=full",
+        "/listening/dictation/session?test_id=L-hidden&session_id=ds-hw&class_item=ci-9",
+        "/listening/dictation/session?test_id=L2&session_id=ds-zero",
+        "/listening/review?attempt_id=la2&from=mini",
+    ]
+    assert hist[0]["kind"] == "Chép chính tả · chính xác 85%"
+    assert hist[0]["title"].endswith("· Section 2")
+    assert hist[0]["source"] == "auto"
+    assert hist[0]["result"] == hub._result()
+    assert hist[2]["title"] == "Hidden Paper"
+    assert hist[2]["kind"] == "Chép chính tả · chính xác 100%"
+    assert hist[3]["kind"] == "Chép chính tả"
+    assert "results" not in str(hist) and "secret" not in str(hist)
+    dict_cols = [cols for name, cols in selects if name == "dictation_sessions"]
+    assert dict_cols and all("results" not in c and "correct_count" not in c for c in dict_cols)
+    assert out["starter"] is None
+
+
+@pytest.mark.parametrize("accuracy,expected", [
+    # The report page computes Math.round(accuracy * 100) in floats: 0.285 * 100 is 28.499…
+    (0.845, 85), (0.285, 28), (0.145, 14), (0.565, 56), (0.575, 57), ("0.8450", 85),
+    (0, 0), (1, 100), (None, 0), ("nan", 0),
+])
+def test_dictation_accuracy_matches_the_report_page(accuracy, expected):
+    assert hub._accuracy_pct(accuracy) == expected
+
+
+def test_dictation_history_skips_deleted_blackeye_and_bad_metadata_still_fills_five(wire):
+    from models.listening_blackeye import PROGRAMME
+
+    t = _base_tables()
+    t["listening_tests"].extend([
+        {"id": "L-be-prog", "title": "BE Prog", "test_type": "full", "programme_id": PROGRAMME},
+        {"id": "L-be-meta", "title": "BE Meta", "test_type": "full", "metadata": {"blackeye": {}}},
+        {"id": "L-bad-meta", "title": "Corrupt", "test_type": "full", "metadata": "not-a-dict"},
+    ])
+    t["dictation_sessions"] = [
+        {"id": "ds-del-null", "user_id": UID, "test_id": None, "section_num": 1,
+         "accuracy": 0.9, "total_sentences": 5, "completed_at": _ts(minutes=1)},
+        {"id": "ds-del-miss", "user_id": UID, "test_id": "L-gone", "section_num": 1,
+         "accuracy": 0.9, "total_sentences": 5, "completed_at": _ts(minutes=2)},
+        {"id": "ds-be-1", "user_id": UID, "test_id": "L-be-prog", "section_num": 1,
+         "accuracy": 0.9, "total_sentences": 5, "completed_at": _ts(minutes=3)},
+        {"id": "ds-be-2", "user_id": UID, "test_id": "L-be-meta", "section_num": 1,
+         "accuracy": 0.9, "total_sentences": 5, "completed_at": _ts(minutes=4)},
+        {"id": "ds-bad", "user_id": UID, "test_id": "L-bad-meta", "section_num": 1,
+         "accuracy": 0.9, "total_sentences": 5, "completed_at": _ts(minutes=5)},
+    ] + [
+        {"id": f"ds-ok-{i}", "user_id": UID, "test_id": "L1", "section_num": 1,
+         "accuracy": 0.8, "total_sentences": 5, "completed_at": _ts(minutes=10 + i)}
+        for i in range(6)
+    ]
+    out = _run(_DB(t), "listening")
+    assert [h["href"] for h in out["history"]] == [
+        f"/listening/dictation/session?test_id=L1&session_id=ds-ok-{i}" for i in range(5)
+    ]
+    assert "history" not in out["degraded"]
+
+
+def test_dictation_history_read_error_degrades_history_and_reading_skips_table(wire):
+    t = _base_tables()
+    out_listen = _run(_DB(t, fail=("dictation_sessions",)), "listening")
+    assert "history" in out_listen["degraded"]
+    assert out_listen["history"] == []
+
+    queried = []
+
+    class _TrackDB(_DB):
+        def table(self, name):
+            queried.append(name)
+            return super().table(name)
+
+    out_read = _run(_TrackDB(t, fail=("dictation_sessions",)), "reading")
+    assert "dictation_sessions" not in queried
+    assert "history" not in out_read["degraded"]
 
 
 @pytest.mark.parametrize("skill,test_type,expected", [

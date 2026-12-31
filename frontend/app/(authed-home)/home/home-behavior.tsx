@@ -99,6 +99,25 @@ function renderSkillCard(
   // signature — ép kiểu ở ĐÚNG hai chỗ tra cứu thay vì làm loãng module.
   const meta = (SKILL_META as Record<string, any>)[skillId] || ({} as any);
 
+  if (
+    skillId === 'writing'
+    && permissions?.permissions_unavailable === true
+    && permissions?.writing !== true
+    && permissions?.is_admin_override !== true
+  ) {
+    card.classList.remove('skeleton');
+    card.classList.add('coming-soon');
+    card.dataset.permissionsUnavailable = 'true';
+    card.innerHTML =
+      '<div class="head">'
+        + '<div class="icon">' + meta.icon + '</div>'
+        + '<span class="lock-tag">Tạm thời chưa tải được</span>'
+      + '</div>'
+      + '<h3>' + meta.name + '</h3>'
+      + '<p class="desc">Chưa đọc được quyền của bạn. Tải lại trang để thử lại.</p>';
+    return;
+  }
+
   if (skillId === 'writing' && isWritingLocked(permissions)) {
     card.classList.remove('skeleton');
     card.classList.add('coming-soon');
@@ -371,7 +390,9 @@ function renderError(msg: string, onRetry?: () => void) {
 }
 
 function restoreStatLoading() {
-  document.querySelectorAll('.value-num, .js-val').forEach((el) => {
+  // Not the class count: it has its own request. Marked as loading here, it would be
+  // overwritten with "0" when home-summary answers after /api/class/me.
+  document.querySelectorAll('.value-num, .js-val:not(#class-strip-todo)').forEach((el) => {
     el.classList.add('is-loading');
     el.textContent = '…';
     el.setAttribute('aria-hidden', 'true');
@@ -622,8 +643,10 @@ async function loadHome(
   hideError();
   renderHero(data);
   SKILLS_ORDER.forEach((id) => renderSkillCard(id, data.skills?.[id], permissions, cleanups));
-  const hasPermissions = Boolean(permissions && typeof permissions === 'object');
-  setSkillsOpenMeta(openSkillsLabel(countOpenSkills(data.skills, permissions), hasPermissions));
+  // Unread permissions count like a failed permissions call: no "đang mở" claim.
+  const readPermissions = permissions && typeof permissions === 'object'
+    && permissions.permissions_unavailable !== true ? permissions : null;
+  setSkillsOpenMeta(openSkillsLabel(countOpenSkills(data.skills, readPermissions), readPermissions !== null));
   // Ô nào đường render không chạm tới (ví dụ kỹ năng không có formatter) thì
   // cũng không còn đang tải — hiện số 0 thật thay vì nhấp nháy mãi mãi.
   clearStatLoading('0');

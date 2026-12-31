@@ -225,14 +225,18 @@ def content_version_unavailable_message(message: str) -> str:
     return "Không tìm thấy một content version hiện hành duy nhất cho đề."
 
 
-def scored_paper_blockers(skill: str, test_id: str, *, db=None) -> list[str]:
-    """Return item ids that must not enter an auto-scored delivery."""
+def scored_paper_blockers(skill: str, test_id: str, *, db=None, expected: int = 40) -> list[str]:
+    """Return item ids that must not enter an auto-scored delivery.
+
+    ``expected`` is the paper's own number of questions (a short exam paper has
+    fewer than 40); one reviewed row per question is required either way.
+    """
     rows = _current_explanation_rows(
         skill, test_id, db=db, tolerate_unavailable=False
     )
     if not rows:  # non-Cambridge/legacy content keeps the existing contract
         return []
-    if len(rows) != 40:
+    if len(rows) != expected:
         return ["paper_missing_web_objects"]
     return [
         str(row.get("object_id")) for row in rows
@@ -533,17 +537,20 @@ def _effective_policy(skill: str, attempt: dict) -> dict:
             "capture_required": bool(class_policy.get("post_test_capture_required", True)),
             "result_released": True,
         }
-    test = _one(
-        _test_table(skill), attempt.get("test_id"),
+    test_cols = (
         "id,public_practice_enabled,web_explanation_mode,"
-        "web_explanations_released_at,web_explanation_content_version",
-    ) or {}
+        "web_explanations_released_at,web_explanation_content_version"
+    )
+    if skill == "listening":
+        test_cols += ",test_type"
+    test = _one(_test_table(skill), attempt.get("test_id"), test_cols) or {}
+    capture_required = not (skill == "listening" and test.get("test_type") == "practice")
     return {
         "scope": "public_practice",
         "mode": test.get("web_explanation_mode") or "disabled",
         "released_at": test.get("web_explanations_released_at"),
         "content_version": test.get("web_explanation_content_version"),
-        "capture_required": True,
+        "capture_required": capture_required,
         "result_released": bool(test.get("public_practice_enabled")),
     }
 
@@ -788,6 +795,10 @@ def repair_item_observations(
     attempt_id = attempt.get("id")
     if not learner_id or not attempt_id:
         return False
+    # The first submit of a programme form keeps no ledger: most of its items have
+    # no right/wrong verdict, so a row here would record them as wrong answers.
+    if attempt.get("scoring_policy") == "report_only":
+        return True
     grading = attempt.get("grading_details") or []
     if not grading:
         return True
@@ -1028,9 +1039,9 @@ def record_correction_event(
     attempt = fetch_owned_submitted_attempt(skill, attempt_id, learner_id)
     access = explanation_access(skill, attempt)
     if not access or not access.get("allowed"):
-        raise PolicyError("Web explanation chưa được admin cho phép hiển thị cho lượt làm này.")
+        raise PolicyError("Lời giải của bài này đang tạm đóng.")
     if int(question_number) not in (access.get("items") or {}):
-        raise NotFoundError("Không tìm thấy web explanation cho câu hỏi này.")
+        raise NotFoundError("Câu này chưa có lời giải.")
     normalized = _validate_correction_payload(event_name, payload)
     selection = normalized.get("evidence_selection") or {}
     if skill == "reading" and selection.get("kind") == "reading_text":

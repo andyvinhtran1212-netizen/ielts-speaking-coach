@@ -14,6 +14,7 @@ import { flushSync } from 'react-dom';
 
 import { markQuote } from '@/lib/reading-practice-dom.mjs';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { READING_QUESTION_LABELS } from '@/lib/admin-reading-preview-model.mjs';
 import { WebExplanationPanel, type EvidenceSelection } from '@/components/web-explanation-panel';
@@ -51,7 +52,10 @@ import {
   parseReviewVocabEntry,
 } from '@/lib/review-vocab-save.mjs';
 import { useReviewVocabBank, type ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
+import { formatBand } from '@/components/ui/band-score';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
+import { usePassageMarkdown } from '@/lib/use-passage-markdown';
+import { PlainPassage } from '@/components/plain-passage';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
@@ -155,29 +159,6 @@ function proseNodes(value: unknown): ReactNode[] {
     }
     return <span key={`${index}-${part}`}>{part}</span>;
   });
-}
-
-function useMarkdown(markdown: string) {
-  const [html, setHtml] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    let disposed = false;
-    setHtml('');
-    void whenGlobalReady(
-      () => typeof window !== 'undefined' && typeof window.renderMarkdown === 'function',
-      'window.renderMarkdown (Reading review)',
-      { signal: controller.signal },
-    ).then((ready) => {
-      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && window.renderMarkdown) {
-        setHtml(window.renderMarkdown(markdown || '', { breaks: false }));
-      }
-    });
-    return () => {
-      disposed = true;
-      controller.abort();
-    };
-  }, [markdown]);
-  return html;
 }
 
 function KnowledgeChips({ refs, vocabUnits }: { refs: any[] | undefined; vocabUnits?: Record<string, string> }) {
@@ -580,7 +561,12 @@ function PassagePane({ passage, mode, highlight, highlightScrolls, evidenceQuest
   const v2 = useReviewV2().enabled;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [exactLocated, setExactLocated] = useState(false);
-  const html = useMarkdown(passage?.body_markdown || '');
+  const html = usePassageMarkdown({
+    markdown: passage?.body_markdown || '',
+    scopeKey: String(passage?.passage_order || 1),
+    scopeRef: bodyRef,
+    where: 'Reading review',
+  });
   // One object per text: a new one makes React write the passage again, which drops the learner's selection.
   const inner = useMemo(() => ({ __html: html }), [html]);
 
@@ -629,7 +615,8 @@ function PassagePane({ passage, mode, highlight, highlightScrolls, evidenceQuest
     const block = anchor.closest('p, li, td, h1, h2, h3, h4');
     const blocks = [...body.querySelectorAll('p, li, td, h1, h2, h3, h4')];
     const blockIndex = block ? blocks.indexOf(block) : -1;
-    const paragraph = blockIndex >= 0 ? blockIndex + 1 : null;
+    // Numbers count the full text; the plain version splits tables and lists another way.
+    const paragraph = html && blockIndex >= 0 ? blockIndex + 1 : null;
     return { kind: 'ok', selection: {
       kind: 'reading_text',
       response: `Passage ${passage?.passage_order || 1}${paragraph ? `, đoạn ${paragraph}` : ''}: “${selectedText}”`,
@@ -736,7 +723,7 @@ function PassagePane({ passage, mode, highlight, highlightScrolls, evidenceQuest
       ? practiceReview
         ? <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}><MiniReviewSource html={html} /></div>
         : <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection} dangerouslySetInnerHTML={inner} />
-      : <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}>{passage?.body_markdown || ''}</div>}
+      : <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}><PlainPassage markdown={passage?.body_markdown || ''} /></div>}
   </section>;
 }
 
@@ -1160,6 +1147,12 @@ export function ReadingReviewWorkspace() {
   // Clearing the error in the same step removes the button, so a second press has nothing to hit.
   const reload = () => { setError(''); setPhase('loading'); setReloadToken((token) => token + 1); };
 
+  const lateNote = data && !data.preview ? <ClassLateNote
+    kind="reading"
+    attemptId={data.attemptId}
+    classWork={Boolean(data.classAssignmentItemId || params?.classItem) || params?.from === 'my-class'}
+  /> : null;
+
   return <>
     <ReviewNotesLeaveGuard notes={notes} />
     {v2 ? <ReviewV2Head
@@ -1173,8 +1166,9 @@ export function ReadingReviewWorkspace() {
         ? `${questionTotal} câu trong đề · Xem đáp án, trích đoạn nguồn và lời giải trước khi xuất bản.`
         : `sai ${totals.incorrect} · bỏ trống ${totals.blank}`}
       caption={!data || data.preview ? null
-        : data.bandEstimate != null ? `Band ước lượng ${data.bandEstimate}`
+        : data.bandEstimate != null ? `Band ước lượng ${formatBand(data.bandEstimate)}`
           : data.module === 'general_training' ? 'General Training: chỉ có điểm thô, chưa quy ra band.' : 'Bài này không quy ra band.'}
+      note={lateNote}
       back={back}
     /> : null}
     <header className="exam-topbar rr-topbar" role={v2 ? undefined : 'banner'}>
@@ -1188,7 +1182,7 @@ export function ReadingReviewWorkspace() {
           {data.module === 'general_training' && data.bandEstimate == null ? (
             <span className="rr-topbar-summary__band"><small>General Training</small>Điểm thô {data.score ?? '—'}/{data.maxScore}</span>
           ) : (
-            <span className="rr-topbar-summary__band"><small>Ước tính</small>Band {data.bandEstimate ?? '—'}</span>
+            <span className="rr-topbar-summary__band"><small>Ước tính</small>Band {data.bandEstimate == null ? '—' : formatBand(data.bandEstimate)}</span>
           )}
           <span className="rr-topbar-summary__score"><small>Kết quả</small>{data.score ?? '—'}/{data.maxScore} câu</span>
         </div> : null}
@@ -1318,6 +1312,7 @@ export function ReadingReviewWorkspace() {
               : `${totals.incorrect} câu sai · ${totals.blank} câu bỏ trống · ${totals.correct} câu đúng. ${readingReviewSummaryGuidance(totals)}`}</p></div>
             {filterGroup}{retryToggle}
           </header>}
+          {v2 ? null : <div style={{ paddingInline: 'var(--av-space-4)' }}>{lateNote}</div>}
           <div className="rr-review-tools">
             <span>Passage {currentPart} · {currentItems.length} câu đang hiển thị</span>
             <button type="button" className="rr-expand-all" aria-pressed={allOpen} disabled={!openableItems.length} onClick={() => {

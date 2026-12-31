@@ -21,9 +21,11 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.engine import make_url
 
+from routers.listening import dictation
 from services.dictation_grading_version import grade_frozen_sentence, reference_sha256
 from services.listening_grader import aggregate_dictation_report
 from services.dictation_unicode15 import LEXICAL_RANGES, is_lexical_alnum
+from tests._pg_supabase import PgSupabase
 
 pytestmark = pytest.mark.asyncio
 MIGRATIONS = Path(__file__).parents[1] / 'migrations'
@@ -361,3 +363,64 @@ async def test_actual_finalizer_blocks_duplicates_and_late_sentence_updates(pg):
         await connection.execute('UPDATE dictation_attempt_answers SET listen_count=1 WHERE attempt_id=$1', row['id'])
     assert await connection.fetchval('SELECT count(*) FROM dictation_sessions') == 1
     assert await connection.fetchval('SELECT id FROM dictation_sessions') == report['id']
+
+
+def _answer(row, user, seconds):
+    """What the route writes, `seconds` after the attempt started."""
+    result = grade(row, user=user)
+    return {'attempt_id': str(row['id']), 'sentence_idx': 0, 'user_transcript': user,
+            'score': result['score'], 'correct_words': result['correct_words'],
+            'total_words': result['total_words'], 'diff': result['diff'], 'listen_count': 0, 'time_seconds': None,
+            'updated_at': (row['started_at'] + timedelta(seconds=seconds)).isoformat(),
+            'grading_version': row['grading_version'], 'reference_sha256': row['reference_sha256'],
+            'sentence_reference_sha256': result['sentence_reference_sha256'], 'grading_evidence': result}
+
+
+async def _save_like_the_route(monkeypatch, connection, answer):
+    monkeypatch.setattr(dictation, 'supabase_admin', PgSupabase(connection, asyncio.get_running_loop()))
+    return await asyncio.to_thread(dictation._save_dictation_answer, answer)
+
+
+async def _saved_text(connection):
+    return [r['user_transcript'] for r in await connection.fetch('SELECT user_transcript FROM dictation_attempt_answers')]
+
+
+async def test_actual_sentence_save_keeps_the_answer_received_last(pg, monkeypatch):
+    connection, _ = pg
+    row = await seed(pg)
+    row['started_at'] = datetime.now(timezone.utc)
+    assert await _save_like_the_route(monkeypatch, connection, _answer(row, 'Hello', 1)) is True
+    assert await _save_like_the_route(monkeypatch, connection, _answer(row, 'Hello there.', 3)) is True
+    assert await _save_like_the_route(monkeypatch, connection, _answer(row, 'Hello here.', 2)) is False
+    assert await _saved_text(connection) == ['Hello there.']
+
+
+@pytest.mark.parametrize('first, second, second_is_saved', [
+    (('Hello there.', 2), ('Hello', 1), False), (('Hello', 1), ('Hello there.', 2), True)])
+async def test_actual_two_first_saves_at_once_keep_the_answer_received_last(pg, monkeypatch, first, second, second_is_saved):
+    connection, schema = pg
+    row = await seed(pg)
+    row['started_at'] = datetime.now(timezone.utc)
+    url = make_url(os.environ['DICTATION_POLICY_TEST_DATABASE_URL'])
+    other = await asyncpg.connect(user=url.username, password=url.password, host=url.host,
+                                  port=url.port or 5432, database=url.database)
+    try:
+        await other.execute(f'SET search_path = {schema}')
+        await other.set_type_codec('jsonb', schema='pg_catalog', encoder=json.dumps, decoder=json.loads, format='text')
+        opened = connection.transaction()
+        await opened.start()
+        assert await _save_like_the_route(monkeypatch, connection, _answer(row, *first)) is True
+        # The other save cannot see the uncommitted row, so it inserts too and waits on the unique key.
+        waiting = asyncio.create_task(_save_like_the_route(monkeypatch, other, _answer(row, *second)))
+        pid = other.get_server_pid()
+        for _ in range(200):
+            if await connection.fetchval("SELECT wait_event_type='Lock' FROM pg_stat_activity WHERE pid=$1", pid):
+                break
+            await asyncio.sleep(0.02)
+        else:
+            pytest.fail('the second save never waited for the first')
+        await opened.commit()
+        assert await waiting is second_is_saved
+    finally:
+        await other.close()
+    assert await _saved_text(connection) == ['Hello there.']

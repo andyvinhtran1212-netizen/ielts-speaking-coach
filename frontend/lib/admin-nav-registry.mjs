@@ -14,7 +14,7 @@
 //   to its item.
 // * adminNavMatch(pathname, search) → { groupId, itemId } | null.
 // * INSTRUCTOR_NAV_ITEMS — the teacher frame's five flat entries.
-// * HIDDEN_IMPORT_ROUTES — the four manual import pages (FR-013).
+// * HIDDEN_IMPORT_ROUTES — the six manual import pages (FR-013).
 
 /** @typedef {'nav' | 'tab' | 'context' | 'hidden' | 'redirect'} AdminRouteKind */
 /**
@@ -93,7 +93,7 @@ const r = (pattern, kind, group, itemId, redirectTo) => (
 export const ADMIN_ROUTES = Object.freeze([
   r('/admin', 'nav', 'overview', 'todo'),
   r('/admin/dashboard/reading-attempts', 'context', 'reports', 'activity'),
-  r('/admin/users', 'redirect', 'learners', 'learners', '/admin/learners'),
+  r('/admin/users', 'context', 'learners', 'learners'),
   r('/admin/students', 'redirect', 'learners', 'learners', '/admin/learners'),
   r('/admin/classes', 'nav', 'learners', 'classes'),
   r('/admin/classes/[cohortId]', 'context', 'learners', 'classes'),
@@ -130,6 +130,8 @@ export const ADMIN_ROUTES = Object.freeze([
   r('/admin/listening/mcq', 'context', 'content', 'listening'),
   r('/admin/listening/import-drills', 'hidden', 'content', 'listening'),
   r('/admin/listening/import-fulltest', 'hidden', 'content', 'listening'),
+  r('/admin/reading/import', 'hidden', 'content', 'reading'),
+  r('/admin/writing/tips/import', 'hidden', 'content', 'writing'),
   r('/admin/listening/audit', 'context', 'reports', 'quality'),
   r('/admin/listening/audit-detail', 'context', 'reports', 'quality'),
   r('/admin/listening/attempts', 'context', 'reports', 'activity'),
@@ -155,7 +157,7 @@ export const ADMIN_ROUTES = Object.freeze([
   r('/admin/grammar/analytics', 'context', 'reports', 'activity'),
   r('/admin/grammar/recommend-test', 'context', 'system', 'qa-tools'),
   r('/admin/mock-tests', 'nav', 'mock', 'mock-tests'),
-  r('/admin/mock-exams', 'redirect', 'mock', 'mock-tests', '/admin/mock-tests'),
+  r('/admin/mock-exams', 'context', 'mock', 'mock-tests'),
   r('/admin/mock-exams/corrections', 'context', 'system', 'qa-tools'),
   r('/admin/mock-live', 'redirect', 'mock', 'mock-tests', '/admin/mock-tests'),
   r('/admin/mock-pacing', 'redirect', 'mock', 'mock-tests', '/admin/mock-tests'),
@@ -194,7 +196,7 @@ export const ADMIN_ROUTES = Object.freeze([
   r('/admin/settings', 'nav', 'system', 'settings'),
 ]);
 
-/** The four manual import pages: dimmed out of the sidebar, banner on top (FR-013). */
+/** The six manual import pages: dimmed out of the sidebar, banner on top (FR-013). */
 export const HIDDEN_IMPORT_ROUTES = Object.freeze(
   ADMIN_ROUTES.filter((route) => route.kind === 'hidden').map((route) => route.pattern));
 
@@ -243,7 +245,7 @@ export function adminNavMatch(pathname, search = '') {
   return { groupId: route.group, itemId: route.item };
 }
 
-/** True on one of the four manual import pages (FR-013). */
+/** True on one of the six manual import pages (FR-013). */
 export function isHiddenImportRoute(pathname) {
   return adminRouteFor(pathname)?.kind === 'hidden';
 }

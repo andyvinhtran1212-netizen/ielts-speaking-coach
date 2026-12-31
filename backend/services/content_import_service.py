@@ -501,6 +501,184 @@ def _reading_option_signature(opts: list[dict]) -> list[tuple[str, str]]:
     ]
 
 
+_GROUPED_COUNT_WORD_RE = re.compile(r"\b(TWO|THREE)\b", flags=re.IGNORECASE)
+_CHOOSE_COUNT_INSTR_RE = re.compile(r"\bchoose\s+(?:two|three)\b", flags=re.IGNORECASE)
+_NON_WORD_RE = re.compile(r"[\W_]+", flags=re.UNICODE)
+
+
+def _normalize_grouped_prompt(prompt: str) -> str:
+    return _NON_WORD_RE.sub("", prompt.casefold())
+
+
+def _has_nonempty_options(fingerprint: tuple[tuple[str, str], ...]) -> bool:
+    return bool(fingerprint) and any(lbl or txt for lbl, txt in fingerprint)
+
+
+def _validate_grouped_reading_mcq(questions: list, err) -> None:
+    """Rules 2 & 3 (READING-CHOOSE-KEY-GATE-1 / D-1298, full-test only).
+
+    Converts flat author rows into the DB row shape expected by
+    ``reading_test_grader.collect_answer_key`` so grouping detection reuses
+    the grader's exact rule without duplicating it.
+    """
+    from services.reading_test_grader import collect_answer_key
+
+    db_rows: list[dict[str, Any]] = []
+    by_qnum: dict[int, dict[str, Any]] = {}
+    for q in questions:
+        if not isinstance(q, dict):
+            continue
+        qn = q.get("q_num")
+        if not isinstance(qn, int) or isinstance(qn, bool) or qn <= 0:
+            continue
+        if qn in by_qnum:
+            continue
+        opts = q.get("options")
+        ans = q.get("answer")
+        alts = q.get("alternatives")
+        payload = {"options": opts} if isinstance(opts, list) else {}
+        if isinstance(ans, dict):
+            answer_blob: dict[str, Any] = {}
+        else:
+            answer_blob = {
+                "answer": ans,
+                "alternatives": alts if isinstance(alts, list) else [],
+            }
+        by_qnum[qn] = q
+        db_rows.append({
+            "q_num": qn,
+            "passage_id": "_validate_passage",
+            "question_type": q.get("question_type"),
+            "prompt": q.get("prompt") if isinstance(q.get("prompt"), str) else "",
+            "payload": payload,
+            "answer": answer_blob,
+            "skill_tag": q.get("skill_tag"),
+            "explanation": q.get("explanation"),
+        })
+
+    if not db_rows:
+        return
+
+    ordered = sorted(collect_answer_key(db_rows), key=lambda item: item["q_num"])
+
+    # Rule 3: grouped mcq_single runs must not have duplicate normalized keys.
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for item in ordered:
+        gk = item.get("group_key")
+        if gk:
+            groups.setdefault(gk, []).append(item)
+
+    for items in groups.values():
+        qnums = [item["q_num"] for item in items]
+        seen_norm: set[str] = set()
+        dup_display: list[str] = []
+        for item in items:
+            raw_ans = item.get("answer")
+            if not isinstance(raw_ans, str):
+                continue
+            norm = normalize_answer(raw_ans)
+            if not norm:
+                continue
+            if norm in seen_norm:
+                dup_display.append(raw_ans.strip())
+            else:
+                seen_norm.add(norm)
+        if dup_display:
+            dup_str = ", ".join(dict.fromkeys(dup_display))
+            err(
+                f"Câu {qnums[0]}–{qnums[-1]}: nhóm câu chọn nhiều (mcq_single gộp) bị trùng "
+                f"đáp án ({dup_str}); mỗi câu trong nhóm phải có một đáp án khác nhau."
+            )
+
+    def _prompt_of(qn: int) -> str:
+        raw = by_qnum[qn].get("prompt")
+        return raw if isinstance(raw, str) else ""
+
+    def _instr_of(qn: int) -> str:
+        raw = by_qnum[qn].get("instruction")
+        return raw if isinstance(raw, str) else ""
+
+    shown_instr: dict[int, str] = {}
+
+    def _pair_flagged(a: dict[str, Any], b: dict[str, Any]) -> bool:
+        prompt_a = _prompt_of(a["q_num"])
+        prompt_b = _prompt_of(b["q_num"])
+        instr_a = _instr_of(a["q_num"])
+        instr_b = _instr_of(b["q_num"])
+        norm_a = _normalize_grouped_prompt(prompt_a)
+        norm_b = _normalize_grouped_prompt(prompt_b)
+        same_prompt_with_count = (
+            bool(norm_a)
+            and norm_a == norm_b
+            and bool(_GROUPED_COUNT_WORD_RE.search(f"{prompt_a} {prompt_b} {instr_a} {instr_b}"))
+        )
+        choose_in_instr = (
+            bool(_CHOOSE_COUNT_INSTR_RE.search(shown_instr[a["q_num"]]))
+            and bool(_CHOOSE_COUNT_INSTR_RE.search(shown_instr[b["q_num"]]))
+        )
+        return same_prompt_with_count or choose_in_instr
+
+    # Rule 2: ungrouped consecutive mcq_single rows sharing identical options
+    # that carry TWO/THREE grouping signals.
+    idx = 0
+    while idx < len(ordered):
+        first = ordered[idx]
+        if (
+            first.get("question_type") != "mcq_single"
+            or first.get("group_key")
+            or not _has_nonempty_options(first.get("_options") or ())
+        ):
+            idx += 1
+            continue
+        end = idx + 1
+        while end < len(ordered):
+            cur = ordered[end]
+            prev = ordered[end - 1]
+            if (
+                cur.get("question_type") != "mcq_single"
+                or cur.get("group_key")
+                or cur.get("q_num") != prev["q_num"] + 1
+                or cur.get("_options") != first.get("_options")
+            ):
+                break
+            end += 1
+        run = ordered[idx:end]
+        idx = end
+        if len(run) < 2:
+            continue
+
+        # The exam room shows a row without its own instruction under the one
+        # above it (readingDisplayQuestionRuns), so it carries down the run.
+        current = ""
+        for item in run:
+            current = _instr_of(item["q_num"]).strip() or current
+            shown_instr[item["q_num"]] = current
+
+        pos = 0
+        while pos < len(run) - 1:
+            if not _pair_flagged(run[pos], run[pos + 1]):
+                pos += 1
+                continue
+            sub_end = pos + 1
+            while sub_end < len(run) - 1 and _pair_flagged(run[sub_end], run[sub_end + 1]):
+                sub_end += 1
+            sub = run[pos : sub_end + 1]
+            q_first = sub[0]["q_num"]
+            q_last = sub[-1]["q_num"]
+            combined_text = " ".join(
+                f"{_prompt_of(item['q_num'])} {_instr_of(item['q_num'])}"
+                for item in sub
+            )
+            word_match = _GROUPED_COUNT_WORD_RE.search(combined_text)
+            count_word = word_match.group(1).upper() if word_match else "TWO"
+            err(
+                f"Câu {q_first}–{q_last}: các câu mcq_single cùng lựa chọn chưa được gộp nhóm "
+                f"chọn nhiều khi chấm; hãy ghi chữ {count_word} vào câu hỏi và để các câu giống hệt nhau "
+                f"(hoặc chuyển sang mcq_multi với 'template.choose' và đáp án dạng danh sách)."
+            )
+            pos = sub_end + 1
+
+
 # Ô chữ học viên nhìn thấy, hoặc được đem so với chữ học viên gõ.
 _READING_TEXT_FIELDS = ("prompt", "answer", "instruction", "word_limit", "explanation")
 
@@ -573,7 +751,7 @@ def reading_question_drift(questions: Any, written: Any) -> list[dict]:
     return errors
 
 
-def validate_reading_questions(questions: Any) -> list[dict]:
+def validate_reading_questions(questions: Any, *, full_test: bool = False) -> list[dict]:
     """Validate the `questions` block (L1 comprehension Qs, L2 exercises, L3
     per-passage Qs all share this validator). Each item must follow the FLAT
     author shape — see reading_content_format_v2.md §4. Empty list = valid
@@ -799,6 +977,41 @@ def validate_reading_questions(questions: Any) -> list[dict]:
                     f"{', '.join(allowed_trio)} (vd: answer: \"{allowed_trio[0]}\", viết đầy đủ "
                     f"\"NOT GIVEN\", không viết tắt \"NG\"); nhận {ans!r}.")
 
+        q_label = (
+            f"Câu {qn}"
+            if isinstance(qn, int) and not isinstance(qn, bool) and qn > 0
+            else label
+        )
+
+        # READING-CHOOSE-KEY-GATE-1 (D-1298) Rule 1: mcq_multi with positive int
+        # template.choose must have exactly that many distinct normalized answers
+        # (and no duplicates). Applies to both single passages and full tests.
+        raw_choose = tmpl.get("choose") if isinstance(tmpl, dict) else None
+        if (
+            qtype == "mcq_multi"
+            and not ans_missing_or_nested
+            and isinstance(ans, list)
+            and isinstance(raw_choose, int)
+            and not isinstance(raw_choose, bool)
+            and raw_choose > 0
+        ):
+            norm_keys = [
+                norm for item in ans
+                if isinstance(item, str) and (norm := normalize_answer(item))
+            ]
+            distinct_keys = set(norm_keys)
+            if len(distinct_keys) != raw_choose:
+                err(
+                    f"{q_label}: câu chọn nhiều có template.choose = {raw_choose} nhưng có "
+                    f"{len(distinct_keys)} đáp án khác nhau; hãy sửa 'answer:' hoặc "
+                    f"'template.choose' để khớp đúng {raw_choose} đáp án không trùng nhau."
+                )
+            elif len(norm_keys) != len(distinct_keys):
+                err(
+                    f"{q_label}: 'answer:' có đáp án bị trùng; hãy bỏ đáp án lặp lại để giữ đúng "
+                    f"{raw_choose} đáp án khác nhau."
+                )
+
         if q.get("skill_tag") not in SKILL_TAGS:
             err(f"{label}: 'skill_tag' phải là một trong "
                 f"{', '.join(SKILL_TAGS)}.")
@@ -814,11 +1027,6 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         # READING-CONTENT-VALIDATE-INTERNAL-TAGS-1 (#423 / D-459): reject
         # internal authoring tags and doubled single-quote artifacts in new
         # explanations and any string field inside payload.solution.
-        q_label = (
-            f"Câu {qn}"
-            if isinstance(qn, int) and not isinstance(qn, bool) and qn > 0
-            else label
-        )
         explanation_hits = reading_explanation_lint.find_internal_markup(q.get("explanation"))
         if explanation_hits:
             joined = ", ".join(explanation_hits)
@@ -827,6 +1035,9 @@ def validate_reading_questions(questions: Any) -> list[dict]:
             for field_path, hits in reading_explanation_lint.lint_solution_fields(q["solution"]):
                 joined = ", ".join(hits)
                 err(f"{q_label}: trường '{field_path}' còn nhãn nội bộ ({joined}), sửa trước khi nhập.")
+
+    if full_test:
+        _validate_grouped_reading_mcq(questions, err)
 
     return errors
 
@@ -1108,6 +1319,345 @@ def _effective_reading_totals(p: ParsedReadingTest) -> tuple[int, int]:
     return total_questions, time_limit_minutes
 
 
+READING_WORD_LIMIT_TYPES = frozenset({
+    "sentence_completion", "summary_completion", "notes_completion",
+    "table_completion", "form_completion", "flow_chart_completion",
+    "diagram_label_completion", "short_answer",
+})
+_SINGLE_PARAGRAPH_LETTER_RE = re.compile(r"\W*([A-Za-z])\W*")
+_SUSPECT_MULTI_VARIANT_RE = re.compile(r"[;_]|,\s|\bor\b|hoặc", re.IGNORECASE)
+_NUMERIC_SLASH_RE = re.compile(r"^\d+(?:/\d+)+$")
+_CHOOSE_COUNT_RE = re.compile(r"\b(TWO|THREE)\b", re.IGNORECASE)
+_MULTI_VARIANT_HINT = (
+    "có vẻ chứa nhiều cách viết. Ngăn các cách viết bằng dấu gạch chéo có "
+    "khoảng trắng hai bên (ví dụ '30 / thirty')."
+)
+
+
+def _extract_reading_answer_forms(q: dict) -> tuple[Any, list[str]]:
+    raw = q.get("answer")
+    if isinstance(raw, dict):
+        primary = raw.get("answer")
+        alts = raw.get("alternatives") or q.get("alternatives") or []
+    else:
+        primary = raw
+        alts = q.get("alternatives") or []
+    # Runs before validate_reading_test: a scalar here (``alternatives: 30``) is
+    # reported by the validator, so it must not raise first.
+    if not isinstance(alts, list):
+        alts = []
+    forms: list[str] = []
+    if isinstance(primary, list):
+        forms.extend(str(item) for item in primary if item is not None)
+    elif primary is not None:
+        forms.append(str(primary))
+    forms.extend(str(item) for item in alts if item is not None)
+    return primary, forms
+
+
+def _option_list(q: dict) -> dict:
+    options = q.get("options")
+    return {"options": options if isinstance(options, list) else []}
+
+
+def _has_non_numeric_tight_slash(text: str) -> bool:
+    for token in text.split():
+        if "/" not in token or len(token) == 1:
+            continue
+        cleaned = token.strip(".,;:!?()[]")
+        if "/" in cleaned and not _NUMERIC_SLASH_RE.fullmatch(cleaned):
+            return True
+    return False
+
+
+_DEFAULT_PARAGRAPH_LABELS = ("A", "B", "C", "D", "E", "F", "G", "H")
+
+
+def _extract_choice_letters(raw: Any, *, allow_option_dicts: bool = False) -> list[str] | None:
+    """Return uppercased labels if ``raw`` is a non-empty list of labels."""
+    if not isinstance(raw, list) or not raw:
+        return None
+    out: list[str] = []
+    for item in raw:
+        if isinstance(item, str):
+            val = item.strip()
+        elif allow_option_dicts and isinstance(item, dict):
+            raw_val = item.get("label") if item.get("label") is not None else item.get("text")
+            val = raw_val.strip() if isinstance(raw_val, str) else ""
+        else:
+            return None
+        if not val:
+            return None
+        out.append(val.upper())
+    return out
+
+
+def _matching_info_has_authored_labels(q: dict) -> bool:
+    """True when any label/options key is explicitly present (even empty/malformed)."""
+    if "paragraph_labels" in q or "options" in q:
+        return True
+    tpl = q.get("template")
+    return isinstance(tpl, dict) and "paragraph_labels" in tpl
+
+
+def _effective_matching_info_labels(q: dict) -> list[str] | None:
+    """Exam-room precedence: paragraph_labels -> template.paragraph_labels -> options -> A–H."""
+    if "paragraph_labels" in q:
+        return _extract_choice_letters(q["paragraph_labels"])
+    tpl = q.get("template")
+    if isinstance(tpl, dict) and "paragraph_labels" in tpl:
+        return _extract_choice_letters(tpl["paragraph_labels"])
+    if "options" in q:
+        return _extract_choice_letters(q["options"], allow_option_dicts=True)
+    return list(_DEFAULT_PARAGRAPH_LABELS)
+
+
+def _format_q_num_ranges(q_nums: list[int]) -> str:
+    ordered = sorted(set(q_nums))
+    if not ordered:
+        return ""
+    parts: list[str] = []
+    start = prev = ordered[0]
+    for n in ordered[1:]:
+        if n == prev + 1:
+            prev = n
+        else:
+            parts.append(f"{start}" if start == prev else f"{start}–{prev}")
+            start = prev = n
+    parts.append(f"{start}" if start == prev else f"{start}–{prev}")
+    return ", ".join(parts)
+
+
+def fill_matching_info_paragraph_labels(passages: list) -> list[str]:
+    """Fill missing ``paragraph_labels`` on ``matching_information`` from passage bodies (Mục 1297).
+
+    Reuses ``passage_paragraph_previews`` (from 1281). Only fills when:
+      1. The passage has a consecutive run starting at ``'A'``.
+      2. The question has NONE of ``paragraph_labels``, ``template.paragraph_labels``,
+         or ``options`` present (empty/null/wrong-type keys stay untouched for validation).
+      3. Every accepted answer form of every candidate question in that passage is
+         a valid single letter inside that run (non-string/malformed answers abort safely).
+    Returns human-readable import notes naming the derived range per passage.
+    """
+    from services.mock_review_context import passage_paragraph_previews
+
+    if not isinstance(passages, list):
+        return []
+    notes: list[str] = []
+    for pas in passages:
+        if not isinstance(pas, dict):
+            continue
+        qs = pas.get("questions")
+        if not isinstance(qs, list):
+            continue
+        previews = passage_paragraph_previews(pas.get("body_markdown"))
+        if not previews or previews[0]["label"] != "A":
+            continue
+        labels = [row["label"] for row in previews]
+        label_set = set(labels)
+        candidates = [
+            q for q in qs
+            if isinstance(q, dict)
+            and q.get("question_type") == "matching_information"
+            and not _matching_info_has_authored_labels(q)
+        ]
+        if not candidates:
+            continue
+        safe = True
+        for q in candidates:
+            raw_ans = q.get("answer")
+            if isinstance(raw_ans, dict):
+                raw_primary = raw_ans.get("answer")
+                raw_alts = raw_ans.get("alternatives")
+                if not raw_alts:
+                    q_alts = q.get("alternatives")
+                    if raw_alts is not None and not isinstance(raw_alts, list):
+                        safe = False
+                        break
+                    raw_alts = q_alts
+            else:
+                raw_primary = raw_ans
+                raw_alts = q.get("alternatives")
+            if raw_primary is None:
+                safe = False
+                break
+            if raw_alts is not None and not isinstance(raw_alts, list):
+                safe = False
+                break
+            _primary, forms = _extract_reading_answer_forms(q)
+            if isinstance(raw_primary, list):
+                check_raw = raw_primary + (raw_alts or [])
+            else:
+                check_raw = [raw_primary] + (raw_alts or [])
+            if any(not isinstance(item, str) for item in check_raw):
+                safe = False
+                break
+            if not forms:
+                safe = False
+                break
+            for raw_form in forms:
+                shown = raw_form.strip()
+                m = _SINGLE_PARAGRAPH_LETTER_RE.fullmatch(shown)
+                if not m or m.group(1).upper() not in label_set:
+                    safe = False
+                    break
+            if not safe:
+                break
+        if not safe:
+            continue
+        q_nums: list[int] = []
+        for q in candidates:
+            q["paragraph_labels"] = list(labels)
+            qn = q.get("q_num")
+            if isinstance(qn, int) and not isinstance(qn, bool):
+                q_nums.append(qn)
+        if q_nums:
+            span = _format_q_num_ranges(q_nums)
+            notes.append(f"Câu {span}: phòng thi sẽ cho chọn {labels[0]} đến {labels[-1]}, đọc từ thân bài.")
+    return notes
+
+
+def reading_test_key_warnings(passages: list) -> list[str]:
+    """Non-blocking answer-key warnings shared by prose-bundle and YAML imports (Mục 1281 + 1297).
+
+    Checks:
+      1. Matching Information keys are single letters present in the effective
+         exam-room choice list (``paragraph_labels`` -> ``template.paragraph_labels``
+         -> ``options`` -> default A–H) and exist in the passage's consecutive
+         labelled paragraphs when using the default list.
+      2. Word-limit completion answers do not appear to pack multiple variants
+         using commas/semicolons/underscores/or/hoặc or non-numeric tight slashes.
+      3. Choose TWO/THREE groups (both ``mcq_multi`` lists and grouped
+         ``mcq_single`` rows using the grader's grouping rule) do not repeat
+         the same answer letter.
+    """
+    from services.mock_review_context import passage_paragraph_previews
+    from services.reading_test_grader import _option_fingerprint
+
+    if not isinstance(passages, list):
+        return []
+    warnings: list[str] = []
+    for pas in passages:
+        if not isinstance(pas, dict):
+            continue
+        qs = pas.get("questions")
+        if not isinstance(qs, list):
+            continue
+        previews = passage_paragraph_previews(pas.get("body_markdown"))
+        passage_letters = {row["label"] for row in previews} if previews else None
+        ordered = sorted(
+            (q for q in qs if isinstance(q, dict) and isinstance(q.get("q_num"), int)),
+            key=lambda item: item["q_num"],
+        )
+        for q in ordered:
+            q_num = q["q_num"]
+            qtype = q.get("question_type")
+            primary, forms = _extract_reading_answer_forms(q)
+            if qtype == "matching_information":
+                effective = _effective_matching_info_labels(q)
+                effective_set = set(effective) if effective is not None else None
+                for raw_form in forms:
+                    shown = raw_form.strip()
+                    if not shown:
+                        continue
+                    m = _SINGLE_PARAGRAPH_LETTER_RE.fullmatch(shown)
+                    if not m:
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' không phải một chữ cái, "
+                            "học viên chỉ chọn được một chữ cái nên sẽ sai hết."
+                        )
+                        continue
+                    letter = m.group(1).upper()
+                    if effective is None:
+                        continue
+                    if letter not in effective_set:
+                        if effective == list(_DEFAULT_PARAGRAPH_LABELS):
+                            warnings.append(
+                                f"Câu {q_num}: đáp án '{shown}' không hợp lệ — "
+                                "phòng thi chỉ cho chọn A đến H."
+                            )
+                        else:
+                            warnings.append(
+                                f"Câu {q_num}: đáp án '{shown}' không hợp lệ — "
+                                f"phòng thi chỉ cho chọn {effective[0]} đến {effective[-1]}."
+                            )
+                    elif passage_letters is not None and letter not in passage_letters:
+                        allowed = ", ".join(sorted(passage_letters))
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' không có đoạn '{letter}' "
+                            f"trong bài (chỉ có {allowed})."
+                        )
+            elif qtype in READING_WORD_LIMIT_TYPES:
+                for raw_form in forms:
+                    shown = raw_form.strip()
+                    if not shown:
+                        continue
+                    if _SUSPECT_MULTI_VARIANT_RE.search(shown):
+                        warnings.append(f"Câu {q_num}: đáp án '{shown}' {_MULTI_VARIANT_HINT}")
+                    elif _has_non_numeric_tight_slash(shown):
+                        warnings.append(
+                            f"Câu {q_num}: đáp án '{shown}' có dấu gạch chéo viết liền "
+                            "(có vẻ gộp nhiều cách viết) — nên viết dấu gạch chéo có "
+                            "khoảng trắng hai bên (ví dụ '30 / thirty')."
+                        )
+            elif qtype == "mcq_multi":
+                # Mục 1281 (Điều 6): skip mcq_multi where each row holds the full letter set.
+                continue
+
+        # Grouped mcq_single Choose TWO/THREE (consecutive rows, same prompt & options,
+        # sliced into groups of size `choose`; check duplicates inside each group only).
+        idx = 0
+        while idx < len(ordered):
+            first = ordered[idx]
+            prompt = str(first.get("prompt") or "").strip()
+            match = _CHOOSE_COUNT_RE.search(prompt)
+            choose = 2 if match and match.group(1).upper() == "TWO" else (
+                3 if match and match.group(1).upper() == "THREE" else 0
+            )
+            if first.get("question_type") != "mcq_single" or not choose:
+                idx += 1
+                continue
+            first_opts = _option_fingerprint(_option_list(first))
+            end = idx + 1
+            while end < len(ordered):
+                cur = ordered[end]
+                prev = ordered[end - 1]
+                cur_opts = _option_fingerprint(_option_list(cur))
+                if (
+                    cur.get("question_type") != "mcq_single"
+                    or str(cur.get("prompt") or "").strip() != prompt
+                    or cur_opts != first_opts
+                    or cur["q_num"] != prev["q_num"] + 1
+                ):
+                    break
+                end += 1
+            run = ordered[idx:end]
+            full_len = (len(run) // choose) * choose
+            for start in range(0, full_len, choose):
+                candidate = run[start : start + choose]
+                seen_group: set[str] = set()
+                dup_letters: list[str] = []
+                for item in candidate:
+                    primary, _forms = _extract_reading_answer_forms(item)
+                    text = str(primary).strip() if primary is not None else ""
+                    lm = _SINGLE_PARAGRAPH_LETTER_RE.fullmatch(text) if text else None
+                    if not lm:
+                        continue
+                    key = lm.group(1).upper()
+                    if key in seen_group and key not in dup_letters:
+                        dup_letters.append(key)
+                    seen_group.add(key)
+                if dup_letters:
+                    label = ", ".join(str(item["q_num"]) for item in candidate)
+                    word = "TWO" if choose == 2 else "THREE"
+                    warnings.append(
+                        f"Câu {label}: nhóm Choose {word} bị trùng đáp án "
+                        f"({', '.join(dup_letters)}) — học viên chọn đúng vẫn không đủ điểm."
+                    )
+            idx = end
+    return warnings
+
+
 def parse_reading_test(text: str) -> ParsedReadingTest:
     """Parse an L3 full-test markdown file (YAML-only frontmatter). The body of
     the .md is unused for L3 — all test data lives in frontmatter."""
@@ -1124,6 +1674,8 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         if raw_time_limit is not None
         else default_reading_time_limit_minutes(effective_total)
     )
+    warnings = fill_matching_info_paragraph_labels(passages)
+    warnings.extend(reading_test_key_warnings(passages))
     return ParsedReadingTest(
         content_type       = _as_str(fm.get("content_type")),
         test_id            = _as_str(fm.get("test_id")),
@@ -1137,6 +1689,7 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         passages           = passages,
         raw_frontmatter    = fm,
         written_frontmatter = written_frontmatter(text),
+        warnings           = warnings,
         time_limit_minutes_explicit = raw_time_limit is not None,
     )
 
@@ -1217,11 +1770,12 @@ def validate_reading_test(p: ParsedReadingTest) -> list[dict]:
         if not qs:
             err("passages", f"{label}: 'questions' phải là danh sách câu hỏi.")
             continue
-        # Reuse the L1 per-question validator (type/skill_tag/answer shape).
+        # Reuse the L1 per-question validator (type/skill_tag/answer shape)
+        # plus L3-only grouped mcq_single checks (READING-CHOOSE-KEY-GATE-1).
         written_passages = p.written_frontmatter.get("passages")
         written_pas = (written_passages[i] if isinstance(written_passages, list)
                        and i < len(written_passages) else None)
-        q_errs = validate_reading_questions(qs) + reading_question_drift(
+        q_errs = validate_reading_questions(qs, full_test=True) + reading_question_drift(
             qs, written_pas.get("questions") if isinstance(written_pas, dict) else None)
         for e in q_errs:
             errors.append({"field": "passages", "message": f"{label} → {e['message']}"})
@@ -1318,3 +1872,19 @@ def _as_opt_float(v: Any) -> Optional[float]:
         return float(v)
     except (TypeError, ValueError):
         return None
+
+
+UTF8_UPLOAD_ERROR = "Tệp chưa lưu ở dạng UTF-8. Hãy lưu lại dạng UTF-8 rồi nhập."
+
+
+def decode_utf8_upload(raw: bytes) -> str:
+    """Decode uploaded bytes as UTF-8, stripping a leading BOM if present.
+
+    Preserves line endings (including CRLF). Raises HTTP 400 on invalid UTF-8
+    instead of silently replacing bad bytes with U+FFFD.
+    """
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail=UTF8_UPLOAD_ERROR) from None

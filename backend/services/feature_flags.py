@@ -107,13 +107,19 @@ def is_vocab_curated_enabled(user_id: str) -> bool:
 #                          AND (users.feature_flags.learner_v2 is True
 #                               OR the user has an online-course entitlement))
 #
-# Both runtime keys default to off and deny on a lookup error: the new UI is
-# opt-in, so an outage must fall back to the current pages, never open the new
-# tree to everyone. `learner_v2` is the kill switch for per-learner opt-ins and
-# for buyers; it is read first, so with the switch off no per-user read runs,
-# and turning it off sends everyone back to the old UI within one runtime-flag
-# cache window (15 s). `per_user` lets /auth/me pass the flag from the users
-# row it already read instead of a second lookup.
+# Both runtime keys default to off; on a lookup error they hold their last-known
+# value for up to 600 s (with 5 s retry backoff; FLAG-LAST-KNOWN-1, D-1728) and
+# deny only when expired or never read: the new UI is opt-in, so an uncached
+# outage must fall back to the current pages, never open the new tree to
+# everyone. `learner_v2` is the kill switch for per-learner opt-ins and for
+# buyers; it is read first, so with the switch off no per-user read runs, and
+# turning it off on a healthy store sends everyone back to the old UI within
+# one runtime-flag cache window (15 s). Turning it off via SQL while the store
+# is unreachable can take up to 600 s; an admin flip via `set_flag` takes
+# effect immediately in that process. Per-user `users.feature_flags.learner_v2`
+# and buyer entitlement lookups remain fail-closed (no last-known fallback).
+# `per_user` lets /auth/me pass the flag from the users row it already read
+# instead of a second lookup.
 #
 # BUYER-LEARNER-V2-ACCESS-1 (D-354): confirming an order never writes
 # users.feature_flags, so a buyer of an online course counts as opted in
@@ -126,6 +132,7 @@ def is_vocab_curated_enabled(user_id: str) -> bool:
 LEARNER_V2_USER_KEY = "learner_v2"
 LEARNER_V2_SWITCH = "learner_v2"
 LEARNER_V2_ALL = "learner_v2_all"
+_LEARNER_V2_LAST_KNOWN_SECONDS = 600.0
 
 _BUYER_TTL_SECONDS = 60.0
 _BUYER_CACHE_MAX = 4096
@@ -175,9 +182,19 @@ def _online_buyer(user_id: str) -> bool:
 def is_learner_v2_enabled(user_id: str, *, per_user: bool | None = None) -> bool:
     from services import runtime_flags  # local: runtime_flags imports database too
 
-    if runtime_flags.is_enabled(LEARNER_V2_ALL, default=False, on_error=False):
+    if runtime_flags.is_enabled(
+        LEARNER_V2_ALL,
+        default=False,
+        on_error=False,
+        last_known_for=_LEARNER_V2_LAST_KNOWN_SECONDS,
+    ):
         return True
-    if not runtime_flags.is_enabled(LEARNER_V2_SWITCH, default=False, on_error=False):
+    if not runtime_flags.is_enabled(
+        LEARNER_V2_SWITCH,
+        default=False,
+        on_error=False,
+        last_known_for=_LEARNER_V2_LAST_KNOWN_SECONDS,
+    ):
         return False
     opted_in = (_per_user_flag(user_id, LEARNER_V2_USER_KEY)
                 if per_user is None else per_user is True)
@@ -191,10 +208,21 @@ async def ais_learner_v2_enabled(user_id: str, *, run, per_user: bool | None = N
     the entitlement read via a worker thread on a cache miss)."""
     from services import runtime_flags
 
-    if await runtime_flags.ais_enabled(LEARNER_V2_ALL, default=False, run=run, on_error=False):
+    if await runtime_flags.ais_enabled(
+        LEARNER_V2_ALL,
+        default=False,
+        run=run,
+        on_error=False,
+        last_known_for=_LEARNER_V2_LAST_KNOWN_SECONDS,
+    ):
         return True
     if not await runtime_flags.ais_enabled(
-            LEARNER_V2_SWITCH, default=False, run=run, on_error=False):
+        LEARNER_V2_SWITCH,
+        default=False,
+        run=run,
+        on_error=False,
+        last_known_for=_LEARNER_V2_LAST_KNOWN_SECONDS,
+    ):
         return False
     opted_in = (await _aper_user_flag(user_id, LEARNER_V2_USER_KEY, run)
                 if per_user is None else per_user is True)

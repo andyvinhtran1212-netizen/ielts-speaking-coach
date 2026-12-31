@@ -52,6 +52,8 @@ export type AdminOrderView = {
   cancel_note: string | null;
   cancelled_at: string | null;
   entitlement_expires_at: string | null;
+  entitlement_revoked_at?: string | null;
+  entitlement_revoke_reason?: string | null;
   credits_granted: number | null;
   learner_note: string | null;
   user: AdminOrderUser;
@@ -96,11 +98,72 @@ export type ConfirmedDateRange = {
   to: string;
 };
 
+export type AdminOrderRefundEntitlement = {
+  id: string;
+  status?: string | null;
+  starts_at?: string | null;
+  expires_at?: string | null;
+  renews_entitlement_id?: string | null;
+  revoked_at?: string | null;
+  revoke_reason?: string | null;
+};
+
+export type AdminOrderRefundSourceStatus = {
+  status: 'ok' | 'error';
+  count?: number | null;
+  first_at?: string | null;
+  error?: string | null;
+};
+
+export type AdminOrderRefundCheck = {
+  anchor_at?: string | null;
+  anchor_source?: 'confirmed_at' | 'entitlement_starts_at';
+  anchor_vn_date?: string | null;
+  renewal_starts_later?: boolean;
+  deadline_at?: string | null;
+  deadline_vn_date?: string | null;
+  past_deadline?: boolean;
+  received_vnd?: number | null;
+  received_vnd_missing?: boolean;
+  entitlement?: AdminOrderRefundEntitlement | null;
+  entitlement_lookup_failed?: boolean;
+  first_submission_status: 'found' | 'none' | 'needs_manual_review' | 'unavailable';
+  first_submission_at?: string | null;
+  first_submission_source?: 'writing' | 'speaking' | null;
+  writing: AdminOrderRefundSourceStatus;
+  speaking: AdminOrderRefundSourceStatus;
+  ai_usage_logs: AdminOrderRefundSourceStatus;
+  course_writing: AdminOrderRefundSourceStatus;
+  course_pronunciation: AdminOrderRefundSourceStatus;
+  course_activity_note?: string;
+};
+
+export type RefundCheckView =
+  | { kind: 'error'; heading: string; errorLine: string }
+  | {
+      kind: 'ready';
+      heading: string;
+      receivedLine: string;
+      deadlineLine: string;
+      pastDeadlineLine: string | null;
+      renewalNoteLine: string | null;
+      firstSubmissionLine: string;
+      manualReviewDetail: string | null;
+      sourceWarnings: string[];
+      courseWritingLine: string;
+      coursePronLine: string;
+      revokedLine: string | null;
+      revokeReasonLine: string | null;
+      revokeReasonTemplate: string;
+    };
+
 export type AdminOrderDetail = AdminOrderView & {
   events: AdminOrderEvent[];
   other_open_order_code: string | null;
   emails?: AdminOrderEmail[] | null;
   emails_lookup_failed?: boolean;
+  refund_check?: AdminOrderRefundCheck | null;
+  refund_check_lookup_failed?: boolean;
 };
 
 export type AdminOrderCountKey =
@@ -247,6 +310,10 @@ export function formatTodayReconcileSummary(
 ): TodayReconcileSummaryView | null;
 export function sanitizeCsvTextCell(raw: unknown): string;
 export function buildConfirmedOrdersCsv(orders: readonly AdminOrderView[]): string;
+export function buildRefundCheckView(
+  detail: AdminOrderDetail | null | undefined,
+  now?: Date,
+): RefundCheckView | null;
 export function canConfirmOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function canRequestInfoOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function canCancelOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
@@ -258,6 +325,9 @@ export function receivedAgainstTuition(
   raw: unknown,
 ): { state: 'empty' | 'invalid' | 'below' | 'equal' | 'above'; value: number | null };
 export function belowTuitionWarning(order: Pick<AdminOrderView, 'tuition_vnd'> | null | undefined): string;
+export const BELOW_RECORDED_WARNING: string;
+export function recordedTotal(order: Pick<AdminOrderView, 'received_vnd'> | null | undefined): number | null;
+export function isBelowRecordedTotal(order: Pick<AdminOrderView, 'received_vnd'> | null | undefined, raw: unknown): boolean;
 export function validateConfirmDraft(
   order: Pick<AdminOrderView, 'status' | 'tuition_vnd'>,
   draft: { note?: string; allowExpired?: boolean; receivedVndRaw?: string },

@@ -33,6 +33,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from typing import Any, Literal, Optional
+
+from services.io_threads import run_cpu_heavy as _run_cpu_heavy
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
@@ -380,6 +382,11 @@ async def _content_window_closed(student: dict) -> bool:
     return retention_policy.window_closed(window)
 
 
+def _sitting_ref(value: Any) -> Optional[str]:
+    """The sitting id as text; ``None`` for an essay outside a mock exam."""
+    return str(value or "").strip() or None
+
+
 def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
     try:
         result = (
@@ -388,7 +395,7 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
                 "is_flagged, flag_reasons, sitting_id, hide_subbands, "
-                "self_practice_committed"
+                "grading_skipped_at, self_practice_committed"
             )
             .eq("student_id", student_id)
             .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -403,7 +410,8 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
                     .select(
                         "id, task_type, prompt_text, status, "
                         "created_at, delivered_at, student_first_viewed_at, "
-                        "is_flagged, flag_reasons, sitting_id, hide_subbands"
+                        "is_flagged, flag_reasons, sitting_id, hide_subbands, "
+                        "grading_skipped_at"
                     )
                     .eq("student_id", student_id)
                     .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -515,6 +523,12 @@ def _list_my_essays_sync(student_id: str) -> tuple[list[dict], bool]:
             # True: a mock-exam essay not released yet, or its release could not
             # be confirmed. Tells it apart from a band that failed to load.
             "result_sealed":      is_row_sealed,
+            # The mock sitting, only once its results are public: the learner
+            # opens the mock result sheet from it.
+            "mock_sitting_id":    None if is_row_sealed else _sitting_ref(e.get("sitting_id")),
+            # The admin decided not to grade this essay. False while sealed: the
+            # learner must not learn of that decision before the release.
+            "grading_skipped":    bool(e.get("grading_skipped_at")) and not is_row_sealed,
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
             "has_new_feedback":   (
                 False
@@ -582,15 +596,19 @@ class MyEssayDetailOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     essay: dict = Field(description=(
-        "The essay row. Besides its columns it carries two read-only keys: "
+        "The essay row. Besides its columns it carries three read-only keys: "
         "'review_mode' ('ai_instant' = the AI grade is released at once, "
         "'teacher_review' = a teacher releases it; null = the setting is empty, "
-        "the class/admin flow; the key is absent when it could not be read) and "
+        "the class/admin flow; the key is absent when it could not be read), "
         "'credit_source' ('online' or 'class': where the grading credit came "
-        "from; null when unknown or the essay holds no credit)."
+        "from; null when unknown or the essay holds no credit) and "
+        "'mock_sitting_id' (the mock exam sitting the essay was written in; "
+        "null for any other essay)."
     ))
     feedback: Optional[MyEssayFeedbackOut]
     instructor_note: Optional[str]
+    feedback_unavailable: bool = False
+    instructor_note_unavailable: bool = False
 
 
 def _is_ai_source(source) -> bool:
@@ -689,7 +707,8 @@ def _essay_review_meta(essay_id: str, student_id: str) -> tuple[Any, Optional[st
     return review_mode, credits.fetch_writing_credit_source(essay_id)
 
 
-def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optional[str], dict]:
+def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optional[str], dict, dict]:
+    """Return (essay, feedback, instructor_note, retry_meta, unavailable flags)."""
     try:
         essay_result = (
             supabase_admin.table("writing_essays")
@@ -749,6 +768,7 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
             db=supabase_admin,
         ):
             raise HTTPException(status_code=409, detail="Kết quả thi thử chưa công bố.")
+    essay["mock_sitting_id"] = _sitting_ref(sitting_id)
 
     # R2b — opening a delivered essay clears its "Mới" badge. Idempotent
     # (only stamps when still NULL, via the .is_ guard) + best-effort (a
@@ -764,6 +784,8 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
 
     feedback = None
     instructor_note = None
+    feedback_unavailable = False
+    instructor_note_unavailable = False
     if essay.get("status") == "delivered":
         try:
             fb_result = (
@@ -784,29 +806,19 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
                 band_source = _band_source(essay_id, row)
                 for col in _FEEDBACK_INTERNAL_COLS:
                     row.pop(col, None)
-                fj = row.get("feedback_json")
-                if isinstance(fj, dict) and "aiContentAnalysis" in fj:
-                    stripped = dict(fj)
-                    stripped.pop("aiContentAnalysis", None)
-                    row["feedback_json"] = stripped
-                elif isinstance(fj, str):
-                    try:
-                        parsed_fj = json.loads(fj)
-                    except Exception:
-                        parsed_fj = None
-                    if isinstance(parsed_fj, dict) and "aiContentAnalysis" in parsed_fj:
-                        parsed_fj.pop("aiContentAnalysis", None)
-                        row["feedback_json"] = json.dumps(parsed_fj, ensure_ascii=False)
+                from services.writing_band_consistency import sanitize_feedback_for_student
+
+                row = sanitize_feedback_for_student(row, hide_scores=False)
                 row["band_source"] = band_source
                 if essay.get("hide_subbands"):
-                    from services.writing_band_consistency import redact_hidden_scores_for_student
-                    row = redact_hidden_scores_for_student(row, hide_scores=True)
+                    row = sanitize_feedback_for_student(row, hide_scores=True)
             feedback = row
         except Exception as e:
             # Feedback fetch failure shouldn't 500 the whole essay
             # detail — return the essay with feedback=None so the UI
             # can render the body and a "feedback temporarily
             # unavailable" affordance.
+            feedback_unavailable = True
             logger.warning(
                 "[writing-student] feedback fetch failed essay=%s: %s",
                 essay_id, e,
@@ -832,6 +844,7 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
                     note_result.data[0].get("instructor_note") or None
                 )
         except Exception as e:
+            instructor_note_unavailable = True
             logger.warning(
                 "[writing-student] note fetch failed essay=%s: %s",
                 essay_id, e,
@@ -852,7 +865,11 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
     )
     essay.update(retry_meta)
     attach_signed_image_urls([essay])   # ownership checked by the SELECT above
-    return essay, feedback, instructor_note, retry_meta
+    unavailable = {
+        "feedback_unavailable":        feedback_unavailable,
+        "instructor_note_unavailable": instructor_note_unavailable,
+    }
+    return essay, feedback, instructor_note, retry_meta, unavailable
 
 
 @router.get("/my-essays/{essay_id}", response_model=MyEssayDetailOut)
@@ -875,7 +892,7 @@ async def get_my_essay(
     """
     if await _content_window_closed(student):
         raise HTTPException(status_code=410, detail=_CONTENT_EXPIRED)
-    essay, feedback, instructor_note, retry_meta = await asyncio.to_thread(
+    essay, feedback, instructor_note, retry_meta, unavailable = await asyncio.to_thread(
         _get_my_essay_sync, essay_id, student,
     )
     if (
@@ -892,6 +909,7 @@ async def get_my_essay(
         "essay":           essay,
         "feedback":        feedback,
         "instructor_note": instructor_note,
+        **unavailable,
     }
 
 
@@ -999,7 +1017,7 @@ async def export_my_essay_docx(
     if await _content_window_closed(student):
         raise HTTPException(status_code=410, detail=_CONTENT_EXPIRED)
 
-    docx_bytes, filename = await asyncio.to_thread(
+    docx_bytes, filename = await _run_cpu_heavy(
         _export_my_essay_docx_sync, essay_id, student["id"],
     )
     return StreamingResponse(
@@ -1708,6 +1726,89 @@ def _admin_gave_via_instructor_workflow(assignment: dict, admin_id: str) -> bool
 # failed class read never opens a gate and never reports "not archived".
 
 _CLASS_STATE_UNAVAILABLE = "Không kiểm tra được trạng thái lớp. Vui lòng thử lại."
+_LEFT_CLASS_MESSAGE = "Bạn không còn thuộc lớp đã giao bài này"
+_TERMINAL_OR_SUBMITTED_ASSIGNMENT_STATES = frozenset({"submitted", "graded", "delivered"})
+
+
+def _left_cohort_ids(student_id: str, cohort_ids) -> set[str]:
+    """Cohort IDs where ``student_id`` has an explicit inactive membership row.
+
+    Does NOT call ``student_is_active_in_cohort`` (that helper treats missing
+    rows as left and swallows read errors). Missing row = still in class; DB
+    errors propagate so callers return 500 (mục 912 · D-1184).
+    """
+    ids = list(dict.fromkeys(str(cid) for cid in cohort_ids if cid))
+    if not ids:
+        return set()
+    left: set[str] = set()
+    for offset in range(0, len(ids), 100):
+        rows = (
+            supabase_admin.table("student_cohort_memberships")
+            .select("cohort_id, is_active")
+            .eq("student_id", str(student_id))
+            .in_("cohort_id", ids[offset:offset + 100])
+            .execute()
+        ).data or []
+        for row in rows:
+            if isinstance(row, dict) and row.get("cohort_id") and row.get("is_active") is False:
+                left.add(str(row["cohort_id"]))
+    return left
+
+
+def _assignment_has_any_draft(student_id: str, assignment_id: str) -> bool:
+    """True if ANY draft row exists (even empty ``word_count=0``) (#912)."""
+    try:
+        rows = (
+            supabase_admin.table("writing_drafts")
+            .select("assignment_id")
+            .eq("assignment_id", str(assignment_id))
+            .eq("student_id", str(student_id))
+            .limit(1)
+            .execute()
+        ).data or []
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] draft existence check failed assignment=%s: %s",
+            assignment_id, exc,
+        )
+        raise HTTPException(500, _CLASS_STATE_UNAVAILABLE) from None
+    return bool(rows)
+
+
+def _require_not_left_class(
+    assignment: dict,
+    *,
+    student_id: Optional[str] = None,
+    has_any_draft: Optional[bool] = None,
+) -> None:
+    """404 when the learner left the class and has neither started nor drafted.
+
+    Allows continuation if ``started_at`` is set OR any draft row exists
+    (including empty drafts) so clearing text to rewrite never locks the learner
+    out (#912 condition 1).
+    """
+    cohort_id = assignment.get("cohort_id")
+    if not cohort_id:
+        return
+    if assignment.get("started_at"):
+        return
+    sid = str(student_id or assignment.get("student_id") or "")
+    if not sid:
+        raise HTTPException(500, _CLASS_STATE_UNAVAILABLE)
+    try:
+        is_left = str(cohort_id) in _left_cohort_ids(sid, [cohort_id])
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] left-class check failed assignment=%s: %s",
+            assignment.get("id"), exc,
+        )
+        raise HTTPException(500, _CLASS_STATE_UNAVAILABLE) from None
+    if not is_left:
+        return
+    if has_any_draft is None:
+        has_any_draft = _assignment_has_any_draft(sid, str(assignment["id"]))
+    if not has_any_draft:
+        raise HTTPException(404, _LEFT_CLASS_MESSAGE)
 
 
 def _class_rows_by_id(cohort_ids) -> dict[str, dict]:
@@ -1754,7 +1855,8 @@ def _class_archive_state(assignment: dict) -> dict:
 
 
 def _require_class_accepts_work(assignment: dict) -> None:
-    """409 ``cohort_archived`` for a give of an archived class, except D3."""
+    """Left-class 404 first, then 409 ``cohort_archived`` except D3 (#912)."""
+    _require_not_left_class(assignment)
     state = _class_archive_state(assignment)
     if state["class_archived"] and not state["archive_finish_allowed"]:
         raise class_archive_service.cohort_archived_error(learner=True)
@@ -1768,7 +1870,7 @@ def _require_class_accepts_admission(student_id: str, assignment_id: str) -> Non
     try:
         rows = (
             supabase_admin.table("writing_assignments")
-            .select("id, cohort_id, is_timed, started_at, submitted_at")
+            .select("id, status, cohort_id, is_timed, started_at, submitted_at")
             .eq("id", assignment_id).eq("student_id", student_id)
             .limit(1).execute().data
         ) or []
@@ -1782,7 +1884,7 @@ def _require_class_accepts_admission(student_id: str, assignment_id: str) -> Non
     if not rows:
         return
     try:
-        _require_class_accepts_work(rows[0])
+        _require_class_accepts_work({**rows[0], "student_id": student_id})
     except HTTPException as exc:
         exc.headers = {"Cache-Control": "private, no-store"}
         raise
@@ -1816,7 +1918,10 @@ def _resolve_active_assignment(student_id: str, assignment_id: str) -> dict:
     return _effective_writing_renderer(r.data[0])
 
 
-def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> list[dict]:
+def _list_my_assignments_sync(
+    student_id: str, status_filter: Optional[str],
+) -> tuple[list[dict], bool]:
+    """Return (annotated assignments, whether the drafts read failed)."""
     q = (
         supabase_admin.table("writing_assignments")
         .select(
@@ -1845,6 +1950,7 @@ def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> 
 
     # Batch draft lookup keyed by assignment_id — saves N round-trips.
     drafts_by_assignment: dict[str, dict] = {}
+    drafts_unavailable = False
     if assignments:
         try:
             d = (
@@ -1858,15 +1964,17 @@ def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> 
                 if aid:
                     drafts_by_assignment[aid] = row
         except Exception as exc:
-            # Non-fatal: drafts annotation is a UX hint, not load-bearing.
+            # Non-fatal unless the learner has an open give from a left class (#912).
+            drafts_unavailable = True
             logger.warning(
                 "[writing-student] drafts batch failed student=%s: %s",
                 student_id, exc,
             )
 
-    # One batched class read for the A-10 fields. A failure fails the list:
-    # reporting "not archived" for a class that may be archived is untrue.
+    # One batched class read for the A-10 fields and one batched membership read
+    # for left-class visibility (#912). A failure fails the list loudly.
     cohort_rows: dict[str, dict] = {}
+    left_cohorts: set[str] = set()
     cohort_ids = [a.get("cohort_id") for a in assignments if a.get("cohort_id")]
     if cohort_ids:
         try:
@@ -1877,20 +1985,45 @@ def _list_my_assignments_sync(student_id: str, status_filter: Optional[str]) -> 
                 student_id, exc,
             )
             raise HTTPException(500, "Lỗi khi tải bài giao") from None
+        try:
+            left_cohorts = _left_cohort_ids(student_id, cohort_ids)
+        except Exception as exc:
+            logger.warning(
+                "[writing-student] left-class batch lookup failed student=%s: %s",
+                student_id, exc,
+            )
+            raise HTTPException(500, _CLASS_STATE_UNAVAILABLE) from None
+
+    if drafts_unavailable and left_cohorts:
+        needs_draft_check = any(
+            str(a.get("cohort_id") or "") in left_cohorts
+            and a.get("status") not in _TERMINAL_OR_SUBMITTED_ASSIGNMENT_STATES
+            and not (a.get("is_timed") and a.get("started_at"))
+            for a in assignments
+        )
+        if needs_draft_check:
+            raise HTTPException(500, "Lỗi khi tải bài giao")
 
     annotated = []
     for a in assignments:
         a = _effective_writing_renderer(a)
         d = drafts_by_assignment.get(a["id"])
+        cohort_key = str(a.get("cohort_id") or "")
+        if cohort_key in left_cohorts and a.get("status") not in _TERMINAL_OR_SUBMITTED_ASSIGNMENT_STATES:
+            timed_started = bool(a.get("is_timed") and a.get("started_at"))
+            has_words = d is not None and int(d.get("word_count") or 0) > 0
+            if not (timed_started or has_words):
+                continue
         annotated.append({
             **a,
-            "has_draft":         d is not None,
-            "draft_word_count":  (d or {}).get("word_count", 0),
-            "draft_updated_at":  (d or {}).get("updated_at"),
-            **_class_archive_fields(a, cohort_rows.get(str(a.get("cohort_id") or ""))),
+            "has_draft":            None if drafts_unavailable else (d is not None),
+            "draft_word_count":     None if drafts_unavailable else (d or {}).get("word_count", 0),
+            "draft_updated_at":     None if drafts_unavailable else (d or {}).get("updated_at"),
+            "drafts_unavailable": drafts_unavailable,
+            **_class_archive_fields(a, cohort_rows.get(cohort_key)),
         })
     attach_signed_image_urls([a.get("writing_prompts") for a in annotated])
-    return annotated
+    return annotated, drafts_unavailable
 
 
 @router.get("/my-assignments")
@@ -1908,10 +2041,13 @@ async def list_my_assignments(
     `writing_drafts`, which the UI uses to surface "📝 Bản nháp: 250
     từ" without N+1 fetches.
     """
-    annotated = await asyncio.to_thread(_list_my_assignments_sync, student["id"], status_filter)
+    annotated, drafts_unavailable = await asyncio.to_thread(
+        _list_my_assignments_sync, student["id"], status_filter,
+    )
     return {
         "student": _dashboard_student(student),
         "assignments": annotated,
+        "drafts_unavailable": drafts_unavailable,
     }
 
 
@@ -1963,6 +2099,12 @@ def _get_my_assignment_sync(student_id: str, assignment_id: str) -> dict:
         # would replace the stored text (saveDraftRevision retries over it).
         raise HTTPException(503, "Chưa đọc được bản nháp của bạn. Vui lòng thử lại.") from None
 
+    if assignment.get("status") not in _TERMINAL_OR_SUBMITTED_ASSIGNMENT_STATES:
+        _require_not_left_class(
+            assignment,
+            student_id=student_id,
+            has_any_draft=bool(d.data),
+        )
     archive_state = _class_archive_state(assignment)
     timer = _compute_timer_state(assignment)
     public_assignment = _public_assignment_detail(assignment, archive_state)
@@ -1996,7 +2138,7 @@ def _claim_writing_assignment_renderer_affinity_sync(
             409,
             f"Không thể mở trình soạn thảo — trạng thái bài là '{assignment['status']}'.",
         )
-    _require_class_accepts_work(assignment)
+    _require_class_accepts_work({**assignment, "student_id": student_id})
 
     try:
         result = supabase_admin.rpc(
@@ -2210,7 +2352,7 @@ async def upsert_my_draft(
         )
     # Before the expiry 410: a D3 give still reaches the auto-submit, any other
     # give of an archived class is refused as closed.
-    await asyncio.to_thread(_require_class_accepts_work, assignment)
+    await asyncio.to_thread(_require_class_accepts_work, {**assignment, "student_id": student_id})
     # Sprint 2.6.1 — IELTS-mode timer expiry check.
     # The auto-stamp branch that used to live here was REMOVED:
     # `started_at` is now stamped explicitly by POST /start when the
@@ -2508,7 +2650,7 @@ async def submit_my_assignment(
 
     # After the replay: a submission that committed before the archive keeps
     # returning its receipt. The auto-submit comes through here too (D3).
-    await asyncio.to_thread(_require_class_accepts_work, assignment)
+    await asyncio.to_thread(_require_class_accepts_work, {**assignment, "student_id": student_id})
     _require_writing_renderer_lease(assignment)
 
     prompt = assignment.get("writing_prompts") or {}
@@ -3165,7 +3307,7 @@ def _execute_assignment_start_sync(
         )
     # A new start in an archived class is refused; re-opening a D3 give that
     # was already running before the archive is not a new start.
-    _require_class_accepts_work({**row, "id": assignment_id})
+    _require_class_accepts_work({**row, "id": assignment_id, "student_id": student_id})
     _require_writing_renderer_lease(row)
     # FR-016 maintenance: a clock that is already running is never paused (re-click
     # on "Làm bài" is a no-op for it); only the FIRST start of an assignment is new work.
@@ -3226,7 +3368,8 @@ def _log_paste_sync(student_id: str, assignment_id: str, char_count: int, blocke
     a_resp = (
         supabase_admin.table("writing_assignments")
         .select(
-            "id, status, renderer_affinity, renderer_affinity_claimed_at, "
+            "id, status, cohort_id, is_timed, started_at, submitted_at, "
+            "renderer_affinity, renderer_affinity_claimed_at, "
             "renderer_affinity_expires_at"
         )
         .eq("id", assignment_id)
@@ -3242,6 +3385,7 @@ def _log_paste_sync(student_id: str, assignment_id: str, char_count: int, blocke
             409,
             f"Không thể log paste — trạng thái bài là '{a_resp.data[0]['status']}'.",
         )
+    _require_class_accepts_work({**a_resp.data[0], "student_id": student_id})
     _require_writing_renderer_lease(a_resp.data[0])
 
     event = {
@@ -3753,7 +3897,9 @@ async def create_or_resume_writing_self_practice_session(
 ):
     response.headers["Cache-Control"] = "private, no-store"
     auth_user = await get_supabase_user(authorization)
-    await ablock_new_work()
+    await ablock_new_work_unless_resuming(
+        lambda: writing_self_practice.has_active_session_for_prompt_sync(auth_user, str(body.prompt_id))
+    )
     return await writing_self_practice.create_or_resume_session(auth_user, str(body.prompt_id))
 
 

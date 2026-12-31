@@ -462,6 +462,19 @@ def test_abandoning_a_legacy_attempt_is_unchanged(wire, monkeypatch):
     assert db.row["status"] == "abandoned" and "write_lease_token_sha256" not in db.row
 
 
+@pytest.mark.parametrize("flag", [True, False])
+def test_the_owner_can_take_the_lease_back_and_abandon_with_admission_on_or_off(wire, monkeypatch, flag):
+    """Item 965: "Start a new attempt" closes a guarded attempt this way, whatever the setting says now."""
+    monkeypatch.setattr(attempts_mod, "record_explicit_exam_abandonment", AsyncMock())
+    import json
+    db = wire(_guarded(), flag=flag)
+    token = json.loads(_take().body)["lease_token"]
+    _abandon(token)
+    assert db.row["status"] == "abandoned"
+    assert _error(_take).status_code == 422                                     # closed: no lease any more
+    _abandon(body=False)                                                        # and the abandon repeats its 200
+
+
 # FR-009: the resume read says the attempt is guarded.
 def test_write_guarded_read_tolerates_a_database_without_the_column(monkeypatch):
     class Boom:

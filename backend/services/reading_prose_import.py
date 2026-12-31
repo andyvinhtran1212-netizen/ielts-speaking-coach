@@ -30,8 +30,11 @@ import re
 from typing import Optional
 
 from services.content_import_service import (
+    READING_WORD_LIMIT_TYPES,
     ParsedReadingTest,
     default_reading_time_limit_minutes,
+    fill_matching_info_paragraph_labels,
+    reading_test_key_warnings,
     slugify,
 )
 
@@ -346,6 +349,29 @@ def _meta_value(test_text: str, field: str) -> Optional[str]:
     return _norm(m.group(1)) if m else None
 
 
+# The wordings the exam room can print (WORD_LIMITS in reading-exam-controller.mjs).
+_WORD_LIMIT_RE = re.compile(
+    r"\b(ONE WORD(?: ONLY)?|NO MORE THAN (?:TWO|THREE) WORDS)\b"
+    r"(\s*,?\s*(?:AND/OR|AND|OR)(?:\s+(?:A|ONE))?\s+NUMBERS?\b)?",
+    re.IGNORECASE,
+)
+_WORD_LIMIT_TYPES = READING_WORD_LIMIT_TYPES
+
+
+def _instruction_word_limit(instruction: str) -> Optional[str]:
+    """The word limit a group's instruction states. Without it the exam room
+    prints its own default, which can contradict the paper."""
+    text = re.sub(r"[*_]", "", instruction)
+    text = re.sub(r"\s+", " ", re.sub(r"\s*/\s*", "/", text))
+    m = _WORD_LIMIT_RE.search(text)
+    if not m:
+        return None
+    limit = m.group(1).upper()
+    # "OR A NUMBER", "AND/OR ONE NUMBER"…: the room prints one wording for all.
+    # Dropping the number would tell learners a figure is not allowed.
+    return f"{limit.removesuffix(' ONLY')} AND/OR A NUMBER" if m.group(2) else limit
+
+
 def _instruction_type(instruction: str) -> Optional[str]:
     """Infer the question_type enum from a group's blockquote instruction."""
     t = instruction.lower()
@@ -390,6 +416,7 @@ def _parse_test_md(test_text: str) -> dict:
     options: dict[int, list] = {}
     group_type: dict[int, str] = {}
     templates: dict[int, str] = {}      # first-q-of-run → note/summary flowing template
+    word_limits: dict[int, str] = {}    # q_num → limit stated by its group
 
     pmatches = list(_TEST_PASSAGE_RE.finditer(test_text))
     for i, pm in enumerate(pmatches):
@@ -448,9 +475,12 @@ def _parse_test_md(test_text: str) -> dict:
                            if l.lstrip().startswith(">")]
             instruction = " ".join(instr_lines)
             gtype = _instruction_type(instruction)
+            limit = _instruction_word_limit(instruction)
             for q in range(g_lo, g_hi + 1):
                 if gtype:
                     group_type[q] = gtype
+                if limit:
+                    word_limits[q] = limit
 
             # reading-header-notefill B — for note/summary completion, preserve
             # the connected ```text``` block as a flowing template ({{N}} markers
@@ -494,6 +524,7 @@ def _parse_test_md(test_text: str) -> dict:
         "options":      options,
         "group_type":   group_type,
         "templates":    templates,
+        "word_limits":  word_limits,
     }
 
 
@@ -516,6 +547,13 @@ def build_parsed_reading_test_from_prose(
     if not test_id or test_id.upper() == "UNKNOWN":
         raise ValueError("Thiếu mã đề (Test ID) hợp lệ trong file đề Reading.")
     q_to_passage = test["q_to_passage"]
+    missing = sorted(set(q_to_passage) - set(qa))
+    if missing:
+        warnings.insert(
+            0,
+            f"Câu {', '.join(map(str, missing))}: có trong đề nhưng không đọc được "
+            "dòng đáp án (thiếu dòng hoặc thiếu ô), nên câu sẽ không vào đề.",
+        )
 
     # Group questions by passage_order.
     by_passage: dict[int, list] = {}
@@ -556,6 +594,9 @@ def build_parsed_reading_test_from_prose(
         opts = test["options"].get(q_num)
         if opts:
             q["options"] = opts
+        limit = test["word_limits"].get(q_num)
+        if limit and a["question_type"] in _WORD_LIMIT_TYPES:
+            q["word_limit"] = limit
         # reading-header-notefill B — the run's first Q carries the note/summary
         # flowing template ({{N}} markers); the exam renders it as one block.
         tmpl = test.get("templates", {}).get(q_num)
@@ -580,6 +621,8 @@ def build_parsed_reading_test_from_prose(
             "questions":      by_passage.get(order, []),
         })
 
+    warnings.extend(fill_matching_info_paragraph_labels(passages))
+    warnings.extend(reading_test_key_warnings(passages))
     total = sum(len(p["questions"]) for p in passages)
     return ParsedReadingTest(
         content_type       = "reading_full_test",

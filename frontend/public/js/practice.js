@@ -53,6 +53,8 @@
   var _questions    = [];
   var _currentIdx   = 0;
   var _currentQ     = null;
+  var _followupLoading = false;
+  var _followupError = '';
   var _currentState = null;   // top-level state name
   var _playerGeneration = 0;  // suppress stale async UI after soft navigation
   var _playerActive = false;
@@ -104,6 +106,7 @@
   var _ftP2Topic        = null;   // stored Part 2 topic for Full Test chaining
   var _ftCurrentPart    = null;   // current part being tested in Full Test (1 | 2 | 3)
   var _ftAllSessionIds  = [];     // all session IDs created during a Full Test (completed at the end)
+  var _ftServerParts    = null;   // canonical full_test_parts returned by GET /sessions/{id}
   var _ftPartCache      = {};     // sessionId -> { sessionData, questions } for in-place re-recording (D-514)
   var _ftReRecordActive   = false;
   var _ftReRecordChecking = false;
@@ -190,12 +193,93 @@
     }
   }
 
+  function _findServerFullTestPart(part) {
+    if (!Array.isArray(_ftServerParts)) return null;
+    for (var i = 0; i < _ftServerParts.length; i++) {
+      if (Number(_ftServerParts[i] && _ftServerParts[i].part) === Number(part)) {
+        return _ftServerParts[i];
+      }
+    }
+    return null;
+  }
+
+  function _resolveFtServerChain(sessionData, currentSessionId) {
+    var nativeFullTest = _getNativeFullTest();
+    if (!nativeFullTest || typeof nativeFullTest.resolveServerChain !== 'function') {
+      return { kind: 'none', sessionIds: [], expiredPart: null, reason: null };
+    }
+    return nativeFullTest.resolveServerChain({
+      serverParts: sessionData ? sessionData.full_test_parts : null,
+      lookupFailed: !!(sessionData && sessionData.full_test_parts_lookup_failed === true),
+      currentPart: sessionData ? sessionData.part : null,
+      currentSessionId: currentSessionId,
+    });
+  }
+
+  function _redirectFullTestResult(sessionIds, fallbackSessionId) {
+    if (Array.isArray(sessionIds) && sessionIds.length > 0 && sessionIds[0]) {
+      _navigateTo(_fullTestResultUrl(sessionIds));
+      return;
+    }
+    _navigateTo(_singleSessionResultUrl(fallbackSessionId));
+  }
+
+  async function _pickRandomPart2Topic() {
+    try {
+      var topics = await window.api.get('/topics?part=2');
+      if (Array.isArray(topics) && topics.length > 0) {
+        var pick = topics[Math.floor(Math.random() * topics.length)];
+        if (pick && typeof pick.title === 'string' && pick.title.trim()) {
+          return pick.title.trim();
+        }
+      }
+    } catch (e) { /* fall back to neutral default — never Part 1's ||| topic */ }
+    return 'Describing a Person or Experience';
+  }
+
+  function _checkFullTestServerPartsBeforeStart(sessionData, currentSessionId) {
+    if (!sessionData || sessionData.mode !== 'test_full') return { ok: true, kind: 'none' };
+    _ftServerParts = Array.isArray(sessionData.full_test_parts)
+      ? sessionData.full_test_parts.slice()
+      : null;
+    var resolution = _resolveFtServerChain(sessionData, currentSessionId);
+    if (sessionData.status && sessionData.status !== 'in_progress') {
+      var ids = resolution.sessionIds && resolution.sessionIds.length
+        ? resolution.sessionIds
+        : [currentSessionId];
+      _redirectFullTestResult(ids, currentSessionId);
+      return { ok: false, kind: 'redirect_result' };
+    }
+    if (resolution.kind === 'redirect_result') {
+      _redirectFullTestResult(resolution.sessionIds, currentSessionId);
+      return { ok: false, kind: 'redirect_result' };
+    }
+    if (resolution.kind === 'expired') {
+      showError(
+        'Phiên Full Test đã hết thời gian tiếp tục' +
+        (resolution.expiredPart ? ' (Part ' + resolution.expiredPart + ')' : '') +
+        '. Dữ liệu cũ vẫn được lưu; hãy bắt đầu một phiên mới.'
+      );
+      return { ok: false, kind: 'expired' };
+    }
+    if (resolution.kind === 'invalid_chain') {
+      showError('Không tìm thấy đủ các phần trước của bài Full Test. Vui lòng bắt đầu phiên mới.');
+      return { ok: false, kind: 'invalid_chain' };
+    }
+    return { ok: true, kind: resolution.kind };
+  }
+
   function _loadFtChain() {
     var nativeFullTest = _getNativeFullTest();
     if (nativeFullTest && _sessionId) {
       return nativeFullTest.restore({
         ownerId: _currentUserId,
         currentSessionId: _sessionId,
+        currentPart: _sessionData ? _sessionData.part : null,
+        serverParts: _sessionData ? _sessionData.full_test_parts : null,
+        serverPartsLookupFailed: !!(
+          _sessionData && _sessionData.full_test_parts_lookup_failed === true
+        ),
         responseLookupFailed: !!(
           _sessionData && _sessionData.response_lookup_failed === true
         ),
@@ -962,13 +1046,37 @@
 
   // ── Header ────────────────────────────────────────────────────────────────────
 
+  function _isFollowupQuestion(q) {
+    return !!(q && q.question_type === 'followup');
+  }
+
+  function _regularQuestionCount() {
+    var count = 0;
+    for (var i = 0; i < _questions.length; i++) {
+      if (!_isFollowupQuestion(_questions[i])) count++;
+    }
+    return count;
+  }
+
+  function _regularQuestionIndex(idx) {
+    var count = 0;
+    var limit = Math.min(idx, _questions.length - 1);
+    for (var i = 0; i <= limit; i++) {
+      if (!_isFollowupQuestion(_questions[i])) count++;
+    }
+    return count;
+  }
+
   function _updateHeader() {
     if (!_sessionData) return;
     // For Full Test Part 1, the topic is a '|||'-joined string — show only the part number.
     var topicStr = (_sessionData.topic || '');
     var headerTopic = (topicStr.indexOf('|||') !== -1) ? '' : (' · ' + topicStr);
     var infoText = 'Part ' + _sessionData.part + headerTopic;
-    var progressText = (_currentIdx + 1) + ' / ' + _questions.length;
+    var isFollowupQ = _isFollowupQuestion(_questions[_currentIdx]);
+    var regularCount = _regularQuestionCount();
+    var regularNumber = _regularQuestionIndex(_currentIdx);
+    var progressText = isFollowupQ ? 'Câu hỏi nối tiếp' : (regularNumber + ' / ' + regularCount);
     var pct = 0;
     var labelText = '';
     if (_testMode === 'test_full') {
@@ -977,12 +1085,12 @@
       var _FT_TOTAL  = 15;
       var currentPart        = _ftCurrentPart || _sessionData.part;
       var doneBeforeThisPart = _FT_BEFORE[currentPart] || 0;
-      var overallDone        = doneBeforeThisPart + (_currentIdx + 1);
+      var overallDone        = doneBeforeThisPart + regularNumber;
       pct = Math.round((overallDone / _FT_TOTAL) * 100);
-      labelText = 'Part ' + currentPart + ' / 3  ·  Câu ' + (_currentIdx + 1) + ' / ' + _questions.length + '  ·  Tổng: ' + overallDone + ' / ' + _FT_TOTAL;
+      labelText = 'Part ' + currentPart + ' / 3  ·  Câu ' + regularNumber + ' / ' + regularCount + '  ·  Tổng: ' + overallDone + ' / ' + _FT_TOTAL;
     } else if (_testMode) {
-      pct = _questions.length > 0 ? Math.round((_currentIdx + 1) / _questions.length * 100) : 0;
-      labelText = 'Câu ' + (_currentIdx + 1) + ' / ' + _questions.length;
+      pct = regularCount > 0 ? Math.round(regularNumber / regularCount * 100) : 0;
+      labelText = isFollowupQ ? 'Câu hỏi nối tiếp' : ('Câu ' + regularNumber + ' / ' + regularCount);
     }
 
     if (_updateNativeView('header', {
@@ -1001,7 +1109,7 @@
     }
     var prog = $('hdr-progress');
     if (prog) {
-      prog.textContent = (_currentIdx + 1) + ' / ' + _questions.length;
+      prog.textContent = progressText;
       prog.classList.remove('hidden');
     }
 
@@ -1033,7 +1141,8 @@
       return;
     }
 
-    var counterText = 'Câu ' + (_currentIdx + 1) + ' / ' + _questions.length;
+    var isFollowupQ = _isFollowupQuestion(_currentQ);
+    var counterText = isFollowupQ ? 'Câu hỏi nối tiếp' : ('Câu ' + _regularQuestionIndex(_currentIdx) + ' / ' + _regularQuestionCount());
     var partBadge = 'Part ' + (_sessionData ? _sessionData.part : '');
 
     // Full Test Part 1 — show subtopic group header
@@ -1086,6 +1195,7 @@
       cueReflection: '',
       inlineRecordingVisible: false,
       startButtonVisible: true,
+      skipFollowupVisible: isFollowupQ,
       isFirstQuestion: _currentIdx === 0,
       focusEligible: !_testMode && !(_sessionData && _sessionData.sitting_id),
     });
@@ -1101,6 +1211,8 @@
       if (inlineRec) inlineRec.style.display = 'none';
       var startBtn = $('prep-start-btn');
       if (startBtn) startBtn.style.display = '';
+      var skipFollowupBtn = $('btn-skip-followup');
+      if (skipFollowupBtn) skipFollowupBtn.style.display = isFollowupQ ? '' : 'none';
 
     var revealWrap = $('prep-text-reveal');
     var revealBtn  = $('prep-reveal-btn');
@@ -1194,7 +1306,8 @@
 
   // `keepRedirect`: callers that cannot show the room's sign-in box (the full
   // test completes its parts after it has already moved to the result page)
-  // keep the old 401 → /login bounce.
+  // keep the old 401 → /login bounce. Outside the room a 401 goes to the
+  // page's own sign-in dialog (PUBLICSITE-0059 FR-018) and replies null.
   async function _completeSpeakingSession(sessionId, keepRedirect) {
     var nativeSubmission = _getNativeSubmission();
     if (nativeSubmission && typeof nativeSubmission.complete === 'function') {
@@ -1873,8 +1986,8 @@
         var retryMessage = explicitStop
           ? err.message
           : (err && err.code === 'ambiguous_commit'
-               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
-               : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “' + retryLabel + '” để thử lại.');
+               ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để kiểm tra và thử lại.'
+               : 'Máy chủ chưa nhận bản ghi này. Bản ghi chỉ còn ở trang này, đừng tải lại hay đóng trang; hãy bấm “' + retryLabel + '” để thử lại.');
         if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
           _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
         } else if (err && (
@@ -2411,6 +2524,8 @@
     return false;
   }
 
+  var FINISH_LABEL = 'Xem kết quả toàn session';
+
   function _showFeedbackNative(data) {
     if (!_getNativeView()) return false;
     var payload = data || {};
@@ -2418,6 +2533,8 @@
     var overallNumber = _nativeFiniteNumber(payload.overall_band);
     var isLast = _currentIdx >= _questions.length - 1;
     var reviewingSheet = _sheetReviewIdx >= 0;
+    var showFollowup = _canOfferFollowup();
+    var finishName = showFollowup ? 'Xong phiên' : FINISH_LABEL;
     var pronunciation = _nativePronunciationView(payload.pronunciation, _currentResponseId);
     var weakWords = pronunciation.status === 'completed' ? pronunciation.weakWords : [];
     window.__pronSessionId = _sessionId;
@@ -2441,7 +2558,12 @@
       backToSheetVisible: reviewingSheet,
       nextVisible: !reviewingSheet && !isLast,
       finishVisible: !reviewingSheet && isLast,
-      finishLabel: isLast ? 'Xem kết quả toàn session →' : 'Hoàn thành phiên luyện',
+      finishLabel: isLast ? finishName + (showFollowup ? '' : ' →') : 'Hoàn thành phiên luyện',
+      deadlineNote: !reviewingSheet && isLast && payload.response_id
+        ? _classDeadlineNote('“' + finishName + '”', 'bài') : '',
+      followupVisible: showFollowup,
+      followupLoading: _followupLoading,
+      followupError: _followupError,
     }));
     if (!updated) return false;
     showState('feedback');
@@ -2618,13 +2740,20 @@
 
     // ── Next / Finish buttons ────────────────────────────────────────────────
     var isLast    = (_currentIdx >= _questions.length - 1);
+    var showFollowup = _canOfferFollowup();
     var btnNext   = $('btn-next-q');
     var btnFinish = $('btn-finish');
+    var btnFollowup = $('btn-followup');
     if (btnNext)   { btnNext.style.display   = isLast ? 'none' : ''; }
+    if (btnFollowup) {
+      btnFollowup.style.display = showFollowup ? '' : 'none';
+      btnFollowup.disabled = _followupLoading;
+      btnFollowup.textContent = _followupLoading ? 'Đang tạo câu hỏi…' : 'Trả lời câu hỏi nối tiếp';
+    }
     if (btnFinish) {
       btnFinish.style.display = isLast ? '' : 'none';
       if (isLast) {
-        btnFinish.textContent = 'Xem kết quả toàn session →';
+        btnFinish.textContent = showFollowup ? 'Xong phiên' : 'Xem kết quả toàn session →';
       }
     }
 
@@ -5499,11 +5628,31 @@
       // All part sessions are completed together at the very end (_finishTestAndShowResults).
 
       // Topic selection:
-      //  Part 2 → use the topic stored by the dashboard (_ftP2Topic)
-      //  Part 3 → inherit Part 2 session's topic (already in _sessionData.topic)
-      var nextTopic = (part === 2 && _ftP2Topic)
-        ? _ftP2Topic
-        : (_sessionData.topic || 'General');
+      //  Part 2 → stored dashboard topic (_ftP2Topic), or mock unchanged (#9762),
+      //           or random Part 2 topic for non-mock Full Test (never Part 1's ||| topic).
+      //  Part 3 → inherit Part 2 session's topic (already in _sessionData.topic).
+      var existingNextPart = _findServerFullTestPart(part);
+      if (existingNextPart && existingNextPart.status && existingNextPart.status !== 'in_progress') {
+        _redirectFullTestResult(_ftAllSessionIds.concat([existingNextPart.id]), existingNextPart.id);
+        return;
+      }
+      var nextTopic;
+      if (part === 2) {
+        if (_sittingId) {
+          // Mục 847: never let a stale tab ielts_ft_p2topic leak into a mock exam;
+          // the server overrides topic canonically from speaking_topic_set.
+          nextTopic = 'General';
+        } else if (_ftP2Topic) {
+          nextTopic = _ftP2Topic;
+        } else if (existingNextPart) {
+          nextTopic = 'General';
+        } else {
+          nextTopic = await _pickRandomPart2Topic();
+          if (!_playerActive || generation !== _playerGeneration) return;
+        }
+      } else {
+        nextTopic = _sessionData.topic || 'General';
+      }
 
       _setLoadingMessage('Đang tạo Part ' + part + '...');
       var _createBody = { mode: 'test_full', part: part, topic: nextTopic };
@@ -5601,11 +5750,41 @@
     var sessionId = _sessionId;
     var apiStep = null;
     try {
-      _setLoadingMessage('Đang tạo câu hỏi Part ' + part + '...');
-      apiStep = 'questions';
-      var questions = await window.api.post('/sessions/' + sessionId + '/questions/generate', {});
-      apiStep = null;
-      if (!_playerActive || generation !== _playerGeneration) return;
+      var existingPart = _findServerFullTestPart(part);
+      var isKnownExisting = Boolean(existingPart && (!existingPart.id || existingPart.id === sessionId));
+      var questions = null;
+      var nativeFullTest = _getNativeFullTest();
+      if (isKnownExisting) {
+        _setLoadingMessage('Đang tải Part ' + part + '...');
+        apiStep = 'session';
+        var existingSession = await window.api.get('/sessions/' + encodeURIComponent(sessionId));
+        apiStep = null;
+        if (!_playerActive || generation !== _playerGeneration) return;
+        _assertFullTestResponseLookup(existingSession);
+        if (existingSession && Array.isArray(existingSession.full_test_parts)) {
+          _ftServerParts = existingSession.full_test_parts.slice();
+        }
+        if (existingSession && existingSession.status && existingSession.status !== 'in_progress') {
+          _redirectFullTestResult(_ftAllSessionIds, sessionId);
+          return;
+        }
+        if (existingSession) {
+          _sessionData = existingSession;
+          if (!_sessionData.mode) _sessionData.mode = 'test_full';
+        }
+        apiStep = 'questions';
+        questions = await window.api.get('/sessions/' + sessionId + '/questions');
+        apiStep = null;
+        if (!_playerActive || generation !== _playerGeneration) return;
+      }
+
+      if (!questions || questions.length === 0) {
+        _setLoadingMessage('Đang tạo câu hỏi Part ' + part + '...');
+        apiStep = 'questions';
+        questions = await window.api.post('/sessions/' + sessionId + '/questions/generate', {});
+        apiStep = null;
+        if (!_playerActive || generation !== _playerGeneration) return;
+      }
       if (!questions || questions.length === 0) throw new Error('Không tạo được câu hỏi Part ' + part);
 
       // Slice to full test exam count
@@ -5627,6 +5806,30 @@
       _questions   = questions;
       _currentIdx  = 0;
       _cacheFtPart(_sessionId, _sessionData, _questions);
+
+      if (isKnownExisting && nativeFullTest) {
+        nativeFullTest.confirmCanonical(
+          _sessionId,
+          ((_sessionData && _sessionData.responses) || []).concat(
+            (_sessionData && _sessionData.response_receipts) || []
+          )
+        );
+        var existingConfirmedIds = nativeFullTest.confirmedQuestionIds(_sessionId);
+        var existingConfirmedSet = {};
+        existingConfirmedIds.forEach(function (id) { existingConfirmedSet[id] = true; });
+        while (_currentIdx < _questions.length &&
+               existingConfirmedSet[_questions[_currentIdx].id || _questions[_currentIdx].question_id]) {
+          _currentIdx++;
+        }
+        if (_currentIdx >= _questions.length) {
+          if (part < 3) {
+            await _startNextPartInFullTest(part + 1);
+          } else {
+            _fireAndForgetFullTestGrading();
+          }
+          return;
+        }
+      }
 
       _showPrep();
 
@@ -5683,38 +5886,100 @@
     }
   }
 
-  async function retryResumeCompletion() {
-    if (!_roomResumeCompletionPending || _roomReadOnly() || !_playerActive) return;
+  // Mục 1030: a session leaves for /result only once the server has closed it;
+  // the result page reads it on arrival, so leaving earlier showed "chưa hoàn
+  // tất" and no band. The last answer of a test_part, a reopened session,
+  // "Hoàn thành" in practice (mục 1167) and the retry button all come through here.
+  var PART_COMPLETION_WAIT_MS = 20000;
+  var PART_COMPLETION_RESEND_MS = 2000;
+  var _partCompletionRun = 0;
+  var _partCompletionWaiting = false;
+  var _partCompletionLeft = false;
+
+  // Resolves when the learner should see the result page, rejects when the
+  // same request can still succeed later (network, 5xx, 408, 429, 401).
+  async function _sendPartCompletion(sessionId, isCurrent, run) {
+    for (var resent = false; ; resent = true) {
+      try {
+        var reply = await _completeSpeakingSession(sessionId);
+        if (reply && reply.status === 'completed' && (reply.session_id || reply.id) === sessionId) return;
+        throw new Error('Completion unconfirmed');
+      } catch (err) {
+        var status = Number(err && err.status) || 0;
+        // 404, 409, 410: asking again changes nothing.
+        if (status === 404 || status === 409 || status === 410) return;
+        if (status !== 422) throw err;
+        // 422 is also what a failed read of the bands looks like: ask once more.
+        if (resent) return;
+        await new Promise(function (resolve) {
+          _startManagedTimeout('part-completion-resend-' + run, resolve, PART_COMPLETION_RESEND_MS);
+        });
+        if (!isCurrent()) return;
+      }
+    }
+  }
+
+  async function _confirmPartCompletion(sessionId, message) {
+    if (_partCompletionWaiting || _roomReadOnly() || !_playerActive) return;
     var generation = _playerGeneration;
-    var sessionId = _sessionId;
+    var isCurrent = function () {
+      return _playerActive && generation === _playerGeneration && sessionId === _sessionId && !_partCompletionLeft;
+    };
+    _partCompletionWaiting = true;
     _roomResumeCompletionPending = false;
     _updateNativeView('frame', { retryResumeCompletionVisible: false });
-    _setLoadingMessage('Đang xác nhận hoàn tất bài Speaking…');
+    _setLoadingMessage(message);
     showState('loading');
-    try {
-      var reply = await _roomAwaitCompletion(_completeSpeakingSession(sessionId));
-      if (!reply || reply.status !== 'completed' || (reply.session_id || reply.id) !== sessionId) {
-        throw new Error('Completion unconfirmed');
+
+    var timer = null;
+    var late = new Promise(function (resolve, reject) {
+      timer = _startManagedTimeout('part-completion-wait', function () {
+        reject(new Error('Completion timed out'));
+      }, PART_COMPLETION_WAIT_MS);
+    });
+    // An answer that arrives after the wait still opens the result page, and
+    // the room keeps the write right here until the request really ends.
+    var opened = _roomAwaitCompletion(_sendPartCompletion(sessionId, isCurrent, ++_partCompletionRun)).then(function () {
+      if (!isCurrent()) return;
+      if (_roomReadOnly()) {
+        _roomResumeCompletionPending = true;
+        return;
       }
+      _partCompletionLeft = true;
+      // Back from the result can restore this page as it was left, waiting: open it afresh.
+      _listenManaged('part-completion-restored', window, 'pageshow', function (event) {
+        if (event.persisted) window.location.reload();
+      });
+      _navigateTo(_singleSessionResultUrl(sessionId));
+    });
+    try {
+      await Promise.race([opened, late]);
     } catch (err) {
-      if (!_playerActive || generation !== _playerGeneration) return;
+      if (!isCurrent()) return;
       _roomResumeCompletionPending = true;
       _updateNativeView('frame', { retryResumeCompletionVisible: true });
       showError('Máy chủ chưa xác nhận hoàn tất bài Speaking. Các câu trả lời đã được lưu.');
       _roomExpired(err);
-      return;
+    } finally {
+      if (generation === _playerGeneration) {
+        _clearManagedEffect('part-completion-wait', timer, 'timeout');
+        _partCompletionWaiting = false;
+      }
     }
-    if (!_playerActive || generation !== _playerGeneration) return;
-    if (_roomReadOnly()) {
-      _roomResumeCompletionPending = true;
-      return;
-    }
-    _navigateTo(_singleSessionResultUrl(sessionId));
+  }
+
+  function retryResumeCompletion() {
+    if (!_roomResumeCompletionPending) return Promise.resolve();
+    return _confirmPartCompletion(_sessionId, 'Đang xác nhận hoàn tất bài Speaking…');
   }
 
   function _finishTestAndShowResults() {
     if (_roomReadOnly()) return;
     _releaseRecorderResources();
+    if (_testMode === 'test_part' && _sessionId) {
+      _confirmPartCompletion(_sessionId, 'Đang tổng hợp kết quả…');
+      return;
+    }
     // Complete ALL part sessions best-effort (fire and forget).
     var toComplete = _ftAllSessionIds.length > 0 ? _ftAllSessionIds : [_sessionId];
     toComplete.forEach(function (sid) {
@@ -5732,11 +5997,8 @@
       return;
     }
 
-    // test_part — redirect to the canonical result page so the post-session
-    // summary matches what the user sees from "Lịch sử sessions" (single
-    // source of truth).  Day 2 dogfood reported that the inline summary and
-    // the dashboard-history view diverged enough to be confusing; both now
-    // route through result.html?id=<session_id>.
+    // The canonical result page, so the post-session summary matches what the
+    // user sees from "Lịch sử sessions" (single source of truth).
     if (_sessionId) {
       _navigateTo(_singleSessionResultUrl(_sessionId));
       return;
@@ -6335,6 +6597,66 @@
       + 'Đã lưu ' + done + '/' + total + ' câu, và bạn vẫn xem lại được.';
   }
 
+  // ── Bài lớp: hạn phải bấm nộp, và bài cũ chưa được nộp (mục 1290) ─────────
+  //
+  // Phiên nói hết hạn sau 24 giờ và cổng nộp đóng ở hạn của lớp; mốc nào tới
+  // trước thì bài chưa nộp mất ở mốc đó. Hai câu dưới đây dùng chung cho phiếu
+  // nhiều câu (cả hai bộ vẽ) và bài lớp một câu.
+
+  /** "14:20, 29/12" theo giờ Việt Nam; thêm năm khi khác năm nay. */
+  function _vnWhen(ms) {
+    var parts = function (value) {
+      var out = {};
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23', year: 'numeric',
+        month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+      }).formatToParts(value).forEach(function (part) { out[part.type] = part.value; });
+      return out;
+    };
+    var at = parts(ms);
+    return at.hour + ':' + at.minute + ', ' + at.day + '/' + at.month
+      + (at.year === parts(Date.now()).year ? '' : '/' + at.year);
+  }
+
+  /**
+   * Câu nhắc bấm nộp trước mốc, rỗng khi không có gì để hứa.
+   * Thiếu `class_task` là không biết hạn của lớp: im lặng, vì nói một giờ muộn
+   * hơn hạn thật thì em ấy tin và mất bài.
+   */
+  function _classDeadlineNote(buttonLabel, noun) {
+    var t = _sessionData && _sessionData.class_task;
+    if (!t || _sheetLocked()) return '';
+    var ends = [_sessionData.resume_expires_at, t.due_at]
+      .map(function (iso) { return iso ? new Date(iso).getTime() : NaN; })
+      .filter(function (ms) { return !isNaN(ms); });
+    var end = ends.length ? Math.min.apply(null, ends) : NaN;
+    if (!(end > Date.now())) return '';
+    return 'Nhớ bấm ' + buttonLabel + ' trước ' + _vnWhen(end) + '. Sau giờ đó '
+      + noun + ' này không nộp được nữa.';
+  }
+
+  /**
+   * Buổi cũ đã lưu mà quá 24 giờ chưa nộp (`class_task.expired_work`), hoặc null.
+   * `buttonLabel` rỗng: màn này tự nộp sau câu cuối, không có nút để nhắc.
+   */
+  function _classExpiredWork(buttonLabel, noun, where) {
+    var t = _sessionData && _sessionData.class_task;
+    var old = t && t.expired_work;
+    if (!old || !old.session_id || !(old.saved > 0) || _sheetLocked()) return null;
+    var started = old.started_at ? new Date(old.started_at).getTime() : NaN;
+    return {
+      text: 'Bài bạn làm ' + (isNaN(started) ? 'lần trước' : 'lúc ' + _vnWhen(started))
+        + ' đã lưu ' + old.saved + ' câu nhưng '
+        + (buttonLabel
+            ? 'chưa bấm ' + buttonLabel + ' trong 24 giờ, nên chưa được nộp.'
+            : 'chưa nộp xong trong 24 giờ, nên không được tính.')
+        + ' Bạn cần làm lại ' + where + noun + ' này'
+        + (buttonLabel ? ' rồi bấm ' + buttonLabel : '') + '.',
+      href: old.reviewable === false
+        ? '' : '/result?session_id=' + encodeURIComponent(old.session_id),
+    };
+  }
+
   // ── Đọc một dòng `responses` đã lưu ────────────────────────────────────────
   //
   // `responses.feedback` giữ NGUYÊN hình dạng mà `_showFeedback` nhận lúc chấm
@@ -6435,6 +6757,8 @@
                 + 'chấm được. Bạn vẫn nộp được — điểm những câu ấy sẽ để trống.'
               : 'Đã lưu cả ' + nativeTotal + ' câu. Nộp để chốt bài.')
           : 'Đã lưu ' + nativeDone + '/' + nativeTotal + ' câu — lưu nốt rồi mới nộp được.');
+    var deadlineNote = nativeDone > 0 ? _classDeadlineNote('Nộp bài', 'phiếu') : '';
+    var expiredWork = _classExpiredWork('Nộp bài', 'phiếu', 'ở ');
     var nativeSlots = _sheet.slots.map(function (s, i) {
       var recording = s.state === 'recording';
       var busy = _sheet.recIdx !== -1 && _sheet.recIdx !== i;
@@ -6474,6 +6798,8 @@
       ready: nativeReady && !nativeLocked,
       locked: nativeLocked,
       submitNote: nativeSubmitNote,
+      deadlineNote: deadlineNote,
+      expiredWork: expiredWork,
       submitLabel: nativeLocked ? 'Đã chốt' : 'Nộp bài',
     })) {
       _syncMeterTop();
@@ -6482,7 +6808,11 @@
     var wrap = $('sheet-slots');
     if (!wrap) return;
 
-    wrap.innerHTML = _sheet.slots.map(function (s, i) {
+    wrap.innerHTML = (expiredWork
+      ? '<p class="ds-callout practice-warning-callout">' + _esc(expiredWork.text)
+        + (expiredWork.href ? ' <a href="' + _esc(expiredWork.href) + '">Xem lại bài cũ</a>' : '')
+        + '</p>'
+      : '') + _sheet.slots.map(function (s, i) {
       var recording = s.state === 'recording';
       var busy = _sheet.recIdx !== -1 && _sheet.recIdx !== i;
       // Nút ghi âm nói ĐÚNG việc nó làm ở trạng thái hiện tại — "Ghi âm" khi
@@ -6578,7 +6908,8 @@
               ? 'Đã lưu cả ' + total + ' câu, nhưng ' + ungraded + ' câu máy chưa '
                 + 'chấm được. Bạn vẫn nộp được — điểm những câu ấy sẽ để trống.'
               : 'Đã lưu cả ' + total + ' câu. Nộp để chốt bài.')
-          : 'Đã lưu ' + done + '/' + total + ' câu — lưu nốt rồi mới nộp được.');
+          : 'Đã lưu ' + done + '/' + total + ' câu — lưu nốt rồi mới nộp được.')
+        + (deadlineNote ? ' ' + deadlineNote : '');
     $('btn-sheet-submit').disabled = !ready || lockedNow;
     $('btn-sheet-submit').textContent = lockedNow ? 'Đã chốt' : 'Nộp bài';
     _renderSheetMeter(done, total);
@@ -7083,6 +7414,80 @@
     return 'Chưa nộp được: mất kết nối mạng. Kiểm tra mạng rồi bấm nộp lại.';
   }
 
+  function _canOfferFollowup() {
+    if (!_sessionData || _sessionData.followup_enabled !== true) return false;
+    if (_sessionData.part !== 3) return false;
+    if (_testMode || _sessionData.mode !== 'practice') return false;
+    if (_sessionData.sitting_id || _sessionData.class_assignment_item_id) return false;
+    if (_sheetReviewIdx >= 0) return false;
+    if (_currentIdx < _questions.length - 1) return false;
+    return !_questions.some(function (q) { return q && q.question_type === 'followup'; });
+  }
+
+  async function requestFollowup() {
+    if (_followupLoading || !_canOfferFollowup()) return;
+    var generation = _playerGeneration;
+    var sessionId = _sessionId;
+    _followupLoading = true;
+    _followupError = '';
+    _updateNativeView('feedback', {
+      followupVisible: true,
+      followupLoading: true,
+      followupError: '',
+    });
+    var btnFollowup = $('btn-followup');
+    if (btnFollowup) {
+      btnFollowup.disabled = true;
+      btnFollowup.textContent = 'Đang tạo câu hỏi…';
+    }
+    try {
+      var res = await window.api.post('/sessions/' + sessionId + '/questions/followup', {});
+      if (generation !== _playerGeneration || sessionId !== _sessionId) return;
+      var q = res && res.question;
+      if (!q || !q.id) {
+        throw new Error('Phản hồi câu hỏi nối tiếp không hợp lệ.');
+      }
+      var existingIdx = _questions.findIndex(function (item) { return item && item.id === q.id; });
+      if (existingIdx === -1) {
+        _questions.push(q);
+        _currentIdx = _questions.length - 1;
+      } else {
+        _currentIdx = existingIdx;
+      }
+      _followupLoading = false;
+      _followupError = '';
+      _updateNativeView('feedback', {
+        followupVisible: false,
+        followupLoading: false,
+        followupError: '',
+      });
+      _showPrep();
+    } catch (err) {
+      if (generation !== _playerGeneration || sessionId !== _sessionId) return;
+      _followupLoading = false;
+      _followupError = 'Chưa tạo được câu hỏi nối tiếp. Bạn có thể chọn "Xong phiên" để xem kết quả.';
+      _updateNativeView('feedback', {
+        followupVisible: _canOfferFollowup(),
+        followupLoading: false,
+        followupError: _followupError,
+      });
+      if (btnFollowup) {
+        btnFollowup.disabled = false;
+        btnFollowup.textContent = 'Trả lời câu hỏi nối tiếp';
+      }
+    }
+  }
+
+  async function skipFollowup() {
+    if (_roomReadOnly()) return;
+    if (!_isFollowupQuestion(_currentQ)) return;
+    _releaseRecorderResources();
+    _recSubState = 'idle';
+    _recordingDirty = false;
+    _recordedBlob = null;
+    await finishSession();
+  }
+
   function nextQuestion() {
     if (_recSubState === 'recording') {
       _showRecError('Hãy nhấn "Dừng ghi âm" trước khi sang câu tiếp theo.');
@@ -7117,15 +7522,10 @@
 
   async function finishSession() {
     if (_roomReadOnly()) return;
-    var generation = _playerGeneration;
-    var sessionId = _sessionId;
     if (_recSubState === 'recording') {
       _showRecError('Hãy nhấn "Dừng ghi âm" trước khi hoàn thành phiên.');
       return;
     }
-    var btn = $('btn-finish');
-    var btnLabel = btn ? btn.textContent : '';
-    if (btn) { btn.disabled = true; btn.textContent = 'Đang lưu...'; }
 
     // Clean up timers and TTS
     if (_p2PrepTimerId)  {
@@ -7150,22 +7550,7 @@
     _feedbackAudioUrl = null;
     _feedbackAudioIsBlob = false;
 
-    try {
-      await _roomAwaitCompletion(_completeSpeakingSession(sessionId));
-    } catch (err) {
-      if (!_playerActive || generation !== _playerGeneration) return;
-      console.warn('[practice] session complete failed:', err.message);
-      // FR-010: signed out in the room: stay and ask, instead of a result page
-      // the learner can no longer open.
-      if (_roomExpired(err)) {
-        // Signed in again on another tab, the learner can press it once more.
-        if (btn) { btn.disabled = false; btn.textContent = btnLabel; }
-        return;
-      }
-    }
-
-    if (!_playerActive || generation !== _playerGeneration || sessionId !== _sessionId) return;
-    _navigateTo(_singleSessionResultUrl(sessionId));
+    await _confirmPartCompletion(_sessionId, 'Đang tổng hợp kết quả…');
   }
 
   function destroy() {
@@ -7233,9 +7618,12 @@
     _questions = [];
     _currentQ = null;
     _currentIdx = 0;
+    _followupLoading = false;
+    _followupError = '';
     _testMode = null;
     _testResults = [];
     _ftAllSessionIds = [];
+    _ftServerParts = null;
     _ftPartCache = {};
     _ftReRecordActive = false;
     _ftReRecordChecking = false;
@@ -7374,8 +7762,11 @@
     var generation = ++_playerGeneration;
     _playerActive = true;
     _roomResumeCompletionPending = false;
+    _partCompletionWaiting = false;
+    _partCompletionLeft = false;
     _sittingId = null;
     _ftAllSessionIds = [];
+    _ftServerParts = null;
     _ftPartCache = {};
     _ftReRecordActive = false;
     _ftReRecordChecking = false;
@@ -7483,9 +7874,12 @@
         }
         _rendererAffinity = claimedRenderer;
       }
+      var ftServerCheck = { ok: true, kind: 'none' };
       if (hasNextBootstrap) {
         _sessionData = bootstrap.sessionData;
         _assertFullTestResponseLookup(_sessionData);
+        ftServerCheck = _checkFullTestServerPartsBeforeStart(_sessionData, _sessionId);
+        if (!ftServerCheck.ok) return;
         _roomView('frame', { examRoomSessionMode: (_sessionData && _sessionData.mode) || '' });
         questions = bootstrap.questions.slice();
       } else {
@@ -7493,6 +7887,8 @@
         _sessionData = await window.api.get('/sessions/' + _sessionId);
         if (!_playerActive || generation !== _playerGeneration) return;
         _assertFullTestResponseLookup(_sessionData);
+        ftServerCheck = _checkFullTestServerPartsBeforeStart(_sessionData, _sessionId);
+        if (!ftServerCheck.ok) return;
 
         if (loadMsg) loadMsg.textContent = 'Đang tải câu hỏi...';
         questions = await window.api.get('/sessions/' + _sessionId + '/questions');
@@ -7548,6 +7944,12 @@
         _ftAllSessionIds = (chainPos !== -1)
           ? storedChain.slice(0, chainPos + 1)
           : [_sessionId];
+        if (ftServerCheck.kind === 'lookup_failed'
+            && _ftCurrentPart >= 2
+            && _ftAllSessionIds.length < _ftCurrentPart) {
+          showError('Chưa tải được các phần trước. Hãy thử lại.');
+          return;
+        }
         _saveFtChain();
         // B1: reset submit-failure trackers for a fresh full test.
         _ftSubmitTotal      = 0;
@@ -7643,6 +8045,27 @@
         }
       }
 
+      // Practice Part 3 follow-up resume: if a learner generated the optional
+      // follow-up, reloaded, and already answered every core question, land
+      // directly on the unanswered follow-up so "Bỏ qua, xem kết quả" is reachable.
+      if (!_testMode && _sessionData.mode === 'practice' && _sessionData.part === 3
+          && _sessionData.responses && _sessionData.responses.length
+          && _questions.some(_isFollowupQuestion)) {
+        var _practiceAnswered = {};
+        _sessionData.responses.forEach(function (r) {
+          if (r && r.question_id) _practiceAnswered[r.question_id] = true;
+        });
+        var _allCoreAnswered = _questions.every(function (q) {
+          return _isFollowupQuestion(q) || !!_practiceAnswered[q.id || q.question_id];
+        });
+        if (_allCoreAnswered) {
+          var _pendingFollowupIdx = _questions.findIndex(function (q) {
+            return _isFollowupQuestion(q) && !_practiceAnswered[q.id || q.question_id];
+          });
+          if (_pendingFollowupIdx >= 0) _currentIdx = _pendingFollowupIdx;
+        }
+      }
+
       // Show a warning banner if Gemini was unavailable and fallback questions are being used
       var isFallback = questions.some(function (q) { return q._fallback; });
       if (!_updateNativeView('prep', { fallbackWarningVisible: isFallback })) {
@@ -7661,6 +8084,13 @@
       //
       // Phiếu đứng TRƯỚC mọi nhánh khác: nó là hình dạng của bài tập lớp, và
       // các nhánh dưới đều giả định màn phễu một-câu-một-lúc.
+      // Bài lớp một câu không có phiếu: khung "bài cũ chưa được nộp" đứng ở màn
+      // chuẩn bị. Đặt ở đây, sau nhánh tự chốt bên trên, để không chớp lên rồi
+      // chuyển trang.
+      _updateNativeView('prep', {
+        expiredWork: _classExpiredWork(
+          _testMode ? '' : '“' + FINISH_LABEL + '”', 'bài', ''),
+      });
       if (_initSheet()) {
         // phiếu đã dựng xong
       } else if (_sessionData && _sessionData.part === 2) {
@@ -7781,6 +8211,8 @@
     resetRecording:       resetRecording,
     submitRecording:      submitRecording,
     nextQuestion:         nextQuestion,
+    requestFollowup:      requestFollowup,
+    skipFollowup:         skipFollowup,
     finishSession:        finishSession,
     backToSheet:          _backToSheet,
     sheetListen:          _sheetListen,

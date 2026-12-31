@@ -236,6 +236,16 @@ def _build_speaking(sb, user_id: str) -> Dict[str, Any]:
 
     now = datetime.now(timezone.utc)
     latest_resumable = bool(latest and _is_resumable_speaking_session(latest, now))
+    if latest_resumable and latest.get("mode") == "test_full" and latest.get("full_test_attempt_id"):
+        from services.student_today import full_test_resume_groups
+
+        attempt_id = str(latest["full_test_attempt_id"])
+        try:
+            groups = full_test_resume_groups(sb, user_id, [attempt_id], now)
+            latest_resumable = groups.get(attempt_id) is not None
+        except Exception as exc:  # noqa: BLE001 — the rest of the Speaking card stays usable
+            logger.warning("[home] Full Test resume lookup failed: %s", type(exc).__name__)
+            latest_resumable = False
     latest_completed_viewable = bool(
         latest and _is_viewable_completed_speaking_session(latest)
     )
@@ -529,7 +539,7 @@ def _vocab_quiz_progress(sb, user_id: str) -> Dict[str, Any]:
             sb.table("quiz_word_stats")
             .select("item_key, wrong_count")
             .eq("user_id", user_id).in_("bank_id", bank_ids)
-            .order("item_key").range(start, start + _QUIZ_PAGE - 1).execute()
+            .order("item_key").order("id").range(start, start + _QUIZ_PAGE - 1).execute()
         ).data or []
         for r in rows:
             key = (r.get("item_key") or "").strip().lower()
@@ -585,10 +595,14 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
     # (audit 2026-07-28 — see _vocab_quiz_progress). Union by headword so a word
     # held in both the wallet and a lesson bank is counted once. Best-effort: a
     # quiz-side failure must not blank the wallet number that already worked.
+    unavailable: list[str] = []
     quiz = {"mastered": set(), "missed": set(), "sessions": 0}
+    quiz_failed = False
     try:
         quiz = _vocab_quiz_progress(sb, user_id)
     except Exception as e:
+        quiz_failed = True
+        unavailable.append("quiz_sessions")
         logger.debug("vocab quiz progress failed: %s", _short_error(e))
     # The wallet page cap only matters when a learner exceeds it; past that point
     # fall back to the raw count (the union can only under-report by the overlap,
@@ -599,10 +613,12 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
         else int(wallet_count) + len(quiz["mastered"] - wallet_headwords)
     )
 
-    due_count = 0
+    due_count: int | None = 0
     try:
         due_count = count_due_vocab(sb, user_id)
     except Exception as e:
+        due_count = None
+        unavailable.append("flashcards_due")
         logger.warning("flashcards due-count failed: %s", _short_error(e))
 
     # Both branches point at the canonical Next.js Vocabulary hub. The hash
@@ -622,9 +638,10 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
         # Quick-Check facets — the Vocabulary hub renders these instead of the
         # flashcard-only tiles, which read 0 / "—" for every learner without the
         # (default-deny) flashcard flag.
-        "quiz_words_mastered": len(quiz["mastered"]),
-        "quiz_words_missed": len(quiz["missed"]),
-        "quiz_sessions": int(quiz["sessions"]),
+        "quiz_words_mastered": None if quiz_failed else len(quiz["mastered"]),
+        "quiz_words_missed": None if quiz_failed else len(quiz["missed"]),
+        "quiz_sessions": None if quiz_failed else int(quiz["sessions"]),
+        "unavailable": unavailable,
         "primary_cta": "Ôn flashcard" if due_count else "Xem từ vựng",
         "primary_cta_url": (
             "/vocabulary/hub#flashcards" if due_count
@@ -660,10 +677,31 @@ def _band_readiness(banded: int) -> Dict[str, Any]:
     }
 
 
+def _visible_latest_band(sb, skill: str, row: Dict[str, Any]) -> Any:
+    """Return the latest attempt's band only if it is reviewable; never fall back."""
+    band = row.get("band_estimate")
+    if band is None:
+        return None
+    tid = str(row.get("test_id") or "").strip()
+    aid = str(row.get("id") or "").strip()
+    if not tid or not aid:
+        return band
+    from services.library_attempt_visibility import select_reviewable_attempt_ids
+
+    # Query above already filters sitting_id IS NULL, so no mock sitting rows need loading.
+    reviewable = select_reviewable_attempt_ids(
+        {tid: [((0.0, 0.0, 0), row)]},
+        skill=skill,
+        db=sb,
+        sittings_by_id={},
+    )
+    return band if aid in reviewable else None
+
+
 def _build_reading(sb, user_id: str) -> Dict[str, Any]:
     res = (
         sb.table("reading_test_attempts")
-        .select("submitted_at, band_estimate", count="exact")
+        .select("id, test_id, class_assignment_item_id, submitted_at, band_estimate", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
         .is_("sitting_id", "null")   # never a (possibly sealed) mock sitting
@@ -674,7 +712,7 @@ def _build_reading(sb, user_id: str) -> Dict[str, Any]:
     rows = res.data or []
     total = res.count if res.count is not None else len(rows)
     last_activity = rows[0].get("submitted_at") if rows else None
-    last_band = rows[0].get("band_estimate") if rows else None
+    last_band = _visible_latest_band(sb, "reading", rows[0]) if rows else None
 
     return {
         "status": "active",
@@ -692,7 +730,7 @@ def _build_listening(sb, user_id: str) -> Dict[str, Any]:
     # band_estimate and are the promoted entry point on /pages/listening.html.
     test_res = (
         sb.table("listening_test_attempts")
-        .select("submitted_at, band_estimate", count="exact")
+        .select("id, test_id, class_assignment_item_id, submitted_at, band_estimate", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
         .is_("sitting_id", "null")   # never a (possibly sealed) mock sitting
@@ -703,7 +741,7 @@ def _build_listening(sb, user_id: str) -> Dict[str, Any]:
     test_rows = test_res.data or []
     tests_total = test_res.count if test_res.count is not None else len(test_rows)
     last_test_at = test_rows[0].get("submitted_at") if test_rows else None
-    last_band = test_rows[0].get("band_estimate") if test_rows else None
+    last_band = _visible_latest_band(sb, "listening", test_rows[0]) if test_rows else None
 
     # Per-exercise attempts (migration 056 — dictation, MCQ, etc.)
     exercise_res = (

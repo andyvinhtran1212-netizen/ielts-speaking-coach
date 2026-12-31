@@ -51,6 +51,7 @@ from services.class_assignment_service import (
 )
 from services import cambridge_access_gate
 from services.class_archive_service import require_class_attempt_accepts_work
+from services.name_search import fetch_ordered_rows_for_user_batches, matching_ids
 from services.pg_search import ilike_or_filter
 from models.admin_listening_attempts import (
     AdminListeningAttemptDetailResponse,
@@ -169,7 +170,6 @@ async def admin_list_listening_attempts(
     Trả {items, total, limit, offset}; item KHÔNG mang grading_details (xem detail).
     """
     await require_admin(authorization)
-
     if status and status not in {"in_progress", "submitted", "abandoned"}:
         raise HTTPException(422, "status phải là in_progress | submitted | abandoned.")
     # Mọi giá trị test_type mà listening_tests cho phép (CHECK, migration 173)
@@ -177,15 +177,41 @@ async def admin_list_listening_attempts(
     # trong listening_test_attempts nhưng admin không có cách nào lọc ra.
     if test_type and test_type not in {"full", "mini", "drill", "practice"}:
         raise HTTPException(422, "test_type phải là full | mini | drill | practice.")
+    return await run_in_threadpool(
+        _admin_list_listening_attempts_sync,
+        user_query=user_query,
+        test_query=test_query,
+        test_type=test_type,
+        status=status,
+        limit=limit,
+        offset=offset,
+    )
 
+
+def _apply_hidden_listening_tests(query, hidden_ids: list[str], *, key: str = "test_id"):
+    for start in range(0, len(hidden_ids), 100):
+        query = query.or_(f"{key}.is.null,{key}.not.in.({','.join(hidden_ids[start:start + 100])})")
+    return query
+
+
+def _admin_list_listening_attempts_sync(
+    *,
+    user_query: str | None,
+    test_query: str | None,
+    test_type: str | None,
+    status: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
     # Resolve các filter dạng text → danh sách id TRƯỚC khi query attempts.
-    user_ids: list | None = None
+    user_ids: list[str] | None = None
     if user_query:
-        u_res = (supabase_admin.table("users").select("id")
-                 .or_(ilike_or_filter(["email", "display_name"], user_query.strip()))
-                 .limit(200).execute())
-        user_ids = [r["id"] for r in (u_res.data or [])]
-        if not user_ids:
+        user_ids = matching_ids(
+            lambda: supabase_admin.table("users").select("id,email,display_name"),
+            columns=("email", "display_name"),
+            term=user_query,
+        )
+        if user_ids is not None and not user_ids:
             return {
                 "items": [], "total": 0, "limit": limit, "offset": offset,
                 "association_lookup_failed": False,
@@ -208,18 +234,40 @@ async def admin_list_listening_attempts(
                 "association_lookup_failures": [],
             }
 
-    q = (supabase_admin.table("listening_test_attempts")
-         .select("id,user_id,test_id,status,score,grading_details,started_at,"
-                 "submitted_at,created_at,scoring_policy", count="exact"))
-    if status:
-        q = q.eq("status", status)
+    hidden_ids = blackeye.hidden_test_ids(supabase_admin)
+    select_fields = (
+        "id,user_id,test_id,status,score,grading_details,started_at,"
+        "submitted_at,created_at,scoring_policy"
+    )
     if user_ids is not None:
-        q = q.in_("user_id", user_ids)
-    if test_ids is not None:
-        q = q.in_("test_id", test_ids)
-    q = await run_in_threadpool(blackeye.exclude_tests, supabase_admin, q, key="test_id")
-    res = q.order("created_at", desc=True).range(offset, offset + limit - 1).execute()
-    rows = res.data or []
+        def _build_batch(user_batch: list[str]):
+            bq = supabase_admin.table("listening_test_attempts").select(select_fields, count="exact")
+            if status:
+                bq = bq.eq("status", status)
+            bq = bq.in_("user_id", user_batch)
+            if test_ids is not None:
+                bq = bq.in_("test_id", test_ids)
+            return _apply_hidden_listening_tests(bq, hidden_ids, key="test_id")
+
+        matching_rows, total = fetch_ordered_rows_for_user_batches(
+            _build_batch, user_ids, offset + limit,
+        )
+        rows = matching_rows[offset:offset + limit]
+    else:
+        q = supabase_admin.table("listening_test_attempts").select(select_fields, count="exact")
+        if status:
+            q = q.eq("status", status)
+        if test_ids is not None:
+            q = q.in_("test_id", test_ids)
+        q = _apply_hidden_listening_tests(q, hidden_ids, key="test_id")
+        res = (
+            q.order("created_at", desc=True)
+            .order("id", desc=True)
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+        rows = res.data or []
+        total = getattr(res, "count", None) or 0
 
     lookup_failures: set[str] = set()
     users = _rows_by_id("users", [r.get("user_id") for r in rows],
@@ -228,7 +276,7 @@ async def admin_list_listening_attempts(
                         "id,test_id,title,test_type", lookup_failures=lookup_failures)
     return {
         "items": [_attempt_public_shape(r, users, tests) for r in rows],
-        "total": getattr(res, "count", None) or 0,
+        "total": total,
         "limit": limit, "offset": offset,
         # Không được biến lỗi join thành danh tính/bài thật sự trống. UI admin
         # cần phân biệt canonical absence với visibility/read failure.
@@ -265,6 +313,109 @@ async def admin_get_listening_attempt(
     return out
 
 
+def _get_in_progress_listening_attempt_sync(
+    test_id: str,
+    user_id: str,
+    sitting_id: str | None,
+    class_item: str | None,
+    standalone: bool,
+) -> Any:
+    test_type = None  # known only where the drill check reads it
+    target = blackeye.test_identity(supabase_admin, test_id, missing_status=None)
+    if blackeye.is_blackeye(target):
+        blackeye.require_published(supabase_admin, target)
+        if class_item or sitting_id or not standalone:
+            blackeye.assignment_seam()
+        rows = (supabase_admin.table("listening_test_attempts").select("*")
+                .eq("user_id", user_id).eq("test_id", test_id)
+                .eq("status", "in_progress").is_("class_assignment_item_id", "null")
+                .is_("sitting_id", "null").order("created_at", desc=True).limit(1).execute().data or [])
+        if not rows:
+            raise HTTPException(404, "Black Eye attempt unavailable.")
+        from fastapi.encoders import jsonable_encoder
+        from starlette.responses import JSONResponse
+        state = blackeye.state(supabase_admin, rows[0])
+        return JSONResponse({"attempt": jsonable_encoder(state)},
+                            headers={"Cache-Control": "private, no-store"})
+    query = (
+        supabase_admin.table("listening_test_attempts")
+        .select(
+            "id, started_at, created_at, answers, renderer_affinity, "
+            "resume_expires_at, status, playback_started_at,user_id,test_id,sitting_id,"
+            "class_assignment_item_id,attempt_purpose,paper_revision,policy_revision"
+        )
+        .eq("user_id", user_id)
+        .eq("test_id", test_id)
+        .eq("status", "in_progress")
+    )
+    # `class_item` scopes to ONE homework, for the same reason `sitting_id`
+    # scopes to one sitting. Resuming is the only path that skips attempt
+    # creation, and creation is where the class link is stamped — so without
+    # this a student opening their homework would be offered an unfinished
+    # free-practice attempt on the same test, resume it, submit it, and the
+    # class would still show the task as owed.
+    #
+    # ONE-WAY, like nothing else here: opening the test from the library
+    # (no class_item) may still resume a LINKED homework attempt. The student is
+    # finishing work they started, and the link they already earned stands.
+    if standalone:
+        query = query.is_("class_assignment_item_id", "null")
+    elif class_item:
+        query = query.eq("class_assignment_item_id", class_item)
+    elif not sitting_id:
+        test_query = supabase_admin.table("listening_tests").select("test_type").eq("id", test_id).limit(1)
+        kind = test_query.execute().data or []
+        test_type = kind[0].get("test_type") if kind else None
+        if test_type in ("drill", "practice"):
+            query = query.is_("class_assignment_item_id", "null")
+
+    if sitting_id:
+        query = query.eq("sitting_id", sitting_id)
+    else:
+        # STANDALONE must exclude mock attempts, or the mirror of the bug above
+        # opens: a student with a live mock attempt who opens the same published
+        # test from the normal Listening library would resume the SEALED exam
+        # attempt. MockHook is inactive there, so they could replay the audio
+        # from the start and edit exam answers outside the runner — and pressing
+        # "Bắt đầu test" would abandon their mock attempt outright
+        # (Codex review, PR #834).
+        query = query.is_("sitting_id", "null")
+    res = query.order("created_at", desc=True).limit(1).execute()
+    if not res.data or not is_resume_active(res.data[0]):
+        return {"attempt": None}
+    row = res.data[0]
+    from services.mock_paper_policy import guard_owned_attempt, attempt_receipt
+    guard_owned_attempt(supabase_admin, "listening", row, purpose="resume")
+    from services.mock_attempt_flags import review_flag_state
+    answers = [
+        a for a in (row.get("answers") or [])
+        if str(a.get("user_answer") or "").strip()
+    ]
+    if row.get("sitting_id") is None:
+        # D-417: a resume offer, measured before building a resume card (kho 75).
+        # Black Eye returned above; programme report_only attempts resume via
+        # POST /attempts and never reach here.
+        _record_resume_offered(user_id, row, test_type, len(answers))
+    return {
+        "attempt": {
+            **attempt_receipt(row),
+            **review_flag_state(supabase_admin, "listening", row),
+            "attempt_id": row["id"],
+            "started_at": row.get("started_at") or row.get("created_at"),
+            # Only answers with real content — a blank row is not progress and
+            # would make the resume screen overstate what was recovered.
+            "answers": answers,
+            "renderer_affinity": row.get("renderer_affinity"),
+            "resume_expires_at": row.get("resume_expires_at"),
+            "playback_started_at": row.get("playback_started_at"),
+            # LISTENLEASE-0105 FR-009: a guarded attempt always opens in the
+            # guard-aware room, whatever the page-load room flag says.
+            "write_guarded": _attempt_write_guarded(str(row["id"])),
+            "server_now": datetime.now(timezone.utc).isoformat(),
+        }
+    }
+
+
 @user_router.get("/tests/{test_id}/attempts/in-progress", response_model=BlackEyeInProgress | dict[str, Any])
 async def get_in_progress_listening_attempt(
     test_id: uuid.UUID,
@@ -296,103 +447,16 @@ async def get_in_progress_listening_attempt(
     """
     test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
     user = await _require_auth(authorization)
-    test_type = None  # known only where the drill check reads it
     if standalone and (class_item or sitting_id):
         raise HTTPException(422, "standalone cannot be combined with class_item or sitting_id")
-    target = await run_in_threadpool(blackeye.test_identity, supabase_admin, test_id, missing_status=None)
-    if blackeye.is_blackeye(target):
-        await run_in_threadpool(blackeye.require_published, supabase_admin, target)
-        if class_item or sitting_id or not standalone:
-            blackeye.assignment_seam()
-        rows = await run_in_threadpool(lambda: (supabase_admin.table("listening_test_attempts").select("*")
-                .eq("user_id", user["id"]).eq("test_id", test_id)
-                .eq("status", "in_progress").is_("class_assignment_item_id", "null")
-                .is_("sitting_id", "null").order("created_at", desc=True).limit(1).execute().data or []))
-        if not rows:
-            raise HTTPException(404, "Black Eye attempt unavailable.")
-        from fastapi.encoders import jsonable_encoder
-        from starlette.responses import JSONResponse
-        state = await run_in_threadpool(blackeye.state, supabase_admin, rows[0])
-        return JSONResponse({"attempt": jsonable_encoder(state)},
-                            headers={"Cache-Control": "private, no-store"})
-    query = (
-        supabase_admin.table("listening_test_attempts")
-        .select(
-            "id, started_at, created_at, answers, renderer_affinity, "
-            "resume_expires_at, status, playback_started_at,user_id,test_id,sitting_id,"
-            "class_assignment_item_id,attempt_purpose,paper_revision,policy_revision"
-        )
-        .eq("user_id", user["id"])
-        .eq("test_id", test_id)
-        .eq("status", "in_progress")
+    return await asyncio.to_thread(
+        _get_in_progress_listening_attempt_sync,
+        test_id,
+        user["id"],
+        sitting_id,
+        class_item,
+        standalone,
     )
-    # `class_item` scopes to ONE homework, for the same reason `sitting_id`
-    # scopes to one sitting. Resuming is the only path that skips attempt
-    # creation, and creation is where the class link is stamped — so without
-    # this a student opening their homework would be offered an unfinished
-    # free-practice attempt on the same test, resume it, submit it, and the
-    # class would still show the task as owed.
-    #
-    # ONE-WAY, like nothing else here: opening the test from the library
-    # (no class_item) may still resume a LINKED homework attempt. The student is
-    # finishing work they started, and the link they already earned stands.
-    if standalone:
-        query = query.is_("class_assignment_item_id", "null")
-    elif class_item:
-        query = query.eq("class_assignment_item_id", class_item)
-    elif not sitting_id:
-        test_query = supabase_admin.table("listening_tests").select("test_type").eq("id", test_id).limit(1)
-        kind = (await run_in_threadpool(test_query.execute)).data or []
-        test_type = kind[0].get("test_type") if kind else None
-        if test_type == "drill":
-            query = query.is_("class_assignment_item_id", "null")
-
-
-    if sitting_id:
-        query = query.eq("sitting_id", sitting_id)
-    else:
-        # STANDALONE must exclude mock attempts, or the mirror of the bug above
-        # opens: a student with a live mock attempt who opens the same published
-        # test from the normal Listening library would resume the SEALED exam
-        # attempt. MockHook is inactive there, so they could replay the audio
-        # from the start and edit exam answers outside the runner — and pressing
-        # "Bắt đầu test" would abandon their mock attempt outright
-        # (Codex review, PR #834).
-        query = query.is_("sitting_id", "null")
-    res = query.order("created_at", desc=True).limit(1).execute()
-    if not res.data or not is_resume_active(res.data[0]):
-        return {"attempt": None}
-    row = res.data[0]
-    from services.mock_paper_policy import guard_owned_attempt, attempt_receipt
-    guard_owned_attempt(supabase_admin, "listening", row, purpose="resume")
-    from services.mock_attempt_flags import review_flag_state
-    answers = [
-        a for a in (row.get("answers") or [])
-        if str(a.get("user_answer") or "").strip()
-    ]
-    if row.get("sitting_id") is None:
-        # D-417: a resume offer, measured before building a resume card (kho 75).
-        # Black Eye returned above; programme report_only attempts resume via
-        # POST /attempts and never reach here.
-        _record_resume_offered(user["id"], row, test_type, len(answers))
-    return {
-        "attempt": {
-            **attempt_receipt(row),
-            **review_flag_state(supabase_admin, "listening", row),
-            "attempt_id": row["id"],
-            "started_at": row.get("started_at") or row.get("created_at"),
-            # Only answers with real content — a blank row is not progress and
-            # would make the resume screen overstate what was recovered.
-            "answers": answers,
-            "renderer_affinity": row.get("renderer_affinity"),
-            "resume_expires_at": row.get("resume_expires_at"),
-            "playback_started_at": row.get("playback_started_at"),
-            # LISTENLEASE-0105 FR-009: a guarded attempt always opens in the
-            # guard-aware room, whatever the page-load room flag says.
-            "write_guarded": await run_in_threadpool(_attempt_write_guarded, str(row["id"])),
-            "server_now": datetime.now(timezone.utc).isoformat(),
-        }
-    }
 
 
 # D-417: the resume-offer event is written OFF the learner's response path.
@@ -505,13 +569,19 @@ async def start_listening_test_attempt(
             .execute()
         )
         if not res.data or res.data[0].get("status") != "published":
-            raise HTTPException(404, "Test bundle not found or not published")
+            raise HTTPException(404, "Bài này hiện không mở.")
         return res.data[0]
 
     test_row = await asyncio.to_thread(_load_published_test)
     if blackeye.is_blackeye(test_row):
         # FR-016: Black Eye start is resume-or-create; only a CREATE is refused.
         await ablock_new_work_unless_resuming(lambda: _has_blackeye_attempt(user["id"], test_id))
+        if not body or body.blackeye_binding is None:
+            raise HTTPException(
+                422,
+                "Bài nghe này không mở ở trang này.",
+                headers={"Cache-Control": "private, no-store"},
+            )
         # Reuse the trusted row; no second test read or generic assembler.
         result = await run_in_threadpool(blackeye.start, supabase_admin, test_row, user["id"], body.blackeye_binding if body else None,
             standalone=standalone, class_item=class_item, purpose=body.purpose if body else None,
@@ -676,7 +746,10 @@ async def start_listening_test_attempt(
         query = query.eq("user_id", user["id"]).eq("test_id", test_id).eq("status", "in_progress")
         if standalone:
             query = query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
-        if test_row.get("test_type") == "drill":
+        if test_row.get("test_type") == "drill" or (
+            test_row.get("test_type") == "practice"
+            and not (body and body.mock_sitting_id)
+        ):
             query = (query.eq("class_assignment_item_id", class_item) if class_item
                      else query.is_("class_assignment_item_id", "null"))
             query = query.is_("sitting_id", "null")
@@ -1519,19 +1592,12 @@ def _programme_guided_item(
     return {**feedback, "revealed_at": str(reveal["revealed_at"])}
 
 
-@user_router.get(
-    "/tests/attempts/{attempt_id}/guided-state",
-    response_model=ListeningGuidedStateResponse,
-)
-async def get_listening_programme_guided_state(
-    attempt_id: uuid.UUID,
-    authorization: str | None = Header(default=None),
-):
-    """Resume only the questions whose keys this learner already revealed."""
-    user = await _require_auth(authorization)
-    attempt_id_str = str(attempt_id)
-    attempt = _fetch_attempt_or_404(attempt_id_str, user["id"])
-    test, exercise_rows = await run_in_threadpool(_programme_guided_context, attempt)
+def _get_listening_programme_guided_state_sync(
+    attempt_id_str: str,
+    user_id: str,
+) -> dict[str, Any]:
+    attempt = _fetch_attempt_or_404(attempt_id_str, user_id)
+    test, exercise_rows = _programme_guided_context(attempt)
     result = (
         supabase_admin.table("listening_programme_feedback_reveals")
         .select("q_num,first_answer,revealed_at")
@@ -1543,6 +1609,23 @@ async def get_listening_programme_guided_state(
         for row in (result.data or [])
     ]
     return {"attempt_id": attempt_id_str, "assisted": bool(items), "items": items}
+
+
+@user_router.get(
+    "/tests/attempts/{attempt_id}/guided-state",
+    response_model=ListeningGuidedStateResponse,
+)
+async def get_listening_programme_guided_state(
+    attempt_id: uuid.UUID,
+    authorization: str | None = Header(default=None),
+):
+    """Resume only the questions whose keys this learner already revealed."""
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _get_listening_programme_guided_state_sync,
+        str(attempt_id),
+        user["id"],
+    )
 
 
 def _reveal_listening_programme_question_sync(
@@ -1615,6 +1698,41 @@ async def reveal_listening_programme_question(
     )
 
 
+def _get_practice_audio_windows_sync(test_id: str, user_id: str) -> dict[str, Any]:
+    target = blackeye.test_identity(supabase_admin, test_id, missing_status=None)
+    if blackeye.is_blackeye(target):
+        raise HTTPException(503, "Black Eye player contract unavailable.")
+
+    res = (
+        supabase_admin.table("listening_tests")
+        .select("id,test_type,status,scoring_policy,metadata")
+        .eq("id", test_id).limit(1).execute()
+    )
+    if not res.data or res.data[0].get("status") != "published":
+        raise HTTPException(404, "Test bundle not found or not published")
+    test_row = res.data[0]
+    if (test_row.get("test_type") != "practice"
+            or test_row.get("scoring_policy") != "diagnostic"):
+        raise HTTPException(422, "Chỉ bài Luyện nhanh mới có cửa sổ audio theo câu.")
+
+    _assert_listening_exam_content_allowed(test_row, user_id, purpose="practice")
+
+    windows: dict[str, dict] = {}
+    offsets = (test_row.get("metadata") or {}).get("section_offsets") or {}
+    for row in _practice_exercise_payloads(test_id):
+        payload = row.get("payload") or {}
+        for q, win in (payload.get("audio_windows") or {}).items():
+            # Same rebase the review player and /check use. A practice pack is a
+            # single section premixed alone (offsets {sid: 0}), so this is a
+            # pass-through today — routed through the shared helper so all three
+            # readers move together if that ever stops being true.
+            rebased = _rebase_audio_window(win, True, offsets)
+            if rebased and rebased.get("start") is not None:
+                windows[str(int(q))] = {"start": rebased["start"], "end": rebased["end"]}
+
+    return {"test_id": test_id, "windows": windows}
+
+
 @user_router.get("/tests/{test_id}/practice-windows")
 async def get_practice_audio_windows(
     test_id: uuid.UUID,
@@ -1639,38 +1757,7 @@ async def get_practice_audio_windows(
     """
     test_id = str(test_id)  # FastAPI already rejected a non-UUID (422)
     _user = await _require_auth(authorization)
-    target = await run_in_threadpool(blackeye.test_identity, supabase_admin, test_id, missing_status=None)
-    if blackeye.is_blackeye(target):
-        raise HTTPException(503, "Black Eye player contract unavailable.")
-
-    res = (
-        supabase_admin.table("listening_tests")
-        .select("id,test_type,status,scoring_policy,metadata")
-        .eq("id", test_id).limit(1).execute()
-    )
-    if not res.data or res.data[0].get("status") != "published":
-        raise HTTPException(404, "Test bundle not found or not published")
-    test_row = res.data[0]
-    if (test_row.get("test_type") != "practice"
-            or test_row.get("scoring_policy") != "diagnostic"):
-        raise HTTPException(422, "Chỉ bài Luyện nhanh mới có cửa sổ audio theo câu.")
-
-    _assert_listening_exam_content_allowed(test_row, _user["id"], purpose="practice")
-
-    windows: dict[str, dict] = {}
-    offsets = (test_row.get("metadata") or {}).get("section_offsets") or {}
-    for row in _practice_exercise_payloads(test_id):
-        payload = row.get("payload") or {}
-        for q, win in (payload.get("audio_windows") or {}).items():
-            # Same rebase the review player and /check use. A practice pack is a
-            # single section premixed alone (offsets {sid: 0}), so this is a
-            # pass-through today — routed through the shared helper so all three
-            # readers move together if that ever stops being true.
-            rebased = _rebase_audio_window(win, True, offsets)
-            if rebased and rebased.get("start") is not None:
-                windows[str(int(q))] = {"start": rebased["start"], "end": rebased["end"]}
-
-    return {"test_id": test_id, "windows": windows}
+    return await asyncio.to_thread(_get_practice_audio_windows_sync, test_id, _user["id"])
 
 
 def _load_practice_check_attempt_sync(attempt_id: str, user_id: str) -> dict:
@@ -2121,6 +2208,9 @@ async def submit_listening_test_attempt(
     result = grader.grade_attempt(
         graded_answers, answer_key, number_forms=new_forms,
         answer_forms=new_forms and grader.answer_forms_allowed(attempt))
+    if attempt.get("sitting_id"):
+        from services import mock_exam_service
+        await run_in_threadpool(mock_exam_service.drop_band_in_raw_exam, attempt, "listening", result)
 
     # C1: keep the CAS finalize UPDATE together with finalize_item_observations,
     # _mock_sealed, and capture_required_envelope in ONE worker thread so a
@@ -2345,28 +2435,62 @@ async def abandon_listening_test_attempt(
     return JSONResponse(result, headers=_NO_STORE)
 
 
-@user_router.get("/tests/attempts/{attempt_id}", response_model=BlackEyeAttemptState | dict[str, Any])
-async def get_listening_test_attempt(
-    attempt_id: uuid.UUID,
-    authorization: str | None = Header(default=None),
-):
-    """Fetch a past attempt's grading. Owner-only (admin bypass not
-    wired here — admins use ``/admin/listening/tests/{id}`` for the
-    bundle view; per-attempt admin surfaces land in a future sprint).
-    """
-    attempt_id = str(attempt_id)  # FastAPI already rejected a non-UUID (422)
-    user = await _require_auth(authorization)
-    attempt = _fetch_attempt_or_404(attempt_id, user["id"])
-    if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
+def _get_listening_test_attempt_sync(attempt_id: str, user_id: str) -> Any:
+    attempt = _fetch_attempt_or_404(attempt_id, user_id)
+    if blackeye.attempt_is_blackeye(supabase_admin, attempt):
         from fastapi.encoders import jsonable_encoder
         from starlette.responses import JSONResponse
-        result = await run_in_threadpool(blackeye.state, supabase_admin, attempt)
+        result = blackeye.state(supabase_admin, attempt)
         return JSONResponse(jsonable_encoder(result),
                             headers={"Cache-Control": "private, no-store"})
     if _mock_sealed(attempt):
         raise HTTPException(403, "Kết quả đang chờ giám khảo duyệt.")
     from fastapi.encoders import jsonable_encoder
     from starlette.responses import JSONResponse
+    scoring_policy = attempt.get("scoring_policy") or "diagnostic"
+    if attempt.get("status") == "submitted" and scoring_policy == "diagnostic":
+        from services import mock_correction_service
+
+        grading = attempt.get("grading_details") or []
+
+        def _check_envelope():
+            return mock_correction_service.capture_required_envelope(
+                "listening", attempt, grading
+            )
+
+        try:
+            envelope = _check_envelope()
+        except Exception as exc:
+            logger.warning(
+                "[listening] attempt reread check failed attempt=%s err=%s",
+                attempt_id,
+                type(exc).__name__,
+            )
+            envelope = {
+                "attempt_id": attempt["id"],
+                "post_test_capture_required": True,
+                "question_states": [
+                    {
+                        "question_number": int(row.get("q_num") or 0),
+                        "blank": not bool(str(row.get("user_answer") or "").strip()),
+                    }
+                    for row in grading
+                ],
+                "result_withheld": True,
+            }
+        if envelope:
+            return JSONResponse(jsonable_encoder({
+                "attempt_id":                 attempt["id"],
+                "test_id":                    attempt["test_id"],
+                "status":                     attempt["status"],
+                "scoring_policy":             scoring_policy,
+                "started_at":                 attempt.get("started_at"),
+                "submitted_at":               attempt.get("submitted_at"),
+                "answers":                    attempt.get("answers") or [],
+                "post_test_capture_required": envelope["post_test_capture_required"],
+                "question_states":            envelope["question_states"],
+                "result_withheld":            envelope["result_withheld"],
+            }), headers={"Cache-Control": "private, no-store"})
     # EXAMLISTENP-0069 FR-012: the practice room re-reads this under the write
     # lock, so a browser or proxy must never answer it from a cache.
     return JSONResponse(jsonable_encoder({
@@ -2379,11 +2503,25 @@ async def get_listening_test_attempt(
         "answers":         attempt.get("answers") or [],
         "grading_details": attempt.get("grading_details") or [],
         "trap_analytics":  attempt.get("trap_analytics") or {},
-        "scoring_policy":  attempt.get("scoring_policy") or "diagnostic",
+        "scoring_policy":  scoring_policy,
         "result_summary":  attempt.get("result_summary") or {},
         "started_at":      attempt.get("started_at"),
         "submitted_at":    attempt.get("submitted_at"),
     }), headers={"Cache-Control": "private, no-store"})
+
+
+@user_router.get("/tests/attempts/{attempt_id}", response_model=BlackEyeAttemptState | dict[str, Any])
+async def get_listening_test_attempt(
+    attempt_id: uuid.UUID,
+    authorization: str | None = Header(default=None),
+):
+    """Fetch a past attempt's grading. Owner-only (admin bypass not
+    wired here — admins use ``/admin/listening/tests/{id}`` for the
+    bundle view; per-attempt admin surfaces land in a future sprint).
+    """
+    attempt_id = str(attempt_id)  # FastAPI already rejected a non-UUID (422)
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(_get_listening_test_attempt_sync, attempt_id, user["id"])
 
 
 def _listening_answer_key_for_attempt(
@@ -2465,6 +2603,44 @@ def _listening_review_gate(attempt_id: str, user_id: str, *, allow_admin: bool) 
     return attempt, False
 
 
+def _get_listening_test_attempt_review_sync(
+    attempt_id: str,
+    user_id: str,
+    *,
+    is_admin: bool,
+) -> Any:
+    attempt, is_blackeye = _listening_review_gate(attempt_id, user_id, allow_admin=is_admin)
+    if is_blackeye:
+        from fastapi.encoders import jsonable_encoder
+        from starlette.responses import JSONResponse
+        result = blackeye.review(supabase_admin, attempt)
+        return JSONResponse(jsonable_encoder(result),
+                            headers={"Cache-Control": "private, no-store"})
+
+    review = _assemble_listening_review(
+        attempt,
+        attempt_id,
+        viewer_user_id=user_id,
+        enforce_cambridge_gate=not is_admin,
+    )
+    # LEARNERCORE-0063 FR-109: the questions the caller already flagged here.
+    from services.review_notes import my_flagged_q_nums
+    review["my_flagged_q_nums"] = my_flagged_q_nums(
+        supabase_admin, attempt_id=attempt_id, user_id=user_id,
+    )
+    # LIS-REVIEW-RETRY-FIRST-1 (D-178): the recheck route is owner-only with no
+    # admin bypass, so "Thử lại câu sai trước" is offered only when the caller
+    # owns the attempt. An admin reading a learner's review gets False whatever
+    # URL they came from; an admin's own still-sealed mock gets False too.
+    retry_allowed = (
+        attempt.get("user_id") == user_id
+        and (review.get("scoring_policy") or attempt.get("scoring_policy") or "diagnostic") != "report_only")
+    if retry_allowed and is_admin:
+        retry_allowed = not _mock_sealed(attempt)
+    review["retry_allowed"] = bool(retry_allowed)
+    return review
+
+
 @user_router.get(
     "/tests/attempts/{attempt_id}/review",
     response_model=BlackEyeActivityReview | ListeningAttemptReviewResponse,
@@ -2490,36 +2666,12 @@ async def get_listening_test_attempt_review(
     user = await _require_auth(authorization)
     attempt_id = str(attempt_id)
     is_admin = await _is_admin(authorization)
-    attempt, is_blackeye = await run_in_threadpool(
-        _listening_review_gate, attempt_id, user["id"], allow_admin=is_admin)
-    if is_blackeye:
-        from fastapi.encoders import jsonable_encoder
-        from starlette.responses import JSONResponse
-        result = await run_in_threadpool(blackeye.review, supabase_admin, attempt)
-        return JSONResponse(jsonable_encoder(result),
-                            headers={"Cache-Control": "private, no-store"})
-
-    review = _assemble_listening_review(
-        attempt,
+    return await asyncio.to_thread(
+        _get_listening_test_attempt_review_sync,
         attempt_id,
-        viewer_user_id=user["id"],
-        enforce_cambridge_gate=not is_admin,
+        user["id"],
+        is_admin=is_admin,
     )
-    # LEARNERCORE-0063 FR-109: the questions the caller already flagged here.
-    from services.review_notes import my_flagged_q_nums
-    review["my_flagged_q_nums"] = await asyncio.to_thread(
-        my_flagged_q_nums, supabase_admin, attempt_id=attempt_id, user_id=user["id"])
-    # LIS-REVIEW-RETRY-FIRST-1 (D-178): the recheck route is owner-only with no
-    # admin bypass, so "Thử lại câu sai trước" is offered only when the caller
-    # owns the attempt. An admin reading a learner's review gets False whatever
-    # URL they came from; an admin's own still-sealed mock gets False too.
-    retry_allowed = (
-        attempt.get("user_id") == user["id"]
-        and (review.get("scoring_policy") or attempt.get("scoring_policy") or "diagnostic") != "report_only")
-    if retry_allowed and is_admin:
-        retry_allowed = not await run_in_threadpool(_mock_sealed, attempt)
-    review["retry_allowed"] = bool(retry_allowed)
-    return review
 
 
 # LIS-REVIEW-RETRY-FIRST-1 (D-178): typed-answer kinds a learner may re-try on
