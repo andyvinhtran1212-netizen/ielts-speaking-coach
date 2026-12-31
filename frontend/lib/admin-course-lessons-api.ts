@@ -10,6 +10,9 @@ export type BulkPublishRequest = components['schemas']['BulkPublishRequest'];
 export type BulkPublishResponse = components['schemas']['BulkPublishResponse'];
 export type SellCheckIssue = components['schemas']['SellCheckIssue'];
 export type SellCheckResponse = components['schemas']['SellCheckResponse'];
+export type CourseLessonImportResponse = components['schemas']['CourseLessonImportResponse'];
+export type LessonImportProblem = components['schemas']['LessonImportProblem'];
+export type PublishedLessonUpdate = components['schemas']['PublishedLessonUpdate'];
 
 export type AdminCourseLesson = {
   id: string;
@@ -60,5 +63,15 @@ export function bulkPublishAdminCourseLessons(courseId: string, body: BulkPublis
   return window.api.post<BulkPublishResponse>(
     `/admin/courses/${encodeURIComponent(courseId)}/lessons/publish`,
     body,
+  );
+}
+
+export function importAdminCourseLessons(courseId: string, file: File, planHash?: string) {
+  const form = new FormData();
+  form.append('file', file);
+  if (planHash) form.append('plan_hash', planHash);
+  return window.api.upload<CourseLessonImportResponse>(
+    `/admin/courses/${encodeURIComponent(courseId)}/lessons/import`,
+    form,
   );
 }

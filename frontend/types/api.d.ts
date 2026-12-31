@@ -2648,6 +2648,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/courses/{course_id}/lessons/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Course Lessons Zip */
+        post: operations["import_course_lessons_zip_admin_courses__course_id__lessons_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/courses/{course_id}/lessons/publish": {
         parameters: {
             query?: never;
@@ -19102,6 +19119,13 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_import_course_lessons_zip_admin_courses__course_id__lessons_import_post */
+        Body_import_course_lessons_zip_admin_courses__course_id__lessons_import_post: {
+            /** File */
+            file: string;
+            /** Plan Hash */
+            plan_hash?: string | null;
+        };
         /** Body_import_reading_content_admin_reading_content_import_post */
         Body_import_reading_content_admin_reading_content_import_post: {
             /** File */
@@ -19914,6 +19938,30 @@ export interface components {
             bank_id: string;
             /** Class Item */
             class_item?: string | null;
+        };
+        /** CourseLessonImportResponse */
+        CourseLessonImportResponse: {
+            /** Committed */
+            committed: boolean;
+            /** Insert Count */
+            insert_count: number;
+            /** Update Count */
+            update_count: number;
+            /** Unchanged Count */
+            unchanged_count: number;
+            /** Warnings */
+            warnings: string[];
+            /** Problems */
+            problems: components["schemas"]["LessonImportProblem"][];
+            /** Published Updates */
+            published_updates: components["schemas"]["PublishedLessonUpdate"][];
+            /** Plan Hash */
+            plan_hash?: string | null;
+            /**
+             * Audit Logged
+             * @default false
+             */
+            audit_logged: boolean;
         };
         /** CourseListeningAudioBody */
         CourseListeningAudioBody: {
@@ -23755,6 +23803,15 @@ export interface components {
             /** Is Preview */
             is_preview?: boolean | null;
         };
+        /** LessonImportProblem */
+        LessonImportProblem: {
+            /** Path */
+            path: string;
+            /** Line */
+            line?: number | null;
+            /** Message */
+            message: string;
+        };
         /** LessonOut */
         LessonOut: {
             /** Lesson Id */
@@ -26307,6 +26364,15 @@ export interface components {
             rejected: components["schemas"]["Rejected"][];
             /** Audit Logged */
             audit_logged: boolean;
+        };
+        /** PublishedLessonUpdate */
+        PublishedLessonUpdate: {
+            /** Id */
+            id: string;
+            /** Lesson Code */
+            lesson_code: string;
+            /** Title */
+            title: string;
         };
         /** PublishedSetInfo */
         PublishedSetInfo: {
@@ -36105,6 +36171,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SellCheckResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_course_lessons_zip_admin_courses__course_id__lessons_import_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                course_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_course_lessons_zip_admin_courses__course_id__lessons_import_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseLessonImportResponse"];
                 };
             };
             /** @description Validation Error */

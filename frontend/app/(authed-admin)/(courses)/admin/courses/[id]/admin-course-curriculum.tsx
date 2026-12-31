@@ -16,9 +16,11 @@ import {
 import {
   bulkPublishAdminCourseLessons,
   getAdminCourseSellCheck,
+  importAdminCourseLessons,
   listAdminCourseLessons,
   patchAdminCourseLesson,
   type AdminCourseLesson,
+  type CourseLessonImportResponse,
   type SellCheckIssue,
   type SellCheckResponse,
 } from '@/lib/admin-course-lessons-api';
@@ -67,6 +69,12 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPlan, setImportPlan] = useState<CourseLessonImportResponse | null>(null);
+  const [importAck, setImportAck] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const reloadSeqRef = useRef(0);
   const sellCheckSeqRef = useRef(0);
 
@@ -267,6 +275,90 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
     }
   };
 
+  const openImportDialog = () => {
+    setImportFile(null);
+    setImportPlan(null);
+    setImportAck(false);
+    setImportError(null);
+    setImportOpen(true);
+  };
+
+  const closeImportDialog = () => {
+    if (importBusy) return;
+    setImportOpen(false);
+  };
+
+  const onSelectImportFile = (file: File | null) => {
+    setImportFile(file);
+    setImportPlan(null);
+    setImportAck(false);
+    setImportError(null);
+  };
+
+  const runImportCheck = async () => {
+    if (!importFile || importBusy) return;
+    setImportBusy(true);
+    setImportError(null);
+    setImportAck(false);
+    try {
+      const plan = await importAdminCourseLessons(courseId, importFile);
+      setImportPlan(plan);
+    } catch (caught) {
+      setImportPlan(null);
+      setImportError(messageOf(caught, 'Chưa kiểm được tệp nạp.'));
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const runImportCommit = async () => {
+    if (!importFile || !importPlan?.plan_hash || importBusy) return;
+    const writeCount = importPlan.insert_count + importPlan.update_count;
+    if (writeCount <= 0 || importPlan.problems.length > 0) return;
+    if (importPlan.published_updates.length > 0 && !importAck) return;
+
+    setImportBusy(true);
+    setImportError(null);
+    try {
+      const result = await importAdminCourseLessons(courseId, importFile, importPlan.plan_hash);
+      setImportOpen(false);
+      setImportPlan(null);
+      setImportFile(null);
+      setImportAck(false);
+      const { lessonsOk } = await reloadAll();
+      if (lessonsOk) {
+        setBanner({
+          kind: 'success',
+          text: `Đã nạp bài học: thêm ${result.insert_count}, sửa ${result.update_count}, không đổi ${result.unchanged_count}.`,
+        });
+      } else {
+        setUnknownWrite(true);
+        setBanner({ kind: 'warning', text: UNKNOWN_WRITE_RETRY_TEXT });
+      }
+    } catch (caught) {
+      const status = (caught as { status?: unknown })?.status;
+      const msg = messageOf(caught, 'Chưa ghi được bài học.');
+      if (status === 409) {
+        setImportPlan((cur) => (cur ? { ...cur, plan_hash: null } : null));
+        setImportAck(false);
+      }
+      setImportError(msg);
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const importWriteCount = importPlan ? importPlan.insert_count + importPlan.update_count : 0;
+  const canCommitImport = Boolean(
+    importPlan
+    && importPlan.plan_hash
+    && importPlan.problems.length === 0
+    && importWriteCount > 0
+    && (importPlan.published_updates.length === 0 || importAck)
+    && !importBusy
+    && !unknownWrite,
+  );
+
   const renderIssue = (issue: SellCheckIssue, idx: number) => {
     const codePrefix = issue.lesson_code && !issue.message.includes(issue.lesson_code)
       ? `${issue.lesson_code}: `
@@ -356,10 +448,23 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
 
       <div className={styles.summaryRow}>
         <p className={styles.summaryText}>{summaryLine}</p>
+        <Button variant="secondary" disabled={controlsLocked || importBusy} onClick={openImportDialog}>
+          Nạp tệp .zip
+        </Button>
       </div>
 
       {allLessons.length === 0 ? (
-        <Notice kind="info" live="none">Khoá chưa có bài học nào.</Notice>
+        <Notice
+          kind="info"
+          live="none"
+          action={(
+            <Button variant="secondary" disabled={controlsLocked || importBusy} onClick={openImportDialog}>
+              Nạp bài học
+            </Button>
+          )}
+        >
+          Khoá chưa có bài học nào.
+        </Notice>
       ) : (
         stages.map((stage) => {
           const unpublishedCount = stage.lessons.filter((l) => !l.is_published).length;
@@ -501,6 +606,105 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
           ) : null}
           {confirmError ? (
             <Notice kind="error" className={styles.dialogNote}>{confirmError}</Notice>
+          ) : null}
+        </div>
+      </AdminV2Dialog>
+
+      <AdminV2Dialog
+        open={importOpen}
+        size="md"
+        busy={importBusy}
+        title="Nạp bài học từ tệp .zip"
+        describedBy={`${dialogId}-import`}
+        onClose={closeImportDialog}
+        actions={(
+          <>
+            <Button variant="secondary" disabled={importBusy} onClick={closeImportDialog}>Đóng</Button>
+            {importPlan && importPlan.problems.length === 0 && importWriteCount > 0 ? (
+              <Button disabled={!canCommitImport} onClick={() => void runImportCommit()}>
+                {importBusy ? 'Đang ghi…' : `Ghi ${importWriteCount} bài`}
+              </Button>
+            ) : null}
+          </>
+        )}
+      >
+        <div id={`${dialogId}-import`} className={styles.importBody}>
+          <div className={styles.importFileRow}>
+            <input
+              type="file"
+              accept=".zip"
+              aria-label="Chọn tệp .zip bài học"
+              className={styles.importFileInput}
+              disabled={importBusy}
+              onChange={(e) => onSelectImportFile(e.target.files?.[0] ?? null)}
+            />
+            <Button
+              variant="secondary"
+              disabled={!importFile || importBusy}
+              onClick={() => void runImportCheck()}
+            >
+              {importBusy ? 'Đang kiểm…' : 'Kiểm tệp'}
+            </Button>
+          </div>
+
+          {importError ? <Notice kind="error">{importError}</Notice> : null}
+
+          {importPlan ? (
+            <>
+              <p className={styles.importSummary}>
+                Thêm {importPlan.insert_count} · Sửa {importPlan.update_count} · Không đổi {importPlan.unchanged_count}
+              </p>
+
+              {importPlan.problems.length > 0 ? (
+                <div>
+                  <Notice kind="error" live="none">
+                    Có {importPlan.problems.length} lỗi cần sửa trước khi ghi:
+                  </Notice>
+                  <ul className={styles.importList}>
+                    {importPlan.problems.map((p, idx) => (
+                      <li key={`${p.path}-${p.line ?? 0}-${idx}`}>
+                        <strong>{p.path}{p.line ? `:${p.line}` : ''}:</strong> {p.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {importPlan.warnings.length > 0 ? (
+                <div>
+                  <Notice kind="warning" live="none">Lưu ý:</Notice>
+                  <ul className={styles.importList}>
+                    {importPlan.warnings.map((w, idx) => <li key={`${idx}-${w.slice(0, 24)}`}>{w}</li>)}
+                  </ul>
+                </div>
+              ) : null}
+
+              {importPlan.problems.length === 0 && importPlan.published_updates.length > 0 ? (
+                <div>
+                  <Notice kind="warning" live="none">
+                    Có {importPlan.published_updates.length} bài đã xuất bản sẽ thay đổi ngay cho học viên:
+                  </Notice>
+                  <ul className={styles.importList}>
+                    {importPlan.published_updates.map((u) => (
+                      <li key={u.id}>{u.lesson_code} — {u.title}</li>
+                    ))}
+                  </ul>
+                  <label className={styles.importAck}>
+                    <input
+                      type="checkbox"
+                      checked={importAck}
+                      disabled={importBusy}
+                      onChange={(e) => setImportAck(e.target.checked)}
+                    />
+                    <span>Tôi hiểu học viên sẽ thấy {importPlan.published_updates.length} bài này đổi ngay</span>
+                  </label>
+                </div>
+              ) : null}
+
+              {importPlan.problems.length === 0 && importWriteCount === 0 ? (
+                <Notice kind="info" live="none">Không có bài học nào thay đổi so với khoá hiện tại.</Notice>
+              ) : null}
+            </>
           ) : null}
         </div>
       </AdminV2Dialog>

@@ -36,17 +36,20 @@ configured SQL engine (`routers.admin._db_engine`); without it the route is a
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import re
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
 from database import supabase_admin
 from routers.admin import _actor_id, require_admin
+from services import course_lesson_import as lesson_import
+from services import course_lesson_zip_import as zip_import
 from services import course_outline as outline
 
 logger = logging.getLogger(__name__)
@@ -62,6 +65,11 @@ DETAIL_COLUMNS = f"{LIST_COLUMNS}, body_md, video_ref"
 SELL_CHECK_COLUMNS = (
     "id, course_id, stage_no, stage_title, lesson_no, lesson_code, title, "
     "body_md, video_source, video_ref, practice_bank_id, is_published, is_preview"
+)
+IMPORT_COLUMNS = (
+    "id, course_id, stage_no, stage_title, lesson_no, lesson_code, title, summary, "
+    "body_md, video_source, video_ref, video_seconds, practice_bank_id, "
+    "is_published, is_preview, updated_at"
 )
 _PAGE = 1000
 _BANK_CHUNK = 100
@@ -157,6 +165,30 @@ class SellCheckResponse(BaseModel):
     can_sell: bool
     blockers: list[SellCheckIssue]
     warnings: list[SellCheckIssue]
+
+
+class LessonImportProblem(BaseModel):
+    path: str
+    line: int | None = None
+    message: str
+
+
+class PublishedLessonUpdate(BaseModel):
+    id: str
+    lesson_code: str
+    title: str
+
+
+class CourseLessonImportResponse(BaseModel):
+    committed: bool
+    insert_count: int
+    update_count: int
+    unchanged_count: int
+    warnings: list[str]
+    problems: list[LessonImportProblem]
+    published_updates: list[PublishedLessonUpdate]
+    plan_hash: str | None = None
+    audit_logged: bool = False
 
 
 def _admin_unavailable() -> HTTPException:
@@ -400,6 +432,31 @@ def _build_sell_check(course_id: str) -> SellCheckResponse:
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 _SELECT_COURSE = text("SELECT id FROM public.courses WHERE id = CAST(:course_id AS uuid)")
+_SELECT_COURSE_FOR_UPDATE = text(
+    "SELECT id::text AS id, code FROM public.courses WHERE id = CAST(:course_id AS uuid) FOR UPDATE")
+_SELECT_COURSE_LESSONS_FOR_UPDATE = text(
+    f"SELECT to_jsonb(t) FROM (SELECT {IMPORT_COLUMNS} FROM public.course_lessons "
+    "WHERE course_id = CAST(:course_id AS uuid) ORDER BY id FOR UPDATE) t")
+_SELECT_ALL_QUIZ_BANKS = text(
+    "SELECT to_jsonb(t) FROM (SELECT id, code, skill_area, is_published "
+    "FROM public.quiz_banks ORDER BY id) t")
+_INSERT_LESSON = text(
+    "INSERT INTO public.course_lessons "
+    "(course_id, stage_no, stage_title, lesson_no, lesson_code, title, summary, "
+    "body_md, video_source, video_ref, video_seconds, practice_bank_id) "
+    "VALUES (CAST(:course_id AS uuid), :stage_no, :stage_title, :lesson_no, :lesson_code, "
+    ":title, :summary, :body_md, :video_source, :video_ref, :video_seconds, "
+    "CAST(:practice_bank_id AS uuid))")
+_UPDATE_LESSON_CONTENT = text(
+    "UPDATE public.course_lessons SET "
+    "stage_no = :stage_no, stage_title = :stage_title, lesson_no = :lesson_no, "
+    "title = :title, summary = :summary, body_md = :body_md, "
+    "video_source = :video_source, video_ref = :video_ref, video_seconds = :video_seconds, "
+    "practice_bank_id = CAST(:practice_bank_id AS uuid) "
+    "WHERE id = CAST(:id AS uuid) AND course_id = CAST(:course_id AS uuid)")
+_INSERT_IMPORT_AUDIT = text(
+    "INSERT INTO public.governance_audit (action, admin_id, detail) "
+    "VALUES ('course_lessons_import', CAST(:admin_id AS uuid), :detail)")
 _SELECT_FOR_UPDATE = text(
     f"SELECT to_jsonb(t) FROM (SELECT {LIST_COLUMNS} FROM public.course_lessons "
     "WHERE id = CAST(:id AS uuid) FOR UPDATE) t")
@@ -595,6 +652,212 @@ async def _bulk_publish_flags(
         raise HTTPException(500, "Lỗi khi cập nhật bài học. Vui lòng thử lại.") from None
 
 
+def _import_response_from_plan(
+    *,
+    plan: zip_import.ZipImportPlan,
+    existing_lessons: list[dict],
+    committed: bool,
+    plan_hash: str | None,
+    audit_logged: bool,
+) -> CourseLessonImportResponse:
+    by_code = {str(r["lesson_code"]): r for r in existing_lessons}
+    insert_count = sum(1 for item in plan.items if item.action == "insert")
+    update_count = sum(1 for item in plan.items if item.action == "update")
+    unchanged_count = sum(1 for item in plan.items if item.action == "unchanged")
+    published_updates = [
+        PublishedLessonUpdate(
+            id=str(existing["id"]),
+            lesson_code=item.lesson.lesson_code,
+            title=item.lesson.title,
+        )
+        for item in plan.items
+        if item.action == "update"
+        for existing in [by_code.get(item.lesson.lesson_code)]
+        if existing and existing.get("is_published")
+    ]
+    return CourseLessonImportResponse(
+        committed=committed,
+        insert_count=insert_count,
+        update_count=update_count,
+        unchanged_count=unchanged_count,
+        warnings=list(plan.warnings),
+        problems=[
+            LessonImportProblem(path=p.path, line=p.line, message=p.message)
+            for p in plan.problems
+        ],
+        published_updates=published_updates,
+        plan_hash=plan_hash,
+        audit_logged=audit_logged,
+    )
+
+
+def _dry_run_import(course_id: str, zip_bytes: bytes) -> CourseLessonImportResponse:
+    try:
+        courses = (
+            supabase_admin.table("courses")
+            .select("id, code")
+            .eq("id", course_id)
+            .limit(1)
+            .execute().data
+        ) or []
+        if not courses:
+            raise HTTPException(404, "Không tìm thấy khoá")
+        course_code = str(courses[0].get("code") or "")
+        existing_lessons = _paged(
+            lambda: supabase_admin.table("course_lessons")
+            .select(IMPORT_COLUMNS)
+            .eq("course_id", course_id)
+            .order("id")
+        )
+        banks = _paged(
+            lambda: supabase_admin.table("quiz_banks")
+            .select("id, code, skill_area, is_published")
+            .order("id")
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[admin_course_lessons] import dry-run read failed: %s", exc.__class__.__name__, exc_info=True)
+        raise _admin_unavailable() from None
+
+    plan = zip_import.plan_from_zip(
+        zip_bytes=zip_bytes,
+        course_code=course_code,
+        existing_lessons=existing_lessons,
+        banks=banks,
+    )
+    plan_hash = (
+        None
+        if plan.problems
+        else zip_import.compute_plan_hash(
+            zip_bytes=zip_bytes,
+            course_id=course_id,
+            existing_lessons=existing_lessons,
+            banks=banks,
+        )
+    )
+    return _import_response_from_plan(
+        plan=plan,
+        existing_lessons=existing_lessons,
+        committed=False,
+        plan_hash=plan_hash,
+        audit_logged=False,
+    )
+
+
+async def _commit_import(
+    admin: dict,
+    course_id: str,
+    zip_bytes: bytes,
+    expected_plan_hash: str,
+) -> CourseLessonImportResponse:
+    from routers import admin as admin_pkg
+
+    engine = admin_pkg._require_db_engine()
+    actor_id = _actor_id(admin)
+    try:
+        async with engine.begin() as conn:
+            course_row = (
+                await conn.execute(_SELECT_COURSE_FOR_UPDATE, {"course_id": course_id})
+            ).mappings().first()
+            if course_row is None:
+                raise HTTPException(404, "Không tìm thấy khoá")
+            course_code = str(course_row["code"] or "")
+            existing_raw = (
+                await conn.execute(_SELECT_COURSE_LESSONS_FOR_UPDATE, {"course_id": course_id})
+            ).scalars().all()
+            existing_lessons = [_json_row(r) for r in existing_raw]
+            banks_raw = (await conn.execute(_SELECT_ALL_QUIZ_BANKS)).scalars().all()
+            banks = [_json_row(r) for r in banks_raw]
+
+            plan = await asyncio.to_thread(
+                zip_import.plan_from_zip,
+                zip_bytes=zip_bytes,
+                course_code=course_code,
+                existing_lessons=existing_lessons,
+                banks=banks,
+            )
+            if plan.problems:
+                raise HTTPException(422, {
+                    "code": "import_invalid",
+                    "message": "Tệp nạp có lỗi định dạng. Chưa ghi bài nào.",
+                    "problems": [
+                        {"path": p.path, "line": p.line, "message": p.message}
+                        for p in plan.problems
+                    ],
+                })
+
+            fresh_hash = zip_import.compute_plan_hash(
+                zip_bytes=zip_bytes,
+                course_id=course_id,
+                existing_lessons=existing_lessons,
+                banks=banks,
+            )
+            if not hmac.compare_digest(fresh_hash, expected_plan_hash):
+                raise HTTPException(409, {
+                    "code": "plan_changed",
+                    "message": "Bài học vừa đổi ở nơi khác. Kiểm lại trước khi ghi.",
+                })
+
+            by_code = {str(r["lesson_code"]): r for r in existing_lessons}
+            inserted_codes: list[str] = []
+            updated_codes: list[str] = []
+            unchanged_count = 0
+            for item in plan.items:
+                row_params = {
+                    field: item.row.get(field)
+                    for field in lesson_import.WRITE_FIELDS
+                }
+                row_params["course_id"] = course_id
+                if item.action == "insert":
+                    await conn.execute(_INSERT_LESSON, row_params)
+                    inserted_codes.append(item.lesson.lesson_code)
+                elif item.action == "update":
+                    existing = by_code[item.lesson.lesson_code]
+                    row_params["id"] = str(existing["id"])
+                    await conn.execute(_UPDATE_LESSON_CONTENT, row_params)
+                    updated_codes.append(item.lesson.lesson_code)
+                else:
+                    unchanged_count += 1
+
+            audit_logged = False
+            if inserted_codes or updated_codes:
+                detail = {
+                    "course_id": course_id.lower(),
+                    "inserted_codes": inserted_codes,
+                    "updated_codes": updated_codes,
+                    "counts": {
+                        "insert": len(inserted_codes),
+                        "update": len(updated_codes),
+                        "unchanged": unchanged_count,
+                    },
+                }
+                await conn.execute(_INSERT_IMPORT_AUDIT, {
+                    "admin_id": actor_id,
+                    "detail": json.dumps(detail, ensure_ascii=False, sort_keys=True),
+                })
+                audit_logged = True
+
+        return _import_response_from_plan(
+            plan=plan,
+            existing_lessons=existing_lessons,
+            committed=True,
+            plan_hash=fresh_hash,
+            audit_logged=audit_logged,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        err_text = str(exc)
+        if any(tok in err_text for tok in ("course_lessons_no_key", "course_lessons_code_key", "23505", "UniqueViolation")):
+            raise HTTPException(409, {
+                "code": "lesson_conflict",
+                "message": "Trùng số bài hoặc mã bài do có thao tác nạp khác chạy cùng lúc. Kiểm lại trước khi ghi.",
+            }) from None
+        logger.error("[admin_course_lessons] import commit failed: %s", exc.__class__.__name__, exc_info=True)
+        raise HTTPException(500, "Lỗi khi nạp bài học. Vui lòng thử lại.") from None
+
+
 @router.get("/courses/{course_id}/lessons")
 async def list_course_lessons(course_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     await require_admin(authorization)
@@ -612,6 +875,28 @@ async def get_course_sell_check(
     if not _UUID_RE.match(course_id):
         raise HTTPException(404, "Không tìm thấy khoá")
     return await asyncio.to_thread(_build_sell_check, course_id)
+
+
+@router.post("/courses/{course_id}/lessons/import", response_model=CourseLessonImportResponse)
+async def import_course_lessons_zip(
+    course_id: str,
+    file: UploadFile = File(...),
+    plan_hash: str | None = Form(default=None),
+    authorization: str | None = Header(default=None),
+) -> CourseLessonImportResponse:
+    admin = await require_admin(authorization)
+    if not _UUID_RE.match(course_id):
+        raise HTTPException(404, "Không tìm thấy khoá")
+    zip_bytes = await file.read(zip_import.MAX_ZIP_BYTES + 1)
+    if len(zip_bytes) > zip_import.MAX_ZIP_BYTES:
+        raise HTTPException(422, {
+            "code": "archive_too_large",
+            "message": f"Tệp nén vượt quá {zip_import.MAX_ZIP_BYTES // (1024 * 1024)} MB.",
+        })
+    normalized_hash = (plan_hash or "").strip()
+    if not normalized_hash:
+        return await asyncio.to_thread(_dry_run_import, course_id, zip_bytes)
+    return await _commit_import(admin, course_id, zip_bytes, normalized_hash)
 
 
 @router.post("/courses/{course_id}/lessons/publish", response_model=BulkPublishResponse)

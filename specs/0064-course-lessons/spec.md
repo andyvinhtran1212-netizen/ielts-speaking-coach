@@ -114,7 +114,7 @@ Khoá online (G04, `course_products.kind = 'online'`) bán được nhưng chưa
   - Mặc định chạy thử: in/trả số bài thêm, sửa, không đổi, kèm lỗi định dạng từng file (và danh sách bài đã xuất bản sẽ đổi cùng mã kế hoạch với đường tệp nén), và không ghi gì.
   - `--execute` (script) hoặc gửi lại tệp kèm mã kế hoạch (trang web) mới ghi, theo khoá `(course_id, lesson_code)`. Chạy hai lần cùng thư mục thì không tạo dòng trùng. Trên trang web, đường ghi khoá dòng khoá học, tính lại mã kế hoạch (lệch → 409, trùng số bài → 409) trong một giao dịch.
   - Bài mới luôn có `is_published = false`, `is_preview = false`. Nạp bài không bao giờ tự bật/đổi hai cờ này và không xoá bài không có trong thư mục (chỉ cảnh báo).
-  - Mỗi lần ghi ghi một dòng `governance_audit` (chỉ mã bài và số đếm, không có chữ bài) và ghi một lô vào `import_batch_log` của G09-T36 khi đã có; chưa có thì ghi log và báo trong PR.
+  - Trên trang web, mỗi lần ghi ghi một dòng `governance_audit` (chỉ mã bài và số đếm, không có chữ bài) và ghi một lô vào `import_batch_log` của G09-T36 khi đã có; chưa có thì ghi log và báo trong PR.
   - Nạp bài thật lên web thật vẫn cần anh Andy duyệt từng lô.
 - **FR-048:** Admin bật hoặc tắt `is_published` và `is_preview` từng bài, và theo sửa đổi `D-1936` (31/12/2026) có thêm xem trước bài, xuất bản nhiều bài một lần, bảng kiểm trước khi mở bán và chặn mở đăng ký khoá online chưa có bài xuất bản:
   - Route `PATCH /admin/course-lessons/{id}` với body `{is_published?, is_preview?}`, chỉ admin.
