@@ -216,7 +216,7 @@ def test_grade_and_save_binds_on_event_loop_and_runs_work_in_single_worker():
     assert len(db.parent_updates) == 1
 
 
-def test_concurrent_saves_same_sentence_idx_succeed_without_error():
+def test_concurrent_saves_same_sentence_idx_keep_the_answer_received_last():
     db = _FakeDB()
     att = _attempt()
     body_a = dictation.DictationAttemptAnswerRequest(
@@ -230,6 +230,7 @@ def test_concurrent_saves_same_sentence_idx_succeed_without_error():
         return await asyncio.gather(
             dictation.grade_and_save_dictation_attempt_sentence(ATTEMPT_ID, 0, body_a, authorization="Bearer qa"),
             dictation.grade_and_save_dictation_attempt_sentence(ATTEMPT_ID, 0, body_b, authorization="Bearer qa"),
+            return_exceptions=True,
         )
 
     with (
@@ -242,9 +243,13 @@ def test_concurrent_saves_same_sentence_idx_succeed_without_error():
     ):
         res_a, res_b = asyncio.run(_run())
 
-    assert res_a["sentence_idx"] == 0
-    assert res_b["sentence_idx"] == 0
-    assert list(db.answers.keys()) == [(str(ATTEMPT_ID), 0)]
+    # The first request is refused only when it reaches the table after the second.
+    if isinstance(res_a, HTTPException):
+        assert res_a.status_code == 409
+    else:
+        assert res_a["sentence_idx"] == 0
+    assert res_b["user_transcript"] == "Hello world."
+    assert [(key, row["user_transcript"]) for key, row in db.answers.items()] == [((str(ATTEMPT_ID), 0), "Hello world.")]
 
 
 @pytest.mark.parametrize(
