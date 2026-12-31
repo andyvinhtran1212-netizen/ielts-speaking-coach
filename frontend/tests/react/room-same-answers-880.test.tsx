@@ -365,6 +365,9 @@ const cardReady = async (progress: RegExp) => {
   await act(async () => {});
 };
 
+// Each case answers a whole quiz or card stack in both rooms, which can pass five seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
+
 describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room components)', () => {
   it('comparator catches missing word_stats, wrong write_paths, missing hint, bad audio_url & boolean invert', () => {
     const base = {
@@ -579,7 +582,7 @@ describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room c
     }
     expect(seen.some((text) => text.startsWith('Đáp án đúng:'))).toBe(true);
     expect(seen.some((text) => text.startsWith('Đáp án chuẩn:'))).toBe(true);
-  }, 30_000);
+  });
 
   it('Flashcards: the back of every card shows the same study text in both rooms', async () => {
     const readBacks = async (drillOn: boolean, stackId: string, cards: Record<string, unknown>[]) => {
