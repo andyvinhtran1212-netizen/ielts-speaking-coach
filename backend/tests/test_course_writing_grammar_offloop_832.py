@@ -396,6 +396,48 @@ def test_submit_course_writing_regrades_a_broken_row_in_place(monkeypatch):
     assert db.inserts == [] and [row["id"] for row in db.updates] == ["s0"]
 
 
+@pytest.mark.parametrize("stamp", ["t0", None])
+def test_two_tabs_regrading_one_broken_row_keep_the_first_result(monkeypatch, stamp):
+    """The other tab saves while this one is being graded: this one gets 409 and
+    the saved result stays, whether or not the broken row had a stamp."""
+    db = _CourseWritingDB(submissions=[
+        {"id": "s0", "items": [{"qid": "q1", "ok": None}], "graded_at": stamp, "attempt_no": 1}])
+    refreshed = []
+    _wire_common(monkeypatch, db, refresh_fn=lambda **kw: refreshed.append(kw) or {})
+    winner = {"items": [{"qid": "q1", "ok": True}], "clean": 1, "graded_at": "t1"}
+
+    async def grade_while_the_other_tab_saves(items, **_k):
+        db.submissions[0].update(winner)
+        return ([{"qid": it["qid"], "ok": False} for it in items], "fake-model")
+
+    monkeypatch.setattr(course_writing_grader, "grade", grade_while_the_other_tab_saves)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(sentence_lab.submit_course_writing(
+            user_id=USER["id"], bank_id="bank-1", answers={"q1": "Second tab"}))
+    assert exc.value.status_code == 409
+    assert db.submissions == [{"id": "s0", "attempt_no": 1, **winner}]
+    assert db.inserts == [] and db.updates == [] and refreshed == []
+
+
+def test_submit_only_refreshes_the_completion_gate_and_never_marks_the_item(monkeypatch):
+    """Saving the writing part updates the checklist; the shared gate alone
+    decides whether the whole exercise is finished."""
+    db = _CourseWritingDB()
+    refreshed, marked = [], []
+    _wire_common(monkeypatch, db, refresh_fn=lambda **kw: refreshed.append(kw) or {"completed": False})
+    monkeypatch.setattr(sentence_lab, "mark_item_submitted", lambda *a, **k: marked.append((a, k)))
+
+    async def fake_grade(items, **_k):
+        return _ok_grade(items)
+
+    monkeypatch.setattr(course_writing_grader, "grade", fake_grade)
+    res = asyncio.run(sentence_lab.submit_course_writing(
+        user_id=USER["id"], bank_id="bank-1", answers={"q1": "One part"}))
+    assert res["course"] == {"completed": False}
+    assert refreshed == [{"user_id": USER["id"], "bank_id": "bank-1", "item_id": "item-1", "assignment_id": "asgn-1"}]
+    assert marked == []
+
+
 # ── 5. Cancel mid-write: thread completes both DB insert & refresh ───────────
 
 def test_submit_course_writing_cancel_mid_write_finishes_save_and_refresh(monkeypatch):

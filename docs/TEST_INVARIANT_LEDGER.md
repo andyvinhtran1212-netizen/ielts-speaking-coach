@@ -81,12 +81,6 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
-## API-DEFAULT-DEADLINE-1 (mục 972 / D-1252) — TESTPOLICY-0057 replacement — 2026-12-25
-
-| Test file | Retired check | Covered by |
-|---|---|---|
-| `frontend/tests/api-keepalive-no-await.test.mjs` | Replaced 2 source-string regex checks inside `_apiRequest` (which moved send logic into `_sendRequest`). | Same file: behavioral VM tests executing real `frontend/public/js/api.js` (keepalive calls `fetch` synchronously with cached token while `getSession` hangs; normal call awaits fresh `getSession` and sends new token). |
-
 ## `/login` narrow G03 layout terminology update — 2026-12-23 (277 PR 2a + 511 · D-458, D-593, D-598)
 
 `277 PR 2a` intentionally replaced the two-column `.lx-pitch` aside (which displayed the six skill summary rows) with the narrow single-column G03 login card plus `PublicFooter` (with `SiteOperatorFooterSlot`, mocked as `() => null` in jsdom just like `login-activation-contact.test.tsx`, so `/login` now renders two `"Liên hệ"` links pointing to `/contact`: one in `main`'s `nav[aria-label="Hỗ trợ và khoá học"]` and one in `footer`'s `nav[aria-label="Chân trang"]`).
