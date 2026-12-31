@@ -383,6 +383,16 @@ function holdReads(pick: (index: number) => boolean) {
   Object.assign(api, { get: read, getWith: read });
 }
 
+it.each([['old room', false], ['new room', true]])('%s: a state read that never comes back does not keep the clock wrong', async (_name, room) => {
+  const server = fakeServer('sequential', ['writing'], 2400);
+  await open('writing', room as boolean);
+  holdReads((index) => index === 1); // the poll at 8 s
+  await pass(9 * SECOND);
+  jump(-7);
+  await pass(40 * SECOND);
+  correct(server);
+});
+
 describe.each([['old room', false], ['new room', true]])('%s: the question about the time gets no answer', (_name, room) => {
   it('the clock had jumped and the real end comes meanwhile: the poll answers instead, and it is handed in once', async () => {
     const server = fakeServer('sequential', ['writing'], 12);

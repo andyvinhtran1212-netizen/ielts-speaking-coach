@@ -854,6 +854,7 @@ export function MockExamRunner() {
   const stateDeadlineRef = useRef(STATE_DEADLINE_MS);
   const stateReadGenerationRef = useRef(0);
   const stateReadsOpenRef = useRef(0);
+  const stateReadSentAtRef = useRef(0);
   const bootRef = useRef(0);
   const ownerRef = useRef<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
@@ -998,6 +999,7 @@ export function MockExamRunner() {
     if (!id) throw new Error('missing-mock-sitting');
     const generation = ++stateReadGenerationRef.current;
     stateReadsOpenRef.current += 1;
+    stateReadSentAtRef.current = performance.now();
     const payload = await apiRef.current.get(
       `/api/mock-exams/sittings/${encodeURIComponent(id)}`, signal, signal ? undefined : stateDeadlineRef.current,
     ).catch((caught: unknown) => {
@@ -1675,7 +1677,9 @@ export function MockExamRunner() {
       const next = Math.max(0, anchor.seconds - Math.floor((Date.now() - anchor.at) / 1_000));
       setTicked({ state: anchor.state, seconds: next });
       // Never on top of a read still out: a newer read drops the older answer, so slow reads would never set the clock right.
-      if (clockWatch.jumped() && stateReadsOpenRef.current === 0 && performance.now() >= clockRereadAtRef.current) {
+      // The older page's reads have no deadline: one that never comes back is no longer waited for after a while.
+      const readOut = stateReadsOpenRef.current > 0 && performance.now() - stateReadSentAtRef.current < REQUEST_DEADLINE_MS;
+      if (clockWatch.jumped() && !readOut && performance.now() >= clockRereadAtRef.current) {
         clockRereadAtRef.current = performance.now() + CLOCK_REREAD_MS;
         void loadState().then(() => { clockRereadAtRef.current = 0; }, noteAuthError);
       }
