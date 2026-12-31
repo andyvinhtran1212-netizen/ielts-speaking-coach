@@ -2279,7 +2279,7 @@ export function AdminWritingGradeBehavior({
       <div className="grade-body">
         {!blindActive ? (
           <nav className="grade-tabs" role="tablist" aria-label="Section tabs">
-            {ADMIN_GRADE_TABS.map((item: any, index: number) => <button key={item.key} id={`tab-${item.key}`} className={`tab-btn${tab === item.key ? ' is-active' : ''}`} role="tab" aria-selected={tab === item.key} aria-controls={`panel-${item.key}`} type="button" onClick={() => setTab(item.key)} onKeyDown={(event) => onTabKey(event, index)}><span className="tab-icon">{item.icon}</span><span className="tab-label">{item.label}</span></button>)}
+            {ADMIN_GRADE_TABS.map((item: any, index: number) => <button key={item.key} id={`tab-${item.key}`} className={`tab-btn${tab === item.key ? ' is-active' : ''}`} role="tab" aria-selected={tab === item.key} aria-controls={`panel-${item.key}`} aria-label={item.label} type="button" onClick={() => setTab(item.key)} onKeyDown={(event) => onTabKey(event, index)}><span className="tab-icon">{item.icon}</span><span className="tab-label">{item.label}</span></button>)}
           </nav>
         ) : null}
         <main className="grade-content">

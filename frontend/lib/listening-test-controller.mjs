@@ -281,7 +281,8 @@ export const MOCK_AUDIO_ON_TIME_SECONDS = 30;
  * Where a mock sitting's audio starts, from the seconds on the shared exam clock.
  * The waiting room asks the server every 8 seconds and then loads the player, so
  * a learner who was there on time would otherwise miss the first questions. The
- * section keeps 120 spare seconds after the recording, so this delay still fits.
+ * section keeps 110 spare seconds after the recording (leaving 10s for the final
+ * save inside fn_mock_section_valid's 120s cap), so this delay still fits.
  * @param {number | null | undefined} elapsedSeconds null = no exam clock to follow
  * @returns {number | null | undefined}
  */

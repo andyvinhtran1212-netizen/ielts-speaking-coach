@@ -90,6 +90,41 @@ def test_needs_info_keeps_the_admin_message_verbatim_and_the_deadline():
     assert "Bạn không cần chuyển lại" in not_found and "Lời nhắn" not in not_found
 
 
+def _needs_info_text(**over):
+    return le.render("order_needs_info", {**PAYLOADS["order_needs_info"], **over}, USER).text
+
+
+def test_underpaid_letter_says_where_to_send_the_missing_part():
+    # ORDER-UNDERPAID-NO-ACCOUNT-1 (item 1041), under the "Bạn cần làm gì" sentence and above the admin's words.
+    text = _needs_info_text()
+    block = ("\n\nNgân hàng: Vietcombank\nSố tài khoản: 0123456789\nChủ tài khoản: CONG TY AVER\n"
+             "Số tiền còn thiếu: 490.000 đ\nNội dung: AVER-7K2QXM\n\nLời nhắn của admin:\n")
+    assert text.count(block) == 1
+    assert text.index("Bạn cần làm gì") < text.index(block)
+    assert "\n\n\n" not in text
+    assert "Nội dung: AVER-7K2QXM\n\n" in _needs_info_text(admin_message="")
+
+
+@pytest.mark.parametrize("message", ["Bạn xem lại giúp nhé.", ""])
+@pytest.mark.parametrize("over", [
+    {"info_kind": "not_found"}, {"info_kind": "other"}, {"received_vnd": None}, {"tuition_vnd": None},
+])
+def test_other_needs_info_letters_do_not_change_with_the_bank_settings(monkeypatch, over, message):
+    with_account = _needs_info_text(**over, admin_message=message)
+    monkeypatch.setattr(le.settings, "ENROLL_BANK_ACCOUNT_NO", "")
+    monkeypatch.setattr(le.settings, "ENROLL_BANK_NAME", "")
+    assert with_account == _needs_info_text(**over, admin_message=message)
+    assert "Số tài khoản" not in with_account and "Số tiền còn thiếu" not in with_account
+
+
+@pytest.mark.parametrize("message", ["Bạn xem lại giúp nhé.", ""])
+def test_underpaid_letter_without_an_account_number_names_no_bank(monkeypatch, message):
+    monkeypatch.setattr(le.settings, "ENROLL_BANK_ACCOUNT_NO", "  ")
+    text = _needs_info_text(admin_message=message)
+    assert "Ngân hàng" not in text and "Chủ tài khoản" not in text and "Số tiền còn thiếu" not in text
+    assert "Còn thiếu: 490.000 đ" in text and "\n\n\n" not in text
+
+
 def test_confirmed_letter_and_greeting_without_a_name():
     email = le.render("order_confirmed", PAYLOADS["order_confirmed"], {"email": "a@example.com"})
     assert email.text.startswith("Chào bạn,")

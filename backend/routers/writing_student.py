@@ -33,6 +33,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from typing import Any, Literal, Optional
+
+from services.io_threads import run_cpu_heavy as _run_cpu_heavy
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
@@ -804,23 +806,12 @@ def _get_my_essay_sync(essay_id: str, student: dict) -> tuple[dict, Any, Optiona
                 band_source = _band_source(essay_id, row)
                 for col in _FEEDBACK_INTERNAL_COLS:
                     row.pop(col, None)
-                fj = row.get("feedback_json")
-                if isinstance(fj, dict) and "aiContentAnalysis" in fj:
-                    stripped = dict(fj)
-                    stripped.pop("aiContentAnalysis", None)
-                    row["feedback_json"] = stripped
-                elif isinstance(fj, str):
-                    try:
-                        parsed_fj = json.loads(fj)
-                    except Exception:
-                        parsed_fj = None
-                    if isinstance(parsed_fj, dict) and "aiContentAnalysis" in parsed_fj:
-                        parsed_fj.pop("aiContentAnalysis", None)
-                        row["feedback_json"] = json.dumps(parsed_fj, ensure_ascii=False)
+                from services.writing_band_consistency import sanitize_feedback_for_student
+
+                row = sanitize_feedback_for_student(row, hide_scores=False)
                 row["band_source"] = band_source
                 if essay.get("hide_subbands"):
-                    from services.writing_band_consistency import redact_hidden_scores_for_student
-                    row = redact_hidden_scores_for_student(row, hide_scores=True)
+                    row = sanitize_feedback_for_student(row, hide_scores=True)
             feedback = row
         except Exception as e:
             # Feedback fetch failure shouldn't 500 the whole essay
@@ -1026,7 +1017,7 @@ async def export_my_essay_docx(
     if await _content_window_closed(student):
         raise HTTPException(status_code=410, detail=_CONTENT_EXPIRED)
 
-    docx_bytes, filename = await asyncio.to_thread(
+    docx_bytes, filename = await _run_cpu_heavy(
         _export_my_essay_docx_sync, essay_id, student["id"],
     )
     return StreamingResponse(

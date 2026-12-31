@@ -1376,3 +1376,70 @@ class TestStudySources783:
         assert res.status_code == 200, res.text
         data = res.json()
         assert "study_sources" in data["partial_failures"]
+
+    def test_course_lesson_progress_tiebreaks_same_opened_at_by_user_id(self, client, fake_db, monkeypatch):
+        from types import SimpleNamespace
+        from routers import admin_overview
+
+        same_ts = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        all_rows = [
+            {"lesson_id": "l-1", "user_id": f"u-{i:04d}", "opened_at": same_ts}
+            for i in range(5)
+        ]
+
+        class _CompositeQuery:
+            def __init__(self, rows):
+                self._rows = list(rows)
+                self._orders = []
+                self._limit = 1000
+                self._cursor = None
+
+            def select(self, *_a, **_kw):
+                return self
+
+            def gte(self, col, val):
+                self._rows = [r for r in self._rows if r[col] >= val]
+                return self
+
+            def lte(self, col, val):
+                self._rows = [r for r in self._rows if r[col] <= val]
+                return self
+
+            def or_(self, expr):
+                m = re.fullmatch(
+                    r"opened_at\.gt\.([^,]+),and\(opened_at\.eq\.([^,]+),lesson_id\.gt\.([^,]+)\),and\(opened_at\.eq\.([^,]+),lesson_id\.eq\.([^,]+),user_id\.gt\.([^)]+)\)",
+                    expr,
+                )
+                assert m and m.group(1) == m.group(2) == m.group(4) and m.group(3) == m.group(5), expr
+                self._cursor = (m.group(1), m.group(3), m.group(6))
+                return self
+
+            def order(self, col):
+                self._orders.append(col)
+                return self
+
+            def limit(self, n):
+                self._limit = n
+                return self
+
+            def execute(self):
+                rows = self._rows
+                if self._cursor is not None:
+                    ct, ck, cu = self._cursor
+                    rows = [r for r in rows if (r["opened_at"], r["lesson_id"], r["user_id"]) > (ct, ck, cu)]
+                rows = sorted(rows, key=lambda r: tuple(r[c] for c in self._orders))
+                return SimpleNamespace(data=rows[:self._limit])
+
+        orig_table = fake_db.table
+        monkeypatch.setattr(admin_overview, "_READING_ATTEMPT_PAGE", 2)
+        monkeypatch.setattr(
+            fake_db,
+            "table",
+            lambda name: _CompositeQuery(all_rows) if name == "course_lesson_progress" else orig_table(name),
+        )
+        res = client.get("/admin/overview", headers=_ADMIN_AUTH)
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["students"]["active_7d"] == 5
+        assert data["students"]["active_30d"] == 5
+        assert "study_sources" not in data["partial_failures"]

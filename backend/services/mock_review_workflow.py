@@ -172,27 +172,19 @@ def _unconvertible_skills_detail(sitting_id: UUID | str, *, exam: Optional[dict]
         ("reading",   "reading_attempt_id",   "reading_test_attempts"),
     ):
         aid = s.get(col)
-        if not aid:
-            if mock_exam_service.exam_lr_short_paper(exam, skill):
-                out[skill] = "short_paper"
-            continue
         a = supabase_admin.table(table).select("score, band_estimate").eq(
             "id", str(aid),
-        ).limit(1).execute().data
-        if not a:
-            if mock_exam_service.exam_lr_short_paper(exam, skill):
-                out[skill] = "short_paper"
-            continue
+        ).limit(1).execute().data if aid else None
         # An attempt row with no score is NOT "unconvertible" — that is missing
         # data, and silently blanking it would hide a broken attach.
-        if a[0].get("score") is None:
+        if a and a[0].get("score") is None:
             continue
-        if a[0].get("band_estimate") is None:
-            out[skill] = (
-                "short_paper"
-                if mock_exam_service.exam_lr_short_paper(exam, skill)
-                else "below_table"
-            )
+        # Checked even when the row carries a band: one graded before the exam
+        # was treated as raw-score still has it.
+        if mock_exam_service.exam_lr_short_paper(exam, skill):
+            out[skill] = "short_paper"
+        elif a and a[0].get("band_estimate") is None:
+            out[skill] = "below_table"
 
     if not _writing_band_derivable(sitting_id):
         out["writing"] = (
@@ -250,6 +242,52 @@ def _both_tasks_reviewed_from_map(
         status_by_id.get(str(t1_id)) in done
         and status_by_id.get(str(t2_id)) in done
     )
+
+
+def _strip_raw_exam_bands(reviews: list[dict]) -> list[dict]:
+    """Hide Listening/Reading bands of unreleased reviews in a raw-score exam.
+
+    Such bands exist only on papers graded before the rule. Every staff read,
+    the bulk sign-off and release go through here, so what the examiner sees is
+    what gets published. A released review keeps the bands it was sent with."""
+    from services import mock_exam_service
+
+    def _has_lr_band(rv: dict) -> bool:
+        return any(
+            (rv.get("final_bands") or {}).get(k) is not None
+            or _draft_band_value((rv.get("ai_draft") or {}).get(k)) is not None
+            for k in ("listening", "reading"))
+
+    targets = [rv for rv in reviews if rv.get("status") != "released" and rv.get("sitting_id") and _has_lr_band(rv)]
+    if not targets:
+        return reviews
+    sittings = supabase_admin.table("mock_exam_sittings").select("id, mock_exam_id").in_(
+        "id", sorted({str(rv["sitting_id"]) for rv in targets})).execute().data or []
+    exam_of = {str(s["id"]): str(s["mock_exam_id"]) for s in sittings if s.get("mock_exam_id")}
+    if not exam_of:
+        return reviews
+    exams = supabase_admin.table("mock_exams").select(
+        "id, listening_test_id, reading_test_id",
+    ).in_("id", sorted(set(exam_of.values()))).execute().data or []
+    raw = {str(e["id"]) for e in exams if mock_exam_service.exam_reports_raw_scores(e)}
+    ids = {id(rv) for rv in targets if exam_of.get(str(rv["sitting_id"])) in raw}
+    return [_without_lr_bands(rv) if id(rv) in ids else rv for rv in reviews]
+
+
+def _without_lr_bands(review: dict) -> dict:
+    out = dict(review)
+    draft = dict(review.get("ai_draft") or {})
+    final = dict(review.get("final_bands") or {})
+    for skill in ("listening", "reading"):
+        if draft.get(skill) is not None:
+            raw = draft[skill].get("raw") if isinstance(draft[skill], dict) else None
+            draft[skill] = {"raw": raw, "band": None}
+        if final.pop(skill, None) is not None:
+            final["overall"] = None  # it averaged a band that is no longer there
+    out["ai_draft"] = draft
+    if review.get("final_bands") is not None:
+        out["final_bands"] = final
+    return out
 
 
 def _strip_unreviewed_writing_drafts(
@@ -651,7 +689,13 @@ def save_final_bands(
     # a hole. Every other blank is still an error: Writing/Speaking are the
     # examiner's own judgement, so a gap there is a forgotten entry, not a
     # missing table row (2026-07-15).
-    blankable = _unconvertible_skills(review["sitting_id"])
+    blankable_reasons = _unconvertible_skills_detail(review["sitting_id"])
+    blankable = set(blankable_reasons)
+    raw_only = [s for s in ("listening", "reading")
+                if blankable_reasons.get(s) == "short_paper" and final_bands.get(s) is not None]
+    if raw_only:
+        raise ValidationError(
+            "Kỳ này báo điểm thô, không nhập band cho: " + ", ".join(raw_only))
     missing = [s for s in skills if final_bands.get(s) is None]
     forgotten = [s for s in missing if s not in blankable]
     if forgotten:
@@ -1040,30 +1084,28 @@ def set_retest_flags_for_sitting(
     return response.data[0]
 
 
-def _writing_pending_tasks(
+def _essay_can_skip(essay: dict, mock_exam_service) -> bool:
+    """True only when a promoted essay matches `skip_mock_writing_grading`'s
+    eligibility: still 'pending', not already skipped, and below the minimum
+    word count per `writing_meets_min_words` (reused, never duplicated)."""
+    return (
+        bool(essay)
+        and essay.get("status") == "pending"
+        and not essay.get("grading_skipped_at")
+        and not mock_exam_service.writing_meets_min_words(essay)
+    )
+
+
+def _writing_pending_details(
     sitting_id: UUID | str,
     *,
     sitting: Optional[dict] = None,
     exam: Optional[dict] = None,
     essay_by_id: Optional[dict] = None,
     writing_labels: Optional[dict[str, str]] = None,
-) -> list[str]:
-    """Labels of Writing tasks that BLOCK release — a promoted essay not yet in
-    'reviewed'/'delivered'. On release only a 'reviewed' essay is delivered
-    (deliver_reviewed_essay), so publishing while an essay is still
-    pending/grading/graded would give the student a Writing band with NO
-    deliverable feedback. Returns [] when Writing isn't part of this sitting or
-    every promoted essay is ready. Only STAMPED essays are checked — an
-    unanswered Writing task (no essay id) has nothing to deliver and never
-    blocks.
-
-    A sitting flagged `needs_retest` is exempt: its Writing is intentionally
-    left ungraded (bulk-grade skips needs_retest sittings), and the admin must
-    still be able to publish the retest decision — so it never blocks.
-
-    An essay the admin explicitly SKIPPED (grading_skipped_at set, mig 156 — the
-    "too short, don't grade" decision) also counts as resolved: it will never
-    reach 'reviewed', but the admin already ruled on it, so it must not block."""
+) -> list[dict]:
+    """Structured details of promoted Writing tasks that BLOCK release/finalize:
+    each item is {"label": str, "essay_id": str, "can_skip": bool}."""
     from services import mock_exam_service  # local import avoids import-order coupling
 
     if sitting is None:
@@ -1091,7 +1133,7 @@ def _writing_pending_tasks(
         return []
     if essay_by_id is None:
         rows = supabase_admin.table("writing_essays").select(
-            "id, status, grading_skipped_at",
+            "id, status, grading_skipped_at, task_type, essay_text, word_count",
         ).in_("id", ids).execute().data or []
         by_id = {str(r["id"]): r for r in rows if r.get("id") is not None}
     else:
@@ -1102,14 +1144,54 @@ def _writing_pending_tasks(
         else mock_exam_service.exam_writing_labels(exam)
     )
 
-    def _ready(eid) -> bool:
-        e = by_id.get(str(eid)) or {}
-        return e.get("status") in _WRITING_RELEASABLE or bool(e.get("grading_skipped_at"))
+    out: list[dict] = []
+    for slot, fallback, eid in tasks:
+        if not eid:
+            continue
+        essay = by_id.get(str(eid)) or {}
+        if essay.get("status") in _WRITING_RELEASABLE or bool(essay.get("grading_skipped_at")):
+            continue
+        out.append({
+            "label": labels.get(slot) or fallback,
+            "essay_id": str(eid),
+            "can_skip": _essay_can_skip(essay, mock_exam_service),
+        })
+    return out
 
+
+def _writing_pending_tasks(
+    sitting_id: UUID | str,
+    *,
+    sitting: Optional[dict] = None,
+    exam: Optional[dict] = None,
+    essay_by_id: Optional[dict] = None,
+    writing_labels: Optional[dict[str, str]] = None,
+) -> list[str]:
+    """Labels of Writing tasks that BLOCK release — a promoted essay not yet in
+    'reviewed'/'delivered'. On release only a 'reviewed' essay is delivered
+    (deliver_reviewed_essay), so publishing while an essay is still
+    pending/grading/graded would give the student a Writing band with NO
+    deliverable feedback. Returns [] when Writing isn't part of this sitting or
+    every promoted essay is ready. Only STAMPED essays are checked — an
+    unanswered Writing task (no essay id) has nothing to deliver and never
+    blocks.
+
+    A sitting flagged `needs_retest` is exempt: its Writing is intentionally
+    left ungraded (bulk-grade skips needs_retest sittings), and the admin must
+    still be able to publish the retest decision — so it never blocks.
+
+    An essay the admin explicitly SKIPPED (grading_skipped_at set, mig 156 — the
+    "too short, don't grade" decision) also counts as resolved: it will never
+    reach 'reviewed', but the admin already ruled on it, so it must not block."""
     return [
-        labels.get(slot) or fallback
-        for slot, fallback, eid in tasks
-        if eid and not _ready(eid)
+        item["label"]
+        for item in _writing_pending_details(
+            sitting_id,
+            sitting=sitting,
+            exam=exam,
+            essay_by_id=essay_by_id,
+            writing_labels=writing_labels,
+        )
     ]
 
 
@@ -1120,14 +1202,14 @@ def _writing_unfinished_tasks(
     exam: Optional[dict] = None,
     essay_by_id: Optional[dict] = None,
     writing_labels: Optional[dict[str, str]] = None,
-) -> dict[str, list[str]]:
-    """Shared unfinished-Writing check wrapping `_writing_pending_tasks` (1248):
-    - `unreviewed`: promoted essays not yet 'reviewed'/'delivered' and not
-      explicitly skipped (`grading_skipped_at`), including 'pending', 'grading',
-      'graded', and 'failed'.
-    - `unpromoted`: tasks configured on the exam where `writing_submission` has
-      non-blank text, yet no essay row id is stamped yet. Blank tasks are
-      ignored.
+) -> dict[str, list]:
+    """Shared unfinished-Writing check wrapping `_writing_pending_details` (1248/1252):
+    - `unreviewed`: labels of promoted essays not yet 'reviewed'/'delivered' and
+      not explicitly skipped (`grading_skipped_at`).
+    - `unpromoted`: labels of tasks configured on the exam where
+      `writing_submission` has non-blank text, yet no essay row id is stamped yet.
+    - `pending_items`: structured dicts `{label, essay_id, can_skip}` combining
+      `unreviewed` details and `unpromoted` entries (`essay_id=None, can_skip=False`).
 
     Exempts retakes without Writing, exams without Writing, `needs_retest`, and
     `writing_not_applicable_at`. Labels come from `_writing_labels` (via
@@ -1140,35 +1222,37 @@ def _writing_unfinished_tasks(
             "essay_task1_id, essay_task2_id, writing_submission, needs_retest",
         ).eq("id", str(sitting_id)).limit(1).execute()
         if not row.data:
-            return {"unreviewed": [], "unpromoted": []}
+            return {"unreviewed": [], "unpromoted": [], "pending_items": []}
         sitting = row.data[0]
     if exam is None:
         e_row = supabase_admin.table("mock_exams").select(
             _REQUIRED_SKILLS_EXAM_COLS,
         ).eq("id", str(sitting["mock_exam_id"])).limit(1).execute()
         if not e_row.data:
-            return {"unreviewed": [], "unpromoted": []}
+            return {"unreviewed": [], "unpromoted": [], "pending_items": []}
         exam = e_row.data[0]
     if "writing" not in _required_skills_for(exam, sitting):
-        return {"unreviewed": [], "unpromoted": []}
+        return {"unreviewed": [], "unpromoted": [], "pending_items": []}
     if sitting.get("needs_retest"):
-        return {"unreviewed": [], "unpromoted": []}
+        return {"unreviewed": [], "unpromoted": [], "pending_items": []}
 
     labels = (
         writing_labels
         if writing_labels is not None
         else mock_exam_service.exam_writing_labels(exam)
     )
-    unreviewed = _writing_pending_tasks(
+    unreviewed_details = _writing_pending_details(
         sitting_id,
         sitting=sitting,
         exam=exam,
         essay_by_id=essay_by_id,
         writing_labels=labels,
     )
+    unreviewed = [item["label"] for item in unreviewed_details]
     tasks_set = set(mock_exam_service.writing_tasks_set(exam))
     ws = sitting.get("writing_submission") if isinstance(sitting.get("writing_submission"), dict) else {}
     unpromoted: list[str] = []
+    unpromoted_details: list[dict] = []
     for slot, fallback, id_col in (
         ("task1", "Task 1", "essay_task1_id"),
         ("task2", "Task 2", "essay_task2_id"),
@@ -1178,8 +1262,37 @@ def _writing_unfinished_tasks(
         blob = ws.get(slot) if isinstance(ws.get(slot), dict) else {}
         raw_text = blob.get("text")
         if isinstance(raw_text, str) and raw_text.strip():
-            unpromoted.append(labels.get(slot) or fallback)
-    return {"unreviewed": unreviewed, "unpromoted": unpromoted}
+            lbl = labels.get(slot) or fallback
+            unpromoted.append(lbl)
+            unpromoted_details.append({"label": lbl, "essay_id": None, "can_skip": False})
+    return {
+        "unreviewed": unreviewed,
+        "unpromoted": unpromoted,
+        "pending_items": [*unreviewed_details, *unpromoted_details],
+    }
+
+
+def _clear_raw_exam_attempt_bands(sitting: dict) -> bool:
+    """Blank the stored band of a raw-score exam's papers; True for such an exam.
+
+    Papers graded before the rule still carry one, and the learner's own pages
+    read it from the attempt once the seal is lifted. Runs while still sealed
+    and is safe to repeat."""
+    from services import mock_exam_service
+
+    try:
+        raw = mock_exam_service.exam_reports_raw_scores(
+            mock_exam_service.get_published_exam_by_id(sitting.get("mock_exam_id")), strict=True)
+    except Exception as exc:  # noqa: BLE001 — an unread paper must not publish a band
+        logger.exception("[mock-review] paper size check failed sitting=%s", sitting.get("id"))
+        raise ConflictError("Chưa kiểm được số câu của đề nên chưa công bố. Hãy thử lại sau.") from exc
+    if raw:
+        for col, table in (("listening_attempt_id", "listening_test_attempts"),
+                           ("reading_attempt_id", "reading_test_attempts")):
+            if sitting.get(col):
+                supabase_admin.table(table).update({"band_estimate": None}).eq(
+                    "id", str(sitting[col])).execute()
+    return raw
 
 
 def release_results(
@@ -1204,6 +1317,7 @@ def release_results(
     # Writing essays never regress reviewed→pending, so checking unconditionally
     # here + the status-guarded UPDATE below is race-free.
     review = get_review(review_id)
+    raw_exam_bands: dict = {}
     if review:
         # A VOIDED sitting must never publish. void_sitting() cancels the exam
         # but leaves the review row alone, so an admin holding an already-open
@@ -1236,23 +1350,50 @@ def release_results(
         has_writing_band = (review.get("final_bands") or {}).get("writing") is not None
         pending = _writing_pending_tasks(review["sitting_id"]) if has_writing_band else []
         if pending:
+            hint = ""
+            try:
+                details = _writing_pending_details(review["sitting_id"])
+                if any(item.get("can_skip") for item in details):
+                    hint = " Bài dưới số từ tối thiểu thì có thể bấm Bỏ qua chấm."
+            except Exception:  # noqa: BLE001 — advisory hint must never weaken the gate
+                logger.warning(
+                    "[mock-review] release skip hint read failed sitting=%s",
+                    review["sitting_id"],
+                    exc_info=True,
+                )
             raise ConflictError(
                 "Chưa thể công bố: bài Writing chưa được chấm & duyệt ("
                 + ", ".join(pending)
                 + "). Hãy chấm từng bài rồi bấm 'Lưu & duyệt' trước khi công bố."
+                + hint
             )
+        if (review.get("status") == "reviewed" and review.get("claimed_by") == str(admin_id)
+                and _clear_raw_exam_attempt_bands(_sitting)):
+            # Clean the stored row itself, not get_review's copy: that one keeps
+            # the bands when its own paper lookup fails, and may hide an
+            # unreviewed Writing draft that must stay on the row.
+            stored = supabase_admin.table("mock_exam_reviews").select(
+                "final_bands, ai_draft").eq("id", str(review_id)).limit(1).execute().data
+            if not stored:
+                raise NotFoundError(f"Review {review_id} not found")
+            clean = _without_lr_bands(stored[0])
+            raw_exam_bands = {k: clean.get(k) or {} for k in ("final_bands", "ai_draft")}
 
-    response = supabase_admin.table("mock_exam_reviews").update({
+    # The checks above ran on the review as it was read. One signed off only
+    # since then has not been checked, so it takes the refusal path below.
+    seen_status = (review or {}).get("status")
+    released_rows = supabase_admin.table("mock_exam_reviews").update({
         "status":          "released",
         "released_at":     _now_iso(),
         "released_by":     str(admin_id),
         "release_channel": channel,
         "delivered_at":    _now_iso(),
+        **raw_exam_bands,
     }).eq("id", str(review_id)).eq("claimed_by", str(admin_id)).eq(
         "status", "reviewed",
-    ).execute()
+    ).execute().data if seen_status == "reviewed" else []
 
-    if not response.data:
+    if not released_rows:
         existing = supabase_admin.table("mock_exam_reviews").select(
             "id, status, claimed_by, sitting_id, final_bands, released_at, released_by, release_channel, delivered_at",
         ).eq("id", str(review_id)).limit(1).execute()
@@ -1307,12 +1448,13 @@ def release_results(
                     review_id, cur["sitting_id"], admin_id, needs_unseal, needs_deliver,
                 )
                 return cur
+        refused_status = seen_status if cur["status"] == "reviewed" else cur["status"]
         raise ConflictError(
-            f"Review {review_id} is in status={cur['status']!r}; must be 'reviewed' "
+            f"Review {review_id} is in status={refused_status!r}; must be 'reviewed' "
             f"(final bands entered) before release."
         )
 
-    review = response.data[0]
+    review = released_rows[0]
     # Lift the seal on the sitting — scores become visible from here. The void
     # check above is a pre-read: a void committing after it (and after the
     # review flip, which void_sitting then leaves alone) must not be unsealed,
@@ -1629,7 +1771,7 @@ def get_review(review_id: UUID) -> Optional[dict]:
     ).limit(1).execute()
     if not response.data:
         return None
-    review = _strip_unreviewed_writing_drafts([response.data[0]])[0]
+    review = _strip_raw_exam_bands(_strip_unreviewed_writing_drafts([response.data[0]]))[0]
     review["band_mismatches"] = _band_mismatches(review)
     return review
 
@@ -1640,7 +1782,7 @@ def get_review_for_sitting(sitting_id: UUID) -> Optional[dict]:
     ).limit(1).execute()
     if not response.data:
         return None
-    review = _strip_unreviewed_writing_drafts([response.data[0]])[0]
+    review = _strip_raw_exam_bands(_strip_unreviewed_writing_drafts([response.data[0]]))[0]
     review["band_mismatches"] = _band_mismatches(review)
     return review
 
@@ -1807,7 +1949,7 @@ def get_queue(
         ).execute().data or []
         sitting_by_id.update({s["id"]: s for s in extra})
 
-    reviews = _strip_unreviewed_writing_drafts(reviews, sitting_by_id or None)
+    reviews = _strip_raw_exam_bands(_strip_unreviewed_writing_drafts(reviews, sitting_by_id or None))
     names = resolve_display_names(s.get("user_id") for s in sitting_by_id.values())
     for r in reviews:
         sitting = sitting_by_id.get(r["sitting_id"]) or {}
@@ -1929,7 +2071,7 @@ def _build_roster(
         try:
             if essay_ids:
                 essay_rows = supabase_admin.table("writing_essays").select(
-                    "id, status, grading_skipped_at",
+                    "id, status, grading_skipped_at, task_type, essay_text, word_count",
                 ).in_("id", essay_ids).execute().data or []
                 essay_by_id = {str(r["id"]): r for r in essay_rows if r.get("id") is not None}
             else:
@@ -1959,14 +2101,16 @@ def _build_roster(
             return _coerce_band(draft), False
         return None, False
 
-    def _lr(attempt: Optional[dict]) -> dict:
+    raw_exam = mock_exam_service.exam_reports_raw_scores(exam)
+
+    def _lr(attempt: Optional[dict], released: bool) -> dict:
         # max mirrors the review endpoints' own derivation (len grading_details).
         if not attempt:
             return {"score": None, "max": None, "band": None}
         return {
             "score": attempt.get("score"),
             "max":   len(attempt.get("grading_details") or []) or None,
-            "band":  attempt.get("band_estimate"),
+            "band":  None if raw_exam and not released else attempt.get("band_estimate"),
         }
 
     out = []
@@ -1986,7 +2130,7 @@ def _build_roster(
                     {"listening": _la.get("status"), "reading": _ra.get("status")},
                 ) is None
             )
-        _writing_pending: Optional[list[str]] = None
+        _writing_pending: Optional[list[dict]] = None
         if exam is not None and essay_by_id is not None:
             try:
                 _unf = _writing_unfinished_tasks(
@@ -1996,21 +2140,21 @@ def _build_roster(
                     essay_by_id=essay_by_id,
                     writing_labels=roster_labels,
                 )
-                _writing_pending = [*_unf["unreviewed"], *_unf["unpromoted"]]
+                _writing_pending = _unf["pending_items"]
             except Exception:  # noqa: BLE001 — fail-safe null keeps roster loading
                 logger.warning("[mock-review] roster writing pending check failed sitting=%s", s.get("id"), exc_info=True)
                 _writing_pending = None
         out.append({
             "sitting_id":     s["id"],
-            "band_mismatches": _band_mismatches(rv),
+            "band_mismatches": _band_mismatches(_without_lr_bands(rv) if raw_exam else rv),
             "writing_not_applicable": _marked,
             "writing_na_eligible":    _na_eligible,
             "writing_pending":        _writing_pending,
             "review_id":      rv.get("id"),
             "student_name":   names.get(s.get("user_id"), "—"),
             "sitting_status": s.get("status"),
-            "listening":      _lr(l_by_id.get(s.get("listening_attempt_id"))),
-            "reading":        _lr(r_by_id.get(s.get("reading_attempt_id"))),
+            "listening":      _lr(l_by_id.get(s.get("listening_attempt_id")), rv.get("status") == "released"),
+            "reading":        _lr(r_by_id.get(s.get("reading_attempt_id")), rv.get("status") == "released"),
             "writing": {
                 "task1_wc":       (ws.get("task1") or {}).get("word_count"),
                 "task2_wc":       (ws.get("task2") or {}).get("word_count"),

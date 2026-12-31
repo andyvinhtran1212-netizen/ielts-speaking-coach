@@ -27,19 +27,24 @@ type Options = {
   detailGate?: Promise<unknown>;
   admission?: boolean;
   receipt?: boolean;
+  /** Time ran out while the page was closed; the server still holds this draft. */
+  expiredDraft?: string;
 };
 
 let writes: string[];
+let submitted: string[];
 let reads: string[];
 let readsBeforeStart: string[];
 
 function open(query: string, options: Options = {}) {
-  writes = []; reads = []; readsBeforeStart = [];
+  writes = []; submitted = []; reads = []; readsBeforeStart = [];
   const timed = options.timed !== false;
   const row = { id: ID, status: 'pending', is_timed: timed, time_limit_minutes: timed ? 40 : null, started_at: null, writing_prompts: { id: 'p', task_type: 'task2', title: 'City parks', prompt_text: 'Write.' } };
   const full = { ...row, ...options.detail };
   const timer = { is_timed: timed, time_limit_minutes: row.time_limit_minutes, started_at: full.started_at, time_remaining_seconds: full.started_at ? 1800 : null, is_expired: false };
-  const running = { ...timer, started_at: STARTED, time_remaining_seconds: 2400 };
+  const over = options.expiredDraft !== undefined;
+  if (over) Object.assign(timer, { time_remaining_seconds: 0, is_expired: true });
+  const running = over ? timer : { ...timer, started_at: STARTED, time_remaining_seconds: 2400 };
   const get = async (path: string) => {
     reads.push(path);
     if (!starts()) readsBeforeStart.push(path);
@@ -49,20 +54,24 @@ function open(query: string, options: Options = {}) {
     if (path === PATH) {
       await options.detailGate;
       if (options.detailError) throw options.detailError;
-      return { assignment: full, draft: null, timer };
+      return { assignment: full, draft: over ? { draft_text: options.expiredDraft, updated_at: STARTED } : null, timer };
     }
     if (path === `${PATH}/entry`) return { assignment_id: ID, started: false, timer: { ...timer, status: 'pending', expires_at: null, auto_submitted: false }, kind: 'eligible' };
     if (path.startsWith(`${PATH}/submission`)) throw Object.assign(new Error('no receipt'), { status: 404 });
     return {};
   };
-  const post = async (path: string) => {
+  const post = async (path: string, body?: any) => {
     writes.push(path);
     if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
     if (path.endsWith('/start')) return { started: true, timer: running };
+    if (over && path === `${PATH}/submit`) {
+      submitted.push(body.essay_text);
+      return { assignment_id: ID, essay_id: 'e1', status: 'submitted' };
+    }
     throw new Error('stop here');
   };
   (window as any).api = { get: vi.fn(get), getWith: vi.fn(get), post: vi.fn(post), postWith: vi.fn(post), patch: vi.fn(async () => ({})), patchWith: vi.fn(async () => ({})) };
-  (window as any).WritingSubmitReceipt = { begin: vi.fn(), read: () => (options.receipt ? { account: auth.user.id, assignmentId: ID, requestId: 'r', essayText: 'x' } : null), list: () => [], remove: vi.fn(), normalizeAck: () => null };
+  (window as any).WritingSubmitReceipt = { begin: vi.fn((_account, _id, essayText) => ({ essayText, requestId: 'r-1' })), read: () => (options.receipt ? { account: auth.user.id, assignmentId: ID, requestId: 'r', essayText: 'x' } : null), list: () => [], remove: vi.fn(), normalizeAck: () => (over ? { isFlagged: false } : null) };
   (window as any).getSupabase = () => ({ auth: { getSession: async () => ({ data: { session: { user: auth.user, access_token: 'fixture' } } }) } });
   (window as any).__AVER_RUNTIME_CONFIG__ = { writingAdmissionEnabled: options.admission === true };
   window.history.replaceState({ kept: 1 }, '', '/writing/dashboard' + query);
@@ -99,7 +108,7 @@ describe.each([['old editor', false], ['exam room', true]])('%s', (_name, on) =>
     open(LINK);
     const box = await question();
     expect(box.textContent).toContain('City parks');
-    expect(box.textContent).toContain('Bạn có 40 phút để viết. Đồng hồ chạy ngay khi bạn bắt đầu và không dừng khi bạn đóng bài. Hết giờ, bài tự nộp.');
+    expect(box.textContent).toContain('Bạn có 40 phút để viết. Đồng hồ chạy ngay khi bạn bắt đầu và không dừng khi bạn đóng bài. Hết giờ, bài tự nộp nếu bạn vẫn đang mở trang. Nếu đã đóng, bạn hãy mở lại bài để nộp.');
     // Nothing is claimed, and neither editor is on the page yet.
     expect(writes).toEqual([]);
     expect(document.querySelector('[data-writing-exam-room-root]')).toBeNull();
@@ -131,6 +140,16 @@ describe.each([['old editor', false], ['exam room', true]])('%s', (_name, on) =>
     open(LINK, { detail: { started_at: STARTED, status: 'in_progress' } });
     await waitFor(() => expect(starts()).toBe(1));
     noQuestion();
+  });
+
+  // Item 1301: the question promises this for a page closed before time ran out.
+  it('time ran out while the page was closed: opening the assignment hands the draft in, once', async () => {
+    open(LINK, { detail: { started_at: STARTED, status: 'in_progress' }, expiredDraft: 'Parks give a city room to breathe.' });
+    await waitFor(() => expect(submitted).toEqual(['Parks give a city room to breathe.']));
+    noQuestion();
+    // Longer than the one-second countdown step, so a second hand-in would show.
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 2500); }); });
+    expect(submitted).toHaveLength(1);
   });
 
   it('an assignment without a time limit opens as before, with no extra read', async () => {
