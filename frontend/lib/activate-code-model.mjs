@@ -19,6 +19,7 @@ export const ACTIVATE_MESSAGES = Object.freeze({
   rateLimited: 'Bạn thử hơi nhiều lần. Đợi một lúc rồi thử lại',
   unavailable: 'Chưa kiểm tra được lượt kích hoạt. Mã CHƯA được sử dụng — vui lòng thử lại sau ít phút.',
   uncertain: 'Mã có thể đã mở. Xem ở trang Tài khoản trước khi thử lại',
+  promoteIncomplete: 'Mã đã được kích hoạt cho tài khoản này nhưng chưa cấp được quyền giảng viên — vui lòng liên hệ admin kèm mã tham chiếu.',
   alreadyHasCourse: 'Bạn đã có khoá này',
   alreadyUsedByYou: 'Bạn đã kích hoạt mã này rồi.',
   codeUnusable: 'Mã kích hoạt không dùng được. Bạn kiểm tra lại hoặc liên hệ admin.',
@@ -29,18 +30,22 @@ export const ACTIVATE_MESSAGES = Object.freeze({
 const record = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
 
 /**
- * Normalize an access-code input: uppercase, drop spaces/unicode dashes, and
- * insert hyphens (`XXXX-XXXX-XXXX`) ONLY when the stripped value is 12 chars.
- * Codes of other lengths (legacy 1..32 chars) keep their characters unchanged.
+ * Format an access-code input on blur/submit: uppercase, drop spaces/unicode
+ * dashes, and insert hyphens (`XXXX-XXXX-XXXX`) ONLY when the value is exactly
+ * 12 alphanumeric characters with no existing hyphen.
  */
 export function formatAccessCodeInput(value) {
   const normalized = normalizeAccessCode(value);
   if (!normalized) return '';
-  const stripped = normalized.replace(/-/g, '');
-  if (TWELVE_ALNUM_RE.test(stripped)) {
-    return `${stripped.slice(0, 4)}-${stripped.slice(4, 8)}-${stripped.slice(8, 12)}`;
+  if (!normalized.includes('-') && TWELVE_ALNUM_RE.test(normalized)) {
+    return `${normalized.slice(0, 4)}-${normalized.slice(4, 8)}-${normalized.slice(8, 12)}`;
   }
   return normalized;
+}
+
+/** Normalize while typing without inserting hyphens (preserves legacy >12-char and pre-hyphenated codes). */
+export function normalizeTypingAccessCode(value) {
+  return normalizeAccessCode(value);
 }
 
 /**
@@ -145,9 +150,7 @@ export function clearPendingActivateCode(storage) {
 export function activateNextDestination(profile, next = null) {
   if (profile?.isActive !== false) return null;
   const safe = sanitizeLearnerNext(next);
-  if (!safe) return null;
-  const path = new URL(safe, PROBE_ORIGIN).pathname.replace(/\/+$/, '');
-  return path === ACTIVATE_PATH ? ACTIVATE_PATH : null;
+  return safe === ACTIVATE_PATH ? ACTIVATE_PATH : null;
 }
 
 /**
@@ -168,8 +171,18 @@ export function parseActivateError(status, payload) {
   if (status === 429 || code === 'activate_rate_limited') {
     return { kind: 'rate_limited', code: code || 'activate_rate_limited', message: ACTIVATE_MESSAGES.rateLimited };
   }
-  if (status === 503 || code === 'activation_unavailable') {
-    return { kind: 'unavailable', code: code || 'activation_unavailable', message: ACTIVATE_MESSAGES.unavailable };
+  if (code === 'promote_incomplete') {
+    const ref = typeof structured?.ref === 'string' && structured.ref.trim()
+      ? structured.ref.trim()
+      : typeof structured?.support_id === 'string' && structured.support_id.trim()
+        ? structured.support_id.trim()
+        : null;
+    const baseMsg = serverMessage || ACTIVATE_MESSAGES.promoteIncomplete;
+    const message = ref && !baseMsg.includes(ref) ? `${baseMsg} (Mã hỗ trợ: ${ref})` : baseMsg;
+    return { kind: 'promote_incomplete', code, message };
+  }
+  if (code === 'activation_unavailable' || code === 'activation_conflict') {
+    return { kind: 'unavailable', code, message: ACTIVATE_MESSAGES.unavailable };
   }
   if (code === 'already_has_course') {
     return { kind: 'already_has_course', code, message: ACTIVATE_MESSAGES.alreadyHasCourse };

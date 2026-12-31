@@ -10,6 +10,7 @@ import {
   describeGrantRows,
   extractHashCode,
   formatAccessCodeInput,
+  normalizeTypingAccessCode,
   parseActivateError,
   postActivationDestination,
   savePendingActivateCode,
@@ -38,16 +39,22 @@ function memoryStorage({ throwOnGet = false, throwOnSet = false, throwOnRemove =
 }
 
 describe('activate-code-model', () => {
-  test('formatAccessCodeInput hyphenates 12-char alphanumeric codes and preserves legacy lengths', () => {
+  test('formatAccessCodeInput hyphenates 12-char codes without hyphens only; typing never injects hyphens', () => {
     assert.equal(formatAccessCodeInput('abcd efgh ijkl'), 'ABCD-EFGH-IJKL');
     assert.equal(formatAccessCodeInput('ab12\u2013cd34\u2212ef56'), 'AB12-CD34-EF56');
     assert.equal(formatAccessCodeInput('ab12-cd34-ef56'), 'AB12-CD34-EF56');
+    assert.equal(formatAccessCodeInput('class-2026-abc'), 'CLASS-2026-ABC');
     assert.equal(formatAccessCodeInput('class-2026-a'), 'CLASS-2026-A');
+    assert.equal(formatAccessCodeInput('legacycode12345'), 'LEGACYCODE12345');
     assert.equal(formatAccessCodeInput('abc123'), 'ABC123');
     assert.equal(formatAccessCodeInput('short-1'), 'SHORT-1');
     assert.equal(formatAccessCodeInput('A'.repeat(20)), 'A'.repeat(20));
     assert.equal(formatAccessCodeInput('   '), '');
     assert.equal(formatAccessCodeInput(null), '');
+
+    assert.equal(normalizeTypingAccessCode('abcd efgh ijkl'), 'ABCDEFGHIJKL');
+    assert.equal(normalizeTypingAccessCode('legacycode12345'), 'LEGACYCODE12345');
+    assert.equal(normalizeTypingAccessCode('class-2026-abc'), 'CLASS-2026-ABC');
   });
 
   test('validateActivateCode rejects empty, 6-digit login code, invalid chars, and >32 chars', () => {
@@ -124,8 +131,8 @@ describe('activate-code-model', () => {
 
   test('activateNextDestination matches only inactive accounts with exact /activate', () => {
     assert.equal(activateNextDestination({ isActive: false }, '/activate'), '/activate');
-    assert.equal(activateNextDestination({ isActive: false }, '/activate/'), '/activate');
-    assert.equal(activateNextDestination({ isActive: false }, '/activate?x=1'), '/activate');
+    assert.equal(activateNextDestination({ isActive: false }, '/activate/'), null);
+    assert.equal(activateNextDestination({ isActive: false }, '/activate?x=1'), null);
     assert.equal(activateNextDestination({ isActive: false }, '/activate/foo'), null);
     assert.equal(activateNextDestination({ isActive: false }, '/courses'), null);
     assert.equal(activateNextDestination({ isActive: true }, '/activate'), null);
@@ -142,6 +149,14 @@ describe('activate-code-model', () => {
     assert.doesNotMatch(r429.message, /phút|\d+/);
 
     assert.equal(parseActivateError(503, { detail: { error_code: 'activation_unavailable' } }).kind, 'unavailable');
+    assert.equal(parseActivateError(503, { detail: { error_code: 'activation_conflict' } }).kind, 'unavailable');
+    assert.equal(parseActivateError(503, { detail: { error_code: 'activation_incomplete' } }).kind, 'uncertain');
+    assert.equal(parseActivateError(503, null).kind, 'uncertain');
+    const promote = parseActivateError(503, {
+      detail: { error_code: 'promote_incomplete', ref: 'REQ-999', message: 'Mã đã được kích hoạt nhưng chưa cấp quyền.' },
+    });
+    assert.equal(promote.kind, 'promote_incomplete');
+    assert.match(promote.message, /REQ-999/);
     assert.equal(parseActivateError(409, { detail: { error_code: 'already_has_course', message: 'anything' } }).kind, 'already_has_course');
     assert.equal(parseActivateError(400, { detail: { error_code: 'already_used_by_you', message: 'different prose' } }).kind, 'already_used_by_you');
     assert.equal(parseActivateError(400, { detail: { error_code: 'code_unusable', message: 'Bạn đã kích hoạt mã này rồi.' } }).kind, 'code_unusable');

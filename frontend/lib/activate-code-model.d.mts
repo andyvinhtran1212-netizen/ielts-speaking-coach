@@ -9,6 +9,7 @@ export const ACTIVATE_MESSAGES: Readonly<{
   rateLimited: string;
   unavailable: string;
   uncertain: string;
+  promoteIncomplete: string;
   alreadyHasCourse: string;
   alreadyUsedByYou: string;
   codeUnusable: string;
@@ -24,6 +25,7 @@ export type ActivateErrorKind =
   | 'unauthorized'
   | 'rate_limited'
   | 'unavailable'
+  | 'promote_incomplete'
   | 'already_has_course'
   | 'already_used_by_you'
   | 'code_unusable'
@@ -59,6 +61,7 @@ export type DescribedGrants = {
 };
 
 export function formatAccessCodeInput(value: unknown): string;
+export function normalizeTypingAccessCode(value: unknown): string;
 export function validateActivateCode(value: unknown): ActivateValidationResult;
 export function extractHashCode(hash: string | null | undefined): string | null;
 export function stripCodeFromHash(hash: string | null | undefined): string;

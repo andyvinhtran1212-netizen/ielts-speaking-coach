@@ -18,6 +18,7 @@ import {
   describeGrantRows,
   extractHashCode,
   formatAccessCodeInput,
+  normalizeTypingAccessCode,
   parseActivateError,
   postActivationDestination,
   savePendingActivateCode,
@@ -154,7 +155,7 @@ async function postAuthJson(
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ access_code: code }),
   });
   let payload: unknown = null;
   try { payload = await res.json(); } catch { payload = null; }
@@ -170,10 +171,12 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
   const [code, setCode] = useState('');
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState>(null);
+  const [refreshRetry, setRefreshRetry] = useState(false);
   const [done, setDone] = useState<DoneState | null>(null);
   const [busy, setBusy] = useState<'idle' | 'preview' | 'confirm' | 'refresh' | 'signout'>('idle');
 
   const clientRef = useRef<SupabaseClient | null>(null);
+  const pendingRefreshRef = useRef<{ message: string } | null>(null);
   const initReadRef = useRef(false);
   const inFlightRef = useRef(false);
   const reqSeqRef = useRef(0);
@@ -241,11 +244,21 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
   }, []);
 
   const completeAfterActivation = useCallback(async (token: string, message: string, seq: number) => {
+    // Clear preview immediately so the confirm button can never be clicked again
+    // even if refreshing /auth/me fails.
+    setPreview(null);
+    pendingRefreshRef.current = { message };
+    setRefreshRetry(false);
     setBusy('refresh');
     let destination = '/course';
     try {
       const me = await fetchFreshMe(token);
       if (disposedRef.current || seq !== reqSeqRef.current) return;
+      if (me.status === 401) {
+        pendingRefreshRef.current = null;
+        redirectToLogin('');
+        return;
+      }
       if (me.status === 200) {
         const profile = normalizeLoginProfile(me.payload);
         if (profile?.id && profile.isActive) {
@@ -253,9 +266,10 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
         }
         destination = postActivationDestination(profile);
       } else {
+        setRefreshRetry(true);
         setFeedback({
           kind: 'warning',
-          text: 'Mã đã mở khoá, nhưng chưa làm mới được hồ sơ. Bạn tải lại trang rồi vào khoá học nhé.',
+          text: 'Mã đã mở khoá, nhưng chưa làm mới được hồ sơ. Bạn thử lại làm mới hoặc vào trang Tài khoản.',
           action: { label: 'Vào Tài khoản', href: '/account' },
         });
         setDone(null);
@@ -263,22 +277,44 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
       }
     } catch {
       if (disposedRef.current || seq !== reqSeqRef.current) return;
+      setRefreshRetry(true);
       setFeedback({
         kind: 'warning',
-        text: 'Mã đã mở khoá, nhưng chưa làm mới được hồ sơ. Bạn tải lại trang rồi vào khoá học nhé.',
+        text: 'Mã đã mở khoá, nhưng chưa làm mới được hồ sơ. Bạn thử lại làm mới hoặc vào trang Tài khoản.',
         action: { label: 'Vào Tài khoản', href: '/account' },
       });
       return;
     }
     if (disposedRef.current || seq !== reqSeqRef.current) return;
-    setPreview(null);
+    pendingRefreshRef.current = null;
+    setRefreshRetry(false);
     setFeedback(null);
     setDone({
       message,
       href: destination,
       label: destination === '/course' ? 'Vào khoá học' : 'Đi tiếp',
     });
-  }, []);
+  }, [redirectToLogin]);
+
+  const handleRetryRefresh = async () => {
+    if (inFlightRef.current || !pendingRefreshRef.current) return;
+    inFlightRef.current = true;
+    const seq = ++reqSeqRef.current;
+    const { message } = pendingRefreshRef.current;
+    try {
+      const { token } = await readAccessToken(clientRef.current);
+      if (disposedRef.current || seq !== reqSeqRef.current) return;
+      if (!token) {
+        pendingRefreshRef.current = null;
+        redirectToLogin('');
+        return;
+      }
+      await completeAfterActivation(token, message, seq);
+    } finally {
+      inFlightRef.current = false;
+      if (!disposedRef.current && seq === reqSeqRef.current) setBusy('idle');
+    }
+  };
 
   const handleCodeChange = (raw: string) => {
     reqSeqRef.current += 1;
@@ -286,11 +322,17 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
       inFlightRef.current = false;
       setBusy('idle');
     }
-    const formatted = formatAccessCodeInput(raw);
-    setCode(formatted);
+    setCode(normalizeTypingAccessCode(raw));
     setPreview(null);
     setFeedback(null);
+    setRefreshRetry(false);
     setDone(null);
+  };
+
+  const handleCodeBlur = () => {
+    if (!code) return;
+    const formatted = formatAccessCodeInput(code);
+    if (formatted !== code) setCode(formatted);
   };
 
   const applyParsedError = useCallback((parsed: ReturnType<typeof parseActivateError>, typedCode: string) => {
@@ -474,6 +516,15 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
         await completeAfterActivation(token, ACTIVATE_MESSAGES.alreadyUsedByYou, seq);
         return;
       }
+      if (parsed.kind === 'promote_incomplete') {
+        setPreview(null);
+        setFeedback({
+          kind: 'warning',
+          text: parsed.message,
+          action: { label: 'Xem trang Tài khoản', href: '/account' },
+        });
+        return;
+      }
       if (parsed.kind === 'already_has_course' || parsed.kind === 'rate_limited' || parsed.kind === 'unavailable') {
         applyParsedError(parsed, targetCode);
         return;
@@ -574,6 +625,7 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
               aria-invalid={feedback?.kind === 'error' ? true : undefined}
               disabled={busy === 'confirm' || busy === 'refresh' || busy === 'signout'}
               onChange={(e) => handleCodeChange(e.target.value)}
+              onBlur={handleCodeBlur}
             />
             <p id={hintId} className={styles.hint}>
               Dán mã có hoặc không có dấu gạch ngang. Chữ sẽ tự viết hoa.
@@ -599,11 +651,23 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
               <p className={feedback.kind === 'error' ? styles.messageError : styles.messageNote}>
                 {feedback.text}
               </p>
-              {feedback.action ? (
+              {feedback.action || refreshRetry ? (
                 <div className={styles.actions}>
-                  <a className={styles.secondaryBtn} href={feedback.action.href}>
-                    {feedback.action.label}
-                  </a>
+                  {refreshRetry ? (
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      disabled={busy !== 'idle'}
+                      onClick={() => void handleRetryRefresh()}
+                    >
+                      {busy === 'refresh' ? 'Đang làm mới…' : 'Thử lại làm mới hồ sơ'}
+                    </button>
+                  ) : null}
+                  {feedback.action ? (
+                    <a className={styles.secondaryBtn} href={feedback.action.href}>
+                      {feedback.action.label}
+                    </a>
+                  ) : null}
                 </div>
               ) : null}
             </div>
