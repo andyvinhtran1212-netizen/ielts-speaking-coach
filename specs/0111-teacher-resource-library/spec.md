@@ -1,14 +1,14 @@
 ---
 id: TEACHERKIT-0111
 title: Kho học liệu cho giáo viên — tệp riêng tư, quyền xem riêng, trang đăng và sổ tải
-status: draft
+status: approved
 risk: high
 owner: product
 ---
 
 # Feature specification
 
-Mục 1441 (migration 546), 1442 (máy chủ), 1443 (giao diện). Nguồn: Andy 31/12/2026, "em cứ làm demo trước đi và sẵn sàng hạ tầng nhé" và "demo nội dung thôi, còn nội dung cụ thể về slide... anh sẽ đưa sau khi ready". Hai câu này duyệt hướng và việc chuẩn bị; chưa duyệt migration, bucket hay cờ ở môi trường nào.
+Mục 1441 (migration 546), 1442 (máy chủ), 1443 (giao diện). Nguồn: Andy 31/12/2026, "em cứ làm demo trước đi và sẵn sàng hạ tầng nhé" và "demo nội dung thôi, còn nội dung cụ thể về slide... anh sẽ đưa sau khi ready". Andy duyệt spec này 31/12/2026: "duyệt spec 0111 (kho học liệu cho giáo viên): viết mã trên nhánh, mặc định tắt, mở PR sau bản 6/1; chưa chạy migration, chưa tạo kho tệp, chưa bật ở đâu". Migration, bucket và cờ ở mỗi môi trường còn cần dòng riêng.
 
 ## Problem
 
