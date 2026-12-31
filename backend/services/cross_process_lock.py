@@ -83,13 +83,31 @@ def _schedule_close_if_finished(task: asyncio.Task[Any]) -> None:
 
 async def _connect_within(engine: Any, timeout: float) -> Any:
     """Acquire a connection within ``timeout`` seconds without leaking late results."""
-    connect_task = asyncio.create_task(engine.connect())
+
+    async def _connect() -> Any:
+        # ``AsyncEngine.connect()`` is awaitable but not a coroutine, so
+        # ``create_task`` refuses it directly.
+        return await engine.connect()
+
+    connect_task = asyncio.create_task(_connect())
     try:
         return await asyncio.wait_for(asyncio.shield(connect_task), timeout=timeout)
     except (asyncio.TimeoutError, TimeoutError, asyncio.CancelledError):
         connect_task.cancel()
         connect_task.add_done_callback(_schedule_close_if_finished)
         raise
+
+
+async def _begin_and_lock(conn: Any, key: str, deadline: float) -> None:
+    await conn.begin()
+    lock_ms = max(1, int(_remaining(deadline) * 1000))
+    await conn.execute(text(f"SET LOCAL lock_timeout = '{lock_ms}ms'"))
+    await conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
+def _busy(message: str) -> HTTPException:
+    # main.py replaces a plain-text 5xx detail; only ``error_code`` dicts reach the admin.
+    return HTTPException(503, detail={"error_code": "shared_lock_busy", "message": message})
 
 
 @asynccontextmanager
@@ -114,7 +132,7 @@ async def acquire_shared_lock(
     except Exception as exc:  # noqa: BLE001
         logger.warning("[cross_process_lock] engine init failed key=%s: %r", key, exc)
         if required:
-            raise HTTPException(503, detail=busy_message) from None
+            raise _busy(busy_message) from None
         yield False
         return
 
@@ -129,31 +147,19 @@ async def acquire_shared_lock(
     except Exception as exc:  # noqa: BLE001
         logger.warning("[cross_process_lock] connect failed key=%s: %r", key, exc)
         if required:
-            raise HTTPException(503, detail=busy_message) from None
+            raise _busy(busy_message) from None
         yield False
         return
 
     acquired = False
     try:
         try:
-            await asyncio.wait_for(conn.begin(), timeout=_remaining(deadline))
-            lock_ms = max(1, int(_remaining(deadline) * 1000))
-            await asyncio.wait_for(
-                conn.execute(text(f"SET LOCAL lock_timeout = '{lock_ms}ms'")),
-                timeout=_remaining(deadline),
-            )
-            await asyncio.wait_for(
-                conn.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-                    {"key": key},
-                ),
-                timeout=_remaining(deadline),
-            )
+            await asyncio.wait_for(_begin_and_lock(conn, key, deadline), timeout=_remaining(deadline))
             acquired = True
         except Exception as exc:  # noqa: BLE001
             logger.warning("[cross_process_lock] lock failed key=%s: %r", key, exc)
             if required:
-                raise HTTPException(503, detail=busy_message) from None
+                raise _busy(busy_message) from None
         yield acquired
     finally:
         try:

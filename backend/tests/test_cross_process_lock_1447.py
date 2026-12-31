@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import yaml
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from routers import admin_exams
 from routers import grammar_diagnostic as diagnostic
@@ -25,7 +25,9 @@ from services import cross_process_lock
 
 
 BUSY_MSG = "Đang có lượt nhập đề khác. Đợi một chút rồi nhập lại."
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+BACKEND_DIR = os.path.dirname(TESTS_DIR)
+CHILD_PATH = os.pathsep.join((BACKEND_DIR, TESTS_DIR))
 
 
 class _FakeConn:
@@ -56,6 +58,14 @@ class _FakeConn:
         self.closed = True
 
 
+class _Awaitable:
+    def __init__(self, factory):
+        self._factory = factory
+
+    def __await__(self):
+        return self._factory().__await__()
+
+
 class _FakeEngine:
     def __init__(
         self,
@@ -75,7 +85,11 @@ class _FakeEngine:
         self.conns: list[_FakeConn] = []
         self.cancelled_connects = 0
 
-    async def connect(self):
+    def connect(self):
+        # Like SQLAlchemy's ``AsyncEngine.connect()``: awaitable, not a coroutine.
+        return _Awaitable(self._connect)
+
+    async def _connect(self):
         self.connect_calls += 1
         if self.connect_delay:
             try:
@@ -172,7 +186,7 @@ def test_admin_import_lock_unavailable_returns_503_with_zero_writes(admin_app, m
 
     resp = asyncio.run(scenario())
     assert resp.status_code == 503
-    assert resp.json()["detail"] == BUSY_MSG
+    assert resp.json()["detail"] == {"error_code": "shared_lock_busy", "message": BUSY_MSG}
     assert writes == []
     assert engine.connect_calls == 1
     assert engine.conns[0].closed is True
@@ -245,7 +259,7 @@ def test_broken_connection_admin_503_and_learner_proceeds_with_log(
         admin_resp, learner_resp = asyncio.run(scenario())
 
     assert admin_resp.status_code == 503
-    assert admin_resp.json()["detail"] == BUSY_MSG
+    assert admin_resp.json()["detail"] == {"error_code": "shared_lock_busy", "message": BUSY_MSG}
     assert writes == []
     assert learner_resp["id"] == "session-1447"
     assert len(learner_env) == 1
@@ -389,12 +403,23 @@ def _pg_url() -> str:
     return url
 
 
+def _start_together(*procs):
+    """Release every child only after all have finished importing, then collect output."""
+    for proc in procs:
+        line = proc.stdout.readline().strip()
+        assert line == "READY", proc.stderr.read()
+    for proc in procs:
+        proc.stdin.write("go\n")
+        proc.stdin.flush()
+    return [proc.communicate(timeout=20) for proc in procs]
+
+
 def test_pg_two_admin_imports_keep_single_version():
     url = _pg_url()
     script = r"""
-import asyncio, json, os, sys
+import asyncio, json, os, sys, time
 from types import SimpleNamespace
-import psycopg2
+import sync_pg
 from services import cross_process_lock, exam_service
 from routers import admin_exams
 
@@ -405,8 +430,7 @@ cross_process_lock.settings.DATABASE_URL = url
 
 class _PGDB:
     def __init__(self):
-        self.conn = psycopg2.connect(url)
-        self.conn.autocommit = True
+        self.conn = sync_pg.connect(url)
     def table(self, name):
         return _PGTable(self.conn, schema, name)
 
@@ -448,6 +472,7 @@ class _PGTable:
                 return SimpleNamespace(data=[{"id": row[0]}] if row else [])
             if self.name == "exam_questions" and self.op == "delete":
                 cur.execute(f'DELETE FROM "{self.schema}".exam_questions WHERE test_id = %s', (self.filters["test_id"],))
+                time.sleep(0.5)  # wide enough for the other process to interleave without the lock
                 return SimpleNamespace(data=[])
             if self.name == "exam_questions" and self.op == "insert":
                 for r in self.payload:
@@ -460,14 +485,15 @@ class _PGTable:
 
 exam_service.supabase_admin = _PGDB()
 md = f"---\nexam_source: toeic_rc\ncode: LOCK-PG\ntitle: {revision}\nquestions:\n  - q_num: 1\n    prompt: Q-{revision}\n    answer: A\n    options:\n      - {{label: A, text: one}}\n      - {{label: B, text: two}}\n---\n"
+print("READY", flush=True)
+sys.stdin.readline()
 res = asyncio.run(admin_exams._commit_import(md))
 print(json.dumps(res))
 """
-    import psycopg2
+    import sync_pg
 
     schema = f"cpl_1447_{os.getpid()}_{int(time.time() * 1000)}"
-    conn = psycopg2.connect(url)
-    conn.autocommit = True
+    conn = sync_pg.connect(url)
     try:
         with conn.cursor() as cur:
             cur.execute(f'CREATE SCHEMA "{schema}"')
@@ -477,11 +503,10 @@ print(json.dumps(res))
             cur.execute(
                 f'CREATE TABLE "{schema}".exam_questions (id SERIAL PRIMARY KEY, test_id INT NOT NULL, q_num INT NOT NULL, prompt TEXT NOT NULL)'
             )
-        env = {**os.environ, "TEST_PG_URL": url, "LOCK_TEST_SCHEMA": schema, "PYTHONPATH": BACKEND_DIR}
-        p1 = subprocess.Popen([sys.executable, "-c", script], env={**env, "LOCK_TEST_REV": "REV-A"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        p2 = subprocess.Popen([sys.executable, "-c", script], env={**env, "LOCK_TEST_REV": "REV-B"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        o1, e1 = p1.communicate(timeout=20)
-        o2, e2 = p2.communicate(timeout=20)
+        env = {**os.environ, "TEST_PG_URL": url, "LOCK_TEST_SCHEMA": schema, "PYTHONPATH": CHILD_PATH}
+        p1 = subprocess.Popen([sys.executable, "-c", script], env={**env, "LOCK_TEST_REV": "REV-A"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p2 = subprocess.Popen([sys.executable, "-c", script], env={**env, "LOCK_TEST_REV": "REV-B"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        (o1, e1), (o2, e2) = _start_together(p1, p2)
         assert p1.returncode == 0, e1
         assert p2.returncode == 0, e2
         assert json.loads(o1)["committed"] is True
@@ -496,15 +521,14 @@ print(json.dumps(res))
     finally:
         with conn.cursor() as cur:
             cur.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
-        conn.close()
 
 
 def test_pg_two_learner_diagnostic_opens_return_same_session():
     url = _pg_url()
     script = r"""
-import asyncio, json, os
+import asyncio, json, os, sys, time
 from types import SimpleNamespace
-import psycopg2
+import sync_pg
 from routers import grammar_diagnostic as diagnostic
 from services import cross_process_lock, grammar_diagnostic_service as service
 
@@ -522,8 +546,7 @@ diagnostic.get_supabase_user = _fake_user
 
 class _PGDB:
     def __init__(self):
-        self.conn = psycopg2.connect(url)
-        self.conn.autocommit = True
+        self.conn = sync_pg.connect(url)
     def table(self, name):
         return _PGQuery(self.conn, schema)
 
@@ -562,6 +585,7 @@ class _PGQuery:
                     (uid, self.max_rows),
                 )
                 r = cur.fetchone()
+                time.sleep(0.5)  # wide enough for the other process to interleave without the lock
             if not r:
                 return SimpleNamespace(data=[])
             return SimpleNamespace(data=[{
@@ -571,14 +595,15 @@ class _PGQuery:
             }])
 
 service.supabase_admin = _PGDB()
+print("READY", flush=True)
+sys.stdin.readline()
 resp = asyncio.run(diagnostic.create_session(diagnostic.SessionCreate(), authorization="tok"))
 print(json.dumps(resp))
 """
-    import psycopg2
+    import sync_pg
 
     schema = f"cpl_diag_{os.getpid()}_{int(time.time() * 1000)}"
-    conn = psycopg2.connect(url)
-    conn.autocommit = True
+    conn = sync_pg.connect(url)
     try:
         with conn.cursor() as cur:
             cur.execute(f'CREATE SCHEMA "{schema}"')
@@ -595,11 +620,10 @@ print(json.dumps(resp))
                     objective_limit INT NOT NULL
                 )'''
             )
-        env = {**os.environ, "TEST_PG_URL": url, "LOCK_TEST_SCHEMA": schema, "PYTHONPATH": BACKEND_DIR}
-        p1 = subprocess.Popen([sys.executable, "-c", script], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        p2 = subprocess.Popen([sys.executable, "-c", script], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        o1, e1 = p1.communicate(timeout=20)
-        o2, e2 = p2.communicate(timeout=20)
+        env = {**os.environ, "TEST_PG_URL": url, "LOCK_TEST_SCHEMA": schema, "PYTHONPATH": CHILD_PATH}
+        p1 = subprocess.Popen([sys.executable, "-c", script], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p2 = subprocess.Popen([sys.executable, "-c", script], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        (o1, e1), (o2, e2) = _start_together(p1, p2)
         assert p1.returncode == 0, e1
         assert p2.returncode == 0, e2
         s1 = json.loads(o1)["id"]
@@ -611,7 +635,39 @@ print(json.dumps(resp))
     finally:
         with conn.cursor() as cur:
             cur.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
-        conn.close()
+
+
+def test_pg_held_lock_refuses_admin_and_lets_learner_pass_within_limits(monkeypatch):
+    url = _pg_url()
+    monkeypatch.setattr(cross_process_lock.settings, "DATABASE_URL", url)
+    monkeypatch.setattr(cross_process_lock, "ADMIN_LOCK_TIMEOUT_SECONDS", 1.0)
+    monkeypatch.setattr(cross_process_lock, "LEARNER_LOCK_TIMEOUT_SECONDS", 0.5)
+    uid = "00000000-0000-0000-0000-000000001447"
+
+    async def scenario():
+        async with cross_process_lock.exam_import_lock() as first:
+            assert first is True
+            t0 = time.monotonic()
+            with pytest.raises(HTTPException) as refused:
+                async with cross_process_lock.exam_import_lock():
+                    raise AssertionError("second import must not enter")
+            admin_wait = time.monotonic() - t0
+        async with cross_process_lock.learner_diagnostic_open_lock(uid) as mine:
+            assert mine is True
+            t0 = time.monotonic()
+            async with cross_process_lock.learner_diagnostic_open_lock(uid) as second:
+                learner_wait = time.monotonic() - t0
+        async with cross_process_lock.exam_import_lock() as again:
+            assert again is True
+        await cross_process_lock.get_engine().dispose()
+        return refused.value, admin_wait, second, learner_wait
+
+    exc, admin_wait, second, learner_wait = asyncio.run(scenario())
+    assert exc.status_code == 503
+    assert exc.detail["message"] == BUSY_MSG
+    assert 0.8 <= admin_wait <= 2.0
+    assert second is False
+    assert 0.3 <= learner_wait <= 1.5
 
 
 def test_pg_killed_holder_allows_other_process_to_proceed():
@@ -636,7 +692,7 @@ async def main():
         print("ACQUIRED", flush=True)
 asyncio.run(main())
 """
-    env = {**os.environ, "TEST_PG_URL": url, "PYTHONPATH": BACKEND_DIR}
+    env = {**os.environ, "TEST_PG_URL": url, "PYTHONPATH": CHILD_PATH}
     holder = subprocess.Popen([sys.executable, "-c", holder_script], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         line = holder.stdout.readline().strip()
