@@ -23654,6 +23654,18 @@ export interface components {
             attachments?: components["schemas"]["Attachment"][] | null;
             /** Is Published */
             is_published?: boolean | null;
+            /**
+             * Expected Body Md
+             * @description Mục 1260: bản body_md lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_body_md?: string | null;
+            /**
+             * Expected Attachments
+             * @description Mục 1260: bản attachments lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_attachments?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /** LessonState */
         LessonState: {
