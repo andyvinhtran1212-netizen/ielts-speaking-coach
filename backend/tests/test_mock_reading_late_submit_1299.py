@@ -12,6 +12,7 @@ import pytest
 from fastapi import HTTPException
 
 import test_reading_reimport_gap as gap
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 from routers import reading_student as rs
 from services import active_player_lifecycle
 
