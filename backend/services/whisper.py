@@ -28,31 +28,105 @@ Test:
     "
 """
 
+from dataclasses import dataclass
+import asyncio
 import io
 import logging
 import math
 import os
 import subprocess
 import tempfile
+import time
 import uuid
 
 import httpx
-from openai import AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 
 from config import settings
+from services.io_threads import run_cpu_heavy
 from services.model_retirement import ModelRetiredError, guard_model
 
 logger = logging.getLogger(__name__)
 
 
-def _guard_stt_model(model: str) -> None:
+class UnknownSTTModelError(ValueError):
+    """Raised when an STT model is not present in ``STT_CAPABILITIES``."""
+
+
+@dataclass(frozen=True)
+class STTCapability:
+    response_format: str
+    language_param: str  # "language" (str) | "languages" (list[str])
+    supports_prompt: bool
+    supports_timestamp_granularities: bool
+    supports_segments: bool
+    supports_include_logprobs: bool
+    note: str
+
+
+# Canonical per-model STT capability table (AUDIODEPR-0051 / Mục 998 · D-1282).
+# Keep `include` (logprobs) disabled for `gpt-transcribe` until live probe T001
+# resolves the mismatch between the OpenAI docs and SDK docstring.
+STT_CAPABILITIES: dict[str, STTCapability] = {
+    "whisper-1": STTCapability(
+        response_format="verbose_json",
+        language_param="language",
+        supports_prompt=True,
+        supports_timestamp_granularities=True,
+        supports_segments=True,
+        supports_include_logprobs=False,
+        note="đã kiểm trên production",
+    ),
+    "gpt-transcribe": STTCapability(
+        response_format="json",
+        language_param="languages",
+        supports_prompt=True,
+        supports_timestamp_granularities=False,
+        supports_segments=False,
+        supports_include_logprobs=False,
+        note="theo tài liệu, chưa thăm dò (T001)",
+    ),
+    "gpt-4o-transcribe": STTCapability(
+        response_format="json",
+        language_param="language",
+        supports_prompt=True,
+        supports_timestamp_granularities=False,
+        supports_segments=False,
+        supports_include_logprobs=False,
+        note="theo tài liệu, chưa thăm dò",
+    ),
+    "gpt-4o-mini-transcribe": STTCapability(
+        response_format="json",
+        language_param="language",
+        supports_prompt=True,
+        supports_timestamp_granularities=False,
+        supports_segments=False,
+        supports_include_logprobs=False,
+        note="theo tài liệu, chưa thăm dò",
+    ),
+}
+
+
+def _capability_for(model: str) -> STTCapability | None:
+    return STT_CAPABILITIES.get((model or "").strip().lower())
+
+
+def _guard_stt_model(model: str) -> STTCapability:
     try:
         guard_model(model)
     except ModelRetiredError:
         logger.error("[stt] config_invalid model=%s", model)
         raise
+    cap = _capability_for(model)
+    if cap is None:
+        logger.error("[stt] config_invalid model=%s", model)
+        raise UnknownSTTModelError(f"Unsupported STT model: {model}")
+    return cap
+
 
 _STT_TIMEOUT_SECONDS = 120.0
+_STT_PRIMARY_TIMEOUT_WITH_FALLBACK_SECONDS = 60.0
+_invalid_fallback_logged: set[tuple[str, str]] = set()
 
 
 def _stt_model() -> str:
@@ -60,46 +134,342 @@ def _stt_model() -> str:
     return (getattr(settings, "WHISPER_STT_MODEL", "") or "whisper-1").strip()
 
 
-def _response_format_for(model: str) -> str:
-    """Choose the richest supported transcription response contract.
+def _fallback_stt_model() -> str:
+    """Optional single-shot fallback STT model (default empty = disabled)."""
+    return (getattr(settings, "STT_FALLBACK_MODEL", "") or "").strip()
 
-    ``gpt-transcribe`` supports verbose JSON; the old prefix check incorrectly
-    downgraded every non-Whisper model to plain JSON. OpenAI documents explicit
-    word/segment ``timestamp_granularities`` only for ``whisper-1``, so the A/B
-    gate must still verify segment/confidence parity before promotion.
+
+def _error_code_for_stt(exc: Exception) -> str:
+    if isinstance(exc, APIStatusError):
+        return f"http_{exc.status_code}"
+    if isinstance(exc, (APITimeoutError, TimeoutError, asyncio.TimeoutError)):
+        return "timeout"
+    if isinstance(exc, APIConnectionError):
+        return "connection_error"
+    return type(exc).__name__
+
+
+def _should_fallback_stt(exc: Exception) -> bool:
+    """Fallback once on transient 5xx / timeout / connection errors; never on 4xx or config errors."""
+    if isinstance(exc, (ModelRetiredError, UnknownSTTModelError, ValueError)):
+        return False
+    if isinstance(exc, APIStatusError):
+        return exc.status_code >= 500
+    return isinstance(exc, (APITimeoutError, APIConnectionError, TimeoutError, asyncio.TimeoutError))
+
+
+_word_timestamps_warned = False
+
+
+def _warn_word_timestamps_ignored_once(model: str) -> None:
+    """FR-005: one warning per process when the word-timestamp flag cannot apply."""
+    global _word_timestamps_warned
+    if _word_timestamps_warned:
+        return
+    _word_timestamps_warned = True
+    logger.warning("[stt] word_timestamps_ignored model=%s", model)
+
+
+async def _create_with_budget(
+    client,
+    req_kwargs: dict,
+    *,
+    use_fallback_budget: bool,
+    deadline_mono: float,
+):
+    if not use_fallback_budget:
+        return await client.audio.transcriptions.create(**req_kwargs)
+    remaining = deadline_mono - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("STT fallback deadline exhausted")
+    call_client = (
+        client.with_options(max_retries=0, timeout=remaining)
+        if hasattr(client, "with_options")
+        else client
+    )
+    return await asyncio.wait_for(
+        call_client.audio.transcriptions.create(**req_kwargs),
+        timeout=remaining,
+    )
+
+
+def _resolve_usable_fallback(primary_model: str) -> tuple[str, STTCapability] | None:
+    """Return ``(model, cap)`` only when ``STT_FALLBACK_MODEL`` is genuinely usable.
+
+    Must be non-empty, different from ``primary_model``, registered in
+    ``STT_CAPABILITIES``, and not retired. When configured but unusable, logs
+    ``[stt] fallback_config_invalid`` once so primary keeps the full 120 s budget.
     """
-    verbose_json_models = {"whisper-1", "gpt-transcribe"}
-    return "verbose_json" if model.lower() in verbose_json_models else "json"
+    fallback_model = _fallback_stt_model()
+    if not fallback_model:
+        return None
+    if fallback_model == primary_model:
+        reason = "same_as_primary"
+    else:
+        try:
+            return fallback_model, _guard_stt_model(fallback_model)
+        except Exception as exc:
+            reason = str(exc)
+    key = (primary_model, fallback_model)
+    if key not in _invalid_fallback_logged:
+        _invalid_fallback_logged.add(key)
+        logger.error(
+            "[stt] fallback_config_invalid primary=%s fallback=%s reason=%s",
+            primary_model, fallback_model, reason,
+        )
+    return None
 
 
-def _probe_duration_seconds(*, audio_bytes: bytes | None = None, path: str | None = None) -> float:
+async def _run_stt_with_fallback(
+    client,
+    primary_model: str,
+    primary_cap: STTCapability,
+    file_factory,
+    *,
+    want_words: bool,
+    probe_duration_fn,
+) -> tuple[str, STTCapability, object, bool, float, list[dict]]:
+    """Run primary STT, falling back at most once to ``STT_FALLBACK_MODEL``.
+
+    When ``STT_FALLBACK_MODEL`` is set and genuinely usable, primary runs with a
+    60 s budget (``_STT_PRIMARY_TIMEOUT_WITH_FALLBACK_SECONDS``) while both
+    attempts share a single 120 s total wall-clock deadline (``_STT_TIMEOUT_SECONDS``)
+    with ``max_retries=0``. If the configured fallback is unknown, retired, or
+    equal to primary, a config error is logged once and primary keeps 120 s.
+    Failed attempts are recorded with ``audio_seconds=0.0`` and ``status="error"``
+    (never double-billed).
+    """
+    fallback_model = _fallback_stt_model()
+    use_fallback_budget = bool(fallback_model)
+    usable_fallback = _resolve_usable_fallback(primary_model) if use_fallback_budget else None
+    start_mono = time.monotonic()
+    total_deadline_mono = start_mono + _STT_TIMEOUT_SECONDS
+    primary_deadline_mono = (
+        min(total_deadline_mono, start_mono + _STT_PRIMARY_TIMEOUT_WITH_FALLBACK_SECONDS)
+        if usable_fallback is not None
+        else total_deadline_mono
+    )
+    attempts: list[dict] = []
+
+    async def _invoke(model: str, cap: STTCapability, deadline_mono: float):
+        use_words = want_words and cap.supports_timestamp_granularities
+        if want_words and not use_words:
+            _warn_word_timestamps_ignored_once(model)
+        kwargs = _build_transcription_kwargs(model, file_factory(), want_words=use_words)
+        started = time.monotonic()
+        try:
+            resp = await _create_with_budget(
+                client,
+                kwargs,
+                use_fallback_budget=use_fallback_budget,
+                deadline_mono=deadline_mono,
+            )
+        except Exception as exc:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            attempts.append({
+                "model": model,
+                "status": "error",
+                "error_code": _error_code_for_stt(exc),
+                "latency_ms": elapsed_ms,
+                "audio_seconds": 0.0,
+            })
+            raise
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        dur: float = getattr(resp, "duration", 0.0) or 0.0
+        if dur <= 0:
+            # ffprobe is a blocking subprocess: keep it off the event loop.
+            dur = await run_cpu_heavy(probe_duration_fn, model)
+        dur_rounded = round(dur, 2)
+        attempts.append({
+            "model": model,
+            "status": "success",
+            "error_code": None,
+            "latency_ms": elapsed_ms,
+            "audio_seconds": dur_rounded,
+        })
+        return resp, use_words, dur_rounded
+
+    try:
+        resp, used_words, dur = await _invoke(primary_model, primary_cap, primary_deadline_mono)
+        return primary_model, primary_cap, resp, used_words, dur, attempts
+    except Exception as primary_exc:
+        if not use_fallback_budget:
+            # No fallback configured: a failed call leaves no ledger row, as before 998.
+            raise
+        if usable_fallback is None or not _should_fallback_stt(primary_exc):
+            setattr(primary_exc, "stt_attempts", attempts)
+            raise
+        fb_model, fb_cap = usable_fallback
+        if total_deadline_mono - time.monotonic() <= 0:
+            logger.error(
+                "[stt] fallback_skipped primary=%s fallback=%s reason=deadline_exhausted",
+                primary_model, fb_model,
+            )
+            setattr(primary_exc, "stt_attempts", attempts)
+            raise primary_exc
+        logger.warning(
+            "[stt] fallback_attempt primary=%s fallback=%s error=%s",
+            primary_model, fb_model, _error_code_for_stt(primary_exc),
+        )
+        try:
+            resp, used_words, dur = await _invoke(fb_model, fb_cap, total_deadline_mono)
+            return fb_model, fb_cap, resp, used_words, dur, attempts
+        except Exception as fb_exc:
+            setattr(fb_exc, "stt_attempts", attempts)
+            raise
+
+
+def record_stt_usage_attempts(
+    ai_usage_logger,
+    *,
+    attempts: list[dict],
+    user_id: str | None,
+    session_id: str | None,
+    operation: str,
+    resource_type: str,
+    resource_id: str | None,
+    fallback_model: str | None = None,
+    fallback_audio_seconds: float = 0.0,
+    fallback_latency_ms: int | None = None,
+) -> None:
+    """Schedule one AI usage ledger row per STT attempt (no grading_events writes).
+
+    Failed primary attempts always record ``audio_seconds=0.0`` (zero cost) and
+    ``status="error"`` with ``error_code`` so one recording is never billed twice.
+    """
+    # A paid call is always recorded; a result without its model name is logged
+    # by the caller and lands here as "unknown" (unpriced), never dropped.
+    rows = attempts or [{
+        "model": fallback_model or "unknown",
+        "status": "success",
+        "error_code": None,
+        "latency_ms": fallback_latency_ms,
+        "audio_seconds": fallback_audio_seconds,
+    }]
+    for att in rows:
+        is_error = att.get("status") == "error"
+        extra: dict = {
+            "feature": "speaking_stt",
+            "operation": operation,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+        }
+        if att.get("latency_ms") is not None:
+            extra["latency_ms"] = att["latency_ms"]
+        if is_error:
+            extra["status"] = "error"
+            if att.get("error_code"):
+                extra["error_code"] = att["error_code"]
+        ai_usage_logger.schedule_usage_log(ai_usage_logger.log_whisper_async(
+            user_id=user_id,
+            session_id=session_id,
+            model=att["model"],
+            audio_seconds=0.0 if is_error else float(att.get("audio_seconds") or 0.0),
+            **extra,
+        ))
+
+
+def _response_format_for(model: str) -> str:
+    """Return the configured response format from ``STT_CAPABILITIES``."""
+    cap = _capability_for(model)
+    if cap is None:
+        raise UnknownSTTModelError(f"Unsupported STT model: {model}")
+    return cap.response_format
+
+
+def _build_transcription_kwargs(
+    model: str,
+    file_arg,
+    *,
+    want_words: bool = False,
+) -> dict:
+    """Build OpenAI ``audio.transcriptions.create`` kwargs from ``STT_CAPABILITIES``."""
+    cap = _capability_for(model)
+    if cap is None:
+        raise UnknownSTTModelError(f"Unsupported STT model: {model}")
+    kwargs: dict = {
+        "model": model,
+        "file": file_arg,
+        "response_format": cap.response_format,
+    }
+    if cap.language_param == "languages":
+        kwargs["languages"] = ["en"]
+    else:
+        kwargs["language"] = "en"
+    if cap.supports_prompt:
+        kwargs["prompt"] = _VERBATIM_PROMPT
+    if want_words and cap.supports_timestamp_granularities:
+        kwargs["timestamp_granularities"] = ["segment", "word"]
+    return kwargs
+
+
+def _parse_last_pts_seconds(raw_stdout: str) -> float:
+    last_val = 0.0
+    for line in raw_stdout.splitlines():
+        token = line.strip().rstrip(",")
+        if not token or token.upper() == "N/A":
+            continue
+        try:
+            val = float(token)
+        except ValueError:
+            continue
+        if math.isfinite(val) and val > last_val:
+            last_val = val
+    return round(last_val, 2) if last_val > 0 else 0.0
+
+
+def _probe_duration_seconds(
+    *,
+    audio_bytes: bytes | None = None,
+    path: str | None = None,
+    model: str | None = None,
+) -> float:
     """Best-effort audio duration via ffprobe (bytes over stdin, or a file path).
 
-    Used as a fallback when the STT response carries no `duration` (i.e. a
-    non-verbose_json model). Returns 0.0 if ffprobe is unavailable or fails —
-    the caller then treats duration as unknown, exactly as before.
+    Chrome MediaRecorder chunked WebM files often omit ``format=duration``
+    (returning ``N/A``). When the header probe yields 0, fall back to the last
+    audio packet's ``pts_time``. Returns 0.0 (and logs ``[stt] duration_unknown``)
+    if neither probe succeeds.
     """
     whitelist = "file" if path is not None else "pipe"
-    cmd = [
-        "ffprobe", "-v", "error",
-        "-protocol_whitelist", whitelist,
-        "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1",
-    ]
-    try:
-        if path is not None:
-            proc = subprocess.run(cmd + [path], capture_output=True, timeout=20)
-        else:
-            proc = subprocess.run(cmd + ["pipe:0"], input=audio_bytes, capture_output=True, timeout=20)
-        if proc.returncode == 0:
-            out = proc.stdout.decode(errors="replace").strip()
-            return round(float(out), 2) if out else 0.0
-        logger.warning("[whisper] ffprobe returned %d: %s", proc.returncode,
-                       proc.stderr.decode(errors="replace")[:200])
-    except FileNotFoundError:
-        logger.warning("[whisper] ffprobe not found — duration unavailable for non-verbose STT")
-    except Exception as exc:
-        logger.warning("[whisper] ffprobe duration probe failed: %s", exc)
+    target = path if path is not None else "pipe:0"
+    stdin_bytes = None if path is not None else audio_bytes
+
+    def _run_probe(entries: list[str]) -> str | None:
+        cmd = ["ffprobe", "-v", "error", "-protocol_whitelist", whitelist, *entries, target]
+        try:
+            proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=20)
+        except FileNotFoundError:
+            logger.warning("[whisper] ffprobe not found — duration unavailable for non-verbose STT")
+            return None
+        except Exception as exc:
+            logger.warning("[whisper] ffprobe duration probe failed: %s", exc)
+            return None
+        if proc.returncode != 0:
+            logger.warning(
+                "[whisper] ffprobe returned %d: %s",
+                proc.returncode,
+                proc.stderr.decode(errors="replace")[:200],
+            )
+            return None
+        return proc.stdout.decode(errors="replace").strip()
+
+    fmt_out = _run_probe(["-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"])
+    if fmt_out and fmt_out.upper() != "N/A":
+        try:
+            parsed = float(fmt_out)
+            if math.isfinite(parsed) and parsed > 0:
+                return round(parsed, 2)
+        except ValueError:
+            pass
+
+    pts_out = _run_probe(["-select_streams", "a:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"])
+    if pts_out:
+        pts_duration = _parse_last_pts_seconds(pts_out)
+        if pts_duration > 0:
+            return pts_duration
+
+    logger.warning("[stt] duration_unknown model=%s", model or "unknown")
     return 0.0
 
 # Lazy client — instantiated on first call so import never raises even if key is missing.
@@ -162,28 +532,28 @@ async def transcribe_audio(audio_file_path: str) -> dict:
     enforce_ai_kill_switch("speaking_stt")
 
     model = _stt_model()
-    _guard_stt_model(model)
+    cap = _guard_stt_model(model)
 
     client = _get_client()
 
     logger.info("Whisper: bắt đầu transcribe %s", audio_file_path)
 
     with open(audio_file_path, "rb") as f:
-        response = await client.audio.transcriptions.create(
-            model=model,
-            file=f,
-            response_format=_response_format_for(model),  # verbose_json (whisper) → segments+duration
-            language="en",                    # chỉ định tiếng Anh để tăng độ chính xác IELTS
-            prompt=_VERBATIM_PROMPT,          # bias toward preserving fillers/disfluencies
+        def _file_arg():
+            f.seek(0)
+            return f
+
+        used_model, _used_cap, response, _used_words, duration_seconds, attempts = await _run_stt_with_fallback(
+            client,
+            model,
+            cap,
+            _file_arg,
+            want_words=False,
+            probe_duration_fn=lambda m: _probe_duration_seconds(path=audio_file_path, model=m),
         )
 
     # ── Extract transcript ─────────────────────────────────────────────────────
     transcript = response.text.strip() if response.text else ""
-
-    # ── Extract duration (ffprobe fallback for non-verbose_json models) ─────────
-    duration_seconds: float = getattr(response, "duration", 0.0) or 0.0
-    if duration_seconds <= 0:
-        duration_seconds = _probe_duration_seconds(path=audio_file_path)
 
     # ── Extract language ───────────────────────────────────────────────────────
     language: str = getattr(response, "language", "en") or "en"
@@ -193,16 +563,18 @@ async def transcribe_audio(audio_file_path: str) -> dict:
     # ── Estimate confidence from segments' avg_logprob ─────────────────────────
     # avg_logprob is in range (−∞, 0]; −0.2 is good, −1.0+ is low confidence.
     # Map to [0, 1]: confidence = exp(avg_logprob), clamped to [0, 1].
-    confidence: float = _estimate_confidence(raw_segments)
     segments: list[dict] = _extract_segments(raw_segments)
+    confidence: float = _estimate_confidence(raw_segments)
+    _log_missing_reliability_signal(used_model, segments)
 
     result = {
         "transcript":        transcript,
         "duration_seconds":  round(duration_seconds, 2),
         "language":          language,
         "confidence":        round(confidence, 4),
-        "transcript_model":  model,
+        "transcript_model":  used_model,
         "segments":          segments,
+        "attempts":          attempts,
     }
 
     logger.info(
@@ -246,46 +618,41 @@ async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm"
         )
 
     model = _stt_model()
-    _guard_stt_model(model)
+    cap = _guard_stt_model(model)
 
     client = _get_client()
-    buffer = io.BytesIO(audio_bytes)
 
     # audit #8 — request word-level timestamps when enabled (verbose_json only).
     # MUST include "segment" too: the API returns ONLY the requested granularities,
     # so asking for word alone would drop response.segments — which the reliability
     # pipeline (classify_reliability / transcript_logprobs) depends on.
-    want_words = settings.SPEAKING_WORD_TIMESTAMPS_ENABLED and _response_format_for(model) == "verbose_json"
-    extra = {"timestamp_granularities": ["segment", "word"]} if want_words else {}
-    response = await client.audio.transcriptions.create(
-        model=model,
-        file=(filename, buffer),        # tuple form: (name, file-like) — SDK uses name for Content-Disposition
-        response_format=_response_format_for(model),
-        language="en",
-        prompt=_VERBATIM_PROMPT,        # bias toward preserving fillers/disfluencies
-        **extra,
+    want_words = bool(settings.SPEAKING_WORD_TIMESTAMPS_ENABLED)
+    used_model, _used_cap, response, used_words, duration_seconds, attempts = await _run_stt_with_fallback(
+        client,
+        model,
+        cap,
+        lambda: (filename, io.BytesIO(audio_bytes)),
+        want_words=want_words,
+        probe_duration_fn=lambda m: _probe_duration_seconds(audio_bytes=audio_bytes, model=m),
     )
 
     transcript = response.text.strip() if response.text else ""
-    duration_seconds: float = getattr(response, "duration", 0.0) or 0.0
-    if duration_seconds <= 0:
-        # Non-verbose_json models don't return duration — recover it from the
-        # audio bytes so the FC signal + duration guards still work.
-        duration_seconds = _probe_duration_seconds(audio_bytes=audio_bytes)
     language: str = getattr(response, "language", "en") or "en"
     raw_segments = getattr(response, "segments", None)
-    confidence: float = _estimate_confidence(raw_segments)
     segments: list[dict] = _extract_segments(raw_segments)
-    words: list[dict] = _extract_words(getattr(response, "words", None)) if want_words else []
+    confidence: float = _estimate_confidence(raw_segments)
+    _log_missing_reliability_signal(used_model, segments)
+    words: list[dict] = _extract_words(getattr(response, "words", None)) if used_words else []
 
     result = {
         "transcript":        transcript,
         "duration_seconds":  round(duration_seconds, 2),
         "language":          language,
         "confidence":        round(confidence, 4),
-        "transcript_model":  model,
+        "transcript_model":  used_model,
         "segments":          segments,
         "words":             words,
+        "attempts":          attempts,
     }
 
     logger.info(
@@ -355,12 +722,35 @@ async def transcribe_from_url(audio_url: str) -> dict:
 
 # ── Internal helpers ───────────────────────────────────────────────────────────
 
+def _optional_float(value) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _log_missing_reliability_signal(model: str, segments: list[dict]) -> None:
+    has_lp = any(
+        isinstance(seg.get("avg_logprob"), (int, float))
+        and not isinstance(seg.get("avg_logprob"), bool)
+        and not math.isnan(float(seg["avg_logprob"]))
+        for seg in segments
+    )
+    if not segments or not has_lp:
+        logger.warning("[stt] reliability_signal_missing model=%s", model)
+
+
 def _extract_segments(segments) -> list[dict]:
     """
     Extract per-segment metadata from verbose_json response into a serialisable list.
 
     Each item: {"start": float, "end": float, "text": str,
-                 "avg_logprob": float, "no_speech_prob": float}
+                 "avg_logprob": float | None, "no_speech_prob": float | None}
+    Missing probabilities stay ``None`` (never coerced to 0.0, which would look
+    like absolute confidence downstream).
     Used downstream by transcript_reliability.classify_reliability().
     """
     if not segments:
@@ -373,16 +763,16 @@ def _extract_segments(segments) -> list[dict]:
                 "start":          float(seg.get("start") or 0),
                 "end":            float(seg.get("end") or 0),
                 "text":           str(seg.get("text") or "").strip(),
-                "avg_logprob":    float(seg.get("avg_logprob") or 0),
-                "no_speech_prob": float(seg.get("no_speech_prob") or 0),
+                "avg_logprob":    _optional_float(seg.get("avg_logprob")),
+                "no_speech_prob": _optional_float(seg.get("no_speech_prob")),
             })
         else:
             result.append({
                 "start":          float(getattr(seg, "start", 0) or 0),
                 "end":            float(getattr(seg, "end", 0) or 0),
                 "text":           str(getattr(seg, "text", "") or "").strip(),
-                "avg_logprob":    float(getattr(seg, "avg_logprob", 0) or 0),
-                "no_speech_prob": float(getattr(seg, "no_speech_prob", 0) or 0),
+                "avg_logprob":    _optional_float(getattr(seg, "avg_logprob", None)),
+                "no_speech_prob": _optional_float(getattr(seg, "no_speech_prob", None)),
             })
     return result
 

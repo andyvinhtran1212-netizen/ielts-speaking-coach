@@ -4434,6 +4434,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/dashboard/exam-rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dashboard Exam Rooms */
+        get: operations["dashboard_exam_rooms_admin_dashboard_exam_rooms_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/ai/models": {
         parameters: {
             query?: never;
@@ -21334,6 +21351,151 @@ export interface components {
             /** Href */
             href: string;
         };
+        /** ExamRoomBucketOut */
+        ExamRoomBucketOut: {
+            /** Started */
+            started: number;
+            /** Mature */
+            mature: number;
+            /** Submitted */
+            submitted: number;
+            /** Submitted Mature */
+            submitted_mature: number;
+            /** Unsubmitted After 24H */
+            unsubmitted_after_24h: number;
+            /** Open */
+            open: number;
+            /** Submit Rate */
+            submit_rate?: number | null;
+            /** Median Minutes */
+            median_minutes?: number | null;
+            /**
+             * Low Volume
+             * @default false
+             */
+            low_volume: boolean;
+            /** Restarted */
+            restarted?: number | null;
+            /** No Answer */
+            no_answer?: number | null;
+            /** Answered Incomplete */
+            answered_incomplete?: number | null;
+        };
+        /** ExamRoomDayOut */
+        ExamRoomDayOut: {
+            /** Started */
+            started: number;
+            /** Mature */
+            mature: number;
+            /** Submitted */
+            submitted: number;
+            /** Submitted Mature */
+            submitted_mature: number;
+            /** Unsubmitted After 24H */
+            unsubmitted_after_24h: number;
+            /** Open */
+            open: number;
+            /** Submit Rate */
+            submit_rate?: number | null;
+            /** Median Minutes */
+            median_minutes?: number | null;
+            /**
+             * Low Volume
+             * @default false
+             */
+            low_volume: boolean;
+            /** Restarted */
+            restarted?: number | null;
+            /** No Answer */
+            no_answer?: number | null;
+            /** Answered Incomplete */
+            answered_incomplete?: number | null;
+            /** Date */
+            date: string;
+        };
+        /** ExamRoomOut */
+        ExamRoomOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "listening" | "reading" | "speaking" | "writing" | "mock";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "unavailable" | "not_open";
+            /** Note */
+            note?: string | null;
+            /**
+             * Unsubmitted Label
+             * @default Chưa nộp sau 24 giờ
+             */
+            unsubmitted_label: string;
+            /**
+             * Median Includes Grading
+             * @default false
+             */
+            median_includes_grading: boolean;
+            /**
+             * Has Restarted
+             * @default false
+             */
+            has_restarted: boolean;
+            /**
+             * Has Speaking Split
+             * @default false
+             */
+            has_speaking_split: boolean;
+            last_7?: components["schemas"]["ExamRoomBucketOut"] | null;
+            prev_7?: components["schemas"]["ExamRoomBucketOut"] | null;
+            /** Days */
+            days?: components["schemas"]["ExamRoomDayOut"][];
+        };
+        /** ExamRoomsDailyOut */
+        ExamRoomsDailyOut: {
+            /** Days */
+            days: number;
+            /**
+             * Timezone
+             * @default Asia/Ho_Chi_Minh
+             */
+            timezone: string;
+            /** Generated At */
+            generated_at: string;
+            /** Window Start */
+            window_start: string;
+            /** Window End */
+            window_end: string;
+            /**
+             * Maturity Hours
+             * @default 24
+             */
+            maturity_hours: number;
+            /**
+             * Cache Ttl Seconds
+             * @default 300
+             */
+            cache_ttl_seconds: number;
+            /**
+             * Low Volume Threshold
+             * @default 20
+             */
+            low_volume_threshold: number;
+            /**
+             * Excluded Accounts Failed
+             * @default false
+             */
+            excluded_accounts_failed: boolean;
+            /** Disclaimer */
+            disclaimer: string;
+            /** Rooms */
+            rooms: components["schemas"]["ExamRoomOut"][];
+        };
         /** ExamScheduleResponse */
         ExamScheduleResponse: {
             /**
@@ -22517,6 +22679,8 @@ export interface components {
             conflicts: components["schemas"]["IncidentConflict"][];
             /** Dismiss Failed */
             dismiss_failed: string[];
+            /** Warnings */
+            warnings?: string[] | null;
         };
         /** IncidentConflict */
         IncidentConflict: {
@@ -25827,6 +25991,11 @@ export interface components {
              * @description Dành riêng cho kỳ thi thử — ẩn khỏi ngân hàng đề của học viên (mig 170)
              */
             exam_only?: boolean | null;
+            /**
+             * Expected Prompt Text
+             * @description Mục 1260: bản prompt_text lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_prompt_text?: string | null;
         };
         /** PublicOverlapDecision */
         PublicOverlapDecision: {
@@ -27320,6 +27489,17 @@ export interface components {
             /** Revoked */
             revoked: number;
         };
+        /** SessionClassExpiredWork */
+        SessionClassExpiredWork: {
+            /** Session Id */
+            session_id: string;
+            /** Started At */
+            started_at?: string | null;
+            /** Saved */
+            saved: number;
+            /** Reviewable */
+            reviewable: boolean;
+        };
         /** SessionClassTask */
         SessionClassTask: {
             /** Item Id */
@@ -27332,6 +27512,7 @@ export interface components {
             submitted_at: string | null;
             /** Accepting */
             accepting: boolean;
+            expired_work?: components["schemas"]["SessionClassExpiredWork"] | null;
         };
         /** SessionCreate */
         SessionCreate: {
@@ -29443,6 +29624,11 @@ export interface components {
             published?: boolean | null;
             /** Display Order */
             display_order?: number | null;
+            /**
+             * Expected Body Markdown
+             * @description Mục 1260: bản body_markdown lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_body_markdown?: string | null;
         };
         /** TodayCompletedCourse */
         TodayCompletedCourse: {
@@ -38784,6 +38970,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminOverviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dashboard_exam_rooms_admin_dashboard_exam_rooms_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamRoomsDailyOut"];
                 };
             };
             /** @description Validation Error */

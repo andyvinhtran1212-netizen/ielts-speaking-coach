@@ -105,3 +105,4 @@ class IncidentBulkOut(BaseModel):
     # Closed error and feedback groups whose error_logs or user_feedback rows
     # could not all be closed; the group itself is closed.
     dismiss_failed: list[str]
+    warnings: Optional[list[str]] = None

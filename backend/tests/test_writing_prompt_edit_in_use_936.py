@@ -370,3 +370,79 @@ def test_instructor_owned_returns_409_then_200_with_confirm_not_in_whitelist():
         _, written = instr_db.updates[0]
         assert "confirm_in_progress" not in written
         assert written["prompt_text"] == "Edited instructor prompt text."
+
+
+def test_936_in_use_check_runs_on_1260_retry_attempt():
+    import uuid
+    from fastapi import HTTPException
+    from routers import admin_writing_prompts as awp
+    from services import writing_prompt_guard
+
+    pid = _PROMPT_ID
+    state = {"reads": 0, "updates": 0, "guard_calls": 0}
+
+    class _RetryRes:
+        def __init__(self, data):
+            self.data = data
+
+    class _RetryQ:
+        def __init__(self, table):
+            self._table = table
+            self._op = "select"
+
+        def select(self, *_a):
+            self._op = "select"
+            return self
+
+        def update(self, _payload):
+            self._op = "update"
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        def is_(self, *_a):
+            return self
+
+        def limit(self, *_a):
+            return self
+
+        def execute(self):
+            if self._table != "writing_prompts":
+                return _RetryRes([])
+            if self._op == "select":
+                state["reads"] += 1
+                return _RetryRes([{
+                    "id": pid,
+                    "task_type": "task2",
+                    "prompt_text": "Original text",
+                    "prompt_image_url": None,
+                    "prompt_image_public_id": None,
+                    "prompt_image_analysis_public_id": None,
+                    "updated_at": f"2026-12-29T00:00:0{state['reads']}+00:00",
+                }])
+            state["updates"] += 1
+            # Simulate an unrelated concurrent write winning attempt 0.
+            return _RetryRes([])
+
+    class _RetryDB:
+        def table(self, name):
+            return _RetryQ(name)
+
+    def _fake_guard(_db, _pid, _current, _patch, *, confirm_in_progress=False):
+        state["guard_calls"] += 1
+        assert confirm_in_progress is False
+        # Learner starts using the prompt right before the retry attempt.
+        if state["guard_calls"] == 2:
+            raise HTTPException(409, {"code": "prompt_in_use", "assigned": 1})
+
+    body = awp.PromptUpdate(prompt_text="Edited text", expected_prompt_text="Original text")
+    with patch.object(awp, "supabase_admin", _RetryDB()), \
+         patch.object(writing_prompt_guard, "check_prompt_edit_in_use", side_effect=_fake_guard):
+        with pytest.raises(HTTPException) as exc:
+            awp._update_prompt_sync(uuid.UUID(pid), body, {"id": "admin-1"}, [])
+
+    assert exc.value.status_code == 409
+    assert exc.value.detail["code"] == "prompt_in_use"
+    assert state["updates"] == 1
+    assert state["guard_calls"] == 2

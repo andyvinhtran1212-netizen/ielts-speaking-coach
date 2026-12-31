@@ -1,6 +1,6 @@
 # Implementation plan
 
-> **Trạng thái (`K-G12-B01-SPEC`):** Spec nháp `REWRITE-0090` đã thu gọn theo `D-058` và `71-so-loi-va-viet-lai.md` (Phần B). Chưa cài đặt mã nguồn hay migration nào; mọi PR cài đặt (`G12-B02` .. `G12-B06`) chỉ mở sau khi Andy duyệt `spec.md` (`draft -> approved`).
+> **Trạng thái (`K-G12-B01-SPEC`):** Spec `REWRITE-0090` đã duyệt (`status: approved` — `1417`) theo phạm vi thu gọn của `D-058` và `71-so-loi-va-viet-lai.md` (Phần B). Chưa cài đặt mã nguồn hay migration nào trên nhánh spec; các PR cài đặt (`1420`–`1422`) tách riêng và giữ cờ `WRITING_REWRITE_ENABLED` mặc định tắt.
 
 ## Architecture impact
 
@@ -38,10 +38,10 @@
 
 ## Data and contracts
 
-### 1. Migration `482` (`backend/migrations/482_writing_paragraph_rewrites.sql`, block `G12`)
+### 1. Migration `544` (`backend/migrations/544_writing_paragraph_rewrites.sql`, chỉ viết tệp, chưa áp ở đâu)
 
-- Đăng ký số `482` trong `backend/migrations/register.tsv` (`480` đã dùng cho `SCOREPAIR-0102`, `481` dành cho `G12-C03b`).
-- Hai bảng tách bạch (hoặc bảng hoàn tất + bảng đặt chỗ attempt trong `482_writing_paragraph_rewrites.sql`) để tách **hạn mức hoàn tất** (`3`/đoạn, `5`/ngày `Asia/Saigon`) khỏi **đặt chỗ lượt có thể tính phí** (`in_flight` / `succeeded` / `failed` / `timed_out` theo `request_id`):
+- Đăng ký số `544` trong `backend/migrations/register.tsv` (kiểm lại `544` còn trống trước khi tạo tệp; `480` đã dùng cho `SCOREPAIR-0102`, `481` dành cho `G12-C03b`, không dùng `482`).
+- Hai bảng tách bạch (hoặc bảng hoàn tất + bảng đặt chỗ attempt trong `544_writing_paragraph_rewrites.sql`) để tách **hạn mức hoàn tất** (`3`/đoạn, `5`/ngày `Asia/Saigon`) khỏi **đặt chỗ lượt có thể tính phí** (`in_flight` / `succeeded` / `failed` / `timed_out` theo `request_id`):
   1. `public.writing_paragraph_rewrite_attempts`:
      - `request_id uuid PRIMARY KEY`
      - `essay_id uuid NOT NULL REFERENCES public.writing_essays(id) ON DELETE CASCADE`
@@ -49,6 +49,7 @@
      - `paragraph_index integer NOT NULL CHECK (paragraph_index >= 1)`
      - `status text NOT NULL CHECK (status IN ('in_flight','succeeded','failed','timed_out'))`
      - `quota_date date NOT NULL`
+     - `provider_calls smallint NOT NULL DEFAULT 0 CHECK (provider_calls BETWEEN 0 AND 2)` (đếm trần 5 lần gọi mỗi đoạn và 8 lần gọi mỗi ngày theo FR-009)
      - `estimated_upper_bound_usd numeric(14,6) NOT NULL`
      - `lease_expires_at timestamptz NOT NULL`
      - `fencing_token bigint NOT NULL CHECK (fencing_token >= 1)`
@@ -62,7 +63,7 @@
   - `user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE`
   - `paragraph_index integer NOT NULL CHECK (paragraph_index >= 1)`
   - `attempt_number integer NOT NULL CHECK (attempt_number >= 1)`
-  - `request_id uuid NOT NULL UNIQUE REFERENCES public.writing_paragraph_rewrite_attempts(request_id)`
+  - `request_id uuid NOT NULL UNIQUE REFERENCES public.writing_paragraph_rewrite_attempts(request_id) ON DELETE CASCADE`
   - `source_paragraph_text text NOT NULL`
   - `rewrite_text text NOT NULL`
   - `word_count integer NOT NULL CHECK (word_count BETWEEN 1 AND 140)`
@@ -99,8 +100,8 @@
 
 ## Work decomposition
 
-- **T001 (`G12-B01`, PR này):** Hoàn tất spec `REWRITE-0090` -> chờ Andy phê duyệt (`draft -> approved`). `owns: specs/0090-writing-rewrite/**, specs/README.md`
-- **T002 (`G12-B02`, sau khi spec được duyệt):** Migration `482` (`writing_paragraph_rewrites`, `register.tsv`, `account_data_inventory.py`), dịch vụ chia/gắn đoạn (`writing_paragraph_aligner.py`), lớp hậu kiểm deterministic quote + 8-word overlap (`writing_rewrite_verifier.py`), và dịch vụ AI + trần 3/5 + `ai_budget`/`ai_usage_logger` (`writing_rewrite_service.py`). `depends: T001`
+- **T001 (`G12-B01`):** Hoàn tất spec `REWRITE-0090` (đã duyệt `status: approved` tại `1417`). `owns: specs/0090-writing-rewrite/**, specs/README.md`
+- **T002 (`G12-B02`, sau khi spec được duyệt):** Migration `544` (`writing_paragraph_rewrites`, `register.tsv`, `account_data_inventory.py`), dịch vụ chia/gắn đoạn (`writing_paragraph_aligner.py`), lớp hậu kiểm deterministic quote + 8-word overlap (`writing_rewrite_verifier.py`), và dịch vụ AI + trần 3/5 + `ai_budget`/`ai_usage_logger` (`writing_rewrite_service.py`). `depends: T001`
 - **T003 (`G12-B03`):** Endpoints FastAPI viết lại đoạn + cờ `WRITING_REWRITE_ENABLED` + sinh lại `frontend/types/api.d.ts`. `depends: T002`
 - **T004 (`G12-B05`):** Giao diện `/writing/essays/{id}/rewrite` (2 cột `1280px` / dọc `390px`, tối đa 140 từ, lưu nháp khi lỗi) và nút `"Viết lại đoạn này"` tách khỏi `"Viết lại bài này"`. `depends: T003`
 - **T005 (`G12-B06`):** Đường xem chỉ đọc cho giáo viên/staff (`resolve_staff_scope`), chạy đánh giá lượt thử đầu bằng 10 đoạn đội tự viết trên staging (`< $0.03/lượt`), Dual Audit Tier 2 và xin Andy bật cờ. `depends: T002, T004`
@@ -108,7 +109,7 @@
 ## Rollout and rollback
 
 - `WRITING_REWRITE_ENABLED` luôn tắt mặc định khi merge code lên `staging` và `main`.
-- Áp migration `482` trên staging trước production, chạy kiểm tra `test_account_data_inventory.py` và 10 ca đánh giá AI trên staging trước khi xin Andy bật cờ (`D-013`, `D-015`).
+- Áp migration `544` trên staging trước production, chạy kiểm tra `test_account_data_inventory.py` và 10 ca đánh giá AI trên staging trước khi xin Andy bật cờ (`D-013`, `D-015`).
 - Rollback sự cố trong vài giây bằng cách tắt `WRITING_REWRITE_ENABLED=false`; bảng `writing_paragraph_rewrites` tách rời hoàn toàn nên không ảnh hưởng `writing_essays`, `writing_feedback`, hay luồng tự luyện `WRITINGSELF-0106`.
 
 ## Verification strategy
@@ -145,7 +146,7 @@
 
 **Chi phí lượt thử trước khi bật (`10` đoạn tự viết dài ~140 từ):** `haiku-5-5` = **`$0,00620`**; `gemini-3.8-flash` 2027 = **`$0,13800`**; xấu nhất 2 nhà (`10` cặp) = **`$0,14420`**.
 
-> **Lưu ý:** Trần ngân sách `0033` đang tắt và `1098` chưa vào `staging`, nên không dựa vào đó để giữ chi phí. Migration `482` ghi **`"xin số"`**. Mọi lượt gọi phải đi qua `services/ai_router.py` (`FEATURE_TIERS` hạng `fast`), `claude_compat.json_request_kwargs`, và ghi `ai_usage_logger`.
+> **Lưu ý:** Trần ngân sách `0033` đang tắt và `1098` chưa vào `staging`, nên không dựa vào đó để giữ chi phí. Migration **`544`** (chỉ viết tệp, chưa áp ở đâu). Mọi lượt gọi phải đi qua `services/ai_router.py` (`FEATURE_TIERS` hạng `fast`), `claude_compat.json_request_kwargs`, và ghi `ai_usage_logger`.
 
 - **Unit & deterministic contract tests (`G12-B02`):**
   - kiểm chứng chia đoạn, gắn nhận xét & rơi về `"nhận xét chung"`, hạ nhãn `đã xử lý -> còn` khi câu trích không có trong `rewrite_text`, bắt trùng >= 8 từ liên tiếp với cả `improvedEssay` và `sentenceRewrites`, chặn > 140 từ, không trừ credit;
@@ -154,6 +155,6 @@
     - test **hai đoạn khác nhau gửi song song khi còn `1/5` suất ngày**: chỉ `1` lượt giữ chỗ & gọi AI thành công, lượt thứ 2 bị từ chối với `0` AI call;
     - test request timeout / quá lease & tiến trình trả về muộn: chuyển `timed_out` với `0` auto-retry, không ghi được bản thứ 6 trong ngày (hay thứ 4 của đoạn), giải phóng đúng suất giữ khi lỗi non-timeout (`failed`), và retry lặp chạm trần `billable_attempts` (`5/đoạn`, `8/ngày`) với `0` provider calls;
     - test phân tách thông báo & trạng thái: đoạn hết vĩnh viễn `3/3` (không có `00:00`), ngày hết `5/5` (có `00:00` `Asia/Saigon`), và chạm cả hai trần đồng thời; không lẫn với `WRITING_SELF_PRACTICE_DAILY_LIMIT = 3`.
-- **DB & Security tests (`G12-B02` / `G12-B03`):** kiểm tra migration `482` trên PostgreSQL thật (`register.tsv`, RLS chặn `anon`/`authenticated`, `test_account_data_inventory.py`, race song song `request_id`, IDOR `403/404`, `resolve_staff_scope`).
+- **DB & Security tests (`G12-B02` / `G12-B03`):** kiểm tra migration `544` trên PostgreSQL thật (`register.tsv`, RLS chặn `anon`/`authenticated`, `test_account_data_inventory.py`, race song song `request_id`, IDOR `403/404`, `resolve_staff_scope`).
 - **Frontend tests (`G12-B05`):** React/contract tests kiểm tra nút `"Viết lại đoạn này"` vs `"Viết lại bài này"`, giới hạn 140 từ, giữ nháp khi AI lỗi, hiển thị `"Đây không phải điểm"` và `"trùng bản sửa"`, `1280px`/`390px` và light/dark.
-- **Staging & Golden Evaluation (`G12-B06`, `D-021`):** đánh giá 10 bài có nhận xét giáo viên thật trên staging (đo token/USD trong `ai_usage_logger` < `$0.03`/lượt) + bấm thử live trên `https://staging.averlearning.com` trước khi xin Andy mở cờ production.
+- **Staging & Golden Evaluation (`G12-B06`, `D-021`):** chạy bộ `10` đoạn đội tự viết (`0` PII, `FR-013`) trên staging (đo token/USD trong `ai_usage_logger` < `$0.03`/lượt) + bấm thử live trên `https://staging.averlearning.com` trước khi xin Andy mở cờ production. Thử bằng bài thật của học viên không nằm trong phạm vi đã duyệt; nếu cần thì phải có dòng duyệt riêng của anh Andy.
