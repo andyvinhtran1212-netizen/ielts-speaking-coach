@@ -162,9 +162,11 @@ def test_one_rule_decides_what_a_broken_row_is():
 def test_all_THREE_contracts_ask_that_same_question():
     """Ba nơi phải nói cùng một câu. Sửa mỗi nơi thứ ba là đường vá không tới."""
     import inspect
-    for fn in (qs.course_writing_state, qs.save_course_writing_draft,
-               qs.submit_course_writing):
+    from services.quiz_service import sentence_lab
+    for fn in (qs.course_writing_state, qs.save_course_writing_draft):
         assert "_writing_row_is_broken" in inspect.getsource(fn), fn.__name__
+    assert "_writing_submit_check_existing" in inspect.getsource(qs.submit_course_writing)
+    assert "_writing_row_is_broken" in inspect.getsource(sentence_lab._writing_submit_check_existing)
 
 
 def test_a_broken_row_does_not_read_as_SUBMITTED():
@@ -193,7 +195,9 @@ def test_the_retry_write_is_a_COMPARE_AND_SWAP():
     so-và-đổi thì cả hai cùng ghi, bản xong SAU đè lên bản trước, và sổ lớp
     nhận một điểm khác."""
     import inspect
-    src = inspect.getsource(qs.submit_course_writing)
+    from services.quiz_service import sentence_lab
+    assert "_writing_submit_save" in inspect.getsource(qs.submit_course_writing)
+    src = inspect.getsource(sentence_lab._writing_submit_save)
     i = src.index("if retry_of:")
     seg = src[i:i + 900]
     assert 'eq("graded_at", retry_stamp)' in seg, "phải so với mốc đã đọc"

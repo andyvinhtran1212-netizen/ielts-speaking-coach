@@ -677,7 +677,10 @@ def test_the_rule_is_pure_so_every_branch_is_reachable_without_a_database():
 def test_the_live_submit_path_refreshes_the_canonical_completion_gate():
     """Nộp writing chỉ cập nhật checklist; cổng hợp nhất mới chốt toàn bài."""
     import inspect
-    src = inspect.getsource(qs.submit_course_writing)
+    from services.quiz_service import sentence_lab
+    submit_src = inspect.getsource(qs.submit_course_writing)
+    assert "_writing_submit_save" in submit_src
+    src = submit_src + "\n" + inspect.getsource(sentence_lab._writing_submit_save)
     assert "refresh_course_completion(" in src
     assert "mark_item_submitted(" not in src
 
@@ -777,7 +780,10 @@ def test_no_caller_unpacks_the_shape_tuple_by_index():
 def test_legacy_score_callers_use_the_safe_helper_and_live_submit_uses_the_gate():
     import inspect
     import routers.admin_class_assignments as adm
+    from services.quiz_service import sentence_lab
     for what, fn in (("regrade_failed_course_writing", qs.regrade_failed_course_writing),
                      ("assignment_tally", adm._assignment_tally_sync)):
         assert "bank_has_mcq(" in inspect.getsource(fn), f"{what} không dùng hàm an toàn"
-    assert "refresh_course_completion(" in inspect.getsource(qs.submit_course_writing)
+    submit_src = inspect.getsource(qs.submit_course_writing)
+    assert "_writing_submit_save" in submit_src
+    assert "refresh_course_completion(" in inspect.getsource(sentence_lab._writing_submit_save)
