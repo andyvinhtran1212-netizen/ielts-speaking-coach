@@ -522,13 +522,11 @@ def _sp_rows(event: str, m: dict) -> list[dict[str, str]]:
     return out
 
 
-# (mã lưu, mã mở lại, mã nộp) đo trên Postgres 25/12/2026; ô không có ở đây là (200, 200, 200).
+# (mã lưu, mã mở lại, mã nộp) đo trên Postgres 25/12/2026, ba ô E và K đo lại 31/12/2026 sau 943; ô không có ở đây là (200, 200, 200).
 SP_EXPECTED = {
-    "E. Đề bị ẩn (is_active=false)": (200, 409, 409),
-    "E. Đề đặt exam_only=true": (200, 409, 409),
+    "E. Đề đặt exam_only=true": (200, 200, 409),
     "G. Mã hết hạn hoặc bị thu hồi": (403, 403, 403),
     "G. Tài khoản bị khoá": (403, 403, 403),
-    "K. Bật bảo trì sau khi đã bắt đầu": (200, 503, 200),
 }
 
 

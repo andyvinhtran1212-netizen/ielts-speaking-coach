@@ -262,7 +262,8 @@ NOT_COUNTED = "không (sổ lớp vẫn ghi chưa nộp)"
 COUNTED = "có (sổ lớp ghi đã nộp)"
 DELETED = "không (dòng bài giao đã xoá)"
 KEPT = (200, True, 200, 2, "không áp dụng (tự luyện)")
-# (mã lưu, tải lại thấy bài, mã nộp, điểm, sổ lớp) đo trên Postgres 25/12/2026.
+# (mã lưu, tải lại thấy bài, mã nộp, điểm, sổ lớp) đo trên Postgres 25/12/2026;
+# ô tải lại của Listening C, D và Reading E đo lại 31/12/2026, sau các bản sửa của hai phòng.
 # Đổi số ở đây nghĩa là hành vi của sản phẩm đã đổi.
 EXPECTED = {
     ("reading", "B. Quá hạn nộp của bài giao"): (200, True, 200, 2, NOT_COUNTED),
@@ -270,11 +271,10 @@ EXPECTED = {
     ("reading", "C. Gỡ bài giao: xoá"): (200, False, 200, 2, DELETED),
     ("reading", "D. Học viên rời lớp"): (200, True, 200, 2, COUNTED),
     ("reading", "D. Lớp bị cất"): (409, True, 409, None, NOT_COUNTED),
-    ("reading", "E. Đề bị đặt mật khẩu"): (200, False, 200, 2, KEPT[4]),
     ("listening", "B. Quá hạn nộp của bài giao"): (200, True, 200, 2, NOT_COUNTED),
-    ("listening", "C. Gỡ bài giao: lưu trữ"): (200, False, 200, 2, COUNTED),
+    ("listening", "C. Gỡ bài giao: lưu trữ"): (200, True, 200, 2, COUNTED),
     ("listening", "C. Gỡ bài giao: xoá"): (200, False, 200, 2, DELETED),
-    ("listening", "D. Học viên rời lớp"): (200, False, 200, 2, COUNTED),
+    ("listening", "D. Học viên rời lớp"): (200, True, 200, 2, COUNTED),
     ("listening", "D. Lớp bị cất"): (409, False, 409, None, NOT_COUNTED),
 }
 
