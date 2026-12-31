@@ -94,8 +94,8 @@
 }
 
 .issueJump:focus-visible {
-  outline: 2px solid var(--av2-accent);
-  outline-offset: 2px;
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
 }
 
 .stageCard {
@@ -173,6 +173,7 @@
   margin-top: var(--av2-space-1);
   color: var(--av2-muted);
   font-size: var(--av2-fs-13);
+  overflow-wrap: anywhere;
 }
 
 .previewToggle {

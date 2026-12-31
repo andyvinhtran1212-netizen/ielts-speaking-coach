@@ -3,7 +3,7 @@
 // Thẻ "Chương trình" trên /admin/courses/[id] (COURSELESSON-0064 FR-048 / mục 1449).
 // No optimistic state mutations: every write is followed by a fresh server read.
 // Unknown write outcomes lock all controls until a fresh server read succeeds.
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import {
   AdminV2Dialog,
@@ -67,8 +67,12 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const reloadSeqRef = useRef(0);
+  const sellCheckSeqRef = useRef(0);
 
-  const reloadAll = useCallback(async (): Promise<{ lessonsOk: boolean; sellCheckOk: boolean }> => {
+  const reloadAll = useCallback(async (): Promise<{ lessonsOk: boolean; sellCheckOk: boolean; stale?: boolean }> => {
+    const seq = ++reloadSeqRef.current;
+    const scSeq = ++sellCheckSeqRef.current;
     setLoading(true);
     setLoadError(null);
     setSellCheckError(null);
@@ -76,6 +80,9 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
       listAdminCourseLessons(courseId),
       getAdminCourseSellCheck(courseId),
     ]);
+    if (seq !== reloadSeqRef.current) {
+      return { lessonsOk: false, sellCheckOk: false, stale: true };
+    }
     let lessonsOk = false;
     let sellCheckOk = false;
     if (lessonsRes.status === 'fulfilled') {
@@ -86,24 +93,38 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
       console.warn('[admin-course-curriculum] lessons read failed', lessonsRes.reason);
       setLoadError(messageOf(lessonsRes.reason, 'Chưa tải được danh sách bài học.'));
     }
-    if (sellCheckRes.status === 'fulfilled') {
-      setSellCheck(sellCheckRes.value);
-      sellCheckOk = true;
-    } else {
-      console.warn('[admin-course-curriculum] sell-check read failed', sellCheckRes.reason);
-      setSellCheck(null);
-      setSellCheckError(SELL_CHECK_FAILED_TEXT);
+    if (scSeq === sellCheckSeqRef.current) {
+      if (sellCheckRes.status === 'fulfilled') {
+        setSellCheck(sellCheckRes.value);
+        sellCheckOk = true;
+      } else {
+        console.warn('[admin-course-curriculum] sell-check read failed', sellCheckRes.reason);
+        setSellCheck(null);
+        setSellCheckError(SELL_CHECK_FAILED_TEXT);
+      }
     }
     setLoading(false);
     return { lessonsOk, sellCheckOk };
   }, [courseId]);
 
+  const handleManualReload = useCallback(async () => {
+    const wasUnknown = unknownWrite;
+    const { lessonsOk, stale } = await reloadAll();
+    if (stale) return;
+    if (lessonsOk) {
+      setBanner(wasUnknown ? { kind: 'info', text: 'Đã tải lại trạng thái mới nhất từ máy chủ.' } : null);
+    }
+  }, [reloadAll, unknownWrite]);
+
   const reloadSellCheckOnly = useCallback(async () => {
+    const scSeq = ++sellCheckSeqRef.current;
     setSellCheckError(null);
     try {
       const fresh = await getAdminCourseSellCheck(courseId);
+      if (scSeq !== sellCheckSeqRef.current) return;
       setSellCheck(fresh);
     } catch (caught) {
+      if (scSeq !== sellCheckSeqRef.current) return;
       console.warn('[admin-course-curriculum] sell-check retry failed', caught);
       setSellCheck(null);
       setSellCheckError(SELL_CHECK_FAILED_TEXT);
@@ -126,8 +147,12 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
     setHighlightedId(lessonId);
     const el = document.getElementById(`lesson-${lessonId}`);
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    const focusTarget = el?.querySelector('button, input, a') as HTMLElement | null;
-    focusTarget?.focus();
+    const focusTarget = el?.querySelector('button:not(:disabled), input:not(:disabled), a[href]') as HTMLElement | null;
+    if (focusTarget) {
+      focusTarget.focus();
+    } else {
+      el?.focus();
+    }
   };
 
   const openPublishStage = (stage: LessonStageGroup) => {
@@ -143,7 +168,8 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
       setPending({ kind: 'publish_one', lesson });
       return;
     }
-    const isLastOpenOnline = product.kind === 'online'
+    const isLastOpenOnline = !product.archived_at
+      && product.kind === 'online'
       && product.status === 'open'
       && publishedCount === 1;
     setPending({ kind: 'unpublish_one', lesson, isLastOpenOnline });
@@ -210,9 +236,10 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
       }
     } catch (caught) {
       const code = apiErrorCodeOf(caught);
+      const status = (caught as { status?: unknown })?.status;
       if (isDefinitiveLessonWriteRefusal(caught)) {
         const msg = messageOf(caught, 'Chưa cập nhật được bài học.');
-        if (code === 'lesson_changed' || code === 'lesson_not_in_course') {
+        if (status === 409 || code === 'lesson_changed' || code === 'lesson_not_in_course' || code === 'preview_requires_published') {
           setPending(null);
           setBanner({ kind: 'error', text: msg });
           await reloadAll();
@@ -240,21 +267,26 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
     }
   };
 
-  const renderIssue = (issue: SellCheckIssue, idx: number) => (
-    <li key={`${issue.code}-${issue.lesson_id ?? idx}`} className={styles.issueItem}>
-      {issue.lesson_id ? (
-        <button
-          type="button"
-          className={styles.issueJump}
-          onClick={() => jumpToLesson(issue.lesson_id as string)}
-        >
-          {issue.lesson_code ? `${issue.lesson_code}: ` : ''}{issue.message}
-        </button>
-      ) : (
-        <span>{issue.message}</span>
-      )}
-    </li>
-  );
+  const renderIssue = (issue: SellCheckIssue, idx: number) => {
+    const codePrefix = issue.lesson_code && !issue.message.includes(issue.lesson_code)
+      ? `${issue.lesson_code}: `
+      : '';
+    return (
+      <li key={`${issue.code}-${issue.lesson_id ?? 'course'}-${idx}`} className={styles.issueItem}>
+        {issue.lesson_id ? (
+          <button
+            type="button"
+            className={styles.issueJump}
+            onClick={() => jumpToLesson(issue.lesson_id as string)}
+          >
+            {codePrefix}{issue.message}
+          </button>
+        ) : (
+          <span>{issue.message}</span>
+        )}
+      </li>
+    );
+  };
 
   if (loading && lessons === null) {
     return <PageState kind="loading" title="Đang tải chương trình…" />;
@@ -275,14 +307,14 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
       <AdminV2StatusBanner
         banner={banner}
         action={unknownWrite ? (
-          <Button variant="secondary" disabled={busy || loading} onClick={() => void reloadAll()}>Tải lại</Button>
+          <Button variant="secondary" disabled={busy || loading} onClick={() => void handleManualReload()}>Tải lại</Button>
         ) : undefined}
       />
 
       <section className={styles.sellCheck} aria-labelledby="sell-check-heading">
         <div className={styles.sellCheckHeader}>
           <h2 id="sell-check-heading" className={styles.sellCheckTitle}>Kiểm trước khi mở bán</h2>
-          <Button variant="secondary" disabled={busy || loading} onClick={() => void reloadAll()}>
+          <Button variant="secondary" disabled={busy || loading} onClick={() => void handleManualReload()}>
             Tải lại
           </Button>
         </div>
@@ -295,7 +327,7 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
             {sellCheckError}
           </Notice>
         ) : sellCheck ? (
-          sellCheck.blockers.length === 0 && sellCheck.warnings.length === 0 ? (
+          sellCheck.can_sell && sellCheck.blockers.length === 0 && sellCheck.warnings.length === 0 ? (
             <Notice kind="success" live="none">Đã kiểm xong: chưa thấy vấn đề nào cần lưu ý.</Notice>
           ) : (
             <>
@@ -360,6 +392,7 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
                       <tr
                         key={lesson.id}
                         id={`lesson-${lesson.id}`}
+                        tabIndex={-1}
                         className={highlightedId === lesson.id ? styles.highlighted : undefined}
                       >
                         <td data-label="Số" className={styles.num}>{lesson.lesson_no}</td>

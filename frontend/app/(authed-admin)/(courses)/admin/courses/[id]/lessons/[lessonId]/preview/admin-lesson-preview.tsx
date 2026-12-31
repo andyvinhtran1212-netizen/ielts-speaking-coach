@@ -5,7 +5,7 @@
 // `[id]` is the PRODUCT id (`course_products.id`), so we always compare
 // `lesson.course_id` against `product.course_id`. ZERO progress writes and
 // ZERO quiz-attempt launches.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { AdminV2Header, AdminV2Page, Button, Notice, PageState } from '@/components/admin/v2';
 import { VideoPlayer } from '@/components/ui/video-player';
@@ -34,10 +34,12 @@ export function AdminLessonPreview({
   const [error, setError] = useState<string | null>(null);
   const [notInCourse, setNotInCourse] = useState(false);
   const [html, setHtml] = useState('');
+  const loadSeqRef = useRef(0);
 
   const backHref = `/admin/courses/${encodeURIComponent(productId)}`;
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     setNotInCourse(false);
@@ -48,7 +50,13 @@ export function AdminLessonPreview({
         fetchCourseProduct(productId),
         getAdminCourseLessonDetail(lessonId),
       ]);
-      if (!prod || String(detail.course_id).toLowerCase() !== String(prod.course_id).toLowerCase()) {
+      if (seq !== loadSeqRef.current) return;
+      if (
+        !prod
+        || !prod.course_id
+        || !detail.course_id
+        || String(detail.course_id).toLowerCase() !== String(prod.course_id).toLowerCase()
+      ) {
         setProduct(prod);
         setNotInCourse(true);
         return;
@@ -56,6 +64,7 @@ export function AdminLessonPreview({
       setProduct(prod);
       setLesson(detail);
     } catch (caught) {
+      if (seq !== loadSeqRef.current) return;
       const status = (caught as { status?: unknown })?.status;
       if (status === 404) {
         setNotInCourse(true);
@@ -64,7 +73,7 @@ export function AdminLessonPreview({
         setError(messageOf(caught, 'Chưa tải được bài học.'));
       }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [productId, lessonId]);
 
@@ -122,7 +131,7 @@ export function AdminLessonPreview({
 
         <header className={styles.header}>
           {stage ? <p className={styles.stage}>{stage}</p> : null}
-          <h1 className={styles.heading}>{lesson.title}</h1>
+          <h2 className={styles.heading}>{lesson.title}</h2>
           <p className={styles.code}>Mã bài: {lesson.lesson_code}</p>
         </header>
 

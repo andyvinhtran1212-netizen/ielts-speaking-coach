@@ -118,9 +118,13 @@ describe('AdminCourseCurriculum (mục 1449)', () => {
     // Draft lesson preview toggle is locked.
     const draftToggle = screen.getByLabelText('Bài học thử: Bài Hai') as HTMLInputElement;
     expect(draftToggle.disabled).toBe(true);
-    // Clicking sell-check warning jumps to the exact lesson row.
-    fireEvent.click(screen.getByRole('button', { name: /B04: Bài B04 dùng video private_host/ }));
+    // Clicking sell-check warning jumps to the exact lesson row and focuses an enabled control.
+    const issueBtn = screen.getByRole('button', { name: 'Bài B04 dùng video private_host.' });
+    fireEvent.click(issueBtn);
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    const rowB04 = document.getElementById(`lesson-${L4}`);
+    expect(rowB04?.contains(document.activeElement)).toBe(true);
+    expect((document.activeElement as HTMLButtonElement | HTMLInputElement).disabled).toBeFalsy();
 
     // Preview link carries product id (PID), not course id (CID).
     const previewLinks = screen.getAllByRole('link', { name: 'Xem trước' });
@@ -237,6 +241,32 @@ describe('AdminCourseCurriculum (mục 1449)', () => {
     await waitFor(() => expect(reads).toBe(2));
   });
 
+  it('handles 409 preview_requires_published by closing dialog, showing banner, and re-reading server', async () => {
+    let reads = 0;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.endsWith('/lessons')) {
+        reads += 1;
+        return Promise.resolve({
+          lessons: [makeLesson({ id: L1, title: 'Bài mở', is_published: reads === 1, is_preview: false })],
+        });
+      }
+      if (path.endsWith('/sell-check')) return Promise.resolve({ can_sell: true, blockers: [], warnings: [] });
+      return Promise.reject(new Error(`unexpected GET ${path}`));
+    });
+    api.patch.mockRejectedValue(httpError(409, {
+      code: 'preview_requires_published',
+      message: 'Chỉ bài đã xuất bản mới được bật xem thử.',
+    }));
+
+    render(<AdminCourseCurriculum product={makeProduct()} />);
+    fireEvent.click(await screen.findByLabelText('Bài học thử: Bài mở'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+
+    expect(await screen.findByText('Chỉ bài đã xuất bản mới được bật xem thử.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(reads).toBe(2));
+  });
+
   it('locks controls on unknown write outcome until fresh server read succeeds', async () => {
     let failRead = false;
     api.getWith.mockImplementation((path: string) => {
@@ -260,10 +290,11 @@ describe('AdminCourseCurriculum (mục 1449)', () => {
     expect(await screen.findByText(/Chưa rõ đã lưu chưa/)).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Xuất bản' }) as HTMLButtonElement).disabled).toBe(true);
 
-    // Once the read succeeds again, controls unlock.
+    // Once the read succeeds again, controls unlock and the stale retry banner clears.
     failRead = false;
     fireEvent.click(screen.getAllByRole('button', { name: 'Tải lại' })[0]);
     await waitFor(() => expect((screen.getByRole('button', { name: 'Xuất bản' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(/Bấm Tải lại để kiểm tra/)).toBeNull();
   });
 
   it('reports failed sell-check honestly instead of showing ok, and renders empty state', async () => {

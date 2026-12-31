@@ -240,6 +240,7 @@ to `/`; the historical source file is not a separately served marketing page.
 |---|---|---|
 | `/admin/users` | admin | All users (role, activation, sessions-today). |
 | `/admin/courses` · `/admin/courses/[id]` | admin | Online course products (item 347): list with open orders and active learners; edit tuition, status, public flag, length, AI credits, features, level. Saves send only changed fields after a confirm dialog and a fresh re-read; archived products are view-only. |
+| `/admin/courses/[id]/lessons/[lessonId]/preview` | admin | Admin preview for a single course lesson including drafts (item 1449): matches `lesson.course_id` against the product's `course_id`, reuses `VideoPlayer` (`private_host` unavailable) and `renderLessonBody`, shows practice bank readiness, sends zero progress or quiz-start calls. |
 | `/admin/enrollments` · `/admin/enrollments/[orderCode]` | admin | Bank-transfer enrollment orders (D-221, D-275): status filter counts, email/code search, deep-linked order view (`/admin/enrollments/[orderCode]` opens on Tất cả and auto-selects the order), order detail + events, and confirm/request-info/cancel actions. |
 | `/admin/learners` | admin | Search and filter the learner directory in the new admin frame. |
 | `/admin/learners/[ref]` | admin | Read the learner's profile, shared summary, and five tabs in the new admin frame. Tổng quan reads `/admin/learners/{ref}/overview` and resolves conflicting goals through `…/goal/resolve`. |
