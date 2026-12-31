@@ -162,3 +162,11 @@ def test_rollback_keeps_the_bucket_row_when_storage_blocks_the_delete(pg):
     assert "delete the empty bucket private-content" in result.stderr
     assert _one(pg, f"SELECT public FROM storage.buckets WHERE id = '{BUCKET}'") == "f"
     assert _one(pg, "SELECT count(*) FROM pg_policies WHERE policyname = 'private_content_backend_only'") == "0"
+
+
+def test_rollback_stops_when_rls_would_hide_the_files(pg):
+    pg(SQL)
+    pg(f"INSERT INTO storage.objects (bucket_id, name) VALUES ('{BUCKET}', 'x'); "
+       "GRANT ALL ON storage.buckets TO authenticated;")
+    assert "affected by row-level security" in _fails(pg, "SET ROLE authenticated;\n" + DOWN)
+    assert _one(pg, f"SELECT count(*) FROM storage.buckets WHERE id = '{BUCKET}'") == "1"

@@ -6,6 +6,8 @@
 -- left for the Storage API or Dashboard after a NOTICE.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
+-- A role that RLS applies to must fail here, not count the hidden files as zero.
+SET LOCAL row_security = off;
 
 LOCK TABLE storage.objects IN SHARE ROW EXCLUSIVE MODE;
 DO $$
