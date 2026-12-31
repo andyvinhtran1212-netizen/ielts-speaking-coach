@@ -40,7 +40,7 @@ function Markdown({ value }: { value: string }) {
   return html ? <div className="md-body" dangerouslySetInnerHTML={{ __html: html }}/> : <pre className="awt-plain">{value}</pre>;
 }
 
-export function AdminWritingTips({ embedded = false, hideBulkImport = false, secondaryCreate = false }: { embedded?: boolean; hideBulkImport?: boolean; secondaryCreate?: boolean } = {}) {
+export function AdminWritingTips({ embedded = false, hideBulkImport = false, secondaryCreate = false, basePath = '/admin/writing/tips' }: { embedded?: boolean; hideBulkImport?: boolean; secondaryCreate?: boolean; basePath?: string } = {}) {
   const profile = useAdminProfile(); const router = useRouter(); const params = useSearchParams();
   const filters = useMemo(() => writingTipsFilters({ task_type: params?.get('task_type'), published: params?.get('published'), q: params?.get('q') }), [params]);
   const filterKey = `${profile.id}|${filters.taskType}|${filters.published}`;
@@ -52,9 +52,9 @@ export function AdminWritingTips({ embedded = false, hideBulkImport = false, sec
   const current = snapshot?.key === filterKey ? snapshot : null; const rows = current?.rows || []; const malformed = current?.malformed || 0; const capped = current?.capped || false; const readAt = current?.readAt || null; const loadError = loadIssue?.key === filterKey ? loadIssue.message : null;
   const visible = useMemo(() => rows.filter((row) => writingTipMatches(row, filters)), [rows, filters]);
   const navigate = useCallback((next: Record<string, string>) => {
-    const target = writingTipsHref({ task_type: filters.taskType, published: filters.published, q: filters.q, ...next });
+    const target = writingTipsHref({ task_type: filters.taskType, published: filters.published, q: filters.q, ...next }, basePath);
     router.replace(embedded ? embedSkillHref('writing', target, { type: 'tips' }) : target, { scroll: false });
-  }, [embedded, filters, router]);
+  }, [basePath, embedded, filters, router]);
 
   const readList = useCallback(async (unfiltered = false) => {
     const normalized = normalizeWritingTips(await window.api.get<unknown>(writingTipsPath(filters, unfiltered)));
