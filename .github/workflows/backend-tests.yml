@@ -288,6 +288,9 @@ jobs:
       # Grammar revision admission, reset, receipt and write races require the
       # same real PostgreSQL service; missing configured access fails closed.
       GRAMMAR_QUIZ_REVISION_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/aver_ux_ci
+      # Item 1438: class vocabulary sets (transactions, RLS). Without this the
+      # whole file was skipped here.
+      VOCABULARY_SETS_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/aver_ux_ci
 
     steps:
       - name: No gated path changed — shard intentionally empty

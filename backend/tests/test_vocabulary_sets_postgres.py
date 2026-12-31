@@ -16,6 +16,8 @@ pytestmark = pytest.mark.asyncio
 async def pg():
     raw = os.environ.get("VOCABULARY_SETS_TEST_DATABASE_URL")
     if not raw:
+        if os.environ.get("REQUIRE_PG") == "1":
+            pytest.fail("REQUIRE_PG=1 requires VOCABULARY_SETS_TEST_DATABASE_URL")
         pytest.skip("explicit Vocabulary loopback PostgreSQL database not configured")
     url = make_url(raw)
     if url.drivername != "postgresql+asyncpg" or url.host not in ("127.0.0.1", "localhost", "::1") or not (url.database or "").startswith("aver_ux_"):
@@ -25,7 +27,10 @@ async def pg():
     schema = "vocab_test_" + uuid4().hex
     await c.execute(f"CREATE SCHEMA {schema}; SET search_path={schema}")
     for role in ("anon", "authenticated", "service_role"):
-        await c.execute(f"DO $$ BEGIN CREATE ROLE {role}; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
+        # Roles are shared by the whole cluster, and the Dictation tests need Supabase's
+        # BYPASSRLS on service_role; a bare role made here first would fail them.
+        options = " BYPASSRLS" if role == "service_role" else ""
+        await c.execute(f"DO $$ BEGIN CREATE ROLE {role}{options}; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
     await c.execute(f"GRANT USAGE ON SCHEMA {schema} TO anon,authenticated,service_role")
     await c.execute("""CREATE TABLE users(id uuid PRIMARY KEY); CREATE TABLE courses(id uuid PRIMARY KEY,name text,is_active boolean);
       CREATE TABLE cohorts(id uuid PRIMARY KEY,name text,course_id uuid,is_active boolean);
