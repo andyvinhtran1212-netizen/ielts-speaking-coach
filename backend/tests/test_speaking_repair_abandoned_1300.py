@@ -488,6 +488,36 @@ def test_retake_answered_while_the_retry_is_grading_is_seen_before_the_final_wri
     assert db.tables["sessions"][0]["status"] == "grading_failed"
 
 
+@pytest.mark.parametrize("path", ["response", "session", "rebuild"])
+def test_retake_answered_between_step1_and_step2_stops_the_final_write(monkeypatch, path):
+    q_old, r_old = _complete_qa("old", "r-old", "q-old", _hours_ago(24.5))
+    db = _GuardedFakeDB(
+        sessions=[_session_row("old", hours_old=26, item_id="item-1")], questions=[q_old], responses=[r_old],
+    )
+    _setup(monkeypatch, db)
+    handins: list[str] = []
+    monkeypatch.setattr(admin_sessions, "_record_repaired_class_handin",
+                        lambda sess, *_a: handins.append(sess["id"]) or True)
+    step1 = admin_sessions._transition_abandoned_to_grading_failed
+
+    def _step1_then_retake(*args, **kwargs):
+        out = step1(*args, **kwargs)
+        q_new, r_new = _complete_qa("new", "r-new", "q-new", _hours_ago(0.1))
+        db.tables["sessions"].append(_session_row("new", hours_old=0.5, item_id="item-1"))
+        db.tables["questions"].append(q_new)
+        db.tables["responses"].append(r_new)
+        return out
+
+    monkeypatch.setattr(admin_sessions, "_transition_abandoned_to_grading_failed", _step1_then_retake)
+    with pytest.raises(HTTPException) as exc:
+        _run_repair(path)
+    assert (exc.value.status_code, exc.value.detail) == (409, admin_sessions._CLASS_RETAKE_ACTIVE_DETAIL)
+    assert handins == []
+    old = db.tables["sessions"][0]
+    assert (old["status"], old["completed_at"]) == ("grading_failed", None)
+    assert [u[1]["status"] for u in db.session_updates] == ["grading_failed"]
+
+
 def test_class_retake_guards_all_three_paths(monkeypatch):
     ts = _hours_ago(24.5)
     # 1) No retake -> succeeds and calls class hand-in with last response timestamp

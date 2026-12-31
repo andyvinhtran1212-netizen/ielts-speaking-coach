@@ -1730,9 +1730,8 @@ def _commit_repaired_session_sync(
                     raise HTTPException(409, _STATUS_CHANGED_CONFLICT_DETAIL)
                 fresh = {**fresh, "status": "grading_failed"}
                 effective = {**effective, "status": "grading_failed"}
-            else:
-                # Step 1 ran earlier; a retake may have started since then.
-                _assert_class_retake_not_active(effective)
+            # A retake may have started since step 1, in this call or an earlier one.
+            _assert_class_retake_not_active(effective)
             if not repaired_completed_at:
                 repaired_completed_at = _resolve_repair_completed_at(effective)
             sess_update: dict = {
