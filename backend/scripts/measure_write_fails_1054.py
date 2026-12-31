@@ -65,6 +65,7 @@ LABEL_DOUBLE_ON_RETRY = "Bấm lại thành hai"
 LABEL_INTENTIONAL_SKIP = "Cố ý bỏ qua"
 LABEL_UNMEASURED = "Chưa đo"
 LABEL_UNCOMPARED = "Chưa đối chiếu"
+LABEL_OK_AND_SAVED = "Báo xong và đã lưu đủ"
 LABEL_PRIVATE = "có ca riêng"
 
 TSV_COLUMNS: tuple[str, ...] = (
@@ -90,6 +91,8 @@ CLOCK_KEYS = frozenset({
     "renderer_affinity_claimed_at", "playback_started_at", "next_review_at", "last_reviewed_at",
 })
 
+NEW_TIME = "<giờ mới>"
+
 UNSAVED_HINT_RE = re.compile(
     r"chưa\s+lưu|chưa\s+tạo|không\s+lưu|failed|error|timeout|lỗi|try\s+again|thử\s+lại|partial|nửa\s+chừng",
     re.IGNORECASE,
@@ -114,6 +117,7 @@ AUXILIARY_TABLES = frozenset({
     "speaking_event_logs",
     "study_day_events",
     "user_activity_events",
+    "learner_login_events",  # sign-in history; the sign-in itself lives in learner_active_sessions
 }) | ATTEMPT_COUNTER_TABLES
 
 # Quota/ledger tables where refund+re-debit on retry changes history rows even
@@ -132,6 +136,7 @@ INTENTIONAL_SKIP_TABLES = frozenset({
     "telemetry_events",
     "usage_logs",
     "ai_provider_failures",
+    "question_cache",  # saved AI questions; when missing, the next call asks the AI again
     "rpc:fn_record_mock_item_answer",
 })
 
@@ -287,7 +292,10 @@ def normalize_table_snapshot(
         for row in snapshot[table]:
             cleaned = {k: copy.deepcopy(v) for k, v in row.items() if k not in IGNORED_SNAPSHOT_KEYS and k not in CLOCK_KEYS}
             # Keep "null -> has a time" visible; only the exact clock value is ignored.
-            cleaned.update({k: "co_gio" for k in CLOCK_KEYS if row.get(k) is not None})
+            # A runner that knows the times stored beforehand (1085) marks the others NEW_TIME.
+            cleaned.update({
+                k: "gio_moi" if row[k] == NEW_TIME else "co_gio" for k in CLOCK_KEYS if row.get(k) is not None
+            })
             cleaned_rows.append(cleaned)
         cleaned_rows.sort(key=lambda r: json.dumps(r, sort_keys=True, ensure_ascii=False, default=str))
         if cleaned_rows:
@@ -525,6 +533,9 @@ def evaluate_fault_outcome(
         label = LABEL_CLEAN_ERR
     elif not is_success and not saved_matches_clean:
         label = LABEL_PARTIAL_RETRY_OK if retry_matches_clean else LABEL_PARTIAL_RETRY_BAD
+    elif is_success and not retry_duplicated:
+        # The route absorbed the fault: same data as a clean run, and the learner was told "done".
+        label = LABEL_OK_AND_SAVED
     elif is_success:
         # 2xx must NEVER receive "Báo lỗi đúng và không để lại gì" (1054-soat-lat-1 point 5).
         label = LABEL_UNCOMPARED

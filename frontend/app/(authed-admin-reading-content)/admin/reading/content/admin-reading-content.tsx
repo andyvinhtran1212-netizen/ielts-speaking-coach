@@ -35,7 +35,7 @@ const statusLabel = (status: string) => (
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error || 'Lỗi không xác định');
 const previewRows = readingPreviewRows as (parsed: unknown, bundleSummary?: unknown) => Array<{ label: string; value: string }>;
 
-export function AdminReadingContent({ embedded = false, hideBulkImport = false }: { embedded?: boolean; hideBulkImport?: boolean } = {}) {
+export function AdminReadingContent({ embedded = false, hideBulkImport = false, basePath = '/admin/reading/content' }: { embedded?: boolean; hideBulkImport?: boolean; basePath?: string } = {}) {
   const profile = useAdminProfile();
   const account = useRef(profile.id);
   const sequence = useRef(0);
@@ -44,7 +44,7 @@ export function AdminReadingContent({ embedded = false, hideBulkImport = false }
   const library = context.library as Library;
   const offset = (context.page - 1) * PAGE_SIZE;
   const hrefFor = (nextLibrary: Library, nextPage: number) => {
-    const target = adminReadingLibraryHref({ library: nextLibrary, page: nextPage });
+    const target = adminReadingLibraryHref({ library: nextLibrary, page: nextPage }, basePath);
     return embedded ? embedSkillHref('reading', target) : target;
   };
   const setOffset = (next: number) => {

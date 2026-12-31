@@ -177,6 +177,40 @@ async function completeSectionWithOneWrong({ classItem }: { classItem?: string }
   return view;
 }
 
+describe('DICTATION-BACK-TO-LIST-1 where "back" goes', () => {
+  const back = (name: string) => screen.getAllByRole('link', { name }).map((link) => link.getAttribute('href'));
+
+  it.each([['full', '/listening/tests'], ['mini', '/listening/mini-test'], ['drill', '/listening/skills']])('from=%s returns to its list from the player, the summary and the reloaded report', async (from, list) => {
+    route.params = new URLSearchParams(`test_id=test-1&section=1&from=${from}`);
+    window.history.replaceState(null, '', `/listening/dictation/session?${route.params}`);
+    await completeSectionWithOneWrong();
+    expect(back('← Về danh sách đề')).toEqual([list]);
+    expect(back('Về danh sách đề')).toEqual([list]);
+    const reloaded = new URLSearchParams(window.location.search);
+    expect(reloaded.get('session_id')).toBeTruthy();
+    cleanup();
+
+    route.params = reloaded;
+    render(<ListeningDictationSession />);
+    await screen.findByText('TỔNG KẾT PHIÊN');
+    expect(back('← Về danh sách đề')).toEqual([list]);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('an unknown list goes back to Listening, a class item to the class', async () => {
+    route.params = new URLSearchParams('test_id=test-1&section=1&from=elsewhere');
+    render(<ListeningDictationSession />);
+    await screen.findByLabelText('Câu trả lời câu 1');
+    expect(back('← Quay lại Listening')).toEqual(['/listening']);
+    cleanup();
+
+    route.params = new URLSearchParams('test_id=test-1&section=1&from=mini&class_item=00000000-0000-4000-8000-000000000aaa');
+    render(<ListeningDictationSession />);
+    await screen.findByLabelText('Câu trả lời câu 1');
+    expect(back('← Về lớp của tôi')).toEqual(['/course/assigned']);
+  });
+});
+
 describe('DICT-RETRY-WRONG-1 retry wrong sentences on completion', () => {
   it.each([undefined, '00000000-0000-4000-8000-000000000aaa'])('shows "Luyện lại N câu còn sai", uses /practice only, preserves canonical report (classItem=%s)', async (classItem) => {
     await completeSectionWithOneWrong({ classItem });
