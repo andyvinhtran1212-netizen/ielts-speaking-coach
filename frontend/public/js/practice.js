@@ -1195,6 +1195,7 @@
       cueReflection: '',
       inlineRecordingVisible: false,
       startButtonVisible: true,
+      minHint: _earlyMinSec() ? 'Mỗi câu cần nói ít nhất ' + _formatP2Seconds(_earlyMinSec()) + '.' : '',
       skipFollowupVisible: isFollowupQ,
       isFirstQuestion: _currentIdx === 0,
       focusEligible: !_testMode && !(_sessionData && _sessionData.sitting_id),
@@ -1602,7 +1603,7 @@
     var m = Math.floor(_elapsedSecs / 60);
     var s = _elapsedSecs % 60;
     var timerText = m + ':' + (s < 10 ? '0' + s : s);
-    if (_updateNativeView('recording', { timer: timerText })) return;
+    if (_updateNativeView('recording', { timer: timerText, minHint: _recordingMinHint() })) return;
     var el = $('rec-timer');
     if (el) el.textContent = timerText;
   }
@@ -4409,7 +4410,8 @@
   }
 
   function _renderP2SpeakMinHint() {
-    if (_testMode) {
+    // Practice always counts down; a single-Part test does outside class and mock runs.
+    if (_testMode && !_earlyMinSec()) {
       if (typeof _updateNativeView === 'function') _updateNativeView('part2', { speakMinHint: '' });
       return;
     }
@@ -4422,6 +4424,21 @@
     if (typeof _updateNativeView === 'function') {
       _updateNativeView('part2', { speakMinHint: hint });
     }
+  }
+
+  /** Seconds this take needs, when the page says so ahead of time; 0 when it does not. */
+  function _earlyMinSec() {
+    var session = _sessionData || {};
+    if (_testMode === 'test_full' || session.sitting_id || session.class_assignment_item_id) return 0;
+    return MIN_RECORD_SEC[session.part] || 0;
+  }
+
+  function _recordingMinHint() {
+    var minSec = _earlyMinSec();
+    if (!minSec) return '';
+    return _elapsedSecs < minSec
+      ? 'Nói ít nhất ' + _formatP2Seconds(minSec) + ' để được chấm. Còn ' + (minSec - _elapsedSecs) + ' giây nữa là đủ.'
+      : 'Đã đủ thời gian tối thiểu. Bạn có thể dừng hoặc nói tiếp.';
   }
 
   function _formatP2Seconds(totalSeconds) {

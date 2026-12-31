@@ -120,6 +120,7 @@ function makeSandbox({ part = 1, native = true, examRoomMode = false, upload = n
   const runner = new Function(
     'setTimeout', 'clearTimeout', '$', '_getNativePlayer', '_submitFn', 'p2Retries', 'uploads', 'console', `
       var _playerActive = true, _playerGeneration = 1, _processingRun = 0;
+      var _earlyMinSec = function () { return 0; };
       var _sessionId = 's1', _sessionData = { part: ${part}, topic: 'Work' }, _processingTimer = null, _testMode = null;
       var _questions = [{ id: 'q1', question_text: 'Q1' }, { id: 'q2', question_text: 'Q2' }];
       var _currentIdx = 0, _currentQ = _questions[0], _qMode = 'reading';
