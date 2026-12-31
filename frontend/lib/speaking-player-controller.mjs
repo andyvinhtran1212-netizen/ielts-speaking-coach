@@ -57,6 +57,9 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     cueBullets: Object.freeze([]),
     cueReflection: '',
     inlineRecordingVisible: false,
+    // Per-question self-study reopened part-way (item 1364).
+    resumeNote: '',
+    finishGradedVisible: false,
     minHint: '',
     startButtonVisible: true,
     skipFollowupVisible: false,
@@ -175,6 +178,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     nextVisible: false,
     finishVisible: false,
     finishLabel: 'Hoàn thành phiên luyện',
+    finishNote: '',
     deadlineNote: '',
     followupVisible: false,
     followupLoading: false,
