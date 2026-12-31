@@ -681,6 +681,7 @@ def test_l3_boot_returns_test_and_resume_payload_without_answer_keys():
         "flag_protocol": "question-cas-v1",
         "review_flags": [],
         "attempt_id": "a-uuid",
+        "source": "self",
         "test_id": "T1",
         "status": "in_progress",
         "started_at": "2026-05-28T10:00:00+00:00",

@@ -39,7 +39,7 @@ import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson
 import styles from '@/components/ui/result/result-sheet.module.css';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
-import { courseRenewAction, onlineSkillRenewOrder, selectOnlineSkillCourse } from '@/lib/online-skill-course.mjs';
+import { courseRenewAction, onlineSkillRenewOrder, selectExpiredSkillCourse, selectOnlineSkillCourse } from '@/lib/online-skill-course.mjs';
 import { courseRenewTarget } from '@/lib/public-commerce.mjs';
 import { normalizeSiteInfo, type SiteContact } from '@/lib/site-info-model.mjs';
 import {
@@ -84,11 +84,13 @@ async function loadRenewal(signal: AbortSignal): Promise<Renewal> {
     readOrNull(() => getBrowserJson('/api/me/courses', undefined, signal)),
     readOrNull(() => getBrowserJson('/api/public/site-info', undefined, signal)),
   ]);
-  const course = selectOnlineSkillCourse(courses, 'writing');
+  const running = selectOnlineSkillCourse(courses, 'writing');
   // COURSE-RENEW-PENDING-ORDER-1: an open renewal order wins over can_renew.
   // With no active Writing course (it has just expired), the order is read on
   // its own, only when exactly one Writing course carries one.
-  const orderCode = course ? course.renewOrderCode : onlineSkillRenewOrder(courses, 'writing');
+  const orderCode = running ? running.renewOrderCode : onlineSkillRenewOrder(courses, 'writing');
+  // Item 1246: nothing running, and one expired Writing course that can be renewed.
+  const course = running ?? selectExpiredSkillCourse(courses, 'writing');
   const resolve = (path: string) => liveHref({ href: path, today: null });
   const action = orderCode
     ? courseRenewAction({ renewOrderCode: orderCode, canRenew: false }, resolve)

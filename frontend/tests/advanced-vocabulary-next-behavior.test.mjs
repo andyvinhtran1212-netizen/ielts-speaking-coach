@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   preserveControlledRewriteResult,
@@ -15,28 +15,38 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
 const UI = read('app', '(authed-advanced-vocab)', 'course', 'vocabulary', 'advanced-vocabulary-lesson.tsx');
 const CSS = read('public', 'css', 'advanced-vocab-lesson.css');
-const MANIFEST = JSON.parse(read('..', 'backend', 'content', 'advanced_vocab', 'core30-manifest.json'));
-const LESSONS = MANIFEST.lessons.map(({ lesson_id }) => JSON.parse(read('..', 'backend', 'content', 'advanced_vocab', `${lesson_id}.json`)));
+// The real lessons are private; `publish_private_content.py --check` holds the
+// rules for them. This reading lab is invented.
+const READING = {
+  questions: [
+    { question_type: 'MCQ', stem: 'Why did the clock stop?', options: [{ key: 'A', text: 'The spring broke' }, { key: 'B', text: 'The tower moved' }] },
+    { question_type: 'Matching Features', stem: 'She drew the first map.' },
+  ],
+  question_material: [
+    'List of researchers A. Orlen B. Tamsin C. Bero',
+    'Why did the clock stop?',
+    'A. The spring broke',
+    'The spring broke / The tower moved',
+    '3. She drew the first map.',
+    'Box: A. copper B. willow',
+    '    lamp ----> mirror',
+    'Answer key',
+    '1A 2B',
+  ],
+};
 
 describe('Advanced Vocabulary core-30 content and interaction contract', () => {
-  test('ships 30 lessons, 720 enriched cards and both Kokoro recordings per word', () => {
-    assert.equal(MANIFEST.lesson_count, 30);
-    assert.equal(LESSONS.length, 30);
-    assert.equal(LESSONS.reduce((sum, lesson) => sum + lesson.vocabulary.length, 0), 720);
-    for (const lesson of LESSONS) {
-      assert.equal(lesson.vocabulary.length, 24);
-      for (const word of lesson.vocabulary) {
-        assert.ok(word.common_error);
-        assert.ok(existsSync(join(ROOT, 'public', 'assets', 'advanced-vocab', lesson.lesson_id, 'vocab', basename(word.audio_headword))));
-        assert.ok(existsSync(join(ROOT, 'public', 'assets', 'advanced-vocab', lesson.lesson_id, 'vocab', basename(word.audio_example))));
-      }
-      assert.ok(existsSync(join(ROOT, 'public', 'assets', 'advanced-vocab', lesson.lesson_id, 'listening', 'full_test.mp3')));
-      for (const illustration of lesson.media.wt1_illustrations) {
-        assert.ok(existsSync(join(ROOT, 'public', 'assets', 'advanced-vocab', lesson.lesson_id, 'writing', basename(illustration))));
-      }
-    }
+  test('offers the word recording and the example recording', () => {
     assert.match(UI, /audio_headword/);
     assert.match(UI, /audio_example/);
+  });
+
+  test('reading support keeps lists, boxes and diagrams, never questions, options or the key', () => {
+    assert.deepEqual(readingSupportLines(READING), [
+      'List of researchers A. Orlen B. Tamsin C. Bero',
+      'Box: A. copper B. willow',
+      '    lamp ----> mirror',
+    ]);
   });
 
   test('renders every selected practice input with a compatible answer shape', () => {
@@ -116,26 +126,11 @@ describe('Advanced Vocabulary core-30 content and interaction contract', () => {
     assert.match(UI, /event\.key === 'ArrowRight'/);
     assert.match(UI, /event\.key === 'Home'/);
     assert.match(UI, /tabIndex=\{mobilePane === 'passage' \? 0 : -1\}/);
-    for (const lesson of LESSONS) {
-      const reading = lesson.activities.find((row) => row.activity_type === 'reading_lab').content;
-      const support = readingSupportLines(reading);
-      const mcqOptions = reading.questions.filter((question) => /MCQ|multiple choice/i.test(question.question_type)).flatMap((question) => question.options || []).map((option) => option.text);
-      assert.ok(!support.some((line) => mcqOptions.filter((option) => line.toLowerCase().includes(option.toLowerCase())).length >= 2));
-      assert.doesNotMatch(support.join('\n'), /master\s+answer\s+key|answer\s+key|vocabulary\s+profile|quality\s+checks?|supplement\b|\b\d+[YNT]\s*\(/i);
-    }
-    const t01Support = readingSupportLines(LESSONS[0].activities.find((row) => row.activity_type === 'reading_lab').content);
-    assert.ok(t01Support.some((line) => line.startsWith('List of researchers A.')));
-    assert.ok(t01Support.some((line) => line.startsWith('Box: A.')));
     assert.match(UI, /sharedStem/);
     assert.match(UI, /avx-reading-shared-stem/);
     assert.match(UI, /function ReadingSupportMaterial/);
     assert.match(UI, /<pre className="avx-reading-diagram"/);
     assert.match(CSS, /\.avx-reading-diagram\s*\{[^}]*overflow-x:\s*auto[^}]*white-space:\s*pre/s);
-    for (const lessonId of ['ADV-T13', 'ADV-T22']) {
-      const lesson = LESSONS.find((row) => row.lesson_id === lessonId);
-      const reading = lesson.activities.find((row) => row.activity_type === 'reading_lab').content;
-      assert.ok(readingSupportLines(reading).some((line) => /^\s{2,}\S/.test(line)));
-    }
   });
 
   test('ships and renders listening figures required by map questions', () => {

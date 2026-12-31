@@ -927,12 +927,20 @@ def _json_safe_numbers(value):
 # turn a validation error into a 500 during response serialization.
 @app.exception_handler(RequestValidationError)
 async def request_validation_handler(request: Request, exc: RequestValidationError):
+    from services.validation_messages import format_validation_message
+    raw_errors = exc.errors()
     errors = [
         {key: error[key] for key in ("loc", "msg", "type") if key in error}
-        for error in exc.errors()
+        for error in raw_errors
     ]
-    return JSONResponse(status_code=422,
-                        content={"detail": _json_safe_numbers(jsonable_encoder(errors))})
+    message = format_validation_message(raw_errors)
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": _json_safe_numbers(jsonable_encoder(errors)),
+            "message": message,
+        },
+    )
 
 
 # ── P0-5 / C-1.3 — sanitize EXPLICIT HTTPExceptions before they reach the client.
@@ -1089,7 +1097,12 @@ async def startup_event():
                         background_loops.record_error("writing_reaper", "ReadFailed")
                     else:
                         background_loops.record_ok("writing_reaper")
-                    if res.get("requeued") or res.get("failed"):
+                    if (
+                        res.get("requeued")
+                        or res.get("failed")
+                        or res.get("missing_job_claimed")
+                        or res.get("missing_job_over_24h")
+                    ):
                         logger.info("[writing-reaper] sweep %s", res)
                     if prompt_res.get("failed"):
                         logger.info("[writing-reaper] prompt-analysis sweep %s", prompt_res)
@@ -1323,6 +1336,19 @@ async def shutdown_event():
     io_threads.shutdown_io_executor()
 
 
+def _list_active_topics(part: int | None = None):
+    query = (
+        supabase_admin.table("topics")
+        .select("id, title, category, part")
+        .eq("is_active", True)
+        .order("part")
+        .order("title")
+    )
+    if part is not None:
+        query = query.eq("part", part)
+    return query.execute()
+
+
 @app.get("/topics", dependencies=_ACTIVE_LEARNER)
 async def get_topics(
     part: int | None = None,
@@ -1332,16 +1358,7 @@ async def get_topics(
     await get_supabase_user(authorization)
 
     try:
-        query = (
-            supabase_admin.table("topics")
-            .select("id, title, category, part")
-            .eq("is_active", True)
-            .order("part")
-            .order("title")
-        )
-        if part is not None:
-            query = query.eq("part", part)
-        res = await asyncio.to_thread(query.execute)
+        res = await asyncio.to_thread(_list_active_topics, part)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi khi tải topics: {exc}")
 

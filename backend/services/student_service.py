@@ -248,6 +248,7 @@ def _listening_summary(user_id: str | None) -> dict | None:
                  if table == "listening_test_attempts" else supabase_admin.table(table).select(cols))
                 .eq("user_id", user_id)
                 .order("created_at", desc=True)
+                .order("id", desc=True)
                 .range(i * page, (i + 1) * page - 1)
                 .execute()
             ).data or []

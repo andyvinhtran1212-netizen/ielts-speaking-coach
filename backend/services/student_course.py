@@ -118,6 +118,7 @@ def _lesson_progress_batch(
                     .select("id, course_id")
                     .in_("course_id", course_ids)
                     .eq("is_published", True)
+                    .order("id")
                     .range(start, start + page - 1)
                     .execute()
                     .data

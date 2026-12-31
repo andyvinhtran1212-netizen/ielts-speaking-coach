@@ -11,6 +11,7 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   getWith = vi.fn(); post = vi.fn();
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, post } });
+  Object.assign(window, { marked: { parse: (text: string) => text }, DOMPurify: { sanitize: (html: string) => html } });
   Object.defineProperty(window, 'renderMarkdown', { configurable: true, value: (text: string) => text });
   Object.defineProperty(window, 'AverFeedback', { configurable: true, value: { attachCardFlag: vi.fn(), mountSurvey: vi.fn() } });
 });

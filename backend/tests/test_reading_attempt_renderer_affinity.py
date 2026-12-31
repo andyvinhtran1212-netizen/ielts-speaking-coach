@@ -131,6 +131,7 @@ async def test_authenticated_start_versions_affinity_aware_and_n_minus_one_inser
     with patch.object(mod, "_require_auth", AsyncMock(return_value={"id": "user-1"})), \
          patch.object(mod, "_fetch_published_test", return_value=test), \
          patch.object(mod, "_require_test_unlocked"), \
+         patch.object(mod, "_refuse_over_live_mock_attempt", return_value=[]), \
          patch.object(mod, "_abandon_open_attempts"), \
          patch.object(mod, "supabase_admin", db):
         out = await mod.start_reading_test_attempt("READ-1", body=body)

@@ -356,12 +356,16 @@ async def run_and_store_analysis(
     from database import supabase_admin
     try:
         rows = (
-            supabase_admin.table("writing_prompts")
-            .select(
-                "id, task_type, prompt_text, prompt_image_url, "
-                "prompt_image_public_id, prompt_image_analysis_at"
+            await asyncio.to_thread(
+                lambda: (
+                    supabase_admin.table("writing_prompts")
+                    .select(
+                        "id, task_type, prompt_text, prompt_image_url, "
+                        "prompt_image_public_id, prompt_image_analysis_at"
+                    )
+                    .eq("id", prompt_id).limit(1).execute()
+                )
             )
-            .eq("id", prompt_id).limit(1).execute()
         ).data
         if not rows:
             return
@@ -402,7 +406,7 @@ async def run_and_store_analysis(
             ready_query = ready_query.eq(
                 "prompt_image_analysis_at", expected_pending_at
             )
-        result = ready_query.execute()
+        result = await asyncio.to_thread(ready_query.execute)
         if not result.data:
             logger.info("[prompt-analysis] stale result discarded prompt=%s", prompt_id)
             return
@@ -426,7 +430,7 @@ async def run_and_store_analysis(
                     failure_query = failure_query.eq(
                         "prompt_image_analysis_at", expected_pending_at
                     )
-                failure_query.execute()
+                await asyncio.to_thread(failure_query.execute)
         except Exception:  # noqa: BLE001 — best effort
             pass
 

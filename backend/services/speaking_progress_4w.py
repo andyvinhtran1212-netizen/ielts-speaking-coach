@@ -187,6 +187,7 @@ def fetch_progress_marks(
             .is_("class_assignment_item_id", "null")
             .gte("recorded_at", cutoff_iso)
             .order("recorded_at", desc=True)
+            .order("id", desc=True)
             .range(start, end)
             .execute()
         )

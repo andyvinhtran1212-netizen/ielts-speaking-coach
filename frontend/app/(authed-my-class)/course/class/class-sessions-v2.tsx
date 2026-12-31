@@ -54,6 +54,7 @@ import {
   openCount,
   skillLabel,
   statusCopy,
+  statusNote,
   vnDateTime,
   type AssignedItem,
 } from '../assigned/assigned-v2-model';
@@ -193,6 +194,7 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
         <ul className={styles.list}>
           {rows.map((entry) => {
             const due = vnDateTime(entry.row.assignment.dueAt);
+            const note = statusNote(entry);
             const label = entry.action === 'none' ? null : ACTION_LABELS[entry.action];
             return (
               <li key={entry.row.itemId} className={styles.row}>
@@ -204,6 +206,7 @@ function Homework({ work, lessonId, classId, opening, onOpen, onRetry }: {
                     <span className={entry.group === 'overdue' ? styles.overdue : undefined}>{statusCopy(entry)}</span>
                     {due ? <span> · Hạn {due}</span> : null}
                   </span>
+                  {note ? <span className={styles.meta}>{note}</span> : null}
                 </div>
                 {label ? (
                   <Button variant="secondary" size="sm" className={styles.action} loading={opening === entry.row.itemId}

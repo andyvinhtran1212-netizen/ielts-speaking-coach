@@ -1,21 +1,20 @@
 """Mục 645 (D-776): COURSE-WHY-WRONG-INTERNAL-CODES-1.
 
-Verifies `strip_trap_code` across edge cases, all 30 real M30 `.jsonl` banks
+Verifies `strip_trap_code` across edge cases, 30 invented banks
 (8,100 distractor reasons), and all three learner-facing call sites.
 """
 
 from __future__ import annotations
 
-import json
 import re
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from services.grammar_lesson_content import PRACTICE_ROOT, public_lesson
+from services.grammar_lesson_content import public_lesson
 from services.learner_text_clean import strip_trap_code
 from services.quiz_service import analytics, sessions
+from tests.master30_samples import bank_rows
 
 _TRAP_CODE_RE = re.compile(r"\(N[1-6]\)")
 
@@ -42,23 +41,12 @@ def test_strip_trap_code_edge_cases(raw, expected):
     assert strip_trap_code(raw) == expected
 
 
-def test_strip_trap_code_cleans_all_30_m30_jsonl_banks():
-    bank_dir = Path(PRACTICE_ROOT) / "v3-banks"
-    files = sorted(bank_dir.glob("*.jsonl"))
-    assert len(files) == 30
-    seen = 0
-    for path in files:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            record = json.loads(line)
-            for reason in record.get("bay") or []:
-                if not isinstance(reason, str) or not reason:
-                    continue
-                cleaned = strip_trap_code(reason)
-                assert not re.search(r"\(N[1-6]\)\.?\s*$", cleaned), (path.name, reason, cleaned)
-                seen += 1
-    assert seen == 8100
+def test_strip_trap_code_cleans_every_reason_of_thirty_banks():
+    """Invented banks; the 8,100 real reasons go through private_content_rules.check_master30."""
+    reasons = [reason for number in range(1, 31) for row in bank_rows(number) for reason in row.get("bay") or [] if reason]
+    assert len(reasons) == 8100
+    assert all(_TRAP_CODE_RE.search(reason) for reason in reasons)
+    assert not any(_TRAP_CODE_RE.search(strip_trap_code(reason)) for reason in reasons)
 
 
 def test_sessions_why_wrong_strips_trailing_code():

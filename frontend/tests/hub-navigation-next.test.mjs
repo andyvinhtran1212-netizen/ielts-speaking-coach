@@ -9,13 +9,9 @@ const HUB_SHELLS = [
   ['app', '(authed-reading)', 'reading', 'test', 'page-shell.tsx'],
   ['app', '(authed-reading)', 'reading', 'skill', 'page-shell.tsx'],
   ['app', '(authed-reading)', 'reading', 'mini-test', 'page-shell.tsx'],
-  ['app', '(authed-listening)', 'listening', 'practice', 'page-shell.tsx'],
-  ['app', '(authed-listening)', 'listening', 'browse', 'page-shell.tsx'],
-  ['app', '(authed-listening)', 'listening', 'analytics', 'page-shell.tsx'],
-  ['app', '(authed-listening)', 'listening', 'skills', 'page-shell.tsx'],
 ];
 
-describe('Reading and Listening hub navigation', () => {
+describe('Reading hub navigation', () => {
   test('ordinary internal destinations use Next Link', () => {
     for (const parts of HUB_SHELLS) {
       const source = readFileSync(join(FRONTEND, ...parts), 'utf8');
@@ -25,7 +21,7 @@ describe('Reading and Listening hub navigation', () => {
   });
 
   test('current Reading tab remains non-navigable', () => {
-    for (const parts of HUB_SHELLS.slice(0, 4)) {
+    for (const parts of HUB_SHELLS) {
       const source = readFileSync(join(FRONTEND, ...parts), 'utf8');
       assert.match(source, /className="rv-libnav__link is-active" aria-current="page"/);
     }

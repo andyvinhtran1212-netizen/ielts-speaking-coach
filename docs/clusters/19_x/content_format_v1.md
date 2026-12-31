@@ -61,8 +61,8 @@ Phần thân bài viết bằng **Markdown** ở đây…
 | `task_type` | ✅ | string | One of: `task_1`, `task_2`, `both` |
 | `slug` | optional | string | Auto-generated from `title` if omitted. Lowercase a–z, 0–9, hyphens. See §7. |
 | `category` | optional | string | Free-form, ≤ 80 chars (e.g. `grammar`, `vocabulary`, `structure`) |
-| `published` | optional | bool | Default `false`. `true` = students see it immediately. |
-| `display_order` | optional | int | Default `0`. Lower sorts first. |
+| `published` | optional | bool | Default `false` for new items. On update of an existing slug, omitting or leaving blank preserves the current status. `true` = students see it immediately; explicit `false` hides it. |
+| `display_order` | optional | int | Default `0` for new items. On update of an existing slug, omitting or leaving blank preserves the current order; explicit `0` sets it to `0`. Lower sorts first. |
 
 The Markdown **body is required** for every type (non-empty).
 
@@ -111,7 +111,7 @@ The body is optional commentary shown below the structure.
 - **Slug is the identity.** Two files with the same `slug` refer to the **same** content item.
 - **Import is idempotent by slug:**
   - New slug → **creates** a new content item.
-  - Existing slug → **updates** the existing item in place (its creation date is preserved; everything else is overwritten from the file).
+  - Existing slug → **updates** the existing item in place (its creation date is preserved; omitting or leaving `published` or `display_order` blank preserves their current values; explicit `false`/`0` and all other fields overwrite from the file).
 - If `slug` is omitted, it is generated from `title` (Vietnamese diacritics folded to ASCII; e.g. `Cách viết mở bài` → `cach-viet-mo-bai`).
 - Slug format: lowercase `a–z`, `0–9`, and hyphens only.
 
