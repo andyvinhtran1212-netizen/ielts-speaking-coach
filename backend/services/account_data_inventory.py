@@ -118,6 +118,7 @@ _DELETE_INTERNAL = _many(
     trial_accounts.user_id trial_usage.user_id
     trial_writing_submissions.user_id trial_speaking_results.user_id
     writing_self_practice_daily_quota.user_id writing_self_practice_quota_events.user_id
+    teacher_resource_access.user_id teacher_resource_opens.user_id
     """,
     note="internal operational rows, not part of the download",
 )

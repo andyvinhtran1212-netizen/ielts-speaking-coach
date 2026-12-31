@@ -30,6 +30,12 @@ BUCKET_LIMITS: dict[str, tuple[int, tuple[str, ...]]] = {
     # LIBRARY-0061 (migration 400): private; served only by the backend after a
     # `published` check. The bucket cap is the largest per-type cap below.
     "library-media": (10 * 1024 * 1024, ("image/png", "image/webp", "audio/mpeg", "audio/mp4")),
+    # TEACHERKIT-0110: private lesson packages; opened by a 60 s signed URL after
+    # an access check. The bucket cap is the PPTX cap.
+    "teacher-resources": (50 * 1024 * 1024, (
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    )),
     # ACCOUNTDATA-0100 (migration 500): private learner data exports; 200 MiB
     # package cap (ACCOUNT_EXPORT_MAX_BYTES) plus manifest headroom.
     "account-exports": (210 * 1024 * 1024, ("application/zip",)),
@@ -38,6 +44,7 @@ BUCKET_LIMITS: dict[str, tuple[int, tuple[str, ...]]] = {
 # Per-MIME caps tighter than the bucket cap; Storage only knows one limit.
 TYPE_LIMITS: dict[str, dict[str, int]] = {
     "library-media": {"image/png": 2 * 1024 * 1024, "image/webp": 2 * 1024 * 1024},
+    "teacher-resources": {"application/pdf": 20 * 1024 * 1024},
 }
 
 _CONFIGURED_BUCKETS = (

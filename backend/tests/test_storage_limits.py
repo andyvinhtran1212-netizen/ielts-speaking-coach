@@ -26,6 +26,9 @@ EXPECTED = {
 }
 # Migration 400 bucket; kept apart because the 343/362 tests replay EXPECTED.
 LIBRARY_MEDIA = (10485760, ("image/png", "image/webp", "audio/mpeg", "audio/mp4"))
+# TEACHERKIT-0110: private lesson packages (PDF is capped lower in TYPE_LIMITS).
+TEACHER_RESOURCES = (50 * 1024 * 1024, (
+    "application/pdf", "application/vnd.openxmlformats-officedocument.presentationml.presentation"))
 ACCOUNT_EXPORTS = (220200960, ("application/zip",))  # ACCOUNTDATA-0100 migration 500
 
 
@@ -52,7 +55,7 @@ def upload_file(data, filename="image.png", content_type="image/png"):
 
 @pytest.mark.parametrize("bucket", EXPECTED)
 def test_policy_boundaries_and_wrong_types(bucket):
-    assert limits.BUCKET_LIMITS == {**EXPECTED, "library-media": LIBRARY_MEDIA, "account-exports": ACCOUNT_EXPORTS}
+    assert limits.BUCKET_LIMITS == {**EXPECTED, "library-media": LIBRARY_MEDIA, "account-exports": ACCOUNT_EXPORTS, "teacher-resources": TEACHER_RESOURCES}
     maximum, types = EXPECTED[bucket]
     for content_type in types:
         limits.check_upload(bucket, maximum, content_type.replace("*", "x-custom") + ";codecs=opus")
