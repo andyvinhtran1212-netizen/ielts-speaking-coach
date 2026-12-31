@@ -175,12 +175,15 @@ def db(monkeypatch):
     ]
     fake.tables["mock_exam_events"] = []
     fake.tables["mock_exam_room_messages"] = []
+    fake.tables["mock_exam_audiences"] = []
     for mod in (room, aud, exam_svc, wf):
         monkeypatch.setattr(mod, "supabase_admin", fake)
     flags = {"mock_exam_audiences": True, "mock_partial_release": False,
              "mock_exam_audiences_learner": True}
     monkeypatch.setattr(aud.runtime_flags, "is_enabled",
                         lambda key, default=False, on_error=False: flags.get(key, default))
+    monkeypatch.setattr(aud.runtime_flags, "is_enabled_strict",
+                        lambda key, default=False: flags.get(key, default))
     fake.flags = flags
 
     def bulk(ids, admin_id):
@@ -188,6 +191,9 @@ def db(monkeypatch):
         for sid in ids:
             r = next(r for r in fake.tables["mock_exam_reviews"] if r["sitting_id"] == sid)
             r["status"] = "released"
+            s = next(s for s in fake.tables["mock_exam_sittings"] if s["id"] == sid)
+            s["status"] = "released"
+            s["sealed"] = False
             released.append(sid)
         fake.bulk_calls.append(list(ids))
         return {"released": released, "skipped": skipped}
@@ -376,11 +382,19 @@ def test_concurrent_score_edit_is_a_conflict(db):
 
 # --- extra time (FR-146) --------------------------------------------------------
 
-def _start_reading(db, sid=S_DONE, minutes_ago=10):
+def _start_reading(db, sid=S_DONE, minutes_ago=10, chain=True):
     s = _sitting(db, sid)
     s.update({"status": "in_progress", "assigned_skills": ["listening", "reading", "writing"],
               "listening_started_at": (NOW - timedelta(minutes=70 + minutes_ago)).isoformat(),
               "listening_submitted_at": (NOW - timedelta(minutes=minutes_ago)).isoformat()})
+    if chain:
+        created = NOW - timedelta(minutes=75 + minutes_ago)
+        s["created_at"] = created.isoformat()
+        db.tables.setdefault("mock_exam_audiences", []).append({
+            "exam_id": s["mock_exam_id"],
+            "user_id": s["user_id"],
+            "added_at": (created - timedelta(minutes=5)).isoformat(),
+        })
     return s
 
 
@@ -750,6 +764,34 @@ def test_extra_time_waits_for_the_learner_clock(db):
     assert _sitting(db, S_DONE)["extra_seconds"] == {} and db.events() == []
 
 
+def test_extra_time_refuses_pre_audience_sitting_even_with_flags_on(db):
+    assert db.flags["mock_exam_audiences"] is True
+    assert db.flags["mock_exam_audiences_learner"] is True
+    assert exam_svc.audiences_learner_enabled() is True
+    _start_reading(db, chain=False)
+    assert exam_svc.is_self_paced_chain(_sitting(db, S_DONE), _exam(db)) is False
+    e = _err(lambda: room.add_extra_time(EXAM, S_DONE, "reading", 300, "mất mạng", ADMIN))
+    assert e.code == "learner_clock_not_ready" and e.status == 409
+    assert _sitting(db, S_DONE)["extra_seconds"] == {} and db.events() == []
+
+
+def test_extra_time_refuses_sitting_created_before_audience_row(db):
+    _start_reading(db, chain=False)
+    created = NOW - timedelta(minutes=85)
+    s = _sitting(db, S_DONE)
+    s["created_at"] = created.isoformat()
+    db.tables["mock_exam_audiences"].append({
+        "exam_id": s["mock_exam_id"],
+        "user_id": s["user_id"],
+        "added_at": (created + timedelta(minutes=5)).isoformat(),
+    })
+    assert exam_svc.audiences_learner_enabled() is True
+    assert exam_svc.is_self_paced_chain(s, _exam(db)) is False
+    e = _err(lambda: room.add_extra_time(EXAM, S_DONE, "reading", 300, "mất mạng", ADMIN))
+    assert e.code == "learner_clock_not_ready" and e.status == 409
+    assert s["extra_seconds"] == {} and db.events() == []
+
+
 def test_extra_time_filter_is_json_text(db):
     _start_reading(db)
     _sitting(db, S_DONE)["extra_seconds"] = {"reading": 60}
@@ -799,6 +841,8 @@ def test_release_mid_flight_retry_old_key_409_new_key_finishes_without_double_re
     def half_fail(ids, admin_id):
         first = ids[0]
         _review(db, first)["status"] = "released"
+        _sitting(db, first)["status"] = "released"
+        _sitting(db, first)["sealed"] = False
         db.bulk_calls.append([first])
         raise RuntimeError("boom mid-flight")
 
@@ -815,6 +859,8 @@ def test_release_mid_flight_retry_old_key_409_new_key_finishes_without_double_re
         released = []
         for sid in ids:
             _review(db, sid)["status"] = "released"
+            _sitting(db, sid)["status"] = "released"
+            _sitting(db, sid)["sealed"] = False
             released.append(sid)
         db.bulk_calls.append(list(ids))
         return {"released": released, "skipped": []}
@@ -823,6 +869,21 @@ def test_release_mid_flight_retry_old_key_409_new_key_finishes_without_double_re
     out = room.release(EXAM, "complete_only", "Thi thử tháng 12", "req-mid-0002", ADMIN)
     assert out["released"] == 1
     assert db.bulk_calls == [[S_DONE], [S_TIMED_OUT]]
+
+
+def test_release_retries_released_review_when_sitting_still_sealed(db):
+    _review(db, S_DONE)["status"] = "released"
+    _sitting(db, S_DONE)["status"] = "submitted"
+    _sitting(db, S_DONE)["sealed"] = True
+    _review(db, S_TIMED_OUT)["status"] = "released"
+    _sitting(db, S_TIMED_OUT)["status"] = "released"
+    _sitting(db, S_TIMED_OUT)["sealed"] = False
+
+    out = room.release(EXAM, "complete_only", "Thi thử tháng 12", "req-retry-sealed-01", ADMIN)
+    assert out["released"] == 1
+    assert db.bulk_calls == [[S_DONE]]
+    assert _sitting(db, S_DONE)["status"] == "released"
+    assert _sitting(db, S_DONE)["sealed"] is False
 
 
 def test_release_and_analysis_paginate_and_batch_reviews_no_n_plus_1(db, monkeypatch):

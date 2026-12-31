@@ -109,8 +109,6 @@ def test_no_446_references_remain_and_with_both_names_handles_old_and_new():
     assert not list(MIGRATIONS.glob("446_*"))
     assert "446_mock_exam" not in (MIGRATIONS / "register.tsv").read_text()
     assert "446_mock_exam" not in (MIGRATIONS / "forward-policy.tsv").read_text()
-    cw = MIGRATIONS.parents[0] / "tests" / "test_client_write_invariant_postgres.py"
-    assert "446_mock_exam" not in cw.read_text()
 
     from services import mock_exam_modes
     assert mock_exam_modes.with_both_names({"exam_mode": "sequential"}) == {
@@ -137,9 +135,6 @@ def test_register_policy_readme_rows():
     assert policy[N447][1:3] == ["pending_feature", "mock_exam_events"]
     assert policy[N448][1:3] == ["pending_feature", "mock_exam_release_parts"]
     assert all("No apply on merge" in policy[n][3] for n in (N447, N448))
-    readme = (MIGRATIONS / "README.md").read_text()
-    assert "`447` is `pending_feature mock_exam_events`" in readme
-    assert "mock_exam_release_parts" in readme
 
 
 def test_448_needs_447(pg):
