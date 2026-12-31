@@ -47,6 +47,7 @@ J213 = "SkillNotInSittingError keys clipped by _clip_skill_key (PC-J213, PR #201
 
 ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     # path, enclosing function, interpolated expression → (count, reason)
+    ("routers/admin/access_codes.py", "validate_code_expires_at", "str(exc)"): (1, "InvalidDueYearError: the message is a constant"),
     ("routers/admin/access_codes.py", "generate_access_codes", "str(e)"): (1, "validate_permissions_or_raise: refused values via clip_user_values"),
     ("routers/admin/access_code_admin.py", "generate_and_assign_code", "str(e)"): (1, "validate_permissions_or_raise: refused values via clip_user_values"),
     ("routers/admin/access_code_admin.py", "patch_access_code", "str(e)"): (1, "validate_permissions_or_raise: refused values via clip_user_values"),
@@ -54,9 +55,9 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/admin_class_assignments.py", "_pick_chosen_questions", "body.part; want"): (1, TYPED_INT),
     ("routers/admin_class_assignments.py", "_resolve_course_bank", "str(exc)"): (1, APP_AUTHORED),
     ("routers/admin_class_assignments.py", "_backfill_assignment_sync", "str(exc)"): (2, APP_AUTHORED),
-    ("routers/admin_class_assignments.py", "_create_assignment_sync", "str(exc)"): (4, APP_AUTHORED),
+    ("routers/admin_class_assignments.py", "_create_assignment_sync", "str(exc)"): (6, APP_AUTHORED),
     ("routers/admin_class_assignments.py", "_return_student_work_sync", "str(exc)"): (1, APP_AUTHORED),
-    ("routers/admin_class_assignments.py", "_update_assignment_due_sync", "str(exc)"): (1, "parse_due_time clips the refused value"),
+    ("routers/admin_class_assignments.py", "_update_assignment_due_sync", "str(exc)"): (2, "parse_due_time clips the refused value; the year message is a constant"),
     ("routers/admin_exam_content.py", "_list_exam_content_sync", "str(e)"): (2, "UnknownKindError clips kind; other ValueErrors are constants"),
     ("routers/admin_exam_content.py", "_list_exam_content_page_sync", "str(e)"): (1, "UnknownKindError clips kind; other ValueErrors are constants"),
     ("routers/admin_exam_content.py", "_set_cohorts_sync", "str(e)"): (2, "UnknownKindError / LookupError clip kind and content_id"),
@@ -81,7 +82,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/admin_mock_exams.py", "set_sitting_retest_flags", "str(e)"): (3, J213),
     ("routers/admin_mock_exams.py", "sitting_pacing", "str(e)"): (1, UUID_LOOKUP),
     ("routers/admin_mock_exams.py", "skip_writing_grading", "str(e)"): (2, APP_AUTHORED),
-    ("routers/admin_mock_exams.py", "update_exam", "str(e)"): (2, APP_AUTHORED),
+    ("routers/admin_mock_exams.py", "update_exam", "str(e)"): (3, APP_AUTHORED),
     ("routers/admin_mock_exams.py", "void_sitting", "str(e)"): (2, APP_AUTHORED),
     # 6 since the staging merge: staging added the SkillNotInSittingError
     # site, input clipped at mock_review_workflow.py:86-97.
@@ -95,6 +96,7 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/flashcards.py", "_create_stack_sync", "str(ve)"): (1, FILTER_CONFIG),
     ("routers/flashcards.py", "_preview_stack_sync", "str(ve)"): (1, FILTER_CONFIG),
     ("routers/flashcards.py", "_submit_review_locked", "str(ve)"): (1, "update_srs ValueError: constant text naming the rating domain"),
+    ("routers/instructor.py", "patch_assignment", "str(exc)"): (1, "InvalidDueYearError: the message is a constant"),
     ("routers/instructor.py", "claim_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/instructor.py", "deliver_review", "str(e)"): (1, UUID_LOOKUP),
     ("routers/admin_reading.py", "_commit_l3_parsed", "exc.detail"): (1, "re-raises HTTPException raised inside _commit_l3_parsed with constant draft notice appended"),
@@ -237,7 +239,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("services/quiz_service/read_play.py", "_save_course_section_result", "section"): (4, LITERAL_ARG),
     ("services/quiz_service/sentence_lab.py", "course_verdict", "expected_graded"): (1, SERVER_NUMBER),
     ("services/quiz_service/sentence_lab.py", "course_verdict", "missing"): (1, SERVER_NUMBER),
-    ("services/quiz_service/sentence_lab.py", "submit_course_writing", "str(answers.get(q['qid']) or '')"): (2, "lists stored qids; str() only feeds the emptiness/length filter"),
+    ("services/quiz_service/sentence_lab.py", "_writing_submit_prepare", "str(answers.get(q['qid']) or '')"): (2, "lists stored qids; str() only feeds the emptiness/length filter"),
     ("services/rate_limit.py", "enforce_exercise_rate_limit", "daily_limit; exercise_type"): (1, SERVER_NUMBER + "; exercise_type is a literal at every caller"),
     ("services/rate_limit.py", "enforce_grading_rate_limit", "daily_limit"): (1, SERVER_NUMBER),
     ("services/student_service.py", "_read_csv_rows", "', '.join(missing)"): (1, "subset of the constant _CSV_REQUIRED_COLS"),

@@ -31,6 +31,7 @@ then calls enforce_exercise_rate_limit.  HTTP 429 with a machine-readable
 detail (error, limit, used, reset_at) is raised when the limit is met.
 """
 
+import asyncio
 import inspect
 import logging
 from datetime import datetime, timedelta, timezone
@@ -392,7 +393,8 @@ def rate_limit_flashcard(daily_limit: int):
             from routers.auth import get_supabase_user
             authorization = kwargs.get("authorization")
             auth_user = await get_supabase_user(authorization)
-            enforce_flashcard_rate_limit(
+            await asyncio.to_thread(
+                enforce_flashcard_rate_limit,
                 user_id=auth_user["id"],
                 daily_limit=daily_limit,
             )
@@ -427,7 +429,8 @@ def rate_limit_exercise(exercise_type: str, daily_limit: int):
             from routers.auth import get_supabase_user
             authorization = kwargs.get("authorization")
             auth_user = await get_supabase_user(authorization)
-            enforce_exercise_rate_limit(
+            await asyncio.to_thread(
+                enforce_exercise_rate_limit,
                 user_id=auth_user["id"],
                 exercise_type=exercise_type,
                 daily_limit=daily_limit,

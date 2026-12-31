@@ -1183,3 +1183,29 @@ def test_mistakes_drop_word_stats_of_a_bank_with_a_sealed_test():
     assert listed()["status"] is None and listed()["wrong_count"] == 0
     db._tables["class_assignments"][0]["result_release_mode"] = "immediate"
     assert listed()["status"] == "mastered" and listed()["wrong_count"] == 1
+
+
+@pytest.mark.parametrize("level,rank,due_at,listed", [
+    ("score", 1, PAST_DUE, False),
+    ("score_correctness", 2, PAST_DUE, False),
+    ("full", 3, FUTURE_DUE, False),
+    ("full", 3, PAST_DUE, True),
+])
+def test_mistakes_wait_for_the_level_that_opens_the_answers(level, rank, due_at, listed):
+    """Each row shows the right answer, which right/wrong alone never opens (FR-061, FR-064)."""
+    from services.quiz_service import analytics
+
+    db = _bank_db(
+        [_item("m-1")], asg=_asg("teacher_release", due_at=due_at),
+        releases=[{"item_id": "m-1", "level": level, "level_rank": rank,
+                   "created_at": "2026-12-24T09:30:00+00:00"}],
+        quiz_attempts=[{"user_id": "u1", "is_correct": False, "bank_id": "bank-1",
+                        "session_id": "s-1", "item_key": "k1", "qid": "Q1", "answer_given": "1",
+                        "created_at": "2026-12-20T09:00:00+00:00"}],
+        quiz_sessions=[{"id": "s-1", "class_assignment_item_id": "m-1"}],
+        quiz_questions=[{"bank_id": "bank-1", "qid": "Q1", "item_key": "k1", "type": "mcq",
+                         "prompt": "P?", "options": ["A", "B"], "answer": 0}],
+    )
+    with patch.object(analytics, "supabase_admin", db), \
+         patch.object(analytics, "single_attempt_answers_sealed", return_value=False):
+        assert bool(analytics.student_mistakes("u1")["items"]) is listed

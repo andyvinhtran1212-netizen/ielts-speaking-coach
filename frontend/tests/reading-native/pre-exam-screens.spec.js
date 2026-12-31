@@ -68,7 +68,7 @@ for (const [where, room] of [['the player used today', false], ['the new room', 
     await openListening(page, room, type);
     // Only a full test has the sound check.
     for (const name of [...(type === 'full' ? ['Play sample'] : []), '← Back', 'Start test']) {
-      const control = page.locator('.ft-prestart .ft-control-btn', { hasText: name });
+      const control = page.locator('.ft-prestart').getByRole(name === '← Back' ? 'link' : 'button', { name, exact: true });
       expect((await control.boundingBox()).height, name).toBeGreaterThanOrEqual(44);
     }
   });

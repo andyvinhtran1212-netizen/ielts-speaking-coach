@@ -319,6 +319,13 @@ class _Fake:
                 "paper_revision": paper["mock_content_revision"],
                 "policy_revision": paper["policy_revision"],
             })
+        if name == "fn_inspect_mock_paper_policy":
+            return _RpcResult({"protected_references": [
+                {"mock_exam_id": exam["id"]} for exam in self.tables["mock_exams"]
+                if exam.get("listening_test_id") == params["p_test_id"]
+                and (exam.get("status") == "draft"
+                     or (exam.get("status") == "published" and exam.get("active_section") != "done"))
+            ]})
         if name != "fn_claim_dictation_attempt_renderer_affinity":
             raise AssertionError(f"unexpected rpc {name}")
         row = next((item for item in self.tables["dictation_attempts"]

@@ -154,6 +154,7 @@ function normalizeAssignment(value) {
       || band < 0 || band > 9))) return null;
   const resultPath = WRITING_RESULT_PATH.test(textOf(row.result_path)) ? textOf(row.result_path) : null;
   const isFlagged = row.is_flagged === true;
+  const gradingFailed = row.grading_failed === true;
   return {
     itemId,
     state: textOf(row.state) || 'assigned',
@@ -166,6 +167,7 @@ function normalizeAssignment(value) {
     isLate: row.is_late,
     isMissing: row.is_missing,
     isFlagged,
+    gradingFailed,
     reviewState,
     band,
     resultPath,

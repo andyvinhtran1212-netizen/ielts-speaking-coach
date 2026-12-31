@@ -23,7 +23,9 @@ import logging
 import random
 import hashlib
 import json
+import threading
 import weakref
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Literal, Optional
 from uuid import UUID
@@ -66,6 +68,7 @@ from services.class_assignment_service import (
     SubsetNeedsStudentsError,
     backfill_assignment_items,
     change_assignment_due_at,
+    InvalidDueYearError,
     compose_due_at,
     count_missing_assignment_students,
     count_opened_unsubmitted,
@@ -2466,21 +2469,39 @@ def _longest_missing_run(cells: list[dict]) -> int:
 
 
 def _listening_item_score_fields(items):
-    """Read grading flags without changing the frozen class submission ledger."""
+    """Read grading flags without changing the frozen class submission ledger.
+
+    Also reads raw/max scores for Reading attempts (mục 1293 · D-1700), without
+    emitting Listening-only ``score_mode`` / ``self_check_count`` keys.
+    """
     from services.listening_test_grader import score_fields
-    linked = {str(it["artifact_id"]): it["id"] for it in items
-              if it.get("artifact_kind") == "listening_attempt" and it.get("artifact_id")}
+    linked_listening = {str(it["artifact_id"]): it["id"] for it in items
+                        if it.get("artifact_kind") == "listening_attempt" and it.get("artifact_id")}
+    linked_reading = {str(it["artifact_id"]): it["id"] for it in items
+                      if it.get("artifact_kind") == "reading_attempt" and it.get("artifact_id")}
     out = {}
-    ids = list(linked)
+    ids = list(linked_listening)
     for start in range(0, len(ids), _ID_CHUNK):
         for attempt in _paged(supabase_admin, "listening_test_attempts", "id,score,grading_details",
                               lambda q, chunk=ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
             fields = score_fields(attempt.get("score"), attempt.get("grading_details") or [])
-            out[linked[str(attempt["id"])]] = {
+            out[linked_listening[str(attempt["id"])]] = {
                 "raw_score": fields["score"],
                 "max_score": fields["max_score"],
                 "score_mode": fields["score_mode"],
                 "self_check_count": fields["self_check_count"],
+            }
+    reading_ids = list(linked_reading)
+    for start in range(0, len(reading_ids), _ID_CHUNK):
+        for attempt in _paged(supabase_admin, "reading_test_attempts", "id,score,grading_details",
+                              lambda q, chunk=reading_ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
+            score = attempt.get("score")
+            details = attempt.get("grading_details")
+            if score is None or not isinstance(details, list) or not details:
+                continue
+            out[linked_reading[str(attempt["id"])]] = {
+                "raw_score": score,
+                "max_score": len(details),
             }
     return out
 
@@ -3208,12 +3229,27 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
     assigned_dictation = (body.kind == "daily" and body.skill == "listening"
                           and body.delivery_mode == "assigned_practice" and not body.listening_skill_drill)
     if body.dictation_mode != "none" and not assigned_dictation:
-        raise HTTPException(422, "Chế độ chép chính tả chỉ dùng cho đề Listening giao luyện tập có kiểm soát.")
+        raise HTTPException(422, "Chép chính tả chỉ dùng cho đề Listening giao theo cách “Chỉ học viên được giao”.")
     if body.dictation_required and not body.listening_skill_drill:
         raise HTTPException(422, "Chỉ bài luyện kỹ năng Listening hỗ trợ chép chính tả bắt buộc.")
     if body.listening_skill_drill and (body.kind != "daily" or body.skill != "listening"
                                      or body.delivery_mode != "standard"):
         raise HTTPException(422, "Bài luyện kỹ năng phải dùng chế độ thư viện chung.")
+
+    if body.kind != "lesson":
+        try:
+            pre_due_time = parse_due_time(body.due_time)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            compose_due_at(body.due_date, pre_due_time)
+        except InvalidDueYearError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except ValueError:
+            raise HTTPException(
+                422,
+                f"Ngày hạn không hợp lệ: {clip_user_value(body.due_date)!r} (cần dạng YYYY-MM-DD)",
+            )
 
     content_id = None
     due_date = body.due_date
@@ -3301,7 +3337,7 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
             # the class as owing a paper none of them can reach.
             raise HTTPException(
                 400,
-                "Đề này ở kho kỳ thi. Hãy chọn chế độ giao luyện tập có kiểm soát.",
+                "Đề này ở kho kỳ thi. Ở mục “Ai được mở đề?”, chọn “Chỉ học viên được giao”.",
             )
         from services import mock_correction_service
         try:
@@ -3471,6 +3507,71 @@ def _assert_scheduler_heartbeat_fresh(now: datetime) -> None:
         )
 
 
+_release_mode_locks: dict[str, list] = {}
+_release_mode_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _release_mode_lock(assignment_id: str):
+    """Per-assignment ref-counted threading lock, auto-cleaned when no waiter remains."""
+    with _release_mode_locks_guard:
+        entry = _release_mode_locks.setdefault(assignment_id, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _release_mode_locks_guard:
+            entry[1] -= 1
+            if not entry[1]:
+                del _release_mode_locks[assignment_id]
+
+
+def _set_release_mode_sync(
+    cohort_id: str,
+    assignment_id: str,
+    body: ReleaseModeBody,
+    actor_user_id: str,
+) -> dict:
+    """Serialize read-merge-RPC so concurrent PATCHes cannot clobber omitted fields."""
+    with _release_mode_lock(str(assignment_id)):
+        existing = _require_staff_release_assignment(cohort_id, assignment_id)
+        # M11: preserve omitted optional fields instead of overwriting with NULL.
+        fields_set = getattr(body, "model_fields_set", set())
+        default_level = (
+            body.default_level if "default_level" in fields_set
+            else existing.get("release_default_level")
+        )
+        expected_at = (
+            (_parse_iso_utc(body.expected_at).isoformat() if body.expected_at is not None else None)
+            if "expected_at" in fields_set
+            else existing.get("release_expected_at")
+        )
+        try:
+            resp = supabase_admin.rpc(
+                "fn_course_release_mode_set",
+                {
+                    "p_actor_user_id": actor_user_id,
+                    "p_assignment_id": assignment_id,
+                    "p_mode": body.mode,
+                    "p_default_level": default_level,
+                    "p_expected_at": expected_at,
+                },
+            ).execute()
+            data = resp.data if isinstance(resp.data, dict) else {}
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[course-release] mode set RPC failed asg=%s: %s", assignment_id, exc, exc_info=True)
+            raise HTTPException(500, "Không đổi được chế độ công bố.") from None
+    status = data.get("status")
+    if status == "not_found":
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    if status == "not_eligible":
+        raise HTTPException(400, "Chế độ công bố điểm chỉ áp dụng cho bài kiểm tra single_attempt.")
+    if status == "locked":
+        raise HTTPException(409, {"code": "release_mode_locked", "message": "Đã có học viên nộp bài nên không đổi được chế độ công bố."})
+    return {"assignment": data.get("assignment")}
+
+
 @router.patch("/{cohort_id}/assignments/{assignment_id}/release-mode")
 async def set_assignment_release_mode(
     cohort_id: str,
@@ -3481,43 +3582,7 @@ async def set_assignment_release_mode(
     from services.staff_scope import resolve_staff_scope
     scope = await resolve_staff_scope(authorization)
     scope.assert_cohort(cohort_id)
-    existing = await run_in_threadpool(_require_staff_release_assignment, cohort_id, assignment_id)
-    # M11: preserve omitted optional fields instead of overwriting with NULL.
-    fields_set = getattr(body, "model_fields_set", set())
-    default_level = (
-        body.default_level if "default_level" in fields_set
-        else existing.get("release_default_level")
-    )
-    expected_at = (
-        (_parse_iso_utc(body.expected_at).isoformat() if body.expected_at is not None else None)
-        if "expected_at" in fields_set
-        else existing.get("release_expected_at")
-    )
-    try:
-        resp = await run_in_threadpool(
-            lambda: supabase_admin.rpc(
-                "fn_course_release_mode_set",
-                {
-                    "p_actor_user_id": scope.user_id,
-                    "p_assignment_id": assignment_id,
-                    "p_mode": body.mode,
-                    "p_default_level": default_level,
-                    "p_expected_at": expected_at,
-                },
-            ).execute(),
-        )
-        data = resp.data if isinstance(resp.data, dict) else {}
-    except Exception as exc:  # noqa: BLE001
-        logger.error("[course-release] mode set RPC failed asg=%s: %s", assignment_id, exc, exc_info=True)
-        raise HTTPException(500, "Không đổi được chế độ công bố.") from None
-    status = data.get("status")
-    if status == "not_found":
-        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
-    if status == "not_eligible":
-        raise HTTPException(400, "Chế độ công bố điểm chỉ áp dụng cho bài kiểm tra single_attempt.")
-    if status == "locked":
-        raise HTTPException(409, {"code": "release_mode_locked", "message": "Đã có học viên nộp bài nên không đổi được chế độ công bố."})
-    return {"assignment": data.get("assignment")}
+    return await run_in_threadpool(_set_release_mode_sync, cohort_id, assignment_id, body, scope.user_id)
 
 
 @router.post("/{cohort_id}/assignments/{assignment_id}/release")
@@ -3960,6 +4025,8 @@ def _update_assignment_due_sync(
         raise HTTPException(422, str(exc))
     try:
         new_due_at = compose_due_at(body.due_date, due_time)
+    except InvalidDueYearError as exc:
+        raise HTTPException(422, str(exc))
     except ValueError:
         raise HTTPException(422, f"Ngày hạn không hợp lệ: {clip_user_value(body.due_date)!r} "
                                  "(cần dạng YYYY-MM-DD)")

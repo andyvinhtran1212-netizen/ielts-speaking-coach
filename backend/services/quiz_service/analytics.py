@@ -1411,7 +1411,9 @@ def _sealed_course_session_ids(session_ids: list) -> set[str]:
                 item, assignment):
             sealed.add(sid)
             continue
-        if item_gates.get(str(item_id), _release_mod.NO_GATE).sealed_correctness:
+        # Every row carries the right answer and the explanation, so it waits for
+        # the level that opens them ("full", past the deadline), not for right/wrong.
+        if item_gates.get(str(item_id), _release_mod.NO_GATE).sealed_answers:
             sealed.add(sid)
     return sealed
 

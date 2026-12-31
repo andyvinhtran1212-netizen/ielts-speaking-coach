@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime, timedelta, timezone
 import hashlib
 
@@ -19,6 +19,7 @@ from services.class_assignment_service import (
     assignment_timer_state,
     mark_item_submitted,
 )
+from services.supabase_paging import fetch_all
 
 from ._common import (
     WRITING_IN_FLIGHT,
@@ -209,8 +210,8 @@ async def _grade_and_save_revision(*, user_id: str, sub: dict, items: list,
                 entries, mode="review", usage_user_id=user_id, call_budget=budget)
         if any(g.get("ok") is None for g in graded):
             raise HTTPException(503, {
-                "message": "Bộ chấm chưa đọc được đủ các câu viết lại. Bài vẫn "
-                           "còn nguyên — bấm Gửi lại sau ít phút.",
+                "error_code": "grader_incomplete",
+                "message": "Máy chưa chấm được hết các câu viết lại. Bạn bấm Gửi lại sau ít phút.",
                 "grader_down": True,
             })
     now = _now()
@@ -350,20 +351,12 @@ def _best_effort_refresh_before_409(
                        item_id, exc)
 
 
-async def submit_course_writing(*, user_id: str, bank_id: str,
-                                answers: dict, duration_sec: int = 0,
-                                assignment_item_id: str | None = None,
-                                expected_attempt_no: int | None = None) -> dict:
-    """Nộp CẢ CỤM tự luận, chấm một lượt, ghi một lần trong full attempt.
-
-    MỘT LƯỢT DUY NHẤT TRONG MỖI FULL ATTEMPT. Ràng buộc thật nằm ở
-    `UNIQUE (class_assignment_item_id, attempt_no)` của migration 230 — kiểm ở
-    đây chỉ để trả về một câu đọc được thay vì lỗi 500 của cơ sở dữ liệu; hai
-    lượt bấm song song thì lượt thua va khoá và cũng được kể lại đúng như vậy.
-
-    ĐỦ CÂU MỚI NHẬN. Thiếu một câu là 422 kèm danh sách còn thiếu — trang giữ
-    bản nháp và chờ, chứ không tiêu mất lượt chấm duy nhất cho một bài dở dang.
-    """
+def _writing_submit_prepare(
+    *, user_id: str, bank_id: str, answers: dict,
+    assignment_item_id: str | None = None,
+    expected_attempt_no: int | None = None,
+) -> tuple[bool, list, dict, int, list]:
+    """Phần đọc đề + kiểm đầu vào + tìm bài giao của lượt nộp tự luận (đồng bộ; chạy trong thread)."""
     bank = _bank_meta_or_404(bank_id, user_id)
     lab = sentence_lab_grader.is_sentence_lab_bank(bank)
     try:
@@ -416,47 +409,190 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
             or (expected_attempt_no is None and attempt_no > 1)):
         raise HTTPException(409, "Bài đã chuyển sang lượt làm mới. Hãy tải lại trang.")
 
-    with _writing_flight(item["id"], attempt_no):
-        # Kiểm SỚM, trước khi tốn một lượt gọi model.
-        try:
-            all_submissions = (supabase_admin.table("course_writing_submissions")
-                       .select("id, items, graded_at, attempt_no")
-                       .eq("class_assignment_item_id", item["id"])
-                       .execute().data) or []
-            already = _course_rows_for_attempt(all_submissions, attempt_no)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("[quiz] check writing submission failed: %s", exc, exc_info=True)
-            raise HTTPException(500, "Lỗi kiểm lượt nộp. Vui lòng thử lại.") from None
-        # Dòng cũ còn BẤT KỲ câu chưa chấm được thì KHÔNG phải một lượt hoàn tất.
-        # Cho chấm lại TẠI CHỖ, dùng lại đúng dòng ấy.
-        retry_of = retry_stamp = None
-        if already:
-            if _writing_row_is_broken(already[0]):
-                retry_of = already[0]["id"]
-                # Mốc dùng để SO-VÀ-ĐỔI. Hai tab cùng bấm Nộp lại thì cả hai đều
-                # qua được phép kiểm ở trên; không có mốc này thì cả hai cùng ghi và
-                # bản chấm nào xong SAU sẽ đè lên bản trước, kèm một điểm khác trong
-                # sổ lớp (codex #971).
-                retry_stamp = already[0].get("graded_at")
-            else:
-                await asyncio.to_thread(
-                    _best_effort_refresh_before_409,
-                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
-                    assignment_id=item.get("assignment_id"),
-                )
-                raise HTTPException(409, "Phần tự luận chỉ nộp được một lần.")
+    # `explain` (đáp án mẫu) vào BẢN CHỤP luôn. Đọc nó từ đề hiện hành lúc hiện
+    # kết quả thì đề soạn lại sẽ ghép bài cũ với đáp án mẫu của một đề khác, còn
+    # đổi mã câu thì đáp án mẫu biến mất (codex #935).
+    items = [{"qid": q["qid"], "prompt": q.get("prompt") or "",
+              "explain": q.get("explain") or "",
+              "answer": str(answers.get(q["qid"]) or "").strip()} for q in qs]
+    return lab, qs, item, attempt_no, items
 
-        # `explain` (đáp án mẫu) vào BẢN CHỤP luôn. Đọc nó từ đề hiện hành lúc hiện
-        # kết quả thì đề soạn lại sẽ ghép bài cũ với đáp án mẫu của một đề khác, còn
-        # đổi mã câu thì đáp án mẫu biến mất (codex #935).
-        items = [{"qid": q["qid"], "prompt": q.get("prompt") or "",
-                  "explain": q.get("explain") or "",
-                  "answer": str(answers.get(q["qid"]) or "").strip()} for q in qs]
-        if lab:
-            # Kho viết câu Course 5: chấm theo khóa chấm riêng, chế độ coach (gợi ý
-            # tự sửa, chưa lộ câu sửa). 12 câu → 2 lượt gọi model.
-            sentence_lab_grader.ensure_enabled()
-            async with sentence_lab_grader.single_flight(user_id):
+
+def _writing_submit_check_existing(
+    item_id: str, attempt_no: int, *,
+    user_id: str, bank_id: str, assignment_id: str | None = None,
+) -> tuple[str | None, str | None]:
+    """Kiểm sớm bài đã nộp chưa trước khi tốn lượt gọi AI (đồng bộ; chạy trong thread)."""
+    try:
+        all_submissions = (supabase_admin.table("course_writing_submissions")
+                           .select("id, items, graded_at, attempt_no")
+                           .eq("class_assignment_item_id", item_id)
+                           .execute().data) or []
+        already = _course_rows_for_attempt(all_submissions, attempt_no)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[quiz] check writing submission failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi kiểm lượt nộp. Vui lòng thử lại.") from None
+    # Dòng cũ còn BẤT KỲ câu chưa chấm được thì KHÔNG phải một lượt hoàn tất.
+    # Cho chấm lại TẠI CHỖ, dùng lại đúng dòng ấy.
+    retry_of = retry_stamp = None
+    if already:
+        if _writing_row_is_broken(already[0]):
+            retry_of = already[0]["id"]
+            # Mốc dùng để SO-VÀ-ĐỔI. Hai tab cùng bấm Nộp lại thì cả hai đều
+            # qua được phép kiểm ở trên; không có mốc này thì cả hai cùng ghi và
+            # bản chấm nào xong SAU sẽ đè lên bản trước, kèm một điểm khác trong
+            # sổ lớp (codex #971).
+            retry_stamp = already[0].get("graded_at")
+        else:
+            _best_effort_refresh_before_409(
+                user_id=user_id, bank_id=bank_id, item_id=item_id,
+                assignment_id=assignment_id,
+            )
+            raise HTTPException(409, "Phần tự luận chỉ nộp được một lần.")
+    return retry_of, retry_stamp
+
+
+async def _finish_in_thread(fn, **kwargs):
+    """Chạy lệnh ghi trong luồng phụ; yêu cầu bị huỷ thì vẫn đợi ghi xong mới trả.
+
+    Luồng không ngắt được. Thả chốt "đang chấm" khi bài còn đang ghi thì lượt bấm lại
+    thấy chưa có bài và gọi AI lần nữa.
+    """
+    work = asyncio.ensure_future(asyncio.to_thread(fn, **kwargs))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        while not work.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait({work})
+        if not work.cancelled():
+            work.exception()  # đã đọc: không cảnh báo "exception never retrieved"
+        raise
+
+
+def _writing_submit_save(
+    *, user_id: str, bank_id: str, item_id: str, assignment_id: str | None,
+    attempt_no: int, retry_of: str | None, retry_stamp: str | None,
+    lab: bool, graded: list, model_name: str | None, duration_sec: int,
+) -> dict:
+    """Ghi bài và làm mới tiến độ khoá trong CÙNG một lượt `to_thread` (không đọc lại)."""
+    row = {
+        "bank_id": bank_id, "user_id": user_id,
+        "class_assignment_item_id": item_id,
+        "attempt_no": attempt_no,
+        "items": graded,
+        "total": len(graded),
+        "clean": sum(1 for g in graded if g.get("ok") is True),
+        "model": model_name,
+        "duration_sec": max(0, min(int(duration_sec or 0), 12 * 60 * 60)),
+    }
+    try:
+        if retry_of:
+            # Chấm lại một lượt máy chủ đã làm hỏng — dùng lại đúng dòng cũ, nên
+            # ràng buộc "một lượt mỗi mục/attempt" (mig 230) không bị đụng tới.
+            #
+            # SO-VÀ-ĐỔI trên `graded_at`: chỉ ghi khi dòng vẫn đúng như lúc đọc.
+            # Người ĐẦU thắng; người sau nhận 409 thay vì lặng lẽ đè lên.
+            q = (supabase_admin.table("course_writing_submissions")
+                 .update({**row, "graded_at": _now()})
+                 .eq("id", retry_of))
+            res = (q.eq("graded_at", retry_stamp) if retry_stamp
+                   else q.is_("graded_at", "null")).execute()
+            if not (res.data or []):
+                raise HTTPException(409, "Bài đang được chấm lại ở nơi khác. "
+                                         "Tải lại trang để xem kết quả.")
+        else:
+            res = supabase_admin.table("course_writing_submissions").insert(row).execute()
+    except HTTPException:
+        # Giữ nguyên lỗi nghiệp vụ của compare-and-swap. Nếu hai tab cùng chấm
+        # lại một dòng hỏng, tab thua phải nhận 409 để tải lại kết quả của tab
+        # thắng — không được bị khối bắt lỗi DB bên dưới đổi thành 500.
+        raise
+    except Exception as exc:  # noqa: BLE001
+        # 23505 = va UNIQUE: hai tab cùng bấm Nộp. Đó là "đã nộp rồi", không
+        # phải lỗi máy chủ — và bản chấm vừa tốn tiền gọi model thì bỏ, vì bản
+        # ĐẦU TIÊN mới là bản thật.
+        if "23505" in str(exc) or "duplicate key" in str(exc).lower():
+            _best_effort_refresh_before_409(
+                user_id=user_id, bank_id=bank_id, item_id=item_id,
+                assignment_id=assignment_id,
+            )
+            raise HTTPException(409, "Phần tự luận chỉ nộp được một lần.")
+        logger.error("[quiz] save course writing failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Lỗi lưu bài tự luận. Vui lòng thử lại.") from None
+
+    saved = (res.data or [{}])[0]
+
+    result = {
+        # Kho viết câu: đáp án tham khảo chưa đi kèm — còn lượt tự viết lại.
+        "items":     _lab_public_items(graded, reveal=False) if lab else graded,
+        "total":     row["total"],
+        "clean":     row["clean"],
+        "graded_at": saved.get("graded_at"),
+        "duration_sec": row["duration_sec"],
+    }
+    for _try in range(2):
+        try:
+            result["course"] = refresh_course_completion(
+                user_id=user_id, bank_id=bank_id, item_id=item_id,
+                assignment_id=assignment_id,
+            )
+            break
+        except HTTPException as exc:
+            if 400 <= exc.status_code < 500 or _try == 1:
+                logger.warning("[quiz] writing completion refresh failed item=%s: %s",
+                               item_id, exc)
+                result["completion_pending"] = True
+                break
+            logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
+                           item_id, exc.status_code)
+        except Exception as exc:  # noqa: BLE001
+            if _try == 1:
+                logger.warning("[quiz] writing completion refresh failed item=%s: %s",
+                               item_id, exc)
+                result["completion_pending"] = True
+                break
+            logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
+                           item_id, exc)
+    return result
+
+
+async def submit_course_writing(*, user_id: str, bank_id: str,
+                                answers: dict, duration_sec: int = 0,
+                                assignment_item_id: str | None = None,
+                                expected_attempt_no: int | None = None) -> dict:
+    """Nộp CẢ CỤM tự luận, chấm một lượt, ghi một lần trong full attempt.
+
+    MỘT LƯỢT DUY NHẤT TRONG MỖI FULL ATTEMPT. Ràng buộc thật nằm ở
+    `UNIQUE (class_assignment_item_id, attempt_no)` của migration 230 — kiểm ở
+    đây chỉ để trả về một câu đọc được thay vì lỗi 500 của cơ sở dữ liệu; hai
+    lượt bấm song song thì lượt thua va khoá và cũng được kể lại đúng như vậy.
+
+    ĐỦ CÂU MỚI NHẬN. Thiếu một câu là 422 kèm danh sách còn thiếu — trang giữ
+    bản nháp và chờ, chứ không tiêu mất lượt chấm duy nhất cho một bài dở dang.
+    """
+    lab, qs, item, attempt_no, items = await asyncio.to_thread(
+        _writing_submit_prepare,
+        user_id=user_id,
+        bank_id=bank_id,
+        answers=answers,
+        assignment_item_id=assignment_item_id,
+        expected_attempt_no=expected_attempt_no,
+    )
+    item_id = item["id"]
+    assignment_id = item.get("assignment_id")
+
+    with _writing_flight(item_id, attempt_no):
+        async with (sentence_lab_grader.single_flight(user_id) if lab else nullcontext()):
+            retry_of, retry_stamp = await asyncio.to_thread(
+                _writing_submit_check_existing, item_id, attempt_no,
+                user_id=user_id, bank_id=bank_id, assignment_id=assignment_id,
+            )
+
+            if lab:
+                # Kho viết câu Course 5: chấm theo khóa chấm riêng, chế độ coach (gợi ý
+                # tự sửa, chưa lộ câu sửa). 12 câu → 2 lượt gọi model.
+                sentence_lab_grader.ensure_enabled()
                 budget = await asyncio.to_thread(
                     sentence_lab_grader.enforce_daily_call_cap, user_id,
                     sentence_lab_grader.planned_calls(
@@ -468,114 +604,48 @@ async def submit_course_writing(*, user_id: str, bank_id: str,
                     "response": it["answer"], "attempt": 1,
                 } for it, q in zip(items, qs)], mode="coach", usage_user_id=user_id,
                     call_budget=budget)
-        else:
-            graded, model_name = await course_writing_grader.grade(
-                items, usage_user_id=user_id,
-            )
-
-        # ── CHƯA CHẤM ĐỦ THÌ KHÔNG TIÊU LƯỢT NỘP ────────────────────────────────
-        #
-        # Lượt nộp tự luận chỉ có MỘT. Bản trước ghi dòng dù mọi câu `ok=None`, nên
-        # một lượt gọi model hỏng ăn mất lượt duy nhất của học viên và không đường
-        # nào chấm lại. Ngày 06/08 model `gemini-2.5-flash-lite` bị ngừng cấp và TÁM
-        # em mất lượt — phải chạy một kịch bản riêng mới trả lại được.
-        #
-        # Nay: không ghi gì, nói thẳng, và giữ nguyên bản nháp trên máy chủ để em ấy
-        # bấm Nộp lại mà không phải gõ lại chữ nào.
-        #
-        # Một bản chấm là giao dịch trọn cụm: còn một câu `ok=None` thì chưa có mẫu
-        # số đáng tin. Bộ chấm đã tự chia nhỏ/chấm lại mẻ lỗi; nếu vẫn còn lỗi ở đây
-        # thì KHÔNG ghi và giữ nguyên nháp để em bấm lại.
-        if graded and any(g.get("ok") is None for g in graded):
-            logger.error("[quiz] tự luận: bộ chấm chưa đủ câu, KHÔNG ghi lượt nộp "
-                         "item=%s model=%s unresolved=%s", item["id"], model_name,
-                         sum(g.get("ok") is None for g in graded))
-            raise HTTPException(503, {
-                "message": "Bộ chấm chưa đọc được đủ mọi câu nên chưa chốt bài của "
-                           "em. Bài vẫn còn nguyên — bấm Nộp lại sau ít phút.",
-                "grader_down": True,
-            })
-
-        row = {
-            "bank_id": bank_id, "user_id": user_id,
-            "class_assignment_item_id": item["id"],
-            "attempt_no": attempt_no,
-            "items": graded,
-            "total": len(graded),
-            "clean": sum(1 for g in graded if g.get("ok") is True),
-            "model": model_name,
-            "duration_sec": max(0, min(int(duration_sec or 0), 12 * 60 * 60)),
-        }
-        try:
-            if retry_of:
-                # Chấm lại một lượt máy chủ đã làm hỏng — dùng lại đúng dòng cũ, nên
-                # ràng buộc "một lượt mỗi mục/attempt" (mig 230) không bị đụng tới.
-                #
-                # SO-VÀ-ĐỔI trên `graded_at`: chỉ ghi khi dòng vẫn đúng như lúc đọc.
-                # Người ĐẦU thắng; người sau nhận 409 thay vì lặng lẽ đè lên.
-                q = (supabase_admin.table("course_writing_submissions")
-                     .update({**row, "graded_at": _now()})
-                     .eq("id", retry_of))
-                res = (q.eq("graded_at", retry_stamp) if retry_stamp
-                       else q.is_("graded_at", "null")).execute()
-                if not (res.data or []):
-                    raise HTTPException(409, "Bài đang được chấm lại ở nơi khác. "
-                                             "Tải lại trang để xem kết quả.")
             else:
-                res = supabase_admin.table("course_writing_submissions").insert(row).execute()
-        except HTTPException:
-            # Giữ nguyên lỗi nghiệp vụ của compare-and-swap. Nếu hai tab cùng chấm
-            # lại một dòng hỏng, tab thua phải nhận 409 để tải lại kết quả của tab
-            # thắng — không được bị khối bắt lỗi DB bên dưới đổi thành 500.
-            raise
-        except Exception as exc:  # noqa: BLE001
-            # 23505 = va UNIQUE: hai tab cùng bấm Nộp. Đó là "đã nộp rồi", không
-            # phải lỗi máy chủ — và bản chấm vừa tốn tiền gọi model thì bỏ, vì bản
-            # ĐẦU TIÊN mới là bản thật.
-            if "23505" in str(exc) or "duplicate key" in str(exc).lower():
-                await asyncio.to_thread(
-                    _best_effort_refresh_before_409,
-                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
-                    assignment_id=item.get("assignment_id"),
+                graded, model_name = await course_writing_grader.grade(
+                    items, usage_user_id=user_id,
                 )
-                raise HTTPException(409, "Phần tự luận chỉ nộp được một lần.")
-            logger.error("[quiz] save course writing failed: %s", exc, exc_info=True)
-            raise HTTPException(500, "Lỗi lưu bài tự luận. Vui lòng thử lại.") from None
 
-        saved = (res.data or [{}])[0]
+            # ── CHƯA CHẤM ĐỦ THÌ KHÔNG TIÊU LƯỢT NỘP ────────────────────────────────
+            #
+            # Lượt nộp tự luận chỉ có MỘT. Bản trước ghi dòng dù mọi câu `ok=None`, nên
+            # một lượt gọi model hỏng ăn mất lượt duy nhất của học viên và không đường
+            # nào chấm lại. Ngày 06/08 model `gemini-2.5-flash-lite` bị ngừng cấp và TÁM
+            # em mất lượt — phải chạy một kịch bản riêng mới trả lại được.
+            #
+            # Nay: không ghi gì, nói thẳng, và giữ nguyên bản nháp trên máy chủ để em ấy
+            # bấm Nộp lại mà không phải gõ lại chữ nào.
+            #
+            # Một bản chấm là giao dịch trọn cụm: còn một câu `ok=None` thì chưa có mẫu
+            # số đáng tin. Bộ chấm đã tự chia nhỏ/chấm lại mẻ lỗi; nếu vẫn còn lỗi ở đây
+            # thì KHÔNG ghi và giữ nguyên nháp để em bấm lại.
+            if graded and any(g.get("ok") is None for g in graded):
+                logger.error("[quiz] tự luận: bộ chấm chưa đủ câu, KHÔNG ghi lượt nộp "
+                             "item=%s model=%s unresolved=%s", item_id, model_name,
+                             sum(g.get("ok") is None for g in graded))
+                raise HTTPException(503, {
+                    "error_code": "grader_incomplete",
+                    "message": "Máy chưa chấm được hết các câu nên bài chưa được nộp. Bạn bấm Nộp lại sau ít phút.",
+                    "grader_down": True,
+                })
 
-        result = {
-            # Kho viết câu: đáp án tham khảo chưa đi kèm — còn lượt tự viết lại.
-            "items":     _lab_public_items(graded, reveal=False) if lab else graded,
-            "total":     row["total"],
-            "clean":     row["clean"],
-            "graded_at": saved.get("graded_at"),
-            "duration_sec": row["duration_sec"],
-        }
-        for _try in range(2):
-            try:
-                result["course"] = refresh_course_completion(
-                    user_id=user_id, bank_id=bank_id, item_id=item["id"],
-                    assignment_id=item.get("assignment_id"),
-                )
-                break
-            except HTTPException as exc:
-                if 400 <= exc.status_code < 500 or _try == 1:
-                    logger.warning("[quiz] writing completion refresh failed item=%s: %s",
-                                   item.get("id"), exc)
-                    result["completion_pending"] = True
-                    break
-                logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
-                               item.get("id"), exc.status_code)
-            except Exception as exc:  # noqa: BLE001
-                if _try == 1:
-                    logger.warning("[quiz] writing completion refresh failed item=%s: %s",
-                                   item.get("id"), exc)
-                    result["completion_pending"] = True
-                    break
-                logger.warning("[quiz] writing completion refresh failed once item=%s (%s); retrying",
-                               item.get("id"), exc)
-        return result
+            return await _finish_in_thread(
+                _writing_submit_save,
+                user_id=user_id,
+                bank_id=bank_id,
+                item_id=item_id,
+                assignment_id=assignment_id,
+                attempt_no=attempt_no,
+                retry_of=retry_of,
+                retry_stamp=retry_stamp,
+                lab=lab,
+                graded=graded,
+                model_name=model_name,
+                duration_sec=duration_sec,
+            )
 
 
 def course_section_weight_snapshot(
@@ -966,9 +1036,16 @@ def course_verdict(
 
         # Đề GỐC — thước để server tự chấm lại. Câu tự luận không chấm máy nên
         # đứng ngoài thước.
-        qrows = (supabase_admin.table("quiz_questions")
-                 .select("qid, answer, type, counts_toward_mastery")
-                 .eq("bank_id", bank_id).limit(2000).execute().data) or []
+        qrows = fetch_all(
+            lambda: supabase_admin.table("quiz_questions")
+            .select("id, qid, answer, type, counts_toward_mastery")
+            .eq("bank_id", bank_id)
+            .order("id"),
+            max_pages=11,
+            label="quiz_questions_verdict",
+        )
+        if len(qrows) > 10_000:
+            raise RuntimeError("quiz_questions exceeded 10000-row safety cap")
 
         # Lượt làm ĐÃ LƯU của các phiên được nêu tên. Phân trang tường minh:
         # PostgREST cắt 1000 dòng im lặng (lớp lỗi tái diễn — xem bộ nhớ dự án),
@@ -978,6 +1055,7 @@ def course_verdict(
             page = (supabase_admin.table("quiz_attempts")
                     .select("session_id, qid, answer_given, created_at")
                     .in_("session_id", session_ids)
+                    .order("id")
                     .range(off, off + 999).execute()).data or []
             att.extend(page)
             if len(page) < 1000:

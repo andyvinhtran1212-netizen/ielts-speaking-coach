@@ -36,6 +36,7 @@ import { OutcomePanel, outcomeSentence, TimeUpChoice } from './time-up-panel';
 import { trackExamRoomEvent } from './track';
 import type { ExamRoomSaveStatus, ExamRoomShellProps } from './types';
 import { useGuardWait } from './use-guard-wait';
+import { useOpenAfterSave } from './use-open-after-save';
 
 type ConnectionState = ReturnType<typeof initialConnectionState>;
 
@@ -138,6 +139,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   // ---- one writing tab (FR-017) ----------------------------------------
   const [guardState, setGuardState] = useState<TabGuardState>(tabGuard ? 'pending' : 'unsupported');
   const [handoverRefused, setHandoverRefused] = useState(false);
+  const [otherTabUnsaved, setOtherTabUnsaved] = useState(false);
   const guardRef = useRef<ReturnType<typeof createTabGuard> | null>(null);
   const tabGuardRef = useRef(tabGuard);
   tabGuardRef.current = tabGuard;
@@ -162,11 +164,13 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         if (next === 'read-only' && !reported) { reported = true; trackRef.current('exam_room_other_tab', { surface }); }
       },
       onHandoverRefused: () => setHandoverRefused(true),
+      onOtherTabUnsaved: setOtherTabUnsaved,
       locks: typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null,
       // The guard reads `e.data` only; the DOM MessageEvent type is wider than its port type.
       channelFactory: typeof BroadcastChannel === 'undefined' ? null : (name: string) => new BroadcastChannel(name) as unknown as TabGuardChannel,
       storage: safeLocalStorage(),
     });
+    setOtherTabUnsaved(false);
     guardRef.current = guard;
     guard.start();
     setGuardState(guard.state);
@@ -303,6 +307,11 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   useEffect(() => {
     if (submitOpen && !submitting && submitBlocked) setSubmitOpen(false);
   }, [submitOpen, submitting, submitBlocked]);
+  // Pressing Submit right after typing lands on the save of that last answer.
+  const saveOnItsWay = button?.why === 'saving';
+  const openAfterSave = useOpenAfterSave({
+    waiting: saveOnItsWay, open: openSubmit, blocked: submitBlocked, cancelKey: `${attemptKey}|${currentQ ?? ''}`,
+  });
   const confirmSubmit = () => {
     if (!submit || submitting) return;
     const liveWriter = guardRef.current ? guardRef.current.canWrite() : true;
@@ -475,6 +484,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         {guardOn ? (
           <OtherTabNotice
             state={guardState}
+            otherTabUnsaved={otherTabUnsaved}
             strings={strings}
             onTakeover={() => guardRef.current?.requestTakeover()}
             onReload={() => guardRef.current?.reload()}
@@ -556,16 +566,18 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
 
   const submitNode = submit && button && !outcomeShown ? (
     <span className={styles.submitGroup}>
-      {submitReason ? <span className={styles.reason} id={reasonId}>{submitReason}</span> : null}
       <Button
         variant="primary"
         aria-describedby={submitReason ? reasonId : undefined}
-        disabled={button.disabled}
+        // A native `disabled` set while the button is being pressed swallows the click.
+        disabled={button.disabled && !saveOnItsWay}
+        aria-disabled={saveOnItsWay || undefined}
         aria-haspopup="dialog"
-        onClick={openSubmit}
+        onClick={saveOnItsWay ? openAfterSave : openSubmit}
       >
         {button.why === 'offline' ? button.label : submit.label}
       </Button>
+      <span className={styles.reason} id={reasonId}>{submitReason}</span>
     </span>
   ) : null;
   const bottom = navigatorNode || submitNode ? (

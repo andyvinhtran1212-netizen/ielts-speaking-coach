@@ -6990,6 +6990,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/writing/self-practice/unfinished-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Writing Self Practice Unfinished Drafts */
+        get: operations["list_writing_self_practice_unfinished_drafts_api_writing_self_practice_unfinished_drafts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/writing/self-practice/eligibility": {
         parameters: {
             query?: never;
@@ -17777,6 +17794,16 @@ export interface components {
              */
             duration_sec: number;
         };
+        /**
+         * AgreedClose
+         * @description An open attempt the learner agreed to close, as the page showed it.
+         */
+        AgreedClose: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Answered */
+            answered: number;
+        };
         /** AiChainStepOut */
         AiChainStepOut: {
             /** Provider */
@@ -23678,6 +23705,18 @@ export interface components {
             attachments?: components["schemas"]["Attachment"][] | null;
             /** Is Published */
             is_published?: boolean | null;
+            /**
+             * Expected Body Md
+             * @description Mục 1260: bản body_md lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_body_md?: string | null;
+            /**
+             * Expected Attachments
+             * @description Mục 1260: bản attachments lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_attachments?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /** LessonState */
         LessonState: {
@@ -26818,6 +26857,8 @@ export interface components {
             created_at?: string | null;
             /** User Best Score */
             user_best_score?: number | null;
+            /** User Best Total */
+            user_best_total?: number | null;
             /**
              * User Attempt Count
              * @default 0
@@ -27603,6 +27644,29 @@ export interface components {
              */
             replayed: boolean;
             quota: components["schemas"]["SelfPracticeQuotaOut"];
+        };
+        /** SelfPracticeUnfinishedDraftOut */
+        SelfPracticeUnfinishedDraftOut: {
+            /** Session Id */
+            session_id: string;
+            /** Draft Text */
+            draft_text: string;
+            /** Word Count */
+            word_count: number;
+            /** Updated At */
+            updated_at?: string | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "prompt_withdrawn" | "access_ended";
+            /** Prompt Title */
+            prompt_title?: string | null;
+        };
+        /** SelfPracticeUnfinishedDraftsOut */
+        SelfPracticeUnfinishedDraftsOut: {
+            /** Drafts */
+            drafts?: components["schemas"]["SelfPracticeUnfinishedDraftOut"][];
         };
         /** SessionAudioUrl */
         SessionAudioUrl: {
@@ -30625,6 +30689,8 @@ export interface components {
             at_least: boolean;
             /** Ai Failed */
             ai_failed?: number | null;
+            /** Mock */
+            mock?: number | null;
         };
         /** WritingSampleList */
         WritingSampleList: {
@@ -30758,6 +30824,8 @@ export interface components {
             /** Mock Sitting Id */
             mock_sitting_id?: string | null;
             blackeye_binding?: components["schemas"]["BlackEyeLearnerBinding"] | null;
+            /** Agreed To Close */
+            agreed_to_close?: components["schemas"]["AgreedClose"][] | null;
         };
         /** _ReadingAttemptRendererAffinityRequest */
         _ReadingAttemptRendererAffinityRequest: {
@@ -30782,6 +30850,8 @@ export interface components {
             purpose?: ("practice" | "assigned_practice" | "mock_delivery") | null;
             /** Mock Sitting Id */
             mock_sitting_id?: string | null;
+            /** Agreed To Close */
+            agreed_to_close?: components["schemas"]["AgreedClose"][] | null;
         };
         /** _SeenAdminGoal */
         _SeenAdminGoal: {
@@ -43738,6 +43808,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_writing_self_practice_unfinished_drafts_api_writing_self_practice_unfinished_drafts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeUnfinishedDraftsOut"];
                 };
             };
             /** @description Validation Error */

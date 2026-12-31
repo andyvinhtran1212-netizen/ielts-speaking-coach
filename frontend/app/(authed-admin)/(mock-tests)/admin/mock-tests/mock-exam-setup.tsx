@@ -10,6 +10,7 @@ import {
   AdminV2Dialog, AdminV2Header, AdminV2Page, Button, Notice, PageState, TextField, adminV2MessageOf as messageOf,
 } from '@/components/admin/v2';
 import { EXAM_MINUTES_ERROR, parseExamMinutes, pickerRowDetail, SHORT_PAPER_MINUTES_NOTE } from '@/lib/admin-mock-exams-model.mjs';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { getBrowserJsonAt, patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
   MODE_LABELS,
@@ -390,6 +391,8 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   const saveExam = async (nextStep: StepId): Promise<string | null> => {
     setActionError(null);
     const at = hhmm(new Date());
+    const yearError = checkDueDateYear(form.startsAt) || checkDueDateYear(form.openFrom) || checkDueDateYear(form.openUntil);
+    if (yearError) { setSaveError({ at, message: yearError }); return null; }
     if (!examId.current) {
       const built = buildCreateBody(form, newExamCode(), nextStep, listeningSeconds);
       if (!built.ok) { setSaveError({ at, message: built.error }); return null; }
