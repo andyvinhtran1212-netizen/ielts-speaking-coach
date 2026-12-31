@@ -351,3 +351,57 @@ def test_practice_route_enforces_ownership_status_exam_only_and_class_section(mo
         json={'user_transcript': 'A synthetic sentence.'},
     )
     assert wrong_section.status_code == 404
+
+
+def _hold_first_save(monkeypatch, during):
+    """Run `during()` after the first request was graded and just before it reaches the table."""
+    real, held = dictation_module._save_dictation_answer, []
+
+    def save(row):
+        if not held:
+            held.append(row)
+            during()
+        return real(row)
+
+    monkeypatch.setattr(dictation_module, '_save_dictation_answer', save)
+
+
+@pytest.mark.parametrize('saved_before', [False, True])
+def test_a_save_that_reaches_the_table_late_does_not_replace_a_newer_answer(monkeypatch, saved_before):
+    db, auth, test = world(monkeypatch)
+    attempt = start(test, auth)
+    if saved_before:
+        answer(attempt, auth, text='Hi')
+    _hold_first_save(monkeypatch, lambda: answer(attempt, auth, text='Hello there.'))
+    with pytest.raises(HTTPException) as late:
+        answer(attempt, auth, text='Hello')
+    assert late.value.status_code == 409
+    assert [row['user_transcript'] for row in db.tables['dictation_attempt_answers']] == ['Hello there.']
+    resumed = start(test, auth)
+    assert [item['user_transcript'] for item in resumed['answers']] == ['Hello there.']
+    report = fixtures._run(router.submit_listening_dictation_session(submission(attempt), authorization=auth))
+    assert report['accuracy'] == 1
+
+
+def test_a_newer_request_wins_when_the_older_one_is_inserted_in_between(monkeypatch):
+    db, auth, test = world(monkeypatch)
+    attempt = start(test, auth)
+    real_insert, older = fixtures._Q.insert, {}
+
+    def insert(query, payload):
+        if query.name == 'dictation_attempt_answers' and not older:
+            older.update({**payload, 'user_transcript': 'Hello', 'updated_at': '2020-01-01T00:00:00+00:00'})
+            db.tables[query.name].append(dict(older))
+        return real_insert(query, payload)
+
+    monkeypatch.setattr(fixtures._Q, 'insert', insert)
+    answer(attempt, auth, text='Hello there.')
+    assert [row['user_transcript'] for row in db.tables['dictation_attempt_answers']] == ['Hello there.']
+
+
+def test_answers_sent_one_after_another_are_all_saved(monkeypatch):
+    db, auth, test = world(monkeypatch)
+    attempt = start(test, auth)
+    for text in ('Hello', 'Hello there', 'Hello there.'):
+        assert answer(attempt, auth, text=text)['user_transcript'] == text
+        assert [row['user_transcript'] for row in db.tables['dictation_attempt_answers']] == [text]
