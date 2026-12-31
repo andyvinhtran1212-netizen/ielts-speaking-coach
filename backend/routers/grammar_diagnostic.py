@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 
 from routers.auth import get_supabase_user
+from services import cross_process_lock
 from services import grammar_diagnostic_service as service
 from services import runtime_flags
 from services.runtime_flags import require_flag
@@ -27,7 +28,7 @@ router = APIRouter(
 _learner_write_locks: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 
 
-async def _learner_write(user_id: str, fn, *args, **kwargs):
+async def _learner_write(user_id: str, fn, *args, use_shared_lock: bool = False, **kwargs):
     # Selection reads learner-wide exposure history across sessions. Keep it
     # serial with the learner's other writes, as on the original event loop.
     try:
@@ -38,18 +39,23 @@ async def _learner_write(user_id: str, fn, *args, **kwargs):
     if lock is None:
         lock = _learner_write_locks[key] = asyncio.Lock()
     async with lock:
-        work = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
-        try:
-            return await asyncio.shield(work)
-        except asyncio.CancelledError:
-            # A cancelled request cannot stop a running thread. Retain the
-            # lock through repeated cancellation until its write has ended.
-            while not work.done():
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.wait({work})
-            if not work.cancelled():
-                work.exception()
-            raise
+        async with contextlib.AsyncExitStack() as stack:
+            if use_shared_lock:
+                await stack.enter_async_context(
+                    cross_process_lock.learner_diagnostic_open_lock(key)
+                )
+            work = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
+            try:
+                return await asyncio.shield(work)
+            except asyncio.CancelledError:
+                # A cancelled request cannot stop a running thread. Retain the
+                # locks through repeated cancellation until its write has ended.
+                while not work.done():
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await asyncio.wait({work})
+                if not work.cancelled():
+                    work.exception()
+                raise
 
 
 class SessionCreate(BaseModel):
@@ -200,8 +206,10 @@ async def create_session(body: SessionCreate, authorization: str | None = Header
         # The assigned RPC already serialises under a per-learner DB lock.
         return await asyncio.to_thread(service.create_session, user["id"], **body.model_dump())
     # Self-serve reuses the learner's open session; keep that check-then-insert
-    # serial with the learner's other writes.
-    return await _learner_write(user["id"], service.create_session, user["id"], **body.model_dump())
+    # serial with the learner's other writes and the shared lock.
+    return await _learner_write(
+        user["id"], service.create_session, user["id"], use_shared_lock=True, **body.model_dump()
+    )
 
 
 @router.get("/sessions", response_model=SessionListResponse)
