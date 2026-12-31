@@ -76,8 +76,13 @@ def _day_response(day_number: int, user_id: str):
 async def open_source_study(body: ListeningSourceStudyRequest, day_number: int = Path(ge=1, le=80),
                             authorization: str | None = Header(default=None)):
     await get_supabase_user(authorization)
-    package, lessons = await run_in_threadpool(_context, day_number)
-    return service.study_response(lessons[0], body.block_ids, _sign, manifest_sha256=package.get("manifest_sha256"))
+    return await run_in_threadpool(_study_response, day_number, body.block_ids)
+
+
+def _study_response(day_number: int, block_ids: list[str]):
+    # _sign calls Storage once per figure, so the whole build stays in the worker.
+    package, lessons = _context(day_number)
+    return service.study_response(lessons[0], block_ids, _sign, manifest_sha256=package.get("manifest_sha256"))
 
 
 def _sign_urls_batch(paths: list[str]) -> dict[str, str | None]:
