@@ -20,14 +20,23 @@ Rules for a reader:
 - A listed file that is not on the server yet is a 503 (`content_unavailable`).
   Only a path the manifest does not list may become a 404, and a missing version
   never falls back to another version of the lesson.
-- CI here uses invented samples only, because its log is public.
+- CI here uses invented samples only, because its log is public. The rules the
+  real files must meet (counts, matching keys, clip times, media present) are in
+  `backend/scripts/private_content_rules.py`; `--check` below runs them.
+
+While the files are still here, CI runs `--check` on them. After they leave,
+nothing here notices a reader that would refuse the real files, so before each
+promotion that changes a lesson reader (`listening_source_*`, `grammar_lesson_*`,
+`advanced_vocab_service`, `course_option_order`), run `--check` on the exact
+commit to be released, with `--source` set to the private copy.
 
 ## Editing a listed file
 
 1. Edit it in `aver-noi-dung` (and here, while the file is still in this repo).
 2. From `backend/`, run
    `python -m scripts.publish_private_content --source <content folder> --write-manifest`
-   and commit the manifest with the change.
+   and commit the manifest with the change. Then run it with `--check`: it writes
+   nothing and names every file that breaks a rule.
 3. Before the new manifest reaches an environment, the owner approves the upload
    for that environment, then run the same script with
    `--execute --project-ref <ref>`. It runs the content check first and stops

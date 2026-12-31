@@ -7,11 +7,14 @@ from services import listening_source_figures as figures
 from services import listening_source_native as native
 from services.listening_source_collection import sign_source_block
 from services.listening_package_import import PackageValidationError
-from tests.test_listening_source_native import BINDINGS, SOURCE_MANIFEST
+from tests.listening_80_days_samples import _sample_listening_store, sample_listening  # noqa: F401
+from tests.listening_80_days_samples import SOURCE_MANIFEST, source_blocks
+
+pytestmark = pytest.mark.usefixtures('sample_listening')
 
 
 def test_all_generated_figures_bind_to_the_reviewed_native_catalog():
-    seen = set()
+    seen: set[str] = set()
     for row in native.revision()['blocks'].values():
         presentation = row['presentation']
         paths = []
@@ -21,7 +24,7 @@ def test_all_generated_figures_bind_to_the_reviewed_native_catalog():
             assert image['asset_id'] == 'gpt-v1:' + figure['figure_id']
             assert '/figures/gpt-v1/' in path and path.endswith('.png')
             seen.add(figure['figure_id'])
-    assert len(seen) == 31 and seen == set(figures.figure_catalog()['figures'])
+    assert seen and seen == set(figures.figure_catalog()['figures'])
 
 
 @pytest.mark.parametrize('mutation', [lambda p: p['figures'][0].update(svg='<svg/>'), lambda p: p['figures'][0].update(figure_id='UNTRUSTED')])
@@ -33,7 +36,7 @@ def test_changed_reference_cannot_be_signed(mutation):
 
 
 def test_authenticated_block_delivers_generated_images_without_svg_or_crop_fallback():
-    block = next(deepcopy(b) for b in BINDINGS.values() if native.native_presentation(b, manifest_sha256=SOURCE_MANIFEST) and native.native_presentation(b, manifest_sha256=SOURCE_MANIFEST)['figures'])
+    block = next(deepcopy(b) for b in source_blocks().values() if native.native_presentation(b, manifest_sha256=SOURCE_MANIFEST) and native.native_presentation(b, manifest_sha256=SOURCE_MANIFEST)['figures'])
     paths = []
     output = sign_source_block(block, lambda p: paths.append(p) or None, manifest_sha256=SOURCE_MANIFEST)
     assert output['native']['figures'] == []

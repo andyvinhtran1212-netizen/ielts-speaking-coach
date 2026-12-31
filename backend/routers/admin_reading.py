@@ -678,10 +678,6 @@ async def import_reading_test_bundle(
             1 for p in parsed.passages for q in (p.get("questions") or [])
             if q.get("solution")),
     }
-    # W-0 — surface non-fatal parse warnings (dropped rows / unmapped labels)
-    # FIRST, then append duplicate-check warnings from _commit_l3_parsed (Mục 722).
-    dup_warnings = list(result.get("warnings") or [])
-    result["warnings"] = list(getattr(parsed, "warnings", []) or []) + dup_warnings
     if not dry_run and audience_defaulted and applied:
         result["warnings"].append(_L3_DEFAULT_AUDIENCE_WARNING)
     return result
@@ -1121,7 +1117,7 @@ async def _commit_l3_parsed(
         "dry_run":           dry_run,
         "committed_id":      None,
         "action":            None,
-        "warnings":          [],
+        "warnings":          list(getattr(parsed, "warnings", []) or []),
     }
     if dry_run or errors:
         if dry_run and not errors:
