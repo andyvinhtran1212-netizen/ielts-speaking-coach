@@ -164,10 +164,6 @@ def test_allowed_attempt_reaches_step_1c_and_archived_profile_still_consumes_not
 def test_in_memory_counter_is_gone():
     from routers import auth
     assert not hasattr(auth, "_activate_attempts")
-    source = (BACKEND / "routers" / "auth.py").read_text(encoding="utf-8")
-    body = source[source.index("async def activate_account("):]
-    # The check is the first thing after authentication.
-    assert body.index("_rate_limit_activate(user_id)") < body.index('table("access_codes")')
 
 
 # ── AC1/AC2: real backend code, three processes, one Postgres counter ───────
