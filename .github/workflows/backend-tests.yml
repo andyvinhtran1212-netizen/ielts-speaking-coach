@@ -136,7 +136,6 @@ jobs:
             run_backend:
               - '!frontend/**'
               - 'frontend/CLAUDE.md'
-              - 'frontend/lib/admin-class-submissions-model.mjs'
               - 'frontend/lib/admin-grammar-revision-model.ts'
               - 'frontend/lib/admin-mock-live-model.mjs'
               - 'frontend/next.config.ts'

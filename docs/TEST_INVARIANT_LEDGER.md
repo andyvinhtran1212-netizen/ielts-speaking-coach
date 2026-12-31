@@ -108,12 +108,6 @@ In `506eacdd6`, `frontend/tests/login-signout-touch-target.test.mjs` was deleted
 |---|---|---|
 | `backend/tests/test_return_student_work.py` | Replaced old assertions requiring `subs[0]["class_assignment_item_id"] is None` (detach old submission), `on_conflict="class_assignment_item_id"`, and mixed quiz+writing score preservation (`clear_score=False`). | `test_return_student_work.py`: old submission remains attached at `attempt_no = N`, fake table enforces Postgres unique key `class_assignment_item_id,attempt_no` (migration 230), mixed/unreadable/timed/pending assignments are refused with HTTP `409`, `returned_attempt_no = N` filters reconciliation/analytics/student-work reads, `single_attempt` reopens as `continue`, and regrading attempt `N` does not overwrite the reopened item's score. |
 
-## Mục 1192 (D-1553) — Writing grading-tier lookup retry and 503 — 2026-12-27
-
-| Test file | Retired check | Covered by |
-|---|---|---|
-| `backend/tests/test_fix1_grade_loop.py` | Renamed `test_tier_admin_origin_lookup_failure_is_standard` (`L291`) and changed expectation from `"standard"` to HTTP `503` (`"Chưa nộp được bài. Bài viết vẫn còn, bạn bấm nộp lại."`) after 3 failed attempts (`0.3s`, `1.0s`). `test_tier_fail_safe_standard_on_lookup_miss` (`L225`) intentionally retained as `"standard"` because an empty `users` read that succeeded still returns `"standard"`. | `test_tier_admin_origin_lookup_failure_returns_503` and `backend/tests/test_writing_tier_read_fail_1192.py` (each of the 4 reads retried, 503 leaves 0 essay / 0 credit hold / 0 job and keeps draft, retry with same `request_id` submits exactly 1 essay). |
-
 ## Mục 653 + 656 — Speaking create_session behavioral guard tests — 2026-12-23
 
 | Test file | Retired check | Covered by |
