@@ -102,6 +102,9 @@ class _FakeQuery:
     def is_(self, *_a, **_k):
         return self
 
+    def lte(self, *_a, **_k):
+        return self
+
     def order(self, *_a, **_k):
         return self
 
@@ -208,12 +211,13 @@ def test_archived_or_hidden_allows_save_submit_and_practice(monkeypatch, test_kw
     attempt = _make_attempt(status="in_progress")
     db, _ = _setup_env(monkeypatch, test_row=test_row, attempt_row=attempt)
 
-    saved = D._grade_and_save_dictation_attempt_sentence_sync(
-        attempt,
-        USER_OWNER,
-        str(ATTEMPT_ID),
-        0,
-        D.DictationAttemptAnswerRequest(user_transcript="The library opens at nine."),
+    saved = asyncio.run(
+        D.grade_and_save_dictation_attempt_sentence(
+            ATTEMPT_ID,
+            0,
+            D.DictationAttemptAnswerRequest(user_transcript="The library opens at nine."),
+            authorization="Bearer tok",
+        )
     )
     assert saved["accuracy"] == 100.0
 
