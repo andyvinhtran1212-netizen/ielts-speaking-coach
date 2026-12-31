@@ -4072,6 +4072,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/teacher-resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Packages */
+        get: operations["list_packages_admin_teacher_resources_get"];
+        put?: never;
+        /** Create Package */
+        post: operations["create_package_admin_teacher_resources_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/teacher-resources/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Access */
+        get: operations["list_access_admin_teacher_resources_access_get"];
+        put?: never;
+        /** Grant Access */
+        post: operations["grant_access_admin_teacher_resources_access_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/teacher-resources/access/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Access
+         * @description Closes the manual grant only; a rental grant follows its own package (FR-004).
+         */
+        post: operations["revoke_access_admin_teacher_resources_access_revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/teacher-resources/opens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Opens */
+        get: operations["list_opens_admin_teacher_resources_opens_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/teacher-resources/{resource_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit Package */
+        patch: operations["edit_package_admin_teacher_resources__resource_id__patch"];
+        trace?: never;
+    };
+    "/admin/teacher-resources/{resource_id}/files/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload File */
+        post: operations["upload_file_admin_teacher_resources__resource_id__files__kind__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/teacher-resources/{resource_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish Package */
+        post: operations["publish_package_admin_teacher_resources__resource_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/learners": {
         parameters: {
             query?: never;
@@ -14159,6 +14283,40 @@ export interface paths {
         patch: operations["set_my_mark_api_library_me_marks__shelf___kind__patch"];
         trace?: never;
     };
+    "/api/teacher-resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Teacher Resources */
+        get: operations["list_teacher_resources_api_teacher_resources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teacher-resources/{resource_id}/files/{kind}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Teacher Resource File */
+        post: operations["open_teacher_resource_file_api_teacher_resources__resource_id__files__kind__open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/exam-content": {
         parameters: {
             query?: never;
@@ -15758,6 +15916,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessChanged */
+        AccessChanged: {
+            /** User Id */
+            user_id: string;
+            /** Audit Logged */
+            audit_logged: boolean;
+        };
         /** AccessCodeAssignedUser */
         AccessCodeAssignedUser: {
             /** User Id */
@@ -15844,6 +16009,51 @@ export interface components {
             direct: number;
             /** Staff */
             staff: number;
+        };
+        /** AccessGrant */
+        AccessGrant: {
+            /** Email */
+            email: string;
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /** AccessList */
+        AccessList: {
+            /** Items */
+            items: components["schemas"]["AccessRow"][];
+        };
+        /** AccessRevoke */
+        AccessRevoke: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /** AccessRow */
+        AccessRow: {
+            /** User Id */
+            user_id: string;
+            /** Email */
+            email: string | null;
+            /** Display Name */
+            display_name: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "rental";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "expired" | "revoked";
+            /** Granted At */
+            granted_at: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
         };
         /** ActivateRequest */
         ActivateRequest: {
@@ -17099,6 +17309,20 @@ export interface components {
              */
             allow_partial: boolean;
         };
+        /** AdminResourceFile */
+        AdminResourceFile: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "slides_pptx" | "slides_pdf" | "handout_pdf" | "teacher_pdf";
+            /** Filename */
+            filename: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Uploaded At */
+            uploaded_at: string;
+        };
         /** AdminResponseRegradeResponse */
         AdminResponseRegradeResponse: {
             /**
@@ -17411,6 +17635,46 @@ export interface components {
             ok: true;
             /** Sessions */
             sessions: components["schemas"]["AdminSummaryRebuildItem"][];
+        };
+        /** AdminTeacherResource */
+        AdminTeacherResource: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Skill */
+            skill: string | null;
+            /** Target Band */
+            target_band: number | null;
+            /** Minutes */
+            minutes: number | null;
+            /** Summary */
+            summary: string | null;
+            /** Teaching Idea */
+            teaching_idea: string | null;
+            /** Source Kind */
+            source_kind: string | null;
+            /** Source Note */
+            source_note: string | null;
+            /** Internal Note */
+            internal_note: string | null;
+            /** Published */
+            published: boolean;
+            /** Published At */
+            published_at: string | null;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Files */
+            files: components["schemas"]["AdminResourceFile"][];
+            /** Missing */
+            missing: components["schemas"]["MissingItem"][];
+        };
+        /** AdminTeacherResourceList */
+        AdminTeacherResourceList: {
+            /** Items */
+            items: components["schemas"]["AdminTeacherResource"][];
         };
         /** AdminTestDataVisibilityOut */
         AdminTestDataVisibilityOut: {
@@ -19019,6 +19283,11 @@ export interface components {
             duration_sec: number;
             /** Recordings */
             recordings: string[];
+        };
+        /** Body_upload_file_admin_teacher_resources__resource_id__files__kind__post */
+        Body_upload_file_admin_teacher_resources__resource_id__files__kind__post: {
+            /** File */
+            file: string;
         };
         /** Body_upload_image_admin_writing_prompts_upload_image_post */
         Body_upload_image_admin_writing_prompts_upload_image_post: {
@@ -24953,6 +25222,13 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** MissingItem */
+        MissingItem: {
+            /** Code */
+            code: string;
+            /** Label */
+            label: string;
+        };
         /** MockPolicyPatch */
         MockPolicyPatch: {
             /** Web Explanation Mode */
@@ -25220,6 +25496,53 @@ export interface components {
             /** Is Open */
             is_open: boolean;
         };
+        /** OpenList */
+        OpenList: {
+            /** Items */
+            items: components["schemas"]["OpenRow"][];
+            /** Next Before */
+            next_before: number | null;
+        };
+        /** OpenRequest */
+        OpenRequest: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "view" | "download";
+        };
+        /** OpenRow */
+        OpenRow: {
+            /** Id */
+            id: number;
+            /** User Id */
+            user_id: string;
+            /** Email */
+            email: string | null;
+            /** Display Name */
+            display_name: string | null;
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Title */
+            resource_title: string | null;
+            /** Kind */
+            kind: string;
+            /** Mode */
+            mode: string;
+            /** Filename */
+            filename: string;
+            /** Sha256 */
+            sha256: string;
+            /** Opened At */
+            opened_at: string;
+        };
+        /** OpenedFile */
+        OpenedFile: {
+            /** Url */
+            url: string;
+            /** Expires In */
+            expires_in: number;
+        };
         /** OperationCorrelationSummary */
         OperationCorrelationSummary: {
             /**
@@ -25411,6 +25734,46 @@ export interface components {
             median_wpm: number;
             /** Sample Count */
             sample_count: number;
+        };
+        /** PackageChanged */
+        PackageChanged: {
+            item: components["schemas"]["AdminTeacherResource"];
+            /** Audit Logged */
+            audit_logged: boolean;
+        };
+        /** PackageCreate */
+        PackageCreate: {
+            /** Title */
+            title: string;
+        };
+        /**
+         * PackageEdit
+         * @description Only the fields sent are changed; ``null`` or blank clears a draft field.
+         */
+        PackageEdit: {
+            /** Title */
+            title?: string | null;
+            /** Skill */
+            skill?: ("speaking" | "writing" | "reading" | "listening") | null;
+            /** Target Band */
+            target_band?: number | null;
+            /** Minutes */
+            minutes?: number | null;
+            /** Summary */
+            summary?: string | null;
+            /** Teaching Idea */
+            teaching_idea?: string | null;
+            /** Source Kind */
+            source_kind?: ("self_written" | "permitted" | "page_reference") | null;
+            /** Source Note */
+            source_note?: string | null;
+            /** Internal Note */
+            internal_note?: string | null;
+        };
+        /** PackagePublish */
+        PackagePublish: {
+            /** Published */
+            published: boolean;
         };
         /** PaperPolicyDependency */
         PaperPolicyDependency: {
@@ -26996,6 +27359,18 @@ export interface components {
             message: string;
             /** Supplement By */
             supplement_by?: string | null;
+        };
+        /** ResourceFile */
+        ResourceFile: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "slides_pptx" | "slides_pdf" | "handout_pdf" | "teacher_pdf";
+            /** Filename */
+            filename: string;
+            /** Size Bytes */
+            size_bytes: number;
         };
         /** ResponseAccepted */
         ResponseAccepted: {
@@ -29572,6 +29947,36 @@ export interface components {
             };
             /** Explanation Vi */
             explanation_vi: string;
+        };
+        /** TeacherResource */
+        TeacherResource: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Skill */
+            skill: string;
+            /** Target Band */
+            target_band: number;
+            /** Minutes */
+            minutes: number;
+            /** Summary */
+            summary: string;
+            /** Teaching Idea */
+            teaching_idea: string | null;
+            /** Source Kind */
+            source_kind: string;
+            /** Source Note */
+            source_note: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Files */
+            files: components["schemas"]["ResourceFile"][];
+        };
+        /** TeacherResourceList */
+        TeacherResourceList: {
+            /** Items */
+            items: components["schemas"]["TeacherResource"][];
         };
         /**
          * TestAttemptAnswerPatchRequest
@@ -38282,6 +38687,318 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublishResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_packages_admin_teacher_resources_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTeacherResourceList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_package_admin_teacher_resources_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageChanged"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_access_admin_teacher_resources_access_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_access_admin_teacher_resources_access_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessGrant"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessChanged"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_access_admin_teacher_resources_access_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessRevoke"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessChanged"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_opens_admin_teacher_resources_opens_get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_package_admin_teacher_resources__resource_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                resource_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageChanged"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_file_admin_teacher_resources__resource_id__files__kind__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                resource_id: string;
+                kind: "slides_pptx" | "slides_pdf" | "handout_pdf" | "teacher_pdf";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_file_admin_teacher_resources__resource_id__files__kind__post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageChanged"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_package_admin_teacher_resources__resource_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                resource_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackagePublish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageChanged"];
                 };
             };
             /** @description Validation Error */
@@ -56251,6 +56968,75 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_teacher_resources_api_teacher_resources_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeacherResourceList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_teacher_resource_file_api_teacher_resources__resource_id__files__kind__open_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                resource_id: string;
+                kind: "slides_pptx" | "slides_pdf" | "handout_pdf" | "teacher_pdf";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenedFile"];
+                };
             };
             /** @description Validation Error */
             422: {

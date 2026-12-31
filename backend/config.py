@@ -768,6 +768,11 @@ class Settings(BaseSettings):
     ACCOUNT_EXPORT_LINK_DAYS: int = 7
     ACCOUNT_EXPORT_SIGNED_URL_SECONDS: int = 60
 
+    # ── TEACHERKIT-0110: private lesson packages for teachers ──
+    # Off → every /api/teacher-resources and /admin/teacher-resources route is
+    # 404 and no new table is read. Turn on only after migration 546.
+    TEACHER_RESOURCES_ENABLED: bool = False
+
     class Config:
         env_file = ".env"
 

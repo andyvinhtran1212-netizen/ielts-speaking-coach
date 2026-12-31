@@ -73,6 +73,7 @@ from routers.error_logs import router as error_logs_router
 from routers.admin_flags import router as admin_flags_router
 from routers.admin_settings import router as admin_settings_router
 from routers.admin_library import router as admin_library_router
+from routers.admin_teacher_resources import router as admin_teacher_resources_router
 from routers.admin_learners import router as admin_learners_router
 from routers.admin_speaking_mock_queue import router as admin_speaking_mock_queue_router
 from routers.admin_search import router as admin_search_router
@@ -139,6 +140,7 @@ from routers.exams import router as exams_router
 from routers.admin_exams import router as admin_exams_router
 from routers.mock_exams import router as mock_exams_router
 from routers.library import router as library_router
+from routers.teacher_resources import router as teacher_resources_router
 from routers.admin_exam_content import router as admin_exam_content_router
 from routers.admin_mock_exams import router as admin_mock_exams_router
 from routers.admin_mock_reviews import router as admin_mock_reviews_router
@@ -336,6 +338,7 @@ app.include_router(error_logs_router)
 app.include_router(admin_flags_router)
 app.include_router(admin_settings_router)
 app.include_router(admin_library_router)  # LIBRARY-0061 T020 (G06-T20)
+app.include_router(admin_teacher_resources_router)  # TEACHERKIT-0110; 404 while the flag is off
 app.include_router(admin_learners_router)
 app.include_router(admin_speaking_mock_queue_router)
 app.include_router(admin_search_router)
@@ -400,6 +403,7 @@ app.include_router(exams_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(admin_exams_router)
 app.include_router(mock_exams_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(library_router, dependencies=_ACTIVE_LEARNER)  # LIBRARY-0061; public routes exempted
+app.include_router(teacher_resources_router, dependencies=_ACTIVE_LEARNER)  # TEACHERKIT-0110; 404 while the flag is off
 app.include_router(admin_exam_content_router)
 app.include_router(admin_mock_exams_router)
 app.include_router(admin_mock_reviews_router)
