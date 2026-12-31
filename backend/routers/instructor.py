@@ -61,6 +61,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from database import supabase_admin
 from models.writing_give_preview import DuplicatesPreviewOut
+from services.class_assignment_service import InvalidDueYearError
 from services.cohort_assignment_service import Deadline, normalize_deadline
 from routers.admin import require_instructor
 from services import class_archive_service, essay_service, instructor_give_service, instructor_workflow, student_service, test_data_visibility
@@ -280,6 +281,8 @@ async def patch_assignment(request: Request, assignment_id: UUID, body: dict, au
     if "deadline" in payload:
         try:
             deadline = normalize_deadline(payload["deadline"])
+        except InvalidDueYearError as exc:
+            raise HTTPException(422, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, "Hạn nộp không hợp lệ.") from exc
         payload["deadline"] = deadline.isoformat() if deadline else None

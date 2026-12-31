@@ -275,7 +275,11 @@ def _paged(query_factory, order_col: str = "id") -> list:
         start += _PAGE
 
 
-def normalize_deadline(value: datetime | date | str | None) -> Optional[datetime]:
+def normalize_deadline(
+    value: datetime | date | str | None,
+    *,
+    today: date | None = None,
+) -> Optional[datetime]:
     """Normalize USER INPUT before writing a deadline.
 
     Naive values mean Vietnam wall time, independent of browser/server locale.
@@ -284,6 +288,8 @@ def normalize_deadline(value: datetime | date | str | None) -> Optional[datetime
     malformed/blank values raise ValueError (422 in request validation).
     Stored timestamps must instead be read with parse_deadline.
     """
+    from services.class_assignment_service import check_due_year
+
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -305,6 +311,7 @@ def normalize_deadline(value: datetime | date | str | None) -> Optional[datetime
             parsed = datetime.combine(day, DEFAULT_DUE_TIME)
     else:
         raise ValueError("Deadline must be an ISO date or datetime")
+    check_due_year(parsed.year, today=today)
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         parsed = parsed.replace(tzinfo=CLASS_TZ)
     return parsed

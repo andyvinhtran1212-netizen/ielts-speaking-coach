@@ -320,7 +320,7 @@ describe('LISTENING-TAB-GUARD-1 (D-282): single-writer tab guard outside ExamRoo
     // Tab B entered stuck (read-only, offers Reload).
     const stuckNotice = tabB.container.querySelector('[data-room-tab-notice="stuck"]');
     expect(stuckNotice).not.toBeNull();
-    expect(stuckNotice?.textContent).toContain(EXAM_ROOM_STRINGS_EN.otherTabStuck);
+    expect(stuckNotice?.textContent).toContain(EXAM_ROOM_STRINGS_EN.otherTabUnsaved);
     expect((tabB.tab.getByLabelText('Answer 1') as HTMLInputElement).disabled).toBe(true);
   });
 

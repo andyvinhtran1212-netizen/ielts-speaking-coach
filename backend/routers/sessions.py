@@ -1428,8 +1428,8 @@ async def list_sessions(
             )
             # nullsfirst=False keeps NULL bands (in-progress sessions) at the
             # bottom regardless of sort direction — otherwise score_desc would
-            # surface unfinished sessions at the top.
-            q = q.order(sort_col, desc=sort_desc, nullsfirst=False)
+            # surface unfinished sessions at the top. Tie-break on id (1160).
+            q = q.order(sort_col, desc=sort_desc, nullsfirst=False).order("id", desc=sort_desc)
 
             if paginated:
                 effective_page = page or 1

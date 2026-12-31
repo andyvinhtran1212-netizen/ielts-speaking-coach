@@ -854,7 +854,7 @@ def _wire_l1_import(monkeypatch, db: _FakeDB, slug="solo"):
     monkeypatch.setattr(ar, "_split_frontmatter", lambda _t: ({"content_type": "reading_passage_l1"}, ""))
     monkeypatch.setattr(ar, "parse_reading_passage", lambda _t: parsed)
     monkeypatch.setattr(ar, "validate_reading_passage", lambda _p: [])
-    monkeypatch.setattr(ar, "build_reading_passage_payload", lambda _p, s: {"slug": s})
+    monkeypatch.setattr(ar, "build_reading_passage_payload", lambda _p, s, **_kw: {"slug": s})
     monkeypatch.setattr(
         ar,
         "build_reading_question_payloads",

@@ -1,3 +1,4 @@
+import { agreedToClose, refusedStart } from '../lib/other-open-attempt.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -234,7 +235,8 @@ for (const file of ['reading']) {
     const h = harness(), calls = [];
     let expiredError = null;
     const scope = { params: { testId: 'test-1', classItem: 'class-1' }, test: { test_id: 'test-1' }, user: h.user,
-      resumeAvailable: false, setPhase() {}, setError() {}, setExpiredError: value => { expiredError = value; }, stopSampleCheck() {}, coreOperationRequest: h.request,
+      resumeAvailable: false, setPhase() {}, setError() {}, setAskAgain() {},
+      otherAttempt: null, resumedWork: null, agreedToClose, refusedStart, setExpiredError: value => { expiredError = value; }, stopSampleCheck() {}, coreOperationRequest: h.request,
       queryWithClassItem: (path, item) => `${path}?class_item=${item}`,
       withQuery: (path, entries) => path + '?' + new URLSearchParams(entries),
       startErrorMessage,
@@ -247,7 +249,7 @@ for (const file of ['reading']) {
     await actualHandler(file, 'startFresh', { ...scope, coreOperationRequest: harnessTransport(h) })();
     assert.deepEqual(calls[0], calls[1]);
     assert.ok(calls[0][0].endsWith('?class_item=class-1'));
-    assert.deepEqual(calls[0][1], { renderer_affinity_protocol: 'claim-v1', purpose: 'assigned_practice' });
+    assert.deepEqual(calls[0][1], { renderer_affinity_protocol: 'claim-v1', purpose: 'assigned_practice', agreed_to_close: [] });
     assert.ok(calls[0][2][HEADER]);
     if (file === 'reading') assert.equal(calls[0][2]['X-Reading-Password'], 'test-only-password');
     assert.ok(!JSON.stringify([...h.rows]).includes('test-only-password'));

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
 import hashlib
 import logging
 import re
@@ -74,6 +75,7 @@ from services.cambridge_access_gate import (
     require_active_cohort_for_cambridge,
 )
 from services import kp_registry
+from services import other_open_attempt
 from services import test_data_visibility
 from services.request_safety import request_client_ip
 from services.reading_practice_support import (
@@ -1109,6 +1111,7 @@ def _fetch_in_progress_payload(
         **attempt_receipt(row),
         **review_flag_state(supabase_admin, "reading", row),
         "attempt_id":         row["id"],
+        "source":             other_open_attempt.attempt_source(row),
         "test_id":            test_id,
         "status":             row["status"],
         "started_at":         row.get("started_at"),
@@ -1465,7 +1468,32 @@ def _boot_reading_test_sync(test_id: str, x_reading_password: str | None, user_i
     in_progress = _fetch_in_progress_payload(
         user_id, test_id, test, raise_on_missing=False, class_item=class_item, sitting_id=sitting_id
     )
-    return {"test": test, "in_progress": in_progress}
+    # D-1245: the page resumes `in_progress` itself; only an attempt it does NOT offer needs a notice.
+    other = {} if in_progress or sitting_id else other_open_attempt.best_effort(
+        lambda: _other_open_reading_attempt(user_id, test["id"]), skill="reading")
+    return {"test": test, "in_progress": in_progress, **other}
+
+
+def _other_open_reading_attempt(user_id: str, test_uuid: str) -> dict | None:
+    """The attempt a start would close (mig 088 allows one per learner and test), or
+    the running mock exam that a start is refused for. Two reads at most."""
+    rows = (supabase_admin.table("reading_test_attempts").select("*")
+            .eq("user_id", user_id).eq("test_id", test_uuid).eq("status", "in_progress")
+            .limit(1).execute().data or [])
+    if not rows or not is_resume_active(rows[0]):
+        return None
+    row = rows[0]
+    if row.get("sitting_id"):
+        if not other_open_attempt.mock_attempt_is_live(supabase_admin, "reading", row):
+            return None
+        return other_open_attempt.describe(row, answered=None, closable=False)
+    return other_open_attempt.describe_closing([(row, _count_saved_answers(row))])
+
+
+def _count_saved_answers(attempt: dict) -> int:
+    saved = (supabase_admin.table("reading_attempt_answers").select("user_answer")
+             .eq("attempt_id", attempt["id"]).execute().data or [])
+    return other_open_attempt.count_answered(saved)
 
 
 def _unlock_reading_test_sync(test_id: str, password: str | None) -> dict:
@@ -1496,14 +1524,11 @@ async def unlock_reading_test(
 # F1 lock by design). The bundle is still answer-key + solution stripped.
 
 
-@router.get("/test/share/{share_token}/boot")
-async def boot_shared_reading_test(
+def _boot_shared_reading_test_sync(
     share_token: str,
-    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
-):
-    """Anonymous boot via share-link. Validates the token + expiry, returns the
-    student-safe bundle (lock bypassed), and — if the caller already holds an
-    anon_id for an in-progress attempt on this test — the resume payload."""
+    x_reading_anon: str | None,
+) -> dict:
+    """Read-only body of boot_shared_reading_test; runs in a worker thread."""
     test = _resolve_share(share_token, by_token=True)
     if is_cambridge_paper(test):
         raise HTTPException(403, CAMBRIDGE_COHORT_REQUIRED_MESSAGE)
@@ -1536,6 +1561,19 @@ async def boot_shared_reading_test(
     return {"test": detail, "in_progress": in_progress}
 
 
+@router.get("/test/share/{share_token}/boot")
+async def boot_shared_reading_test(
+    share_token: str,
+    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
+):
+    """Anonymous boot via share-link. Validates the token + expiry, returns the
+    student-safe bundle (lock bypassed), and — if the caller already holds an
+    anon_id for an in-progress attempt on this test — the resume payload."""
+    return await asyncio.to_thread(
+        _boot_shared_reading_test_sync, share_token, x_reading_anon
+    )
+
+
 class _ReadingAttemptStartRequest(BaseModel):
     """Opt in to first-player renderer claiming for a new attempt.
 
@@ -1547,26 +1585,16 @@ class _ReadingAttemptStartRequest(BaseModel):
     renderer_affinity_protocol: Literal["claim-v1"] | None = None
     purpose: Literal["practice", "assigned_practice", "mock_delivery"] | None = None
     mock_sitting_id: UUID | None = None
+    # D-1245: the open attempts the learner agreed to close; missing = a page that does not ask.
+    agreed_to_close: list[other_open_attempt.AgreedClose] | None = Field(default=None, max_length=100)
 
 
 class _ReadingAttemptRendererAffinityRequest(BaseModel):
     renderer_affinity: Literal["legacy", "next"]
 
 
-@router.post("/test/share/{share_token}/attempts", responses=MAINTENANCE_RESPONSES)
-@observe_operation("reading_exam", "start", correlate_by=("share_token", "body"))
-async def start_shared_reading_test_attempt(
-    share_token: str,
-    request: Request,
-    body: _ReadingAttemptStartRequest | None = None,
-    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
-):
-    """Anonymous start via share-link. Validates the token, mints a NEW anon_id
-    capability token (the client stores + replays it on submit/review) when one
-    isn't supplied, records a SALTED IP hash (anon_src — never the raw IP), and
-    creates an attempt with user_id NULL. Returns attempt_id + anon_id."""
-    import uuid as _uuid
-    _throttle_share_start(request)        # before any DB read or write
+def _resolve_shared_start_test_sync(share_token: str) -> dict:
+    """Resolve and gate a share-link test before maintenance / lock acquisition."""
     test = _resolve_share(share_token, by_token=True)
     if is_cambridge_paper(test):
         raise HTTPException(403, CAMBRIDGE_COHORT_REQUIRED_MESSAGE)
@@ -1578,21 +1606,45 @@ async def start_shared_reading_test_attempt(
         # an owned attempt, and submit/review then exposes the answer key
         # (Codex adversarial review, 2026-07-26).
         raise HTTPException(404, "Không tìm thấy đề đọc này.")
+    return test
+
+
+_anon_start_locks_guard = threading.Lock()
+_anon_start_locks: dict[tuple[str, str], tuple[threading.Lock, int]] = {}
+
+
+@contextlib.contextmanager
+def _anon_start_lock(anon_id: str, test_id: str):
+    key = (str(anon_id), str(test_id))
+    with _anon_start_locks_guard:
+        lock, waiters = _anon_start_locks.get(key, (threading.Lock(), 0))
+        _anon_start_locks[key] = (lock, waiters + 1)
+    lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+        with _anon_start_locks_guard:
+            cur_lock, cur_waiters = _anon_start_locks[key]
+            if cur_waiters <= 1:
+                _anon_start_locks.pop(key, None)
+            else:
+                _anon_start_locks[key] = (cur_lock, cur_waiters - 1)
+
+
+def _start_shared_reading_test_attempt_sync(
+    test: dict,
+    body: _ReadingAttemptStartRequest | None,
+    anon_id: str,
+    client_ip: str | None,
+) -> dict:
+    """Sync body of start_shared_reading_test_attempt; runs in a worker thread."""
+    import uuid as _uuid
+
     test_uuid = test["id"]
     share = ((test.get("metadata") or {}).get("share") or {})
 
-    await ablock_new_work()  # FR-016: an anonymous start is always a NEW attempt
-    anon_id = x_reading_anon or _gen_anon_id()
     admit_start()
-    # Maintain one active anonymous attempt per (anon_id, test): abandon any
-    # open one this session held (mirror of the authed invariant, anon-scoped).
-    abandoned_result = (
-        supabase_admin.table("reading_test_attempts")
-        .update({"status": "abandoned"})
-        .eq("anon_id", anon_id).eq("test_id", test_uuid).eq("status", "in_progress")
-        .execute()
-    )
-    note_abandoned_exam_attempts(abandoned_result, test_id=test_uuid, anon_id=anon_id)
     attempt_id = str(_uuid.uuid4())
     started_at = datetime.now(timezone.utc).isoformat()
     expires_at = resume_expires_at(started_at)
@@ -1603,7 +1655,7 @@ async def start_shared_reading_test_attempt(
         "anon_id":     anon_id,
         "share_token": share.get("token"),
         "attempt_purpose": "practice",
-        "anon_src":    _hash_anon_src(_client_ip(request)),
+        "anon_src":    _hash_anon_src(client_ip),
         "status":      "in_progress",
         "answers":     [],
         "started_at":  started_at,
@@ -1612,7 +1664,18 @@ async def start_shared_reading_test_attempt(
     affinity_aware = body is not None and body.renderer_affinity_protocol == "claim-v1"
     if affinity_aware:
         payload["renderer_affinity"] = None
-    inserted = supabase_admin.table("reading_test_attempts").insert(payload).execute()
+    # Maintain one active anonymous attempt per (anon_id, test): serialize
+    # abandon + insert per (anon_id, test_id) because uniq_reading_test_attempts_active
+    # only indexes user_id IS NOT NULL.
+    with _anon_start_lock(anon_id, test_uuid):
+        abandoned_result = (
+            supabase_admin.table("reading_test_attempts")
+            .update({"status": "abandoned"})
+            .eq("anon_id", anon_id).eq("test_id", test_uuid).eq("status", "in_progress")
+            .execute()
+        )
+        note_abandoned_exam_attempts(abandoned_result, test_id=test_uuid, anon_id=anon_id)
+        inserted = supabase_admin.table("reading_test_attempts").insert(payload).execute()
     bind_owned_attempt(payload, started=True)
     from services.mock_paper_policy import attempt_receipt
     from services.mock_attempt_flags import review_flag_state
@@ -1630,7 +1693,80 @@ async def start_shared_reading_test_attempt(
     }
 
 
-def _abandon_open_attempts(user_id: str, test_uuid: str) -> None:
+@router.post("/test/share/{share_token}/attempts", responses=MAINTENANCE_RESPONSES)
+@observe_operation("reading_exam", "start", correlate_by=("share_token", "body"))
+async def start_shared_reading_test_attempt(
+    share_token: str,
+    request: Request,
+    body: _ReadingAttemptStartRequest | None = None,
+    x_reading_anon: str | None = Header(default=None, alias="X-Reading-Anon"),
+):
+    """Anonymous start via share-link. Validates the token, mints a NEW anon_id
+    capability token (the client stores + replays it on submit/review) when one
+    isn't supplied, records a SALTED IP hash (anon_src — never the raw IP), and
+    creates an attempt with user_id NULL. Returns attempt_id + anon_id."""
+    _throttle_share_start(request)        # before any DB read or write
+    client_ip = _client_ip(request)
+    test = await asyncio.to_thread(_resolve_shared_start_test_sync, share_token)
+
+    # Keep ablock_new_work outside _learner_write and before minting anon_id.
+    await ablock_new_work()  # FR-016: an anonymous start is always a NEW attempt
+    if x_reading_anon:
+        anon_id = x_reading_anon
+        # Scope lock by (anon_id, test_id) — never bare _learner_key — so
+        # unrelated share links with a reused anon_id do not queue behind each other.
+        return await _learner_write(
+            (f"anon:{anon_id}:{test['id']}",),
+            _start_shared_reading_test_attempt_sync,
+            test, body, anon_id, client_ip,
+        )
+    anon_id = _gen_anon_id()
+    return await asyncio.to_thread(
+        _start_shared_reading_test_attempt_sync,
+        test, body, anon_id, client_ip,
+    )
+
+
+def _refuse_over_live_mock_attempt(user_id: str, test_uuid: str) -> list[str]:
+    """D-1245: work for a class or practice never closes a mock exam attempt that the
+    learner can still do. 409 ``mock_attempt_open``, before anything is closed.
+
+    Returns the ids of open mock attempts that can no longer be done (exam ended or
+    voided, resume window over); a start closes those as before, so a finished exam
+    does not keep the test locked. An unreadable state raises 503 and closes nothing."""
+    from services.mock_paper_policy import unavailable
+    try:
+        rows = (supabase_admin.table("reading_test_attempts").select("*")
+                .eq("user_id", user_id).eq("test_id", test_uuid).eq("status", "in_progress")
+                .execute().data or [])
+    except Exception as exc:
+        raise unavailable("start", "reading", test_uuid) from exc
+    mocks = [row for row in rows if row.get("sitting_id")]
+    for row in mocks:
+        if other_open_attempt.mock_attempt_is_live(supabase_admin, "reading", row):
+            raise HTTPException(409, {"reason": other_open_attempt.MOCK_ATTEMPT_OPEN})
+    return [str(row["id"]) for row in mocks]
+
+
+def _agreed_open_attempts(user_id: str, test_uuid: str, agreed: list) -> list[str]:
+    """D-1245: the open attempts outside a mock exam that this start may close: 409 when
+    one holds more than the learner agreed to give up, 503 when it cannot be read.
+
+    An answer saved between this read and the close, a moment later, is not seen."""
+    from services.mock_paper_policy import unavailable
+    try:
+        rows = (supabase_admin.table("reading_test_attempts").select("*")
+                .eq("user_id", user_id).eq("test_id", test_uuid).eq("status", "in_progress")
+                .is_("sitting_id", "null").execute().data or [])
+        return other_open_attempt.ids_to_close(rows, _count_saved_answers, agreed)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise unavailable("start", "reading", test_uuid) from exc
+
+
+def _abandon_open_attempts(user_id: str, test_uuid: str, ended_mock_ids: list[str] | None = None,
+                           agreed_ids: list[str] | None = None) -> None:
     """Maintain the 1-active-attempt invariant per (user, test). Mirrors the
     listening pattern (mig 068 / listening.py:4914) — any prior in-progress
     attempt for the same (user, test) is marked abandoned before a new one
@@ -1642,16 +1778,26 @@ def _abandon_open_attempts(user_id: str, test_uuid: str) -> None:
     under concurrent POSTs: the abandon step usually wins; on the rare
     race where two starts both observe no in-progress row, the unique
     index rejects the second INSERT and the router retries (see
-    `start_reading_test_attempt`)."""
-    abandoned_result = (
-        supabase_admin.table("reading_test_attempts")
-        .update({"status": "abandoned"})
-        .eq("user_id", user_id)
-        .eq("test_id", test_uuid)
-        .eq("status", "in_progress")
-        .execute()
-    )
-    note_abandoned_exam_attempts(abandoned_result, test_id=test_uuid, user_id=user_id)
+    `start_reading_test_attempt`).
+
+    D-1245: an attempt of a mock exam is closed only when named in
+    ``ended_mock_ids``, so one that opens right after the check stays open. With
+    ``agreed_ids`` the same holds for every other attempt."""
+    def close(narrow) -> None:
+        abandoned_result = (
+            narrow(supabase_admin.table("reading_test_attempts")
+                   .update({"status": "abandoned"})
+                   .eq("user_id", user_id)
+                   .eq("test_id", test_uuid)
+                   .eq("status", "in_progress"))
+            .execute()
+        )
+        note_abandoned_exam_attempts(abandoned_result, test_id=test_uuid, user_id=user_id)
+
+    if agreed_ids is None:
+        close(lambda query: query.is_("sitting_id", "null"))
+    for attempt_id in [*(agreed_ids or []), *(ended_mock_ids or [])]:
+        close(lambda query: query.eq("id", attempt_id))
 
 
 # Sprint 20.9 D2 — the partial unique index in mig 088 surfaces collisions as
@@ -1749,7 +1895,11 @@ def _start_reading_test_attempt_sync(test_id: str, body: _ReadingAttemptStartReq
     admit_start()
     last_exc: Exception | None = None
     for _retry in range(_START_RETRY_MAX):
-        _abandon_open_attempts(user["id"], test_uuid)
+        # Again on every try: another tab or a mock exam may open an attempt between two tries.
+        ended_mock_ids = _refuse_over_live_mock_attempt(user["id"], test_uuid)
+        agreed_ids = (None if body is None or body.agreed_to_close is None
+                      else _agreed_open_attempts(user["id"], test_uuid, body.agreed_to_close))
+        _abandon_open_attempts(user["id"], test_uuid, ended_mock_ids, agreed_ids)
         attempt_id = str(uuid.uuid4())
         started_at = datetime.now(timezone.utc).isoformat()
         expires_at = resume_expires_at(started_at)
