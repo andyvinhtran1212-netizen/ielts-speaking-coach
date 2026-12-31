@@ -30,13 +30,13 @@ beforeEach(() => {
         {
           id: 't1', test_id: 'RT-1', title: 'Done With Review', module: 'academic',
           passage_count: 3, total_questions: 40, time_limit_minutes: 60,
-          user_best_score: 34, user_attempt_count: 2, user_submitted_attempt_count: 2,
+          user_best_score: 34, user_best_total: 40, user_attempt_count: 2, user_submitted_attempt_count: 2,
           user_has_resumable_attempt: false, user_latest_attempt_id: 'att-ok',
         },
         {
           id: 't2', test_id: 'RT-2', title: 'Done Capture Blocked', module: 'academic',
           passage_count: 3, total_questions: 40, time_limit_minutes: 60,
-          user_best_score: 31, user_attempt_count: 1, user_submitted_attempt_count: 1,
+          user_best_score: 31, user_best_total: 40, user_attempt_count: 1, user_submitted_attempt_count: 1,
           user_has_resumable_attempt: false, user_latest_attempt_id: null,
         },
         {
@@ -81,13 +81,45 @@ it('D-1187 full tests: shows score, submitted count, review CTA, retry CTA, and 
   expect(within(todoRow).getByRole('link', { name: 'Làm bài: Unstarted Test' })).toBeTruthy();
 });
 
-it('full tests: a score higher than the current number of questions is shown without that number', async () => {
+it('1324 full tests: uses user_best_total instead of current total_questions (45 or 20 questions still shows 35/40)', async () => {
   const reply = replies['/api/reading/test'] as { items: Array<Record<string, unknown>> };
-  reply.items[0].total_questions = 20;
+  reply.items[0].total_questions = 45;
+  reply.items[0].user_best_score = 35;
+  reply.items[0].user_best_total = 40;
+  reply.items[1].total_questions = 20;
+  reply.items[1].user_best_score = 35;
+  reply.items[1].user_best_total = 40;
   render(<ReadingFullTestsV2 accountId="learner-915" />);
-  const row = (await screen.findByRole('link', { name: 'Done With Review' })).closest('[role="row"]') as HTMLElement;
-  expect(row.textContent).toContain('34 câu');
-  expect(row.textContent).not.toContain('34/20');
+  const largerRow = (await screen.findByRole('link', { name: 'Done With Review' })).closest('[role="row"]') as HTMLElement;
+  expect(largerRow.textContent).toContain('35/40 câu');
+  expect(largerRow.textContent).not.toContain('35/45');
+  expect(largerRow.textContent).toContain('45 câu');
+
+  // Intentionally updated from #3943 expectation ("35 câu"): with user_best_total=40,
+  // shrinking the test to 20 questions still displays the attempt's own "35/40 câu".
+  const smallerRow = screen.getByRole('link', { name: 'Done Capture Blocked' }).closest('[role="row"]') as HTMLElement;
+  expect(smallerRow.textContent).toContain('35/40 câu');
+  expect(smallerRow.textContent).not.toContain('35/20');
+  expect(smallerRow.textContent).toContain('20 câu');
+});
+
+it('1324 full tests: missing user_best_total or score > user_best_total shows bare score without total_questions', async () => {
+  const reply = replies['/api/reading/test'] as { items: Array<Record<string, unknown>> };
+  reply.items[0].total_questions = 40;
+  reply.items[0].user_best_score = 35;
+  reply.items[0].user_best_total = null;
+  reply.items[1].total_questions = 40;
+  reply.items[1].user_best_score = 35;
+  reply.items[1].user_best_total = 20;
+  render(<ReadingFullTestsV2 accountId="learner-915" />);
+  const nullTotalRow = (await screen.findByRole('link', { name: 'Done With Review' })).closest('[role="row"]') as HTMLElement;
+  expect(nullTotalRow.textContent).toContain('35 câu');
+  expect(nullTotalRow.textContent).not.toContain('35/40');
+
+  const overTotalRow = screen.getByRole('link', { name: 'Done Capture Blocked' }).closest('[role="row"]') as HTMLElement;
+  expect(overTotalRow.textContent).toContain('35 câu');
+  expect(overTotalRow.textContent).not.toContain('35/20');
+  expect(overTotalRow.textContent).not.toContain('35/40');
 });
 
 it('D-1187 full tests: dual failure shows ONE notice ("Chưa đọc được lịch sử làm bài") and hides "Chưa làm"', async () => {
@@ -123,7 +155,7 @@ it('D-1187 mini tests: carries from=mini on both start/retry and review links', 
       {
         id: 'm1', test_id: 'ILR-RDG-LSN-L01', title: 'Mini Done', module: 'academic',
         passage_count: 1, total_questions: 13, time_limit_minutes: 20,
-        user_best_score: 11, user_attempt_count: 1, user_submitted_attempt_count: 1,
+        user_best_score: 11, user_best_total: 13, user_attempt_count: 1, user_submitted_attempt_count: 1,
         user_has_resumable_attempt: false, user_latest_attempt_id: 'mini-att-1',
       },
       {

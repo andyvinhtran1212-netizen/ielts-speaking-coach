@@ -1134,6 +1134,7 @@ class ReadingTestListItem(BaseModel):
     band_target: Optional[Any] = None
     created_at: Optional[str] = None
     user_best_score: Optional[int] = None
+    user_best_total: Optional[int] = None
     user_attempt_count: int = 0
     user_submitted_attempt_count: int = 0
     user_has_resumable_attempt: bool = False
@@ -1213,6 +1214,9 @@ def _list_reading_tests_sync(
     test_ids = [r["id"] for r in rows if r.get("id")]
 
     user_best: dict[str, int] = {}
+    user_best_attempt_id: dict[str, str] = {}
+    user_best_rank: dict[str, tuple[float, float, int]] = {}
+    user_best_total: dict[str, int] = {}
     user_count: dict[str, int] = {}
     user_submitted_count: dict[str, int] = {}
     submitted_candidates_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]] = {}
@@ -1299,9 +1303,12 @@ def _list_reading_tests_sync(
         db=supabase_admin,
         sittings_by_id=sittings_by_id,
     )
-    # Mục 922 · D-1194: evaluate EVERY submitted attempt against reviewable_ids.
+    # Mục 922 · D-1194 & Mục 1324 · D-1754: evaluate EVERY submitted attempt
+    # against reviewable_ids and keep the winning attempt's ID right here (ties
+    # go to the later-submitted attempt) so an unreviewable attempt never
+    # contributes score or denominator.
     for tid, items in submitted_candidates_by_test.items():
-        for _, att in items:
+        for rank, att in items:
             aid = str(att.get("id") or "").strip()
             if not aid or aid not in reviewable_ids:
                 continue
@@ -1309,8 +1316,42 @@ def _list_reading_tests_sync(
             if isinstance(score, (int, float)) and not isinstance(score, bool):
                 score_int = int(score)
                 prev = user_best.get(tid)
-                if prev is None or score_int > prev:
+                prev_rank = user_best_rank.get(tid)
+                if (
+                    prev is None
+                    or score_int > prev
+                    or (score_int == prev and (prev_rank is None or rank > prev_rank))
+                ):
                     user_best[tid] = score_int
+                    user_best_attempt_id[tid] = aid
+                    user_best_rank[tid] = rank
+    if user_best_attempt_id:
+        from services.listening_test_grader import scored_question_count
+
+        details_by_id: dict[str, Any] = {}
+        best_ids = list(dict.fromkeys(user_best_attempt_id.values()))
+        try:
+            for start in range(0, len(best_ids), 100):
+                batch = best_ids[start : start + 100]
+                det_res = (
+                    supabase_admin.table("reading_test_attempts")
+                    .select("id,grading_details")
+                    .in_("id", batch)
+                    .execute()
+                )
+                for det_row in det_res.data or []:
+                    rid = str(det_row.get("id") or "").strip()
+                    if rid:
+                        details_by_id[rid] = det_row.get("grading_details")
+        except Exception as exc:
+            logger.warning("[reading] best attempt grading_details lookup failed: %s", exc)
+            details_by_id.clear()
+        for tid, aid in user_best_attempt_id.items():
+            details = details_by_id.get(aid)
+            if isinstance(details, list):
+                cnt = scored_question_count(details)
+                if cnt > 0:
+                    user_best_total[tid] = cnt
     user_latest_attempt_ids = latest_reviewable_attempt_id_by_test(
         submitted_candidates_by_test,
         reviewable_ids,
@@ -1322,6 +1363,7 @@ def _list_reading_tests_sync(
         out_items.append({
             **r,
             "user_best_score": user_best.get(tid),
+            "user_best_total": user_best_total.get(tid),
             "user_attempt_count": user_count.get(tid, 0),
             "user_submitted_attempt_count": user_submitted_count.get(tid, 0),
             # Same rule as GET /attempts/in-progress, so "Làm tiếp" never leads to a refusal.
@@ -1965,6 +2007,18 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
     attempt = _fetch_attempt_owned(attempt_id, user, x_reading_anon)
     bind_owned_attempt(attempt)
     if attempt.get("status") == "submitted":
+        # Mục 1156 / D-1513: best-effort backfill of missing/incomplete
+        # mock_item_attempts rows on re-submit; never alters response/status.
+        try:
+            from services import mock_correction_service as _mcs
+
+            _mcs.repair_item_observations("reading", attempt)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "[reading-submit] observation repair failed attempt=%s",
+                attempt_id,
+                exc_info=True,
+            )
         # A mock parent retries this exact request when the first response is
         # lost. The grading write already committed, so returning the same
         # sealed acknowledgement is the only safe reconciliation: a 422 leaves
