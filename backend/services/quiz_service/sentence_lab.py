@@ -18,6 +18,7 @@ from services.class_assignment_service import (
     assignment_timer_state,
     mark_item_submitted,
 )
+from services.supabase_paging import fetch_all
 
 from ._common import (
     WRITING_IN_FLIGHT,
@@ -920,9 +921,16 @@ def course_verdict(
 
         # Đề GỐC — thước để server tự chấm lại. Câu tự luận không chấm máy nên
         # đứng ngoài thước.
-        qrows = (supabase_admin.table("quiz_questions")
-                 .select("qid, answer, type, counts_toward_mastery")
-                 .eq("bank_id", bank_id).limit(2000).execute().data) or []
+        qrows = fetch_all(
+            lambda: supabase_admin.table("quiz_questions")
+            .select("id, qid, answer, type, counts_toward_mastery")
+            .eq("bank_id", bank_id)
+            .order("id"),
+            max_pages=11,
+            label="quiz_questions_verdict",
+        )
+        if len(qrows) > 10_000:
+            raise RuntimeError("quiz_questions exceeded 10000-row safety cap")
 
         # Lượt làm ĐÃ LƯU của các phiên được nêu tên. Phân trang tường minh:
         # PostgREST cắt 1000 dòng im lặng (lớp lỗi tái diễn — xem bộ nhớ dự án),
@@ -932,6 +940,7 @@ def course_verdict(
             page = (supabase_admin.table("quiz_attempts")
                     .select("session_id, qid, answer_given, created_at")
                     .in_("session_id", session_ids)
+                    .order("id")
                     .range(off, off + 999).execute()).data or []
             att.extend(page)
             if len(page) < 1000:

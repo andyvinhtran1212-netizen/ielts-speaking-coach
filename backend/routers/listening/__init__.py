@@ -1155,6 +1155,7 @@ async def admin_list_listening_content(
         supabase_admin.table("listening_content")
         .select("*", count="exact")
         .order("created_at", desc=True)
+        .order("id", desc=True)
         .range(offset, offset + limit - 1)
     )
     if status != "all":

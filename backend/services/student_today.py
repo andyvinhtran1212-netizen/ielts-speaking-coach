@@ -1075,6 +1075,8 @@ def _has_online_lesson_progress(sb: Any, user_id: str, course_ids: List[str]) ->
                 .or_("opened_at.not.is.null,completed_at.not.is.null")
             )
             if hasattr(q, "range"):
+                if hasattr(q, "order"):
+                    q = q.order("user_id").order("lesson_id")
                 batch = list(q.range(start, start + page - 1).execute().data or [])
                 progress_rows.extend(batch)
                 if len(batch) < page:

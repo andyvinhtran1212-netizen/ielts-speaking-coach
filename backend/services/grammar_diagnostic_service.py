@@ -19,6 +19,7 @@ from services.class_assignment_service import is_accepting_submissions, is_assig
 from services.class_archive_service import require_cohort_accepts_work
 from services.class_membership_service import student_is_active_in_cohort
 from services import runtime_flags
+from services.supabase_paging import fetch_all
 
 
 ATTRIBUTES = [f"M{number:02d}" for number in range(1, 15)]
@@ -441,11 +442,16 @@ def next_item(user_id: str, session_id: str) -> dict[str, Any]:
             raise HTTPException(409, detail={"error_code": "diagnostic_exhausted", "message": "Phiên này không còn câu độc lập phù hợp."})
 
     try:
-        history = (
-            supabase_admin.table("grammar_exposure_events")
-            .select("item_id, stimulus_family, parallel_set_id")
-            .eq("user_id", user_id).range(0, 9999).execute().data
-        ) or []
+        history = fetch_all(
+            lambda: supabase_admin.table("grammar_exposure_events")
+            .select("id, item_id, stimulus_family, parallel_set_id")
+            .eq("user_id", user_id)
+            .order("id"),
+            max_pages=21,
+            label="grammar_exposure_events",
+        )
+        if len(history) > 20_000:
+            raise RuntimeError("grammar_exposure_events exceeded 20000-row safety cap")
     except Exception as exc:
         raise HTTPException(503, detail={
             "error_code": "exposure_history_unavailable",

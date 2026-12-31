@@ -996,6 +996,7 @@ def _list_published_listening_tests_sync(
         .eq("is_public", True)
         .or_(_AUDIO_READY_OR)
         .order("created_at", desc=True)
+        .order("id", desc=True)
         .range(offset, offset + limit - 1)
     )
     if explicit_programme in _PROGRAMME_COPY:
