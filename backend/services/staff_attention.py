@@ -589,9 +589,12 @@ def q_assignments_overdue(ctx: _Ctx) -> dict[str, Any]:
     dues: list[datetime] = []
     for rows in work.values():
         # An undecided lesson item is neither counted as missing nor as handed in.
+        # Mục 1321 · D-1749: skip unsubmitted rows from learners who left after due
+        # (filter here, NOT in _past_due_work, so on_time_rate keeps full history).
         missing_dues = [
             r["due_at"] for r in rows
-            if not r["handed_in"] and not r["unconfirmed"] and r["due_at"] is not None
+            if not r["handed_in"] and not r["unconfirmed"] and not r.get("left")
+            and r["due_at"] is not None
             and r["due_at"] < ctx.now
         ]
         if missing_dues:
