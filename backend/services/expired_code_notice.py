@@ -58,16 +58,10 @@ def expired_code_message(day_iso: str) -> str:
     )
 
 
-def fetch_expired_legacy_code_rows(
-    user_id: str,
-    now: Optional[datetime] = None,
-) -> list[dict]:
-    """Return expired, unrevoked, non-product access code rows for ``user_id``.
-
-    Raises on DB errors; callers wrap with ``safe`` helpers below.
-    """
+def _fetch_legacy_code_candidates(user_id: str) -> list[dict]:
+    """Return unrevoked access code candidate rows for ``user_id`` (active
+    assignment rows plus ``used_by`` rows with no assignment record)."""
     uid = str(user_id)
-    ts = now or datetime.now(timezone.utc)
     assignments = acp._assignments_query(uid)(supabase_admin).execute()
     assignment_rows = list(assignments.data or [])
 
@@ -112,7 +106,19 @@ def fetch_expired_legacy_code_rows(
             continue
         candidates[str(cid)] = row
 
-    return _keep_expired_legacy_rows(candidates.values(), ts)
+    return list(candidates.values())
+
+
+def fetch_expired_legacy_code_rows(
+    user_id: str,
+    now: Optional[datetime] = None,
+) -> list[dict]:
+    """Return expired, unrevoked, non-product access code rows for ``user_id``.
+
+    Raises on DB errors; callers wrap with ``safe`` helpers below.
+    """
+    ts = now or datetime.now(timezone.utc)
+    return _keep_expired_legacy_rows(_fetch_legacy_code_candidates(user_id), ts)
 
 
 def _keep_expired_legacy_rows(rows: Iterable[dict], now: datetime) -> list[dict]:
@@ -213,8 +219,19 @@ def expired_scope_403_detail(
     if any(s in live for s in wanted):
         return fallback
     try:
-        rows = fetch_expired_legacy_code_rows(user_id, now=now)
-        expired = compute_expired_scopes(rows, live, scopes=wanted, now=now)
+        ts = now or datetime.now(timezone.utc)
+        candidates = _fetch_legacy_code_candidates(user_id)
+        # Guard against a transient failure in the caller's first live-perm read:
+        # if any unrevoked live code in DB grants a wanted scope, return fallback.
+        for row in candidates:
+            if row.get("product_id"):
+                continue
+            if acp._code_is_live(row, ts):
+                row_scopes = expand_permissions(row.get("permissions"))
+                if any(s in row_scopes for s in wanted):
+                    return fallback
+        rows = _keep_expired_legacy_rows(candidates, ts)
+        expired = compute_expired_scopes(rows, live, scopes=wanted, now=ts)
         if not expired:
             return fallback
         return expired_code_message(max(expired.values()))
@@ -248,10 +265,13 @@ def expired_legacy_code_access_item(
         return None
     if not rows:
         return None
-    features = ent.legacy_code_features(acp._permission_union(rows))
+    skill_rows = [r for r in rows if expand_permissions(r.get("permissions"))]
+    if not skill_rows:
+        return None
+    features = ent.legacy_code_features(acp._permission_union(skill_rows))
     if not features:
         return None
-    expiries = [acp._parse_expires_at(r.get("expires_at")) for r in rows]
+    expiries = [acp._parse_expires_at(r.get("expires_at")) for r in skill_rows]
     parsed = [d for d in expiries if d is not None]
     if not parsed:
         return None

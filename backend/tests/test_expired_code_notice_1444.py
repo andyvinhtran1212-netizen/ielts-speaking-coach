@@ -303,7 +303,8 @@ def test_all_five_403_sites_use_expired_date_and_keep_fallback(monkeypatch):
     )
 
     # Expired code covering all scopes -> exact expired copy everywhere
-    monkeypatch.setattr(ecn, "fetch_expired_legacy_code_rows", lambda _u, now=None: [_code("c1", ["all"], _EXP_VN_JUN12)])
+    monkeypatch.setattr(ecn, "_fetch_legacy_code_candidates", lambda _u: [_code("c1", ["all"], _EXP_VN_JUN12)])
+    monkeypatch.setattr(wsp, "is_enabled", lambda: True)
     with pytest.raises(HTTPException) as exc1:
         sessions_router._require_permission("u1", "test_part")
     assert exc1.value.status_code == 403 and exc1.value.detail == expected
@@ -320,12 +321,42 @@ def test_all_five_403_sites_use_expired_date_and_keep_fallback(monkeypatch):
         writing_student._check_submit_writing_permission_sync("u1", "s1")
     assert exc4.value.status_code == 403 and exc4.value.detail == expected
 
-    _student, reason, msg = wsp._resolve_actor_sync({"id": "u1", "email": "a@test.vn"})
-    assert reason == "writing_permission_required"
-    assert msg == expected
+    with pytest.raises(HTTPException) as exc_wsp:
+        wsp._require_enabled_and_eligible_sync({"id": "u1", "email": "a@test.vn"})
+    assert exc_wsp.value.status_code == 403
+    assert exc_wsp.value.detail == {
+        "error_code": "writing_permission_required",
+        "message": expected,
+    }
+
+    # _get_eligibility_sync must NOT spend expired-code queries
+    called = {"n": 0}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            ecn,
+            "expired_scope_403_detail",
+            lambda *_a, **_k: (called.__setitem__("n", called["n"] + 1) or expected),
+        )
+        elig = wsp._get_eligibility_sync({"id": "u1", "email": "a@test.vn"})
+    assert elig["eligible"] is False
+    assert elig["reason"] == "writing_permission_required"
+    assert called["n"] == 0
+
+    # If DB still holds an unrevoked live code for the scope (caller's first read failed), return fallback
+    monkeypatch.setattr(
+        ecn,
+        "_fetch_legacy_code_candidates",
+        lambda _u: [
+            _code("c-exp", ["practice_part"], _EXP_VN_JUN12),
+            _code("c-live", ["practice_part"], "2027-07-01T00:00:00Z"),
+        ],
+    )
+    with pytest.raises(HTTPException) as exc_live_guard:
+        sessions_router._require_permission("u1", "test_part")
+    assert "không có quyền sử dụng chế độ này" in exc_live_guard.value.detail
 
     # Read error -> falls back to original copy
-    monkeypatch.setattr(ecn, "fetch_expired_legacy_code_rows", lambda _u, now=None: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(ecn, "_fetch_legacy_code_candidates", lambda _u: (_ for _ in ()).throw(RuntimeError("boom")))
     with pytest.raises(HTTPException) as exc5:
         sessions_router._require_permission("u1", "test_part")
     assert "không có quyền sử dụng chế độ này" in exc5.value.detail
@@ -407,3 +438,33 @@ def test_me_courses_bundle_expired_legacy_row_rules(monkeypatch):
     monkeypatch.setattr(me_access, "_my_courses_reads", lambda _u: ([live_legacy], balance, {}, {}, (None, None)))
     items4, *_ = me_access._my_courses_bundle("u1")
     assert sum(1 for i in items4 if i.source == "legacy_access_code") == 1
+
+
+def test_me_courses_ignores_admin_only_expired_code_for_expiry_date(monkeypatch):
+    balance = {"total": 0, "items": []}
+    monkeypatch.setattr(me_access, "_my_courses_reads", lambda _u: ([], balance, {}, {}, (None, None)))
+    monkeypatch.setattr(me_access, "resolve_product_features", lambda _b, _i: {})
+
+    # practice_part (2025-06-12 VN) + later admin-only code (2025-06-20) -> MUST keep 2025-06-12
+    monkeypatch.setattr(
+        ecn,
+        "fetch_expired_legacy_code_rows",
+        lambda _u, now=None: [
+            _code("c-spk", ["practice_part"], _EXP_VN_JUN12),
+            _code("c-adm", ["admin"], "2025-06-20T00:00:00Z"),
+        ],
+    )
+    items, *_ = me_access._my_courses_bundle("u1")
+    built = me_access.build_my_courses(items, balance, {}, {}, _NOW)
+    assert len(built["items"]) == 1
+    assert built["items"][0]["features"] == ["speaking"]
+    assert built["items"][0]["expires_at"] == "2025-06-11T17:30:00Z"
+
+    # admin-only expired code alone -> NO row emitted
+    monkeypatch.setattr(
+        ecn,
+        "fetch_expired_legacy_code_rows",
+        lambda _u, now=None: [_code("c-adm", ["admin"], "2025-06-20T00:00:00Z")],
+    )
+    items_adm, *_ = me_access._my_courses_bundle("u1")
+    assert items_adm == []
