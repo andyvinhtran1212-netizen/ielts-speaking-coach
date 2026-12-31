@@ -158,7 +158,7 @@ MOCK_EXPECTED: dict[str, dict[str, tuple[int, str]]] = {
     "G. Tài khoản bị khoá": {**_MOCK_KEEP, "mo_lai": (403, "Cố ý"), "nop": (403, "Cố ý")},
     "H. Mở lượt mới cùng đề ở thẻ khác": dict(_MOCK_KEEP),
     "I. Giám thị thu bài (collected_section)": {**_MOCK_KEEP, "luu": (422, "Cố ý")},
-    "I. Giám thị huỷ lượt (fn_void_sitting)": {**_MOCK_KEEP, "luu": (409, "Cố ý"), "nop": (409, "Cố ý")},
+    "I. Giám thị huỷ lượt (fn_void_sitting)": {**_MOCK_KEEP, "luu": (422, "Cố ý"), "nop": (409, "Cố ý")},
     "K. Bật bảo trì sau khi đã bắt đầu": dict(_MOCK_KEEP),
 }
 
@@ -593,7 +593,7 @@ CLASS_CLOSED = ("spec 0030 FR-004", "")
 INTENDED = {
     ("Thi thử", "A.", "luu", 409): SECTION,
     ("Thi thử", "I. Giám thị thu bài", "luu", 422): COLLECT,
-    ("Thi thử", "I. Giám thị huỷ lượt", "luu", 409): VOID,
+    ("Thi thử", "I. Giám thị huỷ lượt", "luu", 422): VOID,
     ("Thi thử", "I. Giám thị huỷ lượt", "nop", 409): VOID,
 }
 

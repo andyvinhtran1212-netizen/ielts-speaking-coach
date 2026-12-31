@@ -15,7 +15,7 @@ import asyncio
 import json
 import re
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from postgrest.exceptions import APIError
 
@@ -32,8 +32,15 @@ def _value(v):
                 return datetime.fromisoformat(v.replace("Z", "+00:00"))
             except ValueError:
                 return v
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", v):  # date column
+            try:
+                return date.fromisoformat(v)
+            except ValueError:
+                return v
     if isinstance(v, (list, tuple)):
         return [_value(x) for x in v]
+    if isinstance(v, dict):  # jsonb column
+        return JsonText(json.dumps(v))
     return v
 
 
@@ -202,6 +209,9 @@ class _Query:
         if clauses:
             self._where.append(("(" + " OR ".join(clauses) + ")", tuple(group_vals)))
         return self
+
+    def like(self, c, v):
+        return self._op(c, "LIKE", v)
 
     def ilike(self, c, v):
         return self._op(c, "ILIKE", v)
