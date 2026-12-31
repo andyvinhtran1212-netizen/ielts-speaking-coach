@@ -350,3 +350,9 @@ def test_third_person_s_and_missing_be_route_to_their_article(issue: str, expect
 def test_the_new_routes_open_the_right_section(issue: str, slug: str, anchor: str) -> None:
     found = grammar_service.find_best_anchor(issue, slug)
     assert (found.get("anchor_id") if isinstance(found, dict) else found) == anchor
+
+
+def test_missing_be_in_used_to_prefers_used_to_article() -> None:
+    match = grammar_service.find_best_match("Thiếu 'be' trong cấu trúc 'be used to'")
+    assert match is not None
+    assert match["slug"] == "used-to-be-used-to-get-used-to"

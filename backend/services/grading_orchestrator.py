@@ -234,11 +234,21 @@ class GradingOrchestrator:
                     ))
                     raise AllProvidersFailedError(events=events)
                 attempt_limit = min(attempt_timeout_seconds, remaining)
-                if max_total_timeout_seconds is not None and has_following_provider and provider_name == order[0]:
+                reserve_active = (
+                    max_total_timeout_seconds is not None
+                    and has_following_provider
+                    and provider_name == order[0]
+                )
+                if reserve_active:
                     from services.speaking_submission import GRADING_FALLBACK_RESERVE_SECONDS
                     reserved_limit = remaining - GRADING_FALLBACK_RESERVE_SECONDS
-                    if reserved_limit > 0:
-                        attempt_limit = min(attempt_limit, reserved_limit)
+                    if reserved_limit <= 0:
+                        logger.info(
+                            "[orchestrator] %s reserve reached (%.1fs left) — escalating",
+                            provider_name, remaining,
+                        )
+                        break
+                    attempt_limit = min(attempt_limit, reserved_limit)
                 start = time.monotonic()
                 try:
                     async with asyncio.timeout(attempt_limit):
@@ -260,7 +270,16 @@ class GradingOrchestrator:
                     if attempt < retries:
                         backoff = INITIAL_BACKOFF_SECONDS * (2 ** attempt)
                         jitter = backoff * JITTER_RATIO * (random.random() * 2 - 1)
-                        delay = min(max(0.0, backoff + jitter), max(0.0, deadline - time.monotonic()))
+                        retry_budget = max(0.0, deadline - time.monotonic())
+                        if reserve_active:
+                            retry_budget = max(0.0, retry_budget - GRADING_FALLBACK_RESERVE_SECONDS)
+                            if retry_budget <= 0:
+                                logger.info(
+                                    "[orchestrator] %s reserve reached before retry — escalating",
+                                    provider_name,
+                                )
+                                break
+                        delay = min(max(0.0, backoff + jitter), retry_budget)
                         logger.info(
                             "[orchestrator] %s exceeded %.1fs — backoff %.2fs (attempt %d/%d)",
                             provider_name, attempt_limit, delay,

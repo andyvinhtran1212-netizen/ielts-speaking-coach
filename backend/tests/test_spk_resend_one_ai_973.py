@@ -1248,3 +1248,57 @@ async def test_probe_duration_seconds_bounds_ffprobe_timeout_and_skips_when_expi
         max_attempts=1,
     )
     assert forwarded == [pytest.approx(now[0] + 1.25)]
+
+
+@pytest.mark.asyncio
+async def test_grading_orchestrator_preserves_30s_fallback_reserve_across_primary_retries(monkeypatch):
+    """Codex P2: when primary retries exhaust (remaining - 30s) under a 65s cap,
+    the orchestrator must stop retrying primary and hand the full reserve to
+    fallback instead of giving the remaining budget back to primary."""
+    from services import grading_orchestrator as go
+
+    now = [100.0]
+    monkeypatch.setattr(go.time, "monotonic", lambda: now[0])
+    primary_attempts = 0
+    fallback_remaining_at_start: list[float] = []
+
+    class _HangingPrimary:
+        name = "primary"
+        retry_attempts = 3
+
+        async def invoke(self, *_a, **_k):
+            nonlocal primary_attempts
+            primary_attempts += 1
+            # Attempt 1 spends 20s (+ 1s backoff = 21s), attempt 2 spends 14s down to the 30s reserve.
+            now[0] += 20.0 if primary_attempts == 1 else 14.0
+            raise TimeoutError("primary hung")
+
+    class _Fallback:
+        name = "fallback"
+        retry_attempts = 0
+
+        async def invoke(self, *_a, **_k):
+            fallback_remaining_at_start.append(165.0 - now[0])
+            now[0] += 25.0
+            return "fallback-ok"
+
+    async def _fast_sleep(delay):
+        now[0] += delay
+
+    monkeypatch.setattr(go.random, "random", lambda: 0.5)
+    orch = go.GradingOrchestrator({"primary": _HangingPrimary(), "fallback": _Fallback()})
+    raw_text, _events = await orch.invoke(
+        "sys",
+        "usr",
+        user_id="u1",
+        session_id="s1",
+        order=("primary", "fallback"),
+        attempt_timeout_seconds=40.0,
+        total_timeout_seconds=65.0,
+        max_total_timeout_seconds=65.0,
+        sleep=_fast_sleep,
+    )
+    assert raw_text == "fallback-ok"
+    assert primary_attempts == 2
+    assert fallback_remaining_at_start == [pytest.approx(30.0)]
+

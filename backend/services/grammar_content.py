@@ -270,6 +270,13 @@ def _match_specific_issue(issue_lower: str) -> str | None:
         and not re.search(rf"sau [{_QUOTE_CHAR}]?(?:do|does|did|can|could|will|would|should|must|may|might)\b", issue_lower)
     ):
         return "present-simple"
+    # Prioritize `used to` rules ahead of the generic `missing-be` fallback so
+    # feedback like "Thiếu 'be' trong cấu trúc 'be used to'" stays on its article.
+    if re.search(
+        rf"(?:dùng|nhầm|sai|cấu trúc)[^{_QUOTE_CHAR}]{{0,20}}[{_QUOTE_CHAR}]?(?:(?:get|be) )?used to\b",
+        issue_lower,
+    ):
+        return "used-to-be-used-to-get-used-to"
     # A missing "be" leaves the clause without a verb. Structures with their own
     # article keep it, and so does "be" after a quoted modal ('should').
     if re.search(
@@ -296,11 +303,6 @@ def _match_specific_issue(issue_lower: str) -> str | None:
         issue_lower,
     ):
         return "participial-adjectives"
-    if re.search(
-        rf"(?:dùng|nhầm|sai|cấu trúc)[^{_QUOTE_CHAR}]{{0,20}}[{_QUOTE_CHAR}]?(?:(?:get|be) )?used to\b",
-        issue_lower,
-    ):
-        return "used-to-be-used-to-get-used-to"
     if re.search(
         rf"(?:dùng|kèm|sai|thừa)[^{_QUOTE_CHAR}]{{0,12}}[{_QUOTE_CHAR}]?(?:al|even )?though[{_QUOTE_CHAR}]?.{{0,12}}but\b",
         issue_lower,
