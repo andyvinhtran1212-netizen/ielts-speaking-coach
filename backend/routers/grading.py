@@ -55,6 +55,7 @@ from services import vocab_speaking_recommendations
 from services.pronunciation_sampling import (
     PronSample, _part2_segment, extract_audio_segment, sample_window,
 )
+from services.io_threads import run_cpu_heavy
 from services import speaking_progress
 from services.transcript_reliability import classify_reliability
 from services.audio_validation import AudioTooShortError, validate_audio_duration
@@ -306,7 +307,7 @@ async def _assess_pronunciation_safe(
     if part == 2 and duration_sec and duration_sec >= 25:
         try:
             start_s, end_s, _ = _part2_segment(duration_sec)
-            seg = await asyncio.to_thread(extract_audio_segment, audio_bytes, start_s, end_s)
+            seg = await run_cpu_heavy(extract_audio_segment, audio_bytes, start_s, end_s)
             # extract_audio_segment returns the SAME object on ffmpeg failure (no
             # raise). Only relabel as WAV when it actually converted (identity
             # check) — otherwise the original WebM/MP3 bytes would be mislabeled
@@ -350,16 +351,34 @@ async def _azure_assess_bounded(
                 "usage_resource_id": resource_id,
                 "audio_seconds": assessment_duration,
             }
-        return await asyncio.wait_for(
-            azure_pronunciation.assess_pronunciation(
-                audio_bytes=send_bytes,
-                content_type=send_ct,
-                locale="en-US",
-                reference_text="",
-                **usage_kwargs,
-            ),
-            timeout=_PRON_TIMEOUT_SECONDS,
-        )
+        # 1142 / D-1477 (#4080): run the shared early-exit checks (kill switch,
+        # fixture mode, Azure credentials) BEFORE acquiring a CPU-heavy slot or
+        # running ffmpeg.
+        fixture_result, _key, _region = azure_pronunciation._preflight_assessment()
+        if fixture_result is not None:
+            return fixture_result
+        # Acquire the CPU-heavy slot and convert to WAV BEFORE starting the
+        # 45 s Azure timeout, so queueing for ffmpeg never drops pronunciation
+        # scores and the CPU slot is not held during network I/O.
+        # A WAV is converted too: a learner's own WAV can be 44.1 kHz stereo, and
+        # Azure must get 16 kHz mono.
+        wav_bytes = await run_cpu_heavy(azure_pronunciation._convert_to_wav, send_bytes)
+        if wav_bytes:
+            send_bytes, send_ct = wav_bytes, "audio/wav"
+        skip_token = azure_pronunciation._skip_inline_wav.set(True)
+        try:
+            return await asyncio.wait_for(
+                azure_pronunciation.assess_pronunciation(
+                    audio_bytes=send_bytes,
+                    content_type=send_ct,
+                    locale="en-US",
+                    reference_text="",
+                    **usage_kwargs,
+                ),
+                timeout=_PRON_TIMEOUT_SECONDS,
+            )
+        finally:
+            azure_pronunciation._skip_inline_wav.reset(skip_token)
     except Exception as exc:   # noqa: BLE001 — best-effort, log + skip
         logger.info("[grading] pronunciation assessment skipped (non-fatal): %s", exc)
         return None
@@ -395,7 +414,7 @@ async def _assess_pronunciation_sampled(
     start_s, end_s = sample_window(duration_sec, sample_seconds)
     if start_s is not None and end_s is not None:
         try:
-            seg = await asyncio.to_thread(extract_audio_segment, audio_bytes, start_s, end_s)
+            seg = await run_cpu_heavy(extract_audio_segment, audio_bytes, start_s, end_s)
             # Same identity rule as _assess_pronunciation_safe: the same object
             # back means ffmpeg failed, so keep the original bytes and label.
             if seg == b"":
@@ -1542,12 +1561,13 @@ async def grade_response_endpoint(
 
         # ── STEP 8b: Save grammar recommendations (practice mode only) ────────
         if grading and is_practice and response_id:
-            saved_recs = await asyncio.to_thread(lambda: _save_grammar_recommendations(
+            saved_recs = await _replace_grammar_recommendations(
                 grading.get("grammar_recommendations") or [],
                 user_id=user_id,
                 session_id=session_id,
                 response_id=response_id,
-            ))
+                expected_audio_path=db_row["audio_storage_path"],
+            )
             grading["grammar_recommendations"] = saved_recs
 
             if vocab_recommendations_enabled:
@@ -2200,6 +2220,131 @@ def _insert_grammar_recommendations(
     logger.info("[grading] saved %d grammar_recommendations for response=%s", len(rows), response_id)
     # rec_id is the pre-minted id we just inserted — no read-back needed.
     return [{**orig, "rec_id": row["id"]} for orig, row in zip(recs, rows)]
+
+
+def _read_grammar_recommendation_ids(response_id: str) -> list[str]:
+    """Return existing grammar_recommendations row ids for ``response_id``."""
+    rows = (
+        supabase_admin.table("grammar_recommendations")
+        .select("id")
+        .eq("response_id", response_id)
+        .execute()
+    ).data or []
+    return [str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")]
+
+
+def _read_response_audio_path(response_id: str) -> str | None:
+    """Re-read ``responses.audio_storage_path`` to detect a newer re-recording."""
+    rows = (
+        supabase_admin.table("responses")
+        .select("audio_storage_path")
+        .eq("id", response_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not rows:
+        raise LookupError(f"response {response_id} not found")
+    return rows[0].get("audio_storage_path")
+
+
+def _delete_grammar_recommendation_ids(rec_ids: list[str], response_id: str) -> None:
+    """Delete only the specified grammar_recommendations ids for ``response_id``."""
+    if not rec_ids:
+        return
+    (
+        supabase_admin.table("grammar_recommendations")
+        .delete()
+        .eq("response_id", response_id)
+        .in_("id", rec_ids)
+        .execute()
+    )
+
+
+async def _replace_grammar_recommendations(
+    recs: list[dict],
+    *,
+    user_id: str,
+    session_id: str,
+    response_id: str,
+    expected_audio_path: str | None,
+) -> list[dict]:
+    """Persist practice grammar recs and safely clear superseded rows (1013).
+
+    Mandatory order after the response row is saved:
+      1. Snapshot existing row ids for ``response_id``.
+      2. Insert new rows via ``_insert_grammar_recommendations``.
+      3. Re-read ``responses.audio_storage_path``.
+      4. If still matching ``expected_audio_path``, delete ONLY the snapshotted
+         ids; otherwise delete ONLY the ids inserted by this call.
+
+    Snapshot, insert, or re-read failures never delete old rows. Delete
+    failures log a warning and never break grading. When there are no existing
+    rows and no new recommendations, steps 2–4 are skipped (no extra DB read).
+    """
+    old_ids: list[str] | None = None
+    try:
+        old_ids = await asyncio.to_thread(_read_grammar_recommendation_ids, response_id)
+    except Exception as exc:
+        logger.warning(
+            "[grading] grammar_recommendations snapshot failed response=%s "
+            "(keeping existing rows): %s",
+            response_id, exc,
+        )
+
+    if old_ids is not None and not old_ids and not recs:
+        return recs
+
+    saved_recs = recs
+    inserted_ids: list[str] = []
+    if recs:
+        try:
+            saved_recs = await asyncio.to_thread(
+                lambda: _insert_grammar_recommendations(
+                    recs,
+                    user_id=user_id,
+                    session_id=session_id,
+                    response_id=response_id,
+                )
+            )
+            inserted_ids = [str(r["rec_id"]) for r in saved_recs if r.get("rec_id")]
+        except Exception as exc:
+            logger.warning(
+                "[grading] grammar_recommendations save FAILED response=%s "
+                "(keeping existing rows, recs will be dangling, non-fatal): %s",
+                response_id, exc,
+            )
+            return recs
+
+    if not inserted_ids and not old_ids:
+        return saved_recs
+
+    try:
+        current_audio_path = await asyncio.to_thread(_read_response_audio_path, response_id)
+    except Exception as exc:
+        logger.warning(
+            "[grading] grammar_recommendations audio_path re-read failed response=%s "
+            "(skipping cleanup): %s",
+            response_id, exc,
+        )
+        return saved_recs
+
+    if current_audio_path == expected_audio_path:
+        inserted_set = set(inserted_ids)
+        to_delete = [rid for rid in (old_ids or []) if rid not in inserted_set]
+    else:
+        to_delete = inserted_ids
+
+    if not to_delete:
+        return saved_recs
+
+    try:
+        await asyncio.to_thread(_delete_grammar_recommendation_ids, to_delete, response_id)
+    except Exception as exc:
+        logger.warning(
+            "[grading] grammar_recommendations cleanup failed response=%s ids=%d: %s",
+            response_id, len(to_delete), exc,
+        )
+    return saved_recs
 
 
 def _save_grammar_recommendations(

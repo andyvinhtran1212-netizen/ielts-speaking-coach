@@ -23,6 +23,7 @@ from pydub import AudioSegment
 
 from database import supabase_admin
 from services import azure_pronunciation, quiz_service
+from services.io_threads import run_cpu_heavy as _run_cpu_heavy
 from services.tts_audio import VOCAB_AUDIO_BUCKET
 
 logger = logging.getLogger(__name__)
@@ -371,7 +372,7 @@ async def _grade_batches(
     async def one(batch_index: int, batch: list[DecodedRecording]) -> dict:
         reference = " ".join(_reference_text(str(item.sentence["text"])) for item in batch)
         return await azure_pronunciation.assess_pronunciation(
-            audio_bytes=await asyncio.to_thread(_batch_wav, batch),
+            audio_bytes=await _run_cpu_heavy(_batch_wav, batch),
             content_type="audio/wav",
             locale=locale,
             reference_text=reference,
@@ -465,7 +466,7 @@ async def submit(
             raise CoursePronunciationError(409, "Lượt nộp này đang được chấm")
 
     try:
-        decoded = await asyncio.to_thread(_decode_all, recordings, sentences)
+        decoded = await _run_cpu_heavy(_decode_all, recordings, sentences)
         batches = _pack_batches(decoded)
     except CoursePronunciationError:
         raise

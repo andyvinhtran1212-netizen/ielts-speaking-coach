@@ -30,6 +30,13 @@ from routers import grading  # noqa: E402
 from services.pronunciation_sampling import PronSample  # noqa: E402
 from test_admin_speaking_sessions import _DB  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _azure_configured(monkeypatch):
+    # 1142 / #4080: _azure_assess_bounded runs shared Azure preflight before ffmpeg.
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_KEY", "k-test")
+    monkeypatch.setattr(grading.azure_pronunciation.settings, "AZURE_SPEECH_REGION", "southeastasia")
+
 AZURE = {"pronunciation_score": 80.0, "fluency_score": 80.0, "accuracy_score": 78.0,
          "completeness_score": 90.0, "short_summary": ["Phát âm khá rõ."], "raw_payload": {}}
 
