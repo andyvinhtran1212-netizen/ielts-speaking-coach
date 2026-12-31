@@ -1526,7 +1526,9 @@ async def dismiss_error_log(
         "dismissed_by": admin_user["id"],
     }
     try:
-        r = supabase_admin.table("error_logs").update(update).eq("id", log_id).execute()
+        r = await asyncio.to_thread(
+            lambda: supabase_admin.table("error_logs").update(update).eq("id", log_id).execute()
+        )
     except Exception as exc:
         logger.error("[error_logs] dismiss failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi xử lý báo lỗi. Vui lòng thử lại.") from None
@@ -1543,11 +1545,13 @@ async def undismiss_error_log(
     """Reset the dismissed state. Useful when an error returns."""
     await require_admin(authorization)
     try:
-        r = (
-            supabase_admin.table("error_logs")
-            .update({"dismissed_at": None, "dismissed_by": None})
-            .eq("id", log_id)
-            .execute()
+        r = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("error_logs")
+                .update({"dismissed_at": None, "dismissed_by": None})
+                .eq("id", log_id)
+                .execute()
+            )
         )
     except Exception as exc:
         logger.error("[error_logs] undismiss failed: %s", exc, exc_info=True)
@@ -1596,7 +1600,9 @@ async def generate_test_error(
         "url":     "/admin/error-logs/test",
     }
     try:
-        supabase_admin.table("error_logs").insert(payload).execute()
+        await asyncio.to_thread(
+            lambda: supabase_admin.table("error_logs").insert(payload).execute()
+        )
     except Exception as exc:
         logger.error("[error_logs] test log generation failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Không tạo được log test. Vui lòng thử lại.") from None
