@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { ContactChannels, type ContactChannelsProps } from '@/components/ui/contact-channels';
 import type { AuthMeWire } from '@/lib/auth-api';
+import { activateNextDestination, clearPendingActivateCode } from '@/lib/activate-code-model.mjs';
 import {
   clearPersistedAuthSession,
   clearWritingLocalDrafts,
@@ -203,6 +204,7 @@ async function discardSignedOutSession(client: SupabaseClient) {
   try { await client.auth.signOut(); } catch { /* purged below */ }
   clearPersistedAuthSession();
   clearWritingLocalDrafts();
+  clearPendingActivateCode();
   forgetSignedOutSession();
 }
 
@@ -285,6 +287,12 @@ export function LoginBehavior({
     if (buyerNext) {
       forgetLoginNext();
       window.location.replace(buyerNext);
+      return;
+    }
+    const activateNext = activateNextDestination(profile, readLoginNext());
+    if (activateNext) {
+      forgetLoginNext();
+      window.location.replace(activateNext);
       return;
     }
     const destination = loginDestination(profile, readLoginNext());
@@ -463,6 +471,7 @@ export function LoginBehavior({
     }
     clearPersistedAuthSession();
     clearWritingLocalDrafts();
+    clearPendingActivateCode();
     try { window.api?.clearAuthCache?.(); } catch { /* best effort */ }
     setActivationOpen(false);
     setSuspended(false);

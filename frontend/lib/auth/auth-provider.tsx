@@ -31,6 +31,7 @@ import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { clearCoreOperationIntents } from '@/lib/core-operation-intent.mjs';
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '@/lib/learner-tab-drafts.mjs';
+import { clearPendingActivateCode } from '@/lib/activate-code-model.mjs';
 import { clearGrammarDrafts, clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
 import { SESSION_DISPLACED_EVENT } from '@/lib/auth/session-claim.mjs';
 import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
@@ -325,6 +326,7 @@ export function AuthProvider({
       if (signedOutAccount) {
         try { clearOwnerLocalCopies(window.localStorage, signedOutAccount); } catch { /* sign-out must proceed */ }
       }
+      clearPendingActivateCode();
       applySession(null);
       if (chromeSignOutRef.current && chromeSignOutFallback === null) {
         chromeSignOutFallback = setTimeout(() => {

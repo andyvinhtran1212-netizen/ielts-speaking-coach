@@ -220,7 +220,7 @@ it('no course, no class: empty online state exposes live library and account lin
   const onlineGroup = await screen.findByRole('region', { name: 'Khoá online của bạn' });
   expect(within(onlineGroup).getByText(/Bạn chưa đăng ký khoá online nào/)).toBeTruthy();
   expect(onlineGroup.textContent).not.toContain('dự kiến');
-  expect(within(onlineGroup).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+  expect(within(onlineGroup).getByRole('link', { name: 'Nhập mã kích hoạt' }).getAttribute('href')).toBe('/activate');
   const libLink = within(onlineGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' });
   const accLink = within(onlineGroup).getByRole('link', { name: 'Khoá học và lượt AI' });
   expect(libLink.getAttribute('href')).toBe('/library');
@@ -230,13 +230,7 @@ it('no course, no class: empty online state exposes live library and account lin
   expect(within(onlineGroup).queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
   const classGroup = screen.getByRole('region', { name: 'Khoá của lớp' });
   expect(within(classGroup).getByText(/Bạn chưa vào lớp nào/)).toBeTruthy();
-  expect(classGroup.textContent).not.toContain('nhập mã');
-  expect(within(classGroup).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
-  expect(within(classGroup).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
-  expect(within(classGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
-  expect(within(classGroup).getByRole('link', { name: 'Xem trợ giúp' }).getAttribute('href')).toBe('/help');
-  expect(document.body.textContent).not.toContain('cấp mã');
-  expect(screen.getByText(/do giáo viên hoặc quản trị viên mở cho bạn/)).toBeTruthy();
+  expect(within(classGroup).getByRole('link', { name: 'Nhập mã kích hoạt' }).getAttribute('href')).toBe('/activate');
   expect(screen.queryByText('Khoá online khác · dự kiến')).toBeNull();
   expect(replace).not.toHaveBeenCalled();
   expect(docReplace).not.toHaveBeenCalled();
@@ -267,7 +261,7 @@ it('no course with commerce enabled keeps "Xem các khoá" alongside live librar
   vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
   mount(payload());
   const onlineGroup = await screen.findByRole('region', { name: 'Khoá online của bạn' });
-  expect(within(onlineGroup).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+  expect(within(onlineGroup).getByRole('link', { name: 'Nhập mã kích hoạt' }).getAttribute('href')).toBe('/activate');
   expect(within(onlineGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
   expect(within(onlineGroup).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
   expect(within(onlineGroup).getByRole('link', { name: 'Xem các khoá' }).getAttribute('href')).toBe('/courses');
