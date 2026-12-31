@@ -385,7 +385,7 @@ def _require_enabled_and_eligible_sync(auth_user: dict) -> dict:
     if reason is not None or student is None:
         if reason == "writing_permission_required":
             from services.expired_code_notice import expired_scope_403_detail
-            message = expired_scope_403_detail(str(auth_user["id"]), ("writing",), message)
+            message = expired_scope_403_detail(auth_user["id"], ("writing",), message)
         raise HTTPException(403, {"error_code": reason or "writing_permission_required", "message": message})
     return student
 
