@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import math
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from time import perf_counter
@@ -36,6 +37,7 @@ from urllib.parse import urlencode
 
 from services import student_today as today
 from services.cambridge_access_gate import is_cambridge_paper, learner_cambridge_cohort_status
+from services.listening_blackeye import is_blackeye
 from services.speaking_topic_label import topic_label
 
 logger = logging.getLogger(__name__)
@@ -69,7 +71,7 @@ HISTORY_HREF = {
     "reading": "/reading/test",
 }
 _GRADING_FEATURE = {"speaking": "speaking_grading", "writing": "writing_grading"}
-_TEST_TYPE_LABEL = {"full": "Full test", "mini": "Mini test"}
+from services.learner_starters import TEST_TYPE_LABELS as _TEST_TYPE_LABEL
 _TEST_TYPE_HREF = {
     "listening": {"full": "/listening/tests", "mini": "/listening/mini-test"},
     "reading": {"full": "/reading/test", "mini": "/reading/mini-test"},
@@ -641,6 +643,78 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
     return out
 
 
+def _accuracy_pct(value: Any) -> int:
+    """Same float arithmetic as the report page's ``percentage()`` (``Math.round``)."""
+    try:
+        pct = float(value or 0) * 100
+    except (TypeError, ValueError):
+        return 0
+    return math.floor(pct + 0.5) if math.isfinite(pct) else 0
+
+
+def _dictation_history(sb, user_id: str) -> List[Dict[str, Any]]:
+    """Recent submitted dictation sessions for the Listening hub (Mục 1023 · D-1325).
+
+    Reads 3x HISTORY_LIMIT so skipped deleted/Black Eye/malformed rows leave the
+    list full. Never selects or returns source sentences, typed text or `results`.
+    """
+    rows = (
+        sb.table("dictation_sessions")
+        .select("id, test_id, section_num, accuracy, total_sentences, completed_at, class_assignment_item_id")
+        .eq("user_id", user_id)
+        .order("completed_at", desc=True)
+        .limit(HISTORY_LIMIT * 3)
+        .execute()
+    ).data or []
+    test_ids = sorted({str(r["test_id"]) for r in rows if r.get("test_id")})
+    tests: Dict[str, Dict[str, Any]] = {}
+    if test_ids:
+        tests = {
+            str(t["id"]): t
+            for t in (
+                sb.table("listening_tests")
+                .select("id, title, programme_id, metadata")
+                .in_("id", test_ids)
+                .execute()
+            ).data or []
+        }
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        if len(out) >= HISTORY_LIMIT:
+            break
+        # Deleted tests set test_id=NULL (even if recreated with the same external code); skip.
+        test = tests.get(str(r.get("test_id") or ""))
+        if not test:
+            continue
+        try:
+            if is_blackeye(test):
+                continue
+        except Exception:
+            logger.warning("[skill-hub] skipping dictation row with unreadable test metadata")
+            continue
+        name = (test.get("title") or "").strip() or "Bài nghe"
+        section_num = r.get("section_num")
+        title = f"{name} · Section {section_num}" if section_num else name
+        total_sentences = int(r.get("total_sentences") or 0)
+        kind = (
+            f"Chép chính tả · chính xác {_accuracy_pct(r.get('accuracy'))}%"
+            if total_sentences > 0
+            else "Chép chính tả"
+        )
+        params = {"test_id": str(r["test_id"]), "session_id": str(r["id"])}
+        if r.get("class_assignment_item_id"):
+            params["class_item"] = str(r["class_assignment_item_id"])
+        out.append({
+            "submitted_at": r.get("completed_at"),
+            "title": title,
+            "kind": kind,
+            "source": "auto",
+            "result": _result(),
+            "href": f"/listening/dictation/session?{urlencode(params)}",
+        })
+    return out
+
+
 def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
     if skill == "speaking":
         return _speaking_history(sb, user_id)
@@ -706,8 +780,10 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             })
         return out
     from services.listening_test_grader import scored_question_count
-    attempt_cols = "id, test_id, score, band_estimate, grading_details, submitted_at" + (
-        ", scoring_policy, class_assignment_item_id" if skill == "listening" else ""
+    from services.library_attempt_visibility import select_reviewable_attempt_ids
+
+    attempt_cols = "id, test_id, class_assignment_item_id, score, band_estimate, grading_details, submitted_at" + (
+        ", scoring_policy" if skill == "listening" else ""
     )
     rows = (sb.table(f"{skill}_test_attempts")
             .select(attempt_cols)
@@ -719,9 +795,24 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
         test_cols = "id, title, test_type" + (", programme_id" if skill == "listening" else "")
         tests = {str(t["id"]): t for t in (sb.table(f"{skill}_tests").select(test_cols)
                                            .in_("id", test_ids).execute()).data or []}
+    candidates_by_test: Dict[str, List[Any]] = {}
+    for idx, r in enumerate(rows):
+        tid = str(r.get("test_id") or "").strip()
+        if not tid:
+            continue
+        candidates_by_test.setdefault(tid, []).append(((0.0, 0.0, idx), r))
+    # Query above already filters sitting_id IS NULL, so no mock sitting rows need loading.
+    reviewable_ids = select_reviewable_attempt_ids(
+        candidates_by_test,
+        skill=skill,
+        db=sb,
+        sittings_by_id={},
+    )
     out = []
     for r in rows:
-        test = tests.get(str(r.get("test_id") or "")) or {}
+        tid = str(r.get("test_id") or "").strip()
+        aid = str(r.get("id") or "").strip()
+        test = tests.get(tid) or {}
         test_type = test.get("test_type")
         is_programme = skill == "listening" and today.is_standalone_programme_attempt(r, test)
         if is_programme:
@@ -732,12 +823,14 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             total = scored_question_count(r.get("grading_details") or []) or None
             score = r.get("score")
             result = _result()
-            diagnostic = skill != "listening" or (r.get("scoring_policy") or "diagnostic") == "diagnostic"
-            if (test_type == "full" and total == 40 and diagnostic
-                    and r.get("band_estimate") is not None):
-                result = _result(band=float(r["band_estimate"]))
-            elif total and score is not None:
-                result = _result(correct=int(score), total=int(total))
+            can_show_score = (not tid) or (aid in reviewable_ids)
+            if can_show_score:
+                diagnostic = skill != "listening" or (r.get("scoring_policy") or "diagnostic") == "diagnostic"
+                if (test_type == "full" and total == 40 and diagnostic
+                        and r.get("band_estimate") is not None):
+                    result = _result(band=float(r["band_estimate"]))
+                elif total and score is not None:
+                    result = _result(correct=int(score), total=int(total))
             kind = _TEST_TYPE_LABEL.get(test_type, "Bài luyện")
             href = (
                 today.listening_result_href(r, test, test_type)
@@ -751,6 +844,11 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             "result": result,
             "href": href,
         })
+    if skill == "listening":
+        epoch = datetime.min.replace(tzinfo=timezone.utc)
+        out = out + _dictation_history(sb, user_id)
+        out.sort(key=lambda item: today._parse_ts(item.get("submitted_at")) or epoch, reverse=True)
+        out = out[:HISTORY_LIMIT]
     return out
 
 

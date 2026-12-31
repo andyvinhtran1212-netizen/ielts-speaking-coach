@@ -539,7 +539,7 @@ def _vocab_quiz_progress(sb, user_id: str) -> Dict[str, Any]:
             sb.table("quiz_word_stats")
             .select("item_key, wrong_count")
             .eq("user_id", user_id).in_("bank_id", bank_ids)
-            .order("item_key").range(start, start + _QUIZ_PAGE - 1).execute()
+            .order("item_key").order("id").range(start, start + _QUIZ_PAGE - 1).execute()
         ).data or []
         for r in rows:
             key = (r.get("item_key") or "").strip().lower()
@@ -677,10 +677,31 @@ def _band_readiness(banded: int) -> Dict[str, Any]:
     }
 
 
+def _visible_latest_band(sb, skill: str, row: Dict[str, Any]) -> Any:
+    """Return the latest attempt's band only if it is reviewable; never fall back."""
+    band = row.get("band_estimate")
+    if band is None:
+        return None
+    tid = str(row.get("test_id") or "").strip()
+    aid = str(row.get("id") or "").strip()
+    if not tid or not aid:
+        return band
+    from services.library_attempt_visibility import select_reviewable_attempt_ids
+
+    # Query above already filters sitting_id IS NULL, so no mock sitting rows need loading.
+    reviewable = select_reviewable_attempt_ids(
+        {tid: [((0.0, 0.0, 0), row)]},
+        skill=skill,
+        db=sb,
+        sittings_by_id={},
+    )
+    return band if aid in reviewable else None
+
+
 def _build_reading(sb, user_id: str) -> Dict[str, Any]:
     res = (
         sb.table("reading_test_attempts")
-        .select("submitted_at, band_estimate", count="exact")
+        .select("id, test_id, class_assignment_item_id, submitted_at, band_estimate", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
         .is_("sitting_id", "null")   # never a (possibly sealed) mock sitting
@@ -691,7 +712,7 @@ def _build_reading(sb, user_id: str) -> Dict[str, Any]:
     rows = res.data or []
     total = res.count if res.count is not None else len(rows)
     last_activity = rows[0].get("submitted_at") if rows else None
-    last_band = rows[0].get("band_estimate") if rows else None
+    last_band = _visible_latest_band(sb, "reading", rows[0]) if rows else None
 
     return {
         "status": "active",
@@ -709,7 +730,7 @@ def _build_listening(sb, user_id: str) -> Dict[str, Any]:
     # band_estimate and are the promoted entry point on /pages/listening.html.
     test_res = (
         sb.table("listening_test_attempts")
-        .select("submitted_at, band_estimate", count="exact")
+        .select("id, test_id, class_assignment_item_id, submitted_at, band_estimate", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
         .is_("sitting_id", "null")   # never a (possibly sealed) mock sitting
@@ -720,7 +741,7 @@ def _build_listening(sb, user_id: str) -> Dict[str, Any]:
     test_rows = test_res.data or []
     tests_total = test_res.count if test_res.count is not None else len(test_rows)
     last_test_at = test_rows[0].get("submitted_at") if test_rows else None
-    last_band = test_rows[0].get("band_estimate") if test_rows else None
+    last_band = _visible_latest_band(sb, "listening", test_rows[0]) if test_rows else None
 
     # Per-exercise attempts (migration 056 — dictation, MCQ, etc.)
     exercise_res = (

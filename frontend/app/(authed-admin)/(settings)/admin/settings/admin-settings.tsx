@@ -44,6 +44,7 @@ import {
   rangeText,
   retentionWarning,
   settingsTabHref,
+  formatStarterOptionLabel,
   starterChanges,
   starterDraftsOf,
   starterEntryId,
@@ -485,7 +486,7 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
                 options.unshift(chosen);
               }
               if (currentId && !options.some((opt) => opt.id === currentId)) {
-                options.unshift({ id: currentId, title: row.title || currentId });
+                options.unshift({ id: currentId, title: row.title || currentId, kind: row.kind ?? null });
               }
               return (
                 <tr key={skill} data-skill={skill}>
@@ -495,7 +496,7 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
                       <span className="st-note">{STARTER_WRITING_NOTE}</span>
                     ) : (
                       <>
-                        <strong>{currentId ? (row.title || currentId) : 'Chưa đặt'}</strong>
+                        <strong>{currentId ? formatStarterOptionLabel(row.title || currentId, row.kind) : 'Chưa đặt'}</strong>
                         {currentId && row.available === false ? (
                           <span className="st-field-error" role="alert">{STARTER_UNAVAILABLE_WARNING}</span>
                         ) : null}
@@ -542,7 +543,7 @@ function StartersTab({ onSaved, readOnly: readOnlyProp }: { onSaved: () => void;
                             >
                               <option value="">Chưa đặt</option>
                               {options.map((opt) => (
-                                <option key={opt.id} value={opt.id}>{opt.title}</option>
+                                <option key={opt.id} value={opt.id}>{formatStarterOptionLabel(opt.title, opt.kind)}</option>
                               ))}
                             </select>
                             <button

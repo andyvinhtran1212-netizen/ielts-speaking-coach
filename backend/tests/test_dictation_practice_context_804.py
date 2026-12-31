@@ -96,8 +96,40 @@ def test_another_account_gets_404_before_any_paper_is_read(monkeypatch):
     assert writes == signed == db.rpc_calls == []
 
 
+@pytest.mark.parametrize('change', [{'status': 'archived'}, {'is_public': False}])
+def test_a_withdrawn_paper_still_practises_the_finished_attempt(monkeypatch, change):
+    db, auth, _test, attempt, session_id = submitted(monkeypatch)
+    db.tables['listening_tests'][0].update(change)
+    allowed, response = practice(attempt['attempt_id'], auth), context(session_id, auth)
+    assert response.status_code == allowed.status_code == 200
+    assert response.json()['attempt']['attempt_id'] == attempt['attempt_id']
+    # The opening route refuses this paper, so no other section is offered.
+    assert response.json()['section_count'] == 0
+
+
+@pytest.mark.parametrize('exam', [
+    {'status': 'draft', 'active_section': 'not_started'},
+    {'status': 'published', 'active_section': 'listening'},
+])
+@pytest.mark.parametrize('change', [{}, {'is_public': False}])
+def test_a_paper_an_open_exam_still_uses_stays_closed(monkeypatch, change, exam):
+    db, auth, test, _attempt, session_id = submitted(monkeypatch)
+    db.tables['listening_tests'][0].update(change)
+    db.tables['mock_exams'].append({'id': str(uuid4()), 'listening_test_id': test['id'], **exam})
+    _reads, _writes, signed = watch(monkeypatch, db)
+    assert context(session_id, auth).status_code == 404
+    assert signed == []
+
+
+def test_a_finished_exam_does_not_close_the_report(monkeypatch):
+    db, auth, test, _attempt, session_id = submitted(monkeypatch)
+    db.tables['listening_tests'][0].update(is_public=False)
+    db.tables['mock_exams'].append({'id': str(uuid4()), 'listening_test_id': test['id'],
+                                    'status': 'published', 'active_section': 'done'})
+    assert context(session_id, auth).json()['attempt']
+
+
 @pytest.mark.parametrize('change', [
-    {'status': 'archived'},
     {'is_public': False, 'exam_only': True},
     {'metadata': {'source_family': 'blackeye'}},
 ])

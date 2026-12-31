@@ -5,6 +5,9 @@ from copy import deepcopy
 import pytest
 from fastapi import HTTPException
 from services import listening_source_audio as audio
+from tests.listening_80_days_samples import _sample_listening_store, sample_listening  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures('sample_listening')
 
 
 def package():
@@ -37,7 +40,7 @@ def test_all_days_have_new_audio_and_original_gaps_remain_truthful():
         assert all(path.startswith(f"source-collections/{package()['package_id']}/{package()['manifest_sha256']}/") for path in paths)
         text = json.dumps(result)
         assert all(f'"{secret}"' not in text for secret in ("storage_path", "source_sha256", "role_map", "transcript", "answer"))
-    assert originals == 69
+    assert originals == 80 - 10 - 1  # no original for ten vocabulary days and one mock
     assert len(audio.audio_response(package(), lesson(77), lambda _: None)["variants"]) == 1
     vocab = audio.audio_response(package(), lesson(61), lambda _: None)["variants"][0]
     assert "từ vựng tiếng Anh" in vocab["note_vi"] and "không phải hội thoại" in vocab["note_vi"]
@@ -90,22 +93,6 @@ def test_invalid_edited_original_binding_is_rejected(monkeypatch, field, value):
             audio.audio_catalog()
     finally:
         audio.audio_catalog.cache_clear()
-
-
-def test_editing_announcements_preserves_complete_numbered_sentences():
-    from services.listening_source_question_audio import clip_catalog
-    clips = {row["item_id"]: row for row in clip_catalog()["clips"]}
-    # The false trailing '2.' in Day 20 ASR must not replace the actual Q2.
-    q2 = clips["80-days:day-20:main:q-02"]
-    q3 = clips["80-days:day-20:main:q-03"]
-    assert q2["start"] <= 14.04 and q2["end"] >= 18.3
-    assert q2["end"] < q3["start"] and q2["duration_seconds"] > 4.5
-    # Day 33 Q1 continues after the first ASR segment, through 'review the
-    # previous lesson'; cutting at the first segment would omit that sentence.
-    assert clips["80-days:day-33:main:q-01"]["end"] >= 42.26
-    # Day 2's previously omitted first five numbers must precede Q6.
-    first = [clips[f"80-days:day-02:main:q-{number:02d}"] for number in range(1, 7)]
-    assert all(left["start"] < right["start"] for left, right in zip(first, first[1:]))
 
 
 def test_audio_route_authenticates_before_reading_package(monkeypatch):

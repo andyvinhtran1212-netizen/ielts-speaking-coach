@@ -181,7 +181,8 @@ describe.each<[Skill, Mode]>([
     if (section === 'writing') type('Every last word');
     await outageAcrossTheEnd(server);
     const before = server.sends.length;
-    if (section === 'writing') expect(before).toBe(4); // the timer submit and its three retries
+    // The end of the time asks the server first; with no answer nothing is sent or locked for good.
+    expect(before).toBe(0);
     expect(text()).toContain(WAITING);
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 
@@ -221,12 +222,12 @@ it('(b) "online" before the server can be reached: a later state read still send
   await outageAcrossTheEnd(server);
   await fire('online');
   await advance(3_000);
-  expect(server.sends).toHaveLength(4);
+  expect(server.sends).toHaveLength(0);
   expect(text()).toContain(WAITING);
 
   server.network = true;
   await advance(8_100);
-  expect(server.sends).toHaveLength(5);
+  expect(server.sends).toHaveLength(1);
   expect(server.kept.task1).toBe('Every last word');
 });
 
@@ -316,7 +317,7 @@ it('(h) back online but the submit still fails: one send, then the learner decid
   server.submitStatus = 503;
   await fire('online');
   await advance(60_000);
-  expect(server.sends).toHaveLength(5);
+  expect(server.sends).toHaveLength(1);
   expect(text()).toMatch(NOT_SUBMITTED);
   expect(text()).not.toContain(WAITING);
 

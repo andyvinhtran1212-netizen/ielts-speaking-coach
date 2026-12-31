@@ -2,7 +2,7 @@
 Verify get_in_progress_dictation_attempt and grade_and_save_dictation_attempt_sentence
 execute blocking DB reads/writes off the asyncio event loop while keeping
 bind_owned_attempt on the event loop thread, exact HTTP status codes, and safe
-concurrent sentence upserts.
+concurrent sentence saves.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -42,8 +43,8 @@ def _attempt(**overrides) -> dict:
 
 
 class _FakeDB:
-    def __init__(self, *, raise_on_upsert: Exception | None = None, block_event: threading.Event | None = None):
-        self.raise_on_upsert = raise_on_upsert
+    def __init__(self, *, raise_on_save: Exception | None = None, block_event: threading.Event | None = None):
+        self.raise_on_save = raise_on_save
         self.block_event = block_event
         self.entered = threading.Event()
         self.lock = threading.Lock()
@@ -62,8 +63,8 @@ class _FakeQuery:
         self._op = None
         self._payload = None
 
-    def upsert(self, row: dict, on_conflict: str = ""):
-        self._op = ("upsert", dict(row), on_conflict)
+    def insert(self, row: dict):
+        self._op = ("insert", dict(row))
         return self
 
     def update(self, patch_row: dict):
@@ -73,21 +74,30 @@ class _FakeQuery:
     def eq(self, _col: str, _val):
         return self
 
+    def lte(self, _col: str, value):
+        self._not_after = value
+        return self
+
     def execute(self):
         self.db.threads.append(threading.get_ident())
         self.db.entered.set()
         if self.db.block_event is not None:
             self.db.block_event.wait(timeout=2.0)
-        if self._op and self._op[0] == "upsert":
-            if self.db.raise_on_upsert is not None:
-                raise self.db.raise_on_upsert
-            row = self._op[1]
-            with self.db.lock:
-                self.db.answers[(row["attempt_id"], row["sentence_idx"])] = row
-        elif self._op and self._op[0] == "update":
-            with self.db.lock:
-                self.db.parent_updates.append(self._op[1])
-        return type("Res", (), {"data": [self._op[1]] if self._op else []})()
+        op, row = self._op
+        with self.db.lock:
+            if self.name == "dictation_attempts":
+                self.db.parent_updates.append(row)
+                return SimpleNamespace(data=[row])
+            if self.db.raise_on_save is not None:
+                raise self.db.raise_on_save
+            key = (row["attempt_id"], row["sentence_idx"])
+            stored = self.db.answers.get(key)
+            if op == "update" and (stored is None or stored["updated_at"] > self._not_after):
+                return SimpleNamespace(data=[])
+            if op == "insert" and stored is not None:
+                raise RuntimeError({"code": "23505", "message": "duplicate key value"})
+            self.db.answers[key] = row
+            return SimpleNamespace(data=[row])
 
 
 def test_get_in_progress_runs_all_db_work_off_event_loop_and_stays_responsive():
@@ -176,7 +186,7 @@ def test_grade_and_save_binds_on_event_loop_and_runs_work_in_single_worker():
         )
         while not db.entered.is_set():
             await asyncio.sleep(0.005)
-        # Event loop is unblocked while upsert waits on DB.
+        # Event loop is unblocked while the save waits on DB.
         loop_still_responsive = True
         release.set()
         res = await task
@@ -206,7 +216,7 @@ def test_grade_and_save_binds_on_event_loop_and_runs_work_in_single_worker():
     assert len(db.parent_updates) == 1
 
 
-def test_concurrent_saves_same_sentence_idx_succeed_without_error():
+def test_concurrent_saves_same_sentence_idx_keep_the_answer_received_last():
     db = _FakeDB()
     att = _attempt()
     body_a = dictation.DictationAttemptAnswerRequest(
@@ -220,6 +230,7 @@ def test_concurrent_saves_same_sentence_idx_succeed_without_error():
         return await asyncio.gather(
             dictation.grade_and_save_dictation_attempt_sentence(ATTEMPT_ID, 0, body_a, authorization="Bearer qa"),
             dictation.grade_and_save_dictation_attempt_sentence(ATTEMPT_ID, 0, body_b, authorization="Bearer qa"),
+            return_exceptions=True,
         )
 
     with (
@@ -232,13 +243,17 @@ def test_concurrent_saves_same_sentence_idx_succeed_without_error():
     ):
         res_a, res_b = asyncio.run(_run())
 
-    assert res_a["sentence_idx"] == 0
-    assert res_b["sentence_idx"] == 0
-    assert list(db.answers.keys()) == [(str(ATTEMPT_ID), 0)]
+    # The first request is refused only when it reaches the table after the second.
+    if isinstance(res_a, HTTPException):
+        assert res_a.status_code == 409
+    else:
+        assert res_a["sentence_idx"] == 0
+    assert res_b["user_transcript"] == "Hello world."
+    assert [(key, row["user_transcript"]) for key, row in db.answers.items()] == [((str(ATTEMPT_ID), 0), "Hello world.")]
 
 
 @pytest.mark.parametrize(
-    ("sentence_idx", "attempt_override", "upsert_exc", "expected_status"),
+    ("sentence_idx", "attempt_override", "save_exc", "expected_status"),
     [
         (-1, {}, None, 422),
         (5, {}, None, 422),
@@ -246,8 +261,8 @@ def test_concurrent_saves_same_sentence_idx_succeed_without_error():
         (0, {}, RuntimeError("boom"), 500),
     ],
 )
-def test_grade_and_save_preserves_http_error_codes(sentence_idx, attempt_override, upsert_exc, expected_status):
-    db = _FakeDB(raise_on_upsert=upsert_exc)
+def test_grade_and_save_preserves_http_error_codes(sentence_idx, attempt_override, save_exc, expected_status):
+    db = _FakeDB(raise_on_save=save_exc)
     body = dictation.DictationAttemptAnswerRequest(
         user_transcript="Hello world.", listen_count=1, time_seconds=2.0,
     )

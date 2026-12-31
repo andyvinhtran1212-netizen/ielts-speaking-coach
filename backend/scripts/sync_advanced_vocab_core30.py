@@ -3,7 +3,9 @@
 
 The script copies only runtime-required files into deterministic deploy paths.
 It does not modify the source package. Dry-run is the default; add ``--write``
-to update the repository snapshot.
+to update the snapshot. Lesson files go to the private content repo, so
+``--write`` needs ``AVER_CONTENT_DIR`` (docs/PRIVATE_CONTENT.md); media goes to
+this repo.
 """
 
 from __future__ import annotations
@@ -18,12 +20,12 @@ from pathlib import Path
 
 _BACKEND = Path(__file__).resolve().parent.parent
 _REPO = _BACKEND.parent
-_CONTENT = _BACKEND / "content" / "advanced_vocab"
 _PUBLIC = _REPO / "frontend" / "public" / "assets" / "advanced-vocab"
 _EXPECTED_IDS = tuple(f"ADV-T{number:02d}" for number in range(1, 31))
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
+from scripts.private_content_dir import CONTENT_ROOT  # noqa: E402
 from services.advanced_vocab_package_validator import (  # noqa: E402
     CORE_REVIEW_IDS,
     SOURCE_MANIFEST_NAME,
@@ -31,6 +33,28 @@ from services.advanced_vocab_package_validator import (  # noqa: E402
     review_content_checksum,
     validate_package,
 )
+
+_CONTENT = CONTENT_ROOT / "backend" / "content" / "advanced_vocab"
+
+
+def _require_private_checkout() -> None:
+    """Stop before any write when lesson files would land in a public code checkout."""
+    code = _REPO.resolve()
+    inside = any(
+        path.resolve().is_relative_to(code)
+        for path in (_CONTENT, _CONTENT / "reviews", _CONTENT / "versions")
+    )
+    # Another clone or worktree of this repo is just as public.
+    if inside or (_CONTENT.resolve().parents[2] / "backend" / "main.py").exists():
+        raise SystemExit(
+            f"Không ghi nội dung bài vào repo mã: {_CONTENT}. Hãy export AVER_CONTENT_DIR "
+            "trỏ tới bản checkout repo nội dung riêng (docs/PRIVATE_CONTENT.md)."
+        )
+
+
+def _content_relative(path: Path) -> str:
+    """Path inside the content checkout, the same as it would be in this repo."""
+    return str(path.relative_to(_CONTENT.parents[2]))
 
 
 def _read(path: Path) -> dict:
@@ -698,6 +722,8 @@ def _preflight_destinations(prepared_lessons: list[dict],
 
 
 def sync(source: Path, *, write: bool, course_source: Path | None = None) -> dict:
+    if write:
+        _require_private_checkout()
     manifest = _read(source / "course-manifest.json")
     qa = _read(source / "QA_REPORT.json")
     current_report = validate_package(source)
@@ -736,13 +762,12 @@ def sync(source: Path, *, write: bool, course_source: Path | None = None) -> dic
             "content_checksum": checksum,
             "review_of_lessons": review.get("review_of_lessons") or [],
             "item_count": len(review.get("items") or []),
-            "canonical_path": str(
-                (_CONTENT / "reviews" / f"{review_id}.json").relative_to(_REPO)
+            "canonical_path": _content_relative(
+                _CONTENT / "reviews" / f"{review_id}.json"
             ),
-            "versioned_path": str((
-                _CONTENT / "versions" / "reviews" / review_id
-                / f"{checksum}.json"
-            ).relative_to(_REPO)),
+            "versioned_path": _content_relative(
+                _CONTENT / "versions" / "reviews" / review_id / f"{checksum}.json"
+            ),
         })
     copied_assets = 0
     for prepared in prepared_lessons:

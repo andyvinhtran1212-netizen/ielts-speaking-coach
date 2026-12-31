@@ -96,8 +96,22 @@ async def run_cpu_heavy(fn, /, *args, **kwargs):
     """Wait for a CPU-heavy slot on the event loop BEFORE borrowing a worker
     thread, so queued ffmpeg/Word calls never occupy the 40-worker I/O pool
     and waiting time does not count against any inner call timeout."""
-    async with _cpu_semaphore():
-        return await asyncio.to_thread(fn, *args, **kwargs)
+    sem = _cpu_semaphore()
+    await sem.acquire()
+    try:
+        work = asyncio.ensure_future(asyncio.to_thread(fn, *args, **kwargs))
+    except BaseException:
+        sem.release()
+        raise
+
+    # A cancelled caller cannot stop the thread: the slot goes back only when the work itself has ended.
+    def _finished(done: asyncio.Future) -> None:
+        sem.release()
+        if not done.cancelled():
+            done.exception()
+
+    work.add_done_callback(_finished)
+    return await asyncio.shield(work)
 
 
 def get_io_executor() -> ThreadPoolExecutor | None:
