@@ -57,7 +57,7 @@ def test_whisper_1_kwargs_parity_both_word_timestamp_modes(monkeypatch):
     # Flag OFF
     monkeypatch.setattr(whisper.settings, "SPEAKING_WORD_TIMESTAMPS_ENABLED", False)
     out_off = asyncio.run(whisper.transcribe_from_bytes(b"fake-bytes", filename="a.webm"))
-    assert set(seen_calls[0].keys()) == {"model", "file", "response_format", "language", "prompt"}
+    assert set(seen_calls[0].keys()) == {"model", "file", "response_format", "language", "prompt", "timeout"}
     assert seen_calls[0]["model"] == "whisper-1"
     assert seen_calls[0]["response_format"] == "verbose_json"
     assert seen_calls[0]["language"] == "en"
@@ -70,7 +70,7 @@ def test_whisper_1_kwargs_parity_both_word_timestamp_modes(monkeypatch):
     monkeypatch.setattr(whisper.settings, "SPEAKING_WORD_TIMESTAMPS_ENABLED", True)
     out_on = asyncio.run(whisper.transcribe_from_bytes(b"fake-bytes", filename="a.webm"))
     assert set(seen_calls[1].keys()) == {
-        "model", "file", "response_format", "language", "prompt", "timestamp_granularities",
+        "model", "file", "response_format", "language", "prompt", "timestamp_granularities", "timeout",
     }
     assert seen_calls[1]["timestamp_granularities"] == ["segment", "word"]
     assert out_on["words"] == [{"word": "Uh", "start": 0.0, "end": 0.3}]
@@ -168,7 +168,7 @@ def _make_mock_openai_client(handler):
     from openai import AsyncOpenAI
 
     http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return AsyncOpenAI(api_key="sk-test", http_client=http_client, timeout=120.0)
+    return AsyncOpenAI(api_key="sk-test", http_client=http_client, timeout=40.0, max_retries=0)
 
 
 def test_http_503_falls_back_once_with_max_retries_zero(monkeypatch):
@@ -257,14 +257,16 @@ def test_retired_fallback_model_is_never_called(monkeypatch):
 
     def _handler(request: httpx.Request) -> httpx.Response:
         hits["n"] += 1
+        assert b"whisper-1" not in request.content
         return httpx.Response(503, json={"error": {"message": "down"}})
 
     client = _make_mock_openai_client(_handler)
     monkeypatch.setattr(whisper, "_get_client", lambda: client)
 
-    with pytest.raises(InternalServerError):
+    with pytest.raises(InternalServerError) as exc:
         asyncio.run(whisper.transcribe_from_bytes(b"fake-audio", filename="a.webm"))
-    assert hits["n"] == 1
+    assert hits["n"] == 2
+    assert [a["model"] for a in exc.value.stt_attempts] == ["gpt-transcribe", "gpt-transcribe"]
 
 
 def test_empty_fallback_keeps_single_client_call_without_with_options(monkeypatch):
@@ -389,17 +391,18 @@ def test_whisper_1_failure_without_fallback_keeps_sdk_retries_and_leaves_no_atte
         return httpx.Response(503, json={"error": {"message": "down"}}, headers={"retry-after-ms": "1"})
 
     client = _make_mock_openai_client(_handler)
+    client = client.with_options(max_retries=0)
     monkeypatch.setattr(whisper, "_get_client", lambda: client)
     with pytest.raises(InternalServerError) as exc:
         asyncio.run(whisper.transcribe_from_bytes(b"fake-audio", filename="a.webm"))
-    assert hits["n"] == 3
+    assert hits["n"] == 2
     assert not hasattr(exc.value, "stt_attempts")
 
 
 def test_exhausted_budget_records_only_the_call_that_was_made(monkeypatch):
     monkeypatch.setattr(whisper.settings, "WHISPER_STT_MODEL", "gpt-transcribe")
     monkeypatch.setattr(whisper.settings, "STT_FALLBACK_MODEL", "whisper-1")
-    monkeypatch.setattr(whisper, "_STT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(whisper, "STT_TOTAL_TIMEOUT_SECONDS", 0.05)
     monkeypatch.setattr("services.provider_fixtures.fixture_mode_enabled", lambda: False)
     called: list[str] = []
 
