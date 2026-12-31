@@ -237,7 +237,7 @@ def test_retry_defaults_inventory_is_non_empty_and_reported():
         if isinstance(site, ast.Attribute) and site.attr in GEMINI_SENDS
         and not (isinstance(v["parents"].get(site), ast.Call) and _no_retry_options(v["parents"][site]))
     ]
-    assert len(clients_default) == 9, clients_default
+    assert len(clients_default) == 8, clients_default  # 9 -> 8: 973 sets max_retries=0 in whisper.py
     assert len(gemini_default) == 14, gemini_default
 
 

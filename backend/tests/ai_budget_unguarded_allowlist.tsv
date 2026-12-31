@@ -33,5 +33,4 @@ services/tts_audio.py::_run_ws::client.realtime.connect	1	Deferred to 1098 Commi
 services/tts_audio.py::_synth_tts1_async::client.audio.speech.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
 services/vocab_enrichment.py::_enrich_single_chunk::model.generate_content	1	Admin Gemini path (kill switch added in Commit 1; budget guard deferred to Commit 2)
 services/vocab_extractor.py::extract_vocab::client.messages.create	1	No live caller; deferred to 1098 Commit 2
-services/whisper.py::_create_with_budget::call_client.audio.transcriptions.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
-services/whisper.py::_create_with_budget::client.audio.transcriptions.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging
+services/whisper.py::_run_stt_with_fallback::client.audio.transcriptions.create	1	Deferred to 1098 Commit 2 after 973/982/984/991/998/1018 land in staging (merged from 2 _create_with_budget sites by 973)
