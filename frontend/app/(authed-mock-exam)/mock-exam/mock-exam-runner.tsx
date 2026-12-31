@@ -193,8 +193,11 @@ function bounded<T>(run: (signal: AbortSignal) => Promise<T>, outer?: AbortSigna
 }
 export function mockRunnerApi(noRedirect: boolean) {
   const handIns = new Map<string, { open: Set<Promise<unknown>>; owed: boolean; late: { reply: unknown; at: number } | null }>();
-  const opts = (signal?: AbortSignal, keepalive?: boolean) => ({
-    ...(signal ? { signal } : {}), ...(keepalive !== undefined ? { keepalive } : {}), ...(noRedirect ? { noRedirect: true } : { rejectUnauthorized: true }),
+  const opts = (signal?: AbortSignal, keepalive?: boolean, timeoutMs?: number) => ({
+    ...(signal ? { signal } : {}),
+    ...(keepalive !== undefined ? { keepalive } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(noRedirect ? { noRedirect: true } : { rejectUnauthorized: true }),
   });
   return {
     get<T = unknown>(path: string, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
@@ -203,8 +206,10 @@ export function mockRunnerApi(noRedirect: boolean) {
       return window.api.get<T>(path);
     },
     post<T = unknown>(path: string, body: unknown, headers?: Record<string, string>, timeoutMs?: number): Promise<T> {
-      if (noRedirect) return bounded((own) => window.api.postWith<T>(path, body, headers, opts(own)), undefined, timeoutMs);
-      return window.api.postWith<T>(path, body, headers, opts());
+      // New exam room (noRedirect=true) always keeps REQUEST_DEADLINE_MS (30s);
+      // legacy room keeps rejectUnauthorized (1127) and caller timeoutMs (972).
+      if (noRedirect) return bounded((own) => window.api.postWith<T>(path, body, headers, opts(own)));
+      return window.api.postWith<T>(path, body, headers, opts(undefined, undefined, timeoutMs));
     },
     /**
      * A hand-in the deadline gives up on is not cancelled: on a slow line it may
@@ -212,7 +217,7 @@ export function mockRunnerApi(noRedirect: boolean) {
      * in the pause between the two.
      */
     handIn<T = unknown>(path: string, body: unknown): Promise<T> {
-      if (!noRedirect) return window.api.postWith<T>(path, body, undefined, opts());
+      if (!noRedirect) return window.api.postWith<T>(path, body, undefined, opts(undefined, undefined, 60_000));
       const key = `${path} ${JSON.stringify(body)}`;
       const line = handIns.get(key) || { open: new Set<Promise<unknown>>(), owed: false, late: null };
       handIns.set(key, line);
@@ -235,9 +240,9 @@ export function mockRunnerApi(noRedirect: boolean) {
       return (withDeadline(first, { timeoutMs: HAND_IN_DEADLINE_MS, message: 'Request timed out.' }) as Promise<T>)
         .catch((caught: unknown) => { line.owed = Boolean((caught as { timeout?: boolean })?.timeout); throw caught; });
     },
-    postWith<T = unknown>(path: string, body: unknown, options: { signal?: AbortSignal; keepalive?: boolean }): Promise<T> {
+    postWith<T = unknown>(path: string, body: unknown, options: { signal?: AbortSignal; keepalive?: boolean; timeoutMs?: number }): Promise<T> {
       if (noRedirect) return bounded((own) => window.api.postWith<T>(path, body, undefined, opts(own, options.keepalive)), options.signal);
-      return window.api.postWith<T>(path, body, undefined, opts(options.signal, options.keepalive));
+      return window.api.postWith<T>(path, body, undefined, opts(options.signal, options.keepalive, options.timeoutMs));
     },
   };
 }
@@ -407,13 +412,14 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
   openingSpeaking: boolean;
 }) {
   const speakingPending = state.sitting.status === 'speaking_pending';
+  const slaDays = state.exam.reviewSlaDays ?? 3;
   return (
     <main className="me-center">
       <section className="me-card me-status-card">
         <div className="me-status-icon me-status-icon--success" aria-hidden="true">✓</div>
         <h1 className="me-h1">Test collected</h1>
         <p className="me-muted">
-          Your answers have been received. Results are expected in <strong>{state.exam.reviewSlaDays ?? 3} days</strong>. Your scores will appear on the <a href="/tests">Mock Tests page</a> when available.
+          Your answers have been received. Results are expected in <strong>{slaDays} {slaDays === 1 ? 'day' : 'days'}</strong>. Your scores will appear on the <a href="/tests">Mock Tests page</a> when available.
         </p>
         {speakingPending ? (
           <div className="me-submitted-extra">
@@ -506,7 +512,7 @@ function WritingWorkspace({ state, register, remaining, locked = false }: {
       `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/writing`,
       body,
       undefined,
-      { keepalive, signal: controller.signal, rejectUnauthorized: true },
+      { keepalive, signal: controller.signal, timeoutMs: 60_000, rejectUnauthorized: true },
     ).then(() => {
       if (generation !== generationRef.current) return;
       lastSavedRef.current = { task1: body.task1_text, task2: body.task2_text };
@@ -1134,6 +1140,8 @@ export function MockExamRunner() {
             created = await retryIdempotent<any>(() => apiRef.current.post(
               `/api/mock-exams/${encodeURIComponent(code)}/sittings`,
               {},
+              undefined,
+              60_000,
             ));
           } catch (caught) {
             // Only creating the sitting can be refused for another exam; an error
@@ -1506,7 +1514,7 @@ export function MockExamRunner() {
     }, async (headers: Record<string, string>) => {
       const domainResponse = await apiRef.current.post<Partial<CaptureEnvelope> & {
         attempt_id?: string; received?: boolean; sealed?: boolean;
-      }>(domainPath, body, headers);
+      }>(domainPath, body, headers, 60_000);
       if (domainResponse?.post_test_capture_required) {
         await requestPostTestCapture(section, domainResponse as CaptureEnvelope);
       }
@@ -1515,6 +1523,8 @@ export function MockExamRunner() {
       await apiRef.current.post(
         `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/sections/${section}/submit`,
         {},
+        undefined,
+        60_000,
       );
       return domainResponse;
     });
@@ -1775,6 +1785,8 @@ export function MockExamRunner() {
       await apiRef.current.post(
         `/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/sections/${section}/start`,
         {},
+        undefined,
+        60_000,
       );
       await loadState(sittingId);
     } catch (caught) {
@@ -1874,7 +1886,7 @@ export function MockExamRunner() {
   const saveWriting = useCallback((body: { task1_text: string; task2_text: string }, opts: { keepalive?: boolean; signal?: AbortSignal }) => {
     const sittingId = currentSittingRef.current;
     if (!sittingId) return Promise.reject(new Error('missing-mock-sitting'));
-    return apiRef.current.postWith(`/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/writing`, body, opts)
+    return apiRef.current.postWith(`/api/mock-exams/sittings/${encodeURIComponent(sittingId)}/writing`, body, { ...opts, timeoutMs: 60_000 })
       .catch((caught: unknown) => { noteAuthError(caught); throw caught; });
   }, [noteAuthError]);
   // FR-010/FR-012: before the sign-in box, keep the Writing boxes on this device.

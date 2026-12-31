@@ -626,7 +626,8 @@ class GrammarCheckService:
         sha = _hash_transcript(transcript)
         # The health probe measures the live backend; a cached result (possibly
         # computed while LanguageTool was down) would hide its real state.
-        cached = None if _health_probe else _cache_get(sha)
+        # Cache read happens before starting the 15s worker timeout.
+        cached = None if _health_probe else await asyncio.to_thread(_cache_get, sha)
         if cached is not None:
             logger.info("[grammar_check] cache hit (%d errors)", cached.total_count)
             return cached
@@ -653,7 +654,7 @@ class GrammarCheckService:
                 error_status="timeout",
                 error_type="TimeoutError",
             ))
-            self._persist_events(events, session_id, question_id, response_id)
+            await self._persist_events_offloop(events, session_id, question_id, response_id)
             return None
         except Exception as exc:
             latency_ms = int((time.monotonic() - start) * 1000)
@@ -669,7 +670,7 @@ class GrammarCheckService:
                 error_status="exception",
                 error_type=type(exc).__name__,
             ))
-            self._persist_events(events, session_id, question_id, response_id)
+            await self._persist_events_offloop(events, session_id, question_id, response_id)
             return None
 
         latency_ms = int((time.monotonic() - start) * 1000)
@@ -679,11 +680,25 @@ class GrammarCheckService:
             outcome="success",
             latency_ms=latency_ms,
         ))
-        self._persist_events(events, session_id, question_id, response_id)
+        await self._persist_events_offloop(events, session_id, question_id, response_id)
 
         if not _health_probe:
-            _cache_set(sha, result)
+            await asyncio.to_thread(_cache_set, sha, result)
         return result
+
+    async def _persist_events_offloop(
+        self,
+        events: list[FallbackEvent],
+        session_id: Optional[str],
+        question_id: Optional[str],
+        response_id: Optional[str],
+    ) -> None:
+        try:
+            await asyncio.to_thread(
+                self._persist_events, events, session_id, question_id, response_id
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[grammar_check] persist_events skipped (non-fatal): %s", exc)
 
     def _persist_events(
         self,

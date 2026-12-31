@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 export function ListeningAnalyticsShell({ children }: { children: ReactNode }) {
@@ -6,7 +5,7 @@ export function ListeningAnalyticsShell({ children }: { children: ReactNode }) {
     <main className="shell analytics-shell">
       <header className="subpage-header">
         <div className="subpage-header__lhs">
-          <Link className="subpage-header__back" href="/listening"><span aria-hidden="true">←</span><span>Listening</span></Link>
+          <a className="subpage-header__back" href="/listening"><span aria-hidden="true">←</span><span>Listening</span></a>
         </div>
       </header>
       <section className="analytics-hero">
@@ -15,7 +14,7 @@ export function ListeningAnalyticsShell({ children }: { children: ReactNode }) {
           <h1>Biết điểm yếu để luyện đúng bài</h1>
           <p>Đọc xu hướng, xem mức hoàn thành và luyện thêm loại bài đang có điểm thấp nhất.</p>
         </div>
-        <Link href="/listening">Luyện ngay <span aria-hidden="true">→</span></Link>
+        <a href="/listening">Luyện ngay <span aria-hidden="true">→</span></a>
       </section>
       {children}
     </main>

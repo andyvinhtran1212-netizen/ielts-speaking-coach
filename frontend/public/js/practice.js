@@ -80,6 +80,11 @@
   var _roomMicLostDone = false;
   var _roomMicLostShown = false;
   var _roomResumeCompletionPending = false;
+  // Per-question self-study, set once when the session opens (item 1364):
+  // graded = question ids the server had already graded; openedAt = the
+  // question it reopened on; everySaved = every question but
+  // the optional follow-up has a saved answer.
+  var _resumed = { graded: {}, count: 0, openedAt: -1, openedFailed: false, everySaved: false };
   var _roomWriteRight = true;   // R149: false while another tab holds the write right
   // FR-006–FR-008: a box the room has open, and what it will do when answered.
   var _roomDialogKind = null;
@@ -1195,6 +1200,9 @@
       cueReflection: '',
       inlineRecordingVisible: false,
       startButtonVisible: true,
+      resumeNote: _resumeNote(),
+      finishGradedVisible: !isFollowupQ && _resumed.everySaved && _resumed.count > 0,
+      minHint: _earlyMinSec() ? 'Mỗi câu cần nói ít nhất ' + _formatP2Seconds(_earlyMinSec()) + '.' : '',
       skipFollowupVisible: isFollowupQ,
       isFirstQuestion: _currentIdx === 0,
       focusEligible: !_testMode && !(_sessionData && _sessionData.sitting_id),
@@ -1255,6 +1263,63 @@
     if (_qMode === 'listening' && _currentQ) {
       _ttsAI(_currentQ.question_text || '', _currentQ.id);
     }
+  }
+
+  /** Self-study with feedback after each question: no class work, mock exam or Full Test. */
+  function _perQuestionSelfStudy() {
+    var session = _sessionData || {};
+    return session.mode === 'practice'
+      && !session.class_assignment_item_id
+      && !(session.class_task && session.class_task.item_id)
+      && !session.sitting_id
+      && !session.full_test_attempt_id;
+  }
+
+  function _questionGraded(question) {
+    return !!(question && _resumed.graded[question.id || question.question_id]);
+  }
+
+  /** Index of the next question still to be graded, or -1 when none is left. */
+  function _nextUngradedIdx(from) {
+    for (var i = from; i < _questions.length; i++) {
+      if (!_questionGraded(_questions[i])) return i;
+    }
+    return -1;
+  }
+
+  function _readResumed(responses) {
+    var byQuestion = {};
+    (responses || []).forEach(function (row) {
+      if (row && row.question_id) byQuestion[row.question_id] = row;
+    });
+    var graded = {};
+    var count = 0;
+    var saved = 0;
+    _questions.forEach(function (question) {
+      var id = question.id || question.question_id;
+      var core = !_isFollowupQuestion(question);
+      if (core && byQuestion[id]) saved++;
+      if (_respGraded(byQuestion[id])) { graded[id] = true; if (core) count++; }
+    });
+    _resumed = { graded: graded, count: count, openedAt: -1, openedFailed: false, everySaved: saved === _regularQuestionCount() };
+    _resumed.openedAt = _nextUngradedIdx(0);
+    var opened = _questions[_resumed.openedAt];
+    _resumed.openedFailed = !!opened && _respFailed(byQuestion[opened.id || opened.question_id]);
+  }
+
+  function _resumeNote() {
+    if (_currentIdx !== _resumed.openedAt) return '';
+    if (_isFollowupQuestion(_currentQ)) {
+      return _resumed.openedFailed
+        ? 'Câu hỏi nối tiếp chưa chấm được, bạn có thể nói lại hoặc bỏ qua.'
+        : 'Bạn đã trả lời đủ ' + _resumed.count + ' câu. Còn câu hỏi nối tiếp, bạn có thể bỏ qua.';
+    }
+    var number = _regularQuestionIndex(_currentIdx);
+    var tally = _resumed.count + ' trên ' + _regularQuestionCount() + ' câu. ';
+    if (_resumed.openedFailed) {
+      return (_resumed.count ? 'Bạn đã xong ' + tally + 'Còn câu ' : 'Câu ') + number + ' chưa chấm được, mời bạn nói lại.';
+    }
+    return _resumed.count ? 'Bạn đã trả lời ' + tally + 'Làm tiếp từ câu ' + number + '.' : '';
   }
 
   // Called by prep button "Bắt đầu ghi âm"
@@ -1602,7 +1667,7 @@
     var m = Math.floor(_elapsedSecs / 60);
     var s = _elapsedSecs % 60;
     var timerText = m + ':' + (s < 10 ? '0' + s : s);
-    if (_updateNativeView('recording', { timer: timerText })) return;
+    if (_updateNativeView('recording', { timer: timerText, minHint: _recordingMinHint() })) return;
     var el = $('rec-timer');
     if (el) el.textContent = timerText;
   }
@@ -2531,7 +2596,7 @@
     var payload = data || {};
     var details = _nativeFeedbackDetails(payload);
     var overallNumber = _nativeFiniteNumber(payload.overall_band);
-    var isLast = _currentIdx >= _questions.length - 1;
+    var isLast = _nextUngradedIdx(_currentIdx + 1) < 0;
     var reviewingSheet = _sheetReviewIdx >= 0;
     var showFollowup = _canOfferFollowup();
     var finishName = showFollowup ? 'Xong phiên' : FINISH_LABEL;
@@ -2564,6 +2629,9 @@
       followupVisible: showFollowup,
       followupLoading: _followupLoading,
       followupError: _followupError,
+      finishNote: !reviewingSheet && isLast && _perQuestionSelfStudy()
+        ? (showFollowup ? 'Bấm “Xong phiên”' : 'Bấm nút này') + ' để lưu bài vào Lịch sử và Tiến độ. Quá 24 giờ kể từ lúc bắt đầu bài thì không lưu được nữa.'
+        : '',
     }));
     if (!updated) return false;
     showState('feedback');
@@ -2739,7 +2807,7 @@
     }
 
     // ── Next / Finish buttons ────────────────────────────────────────────────
-    var isLast    = (_currentIdx >= _questions.length - 1);
+    var isLast    = _nextUngradedIdx(_currentIdx + 1) < 0;
     var showFollowup = _canOfferFollowup();
     var btnNext   = $('btn-next-q');
     var btnFinish = $('btn-finish');
@@ -4409,7 +4477,8 @@
   }
 
   function _renderP2SpeakMinHint() {
-    if (_testMode) {
+    // Practice always counts down; a single-Part test does outside class and mock runs.
+    if (_testMode && !_earlyMinSec()) {
       if (typeof _updateNativeView === 'function') _updateNativeView('part2', { speakMinHint: '' });
       return;
     }
@@ -4422,6 +4491,21 @@
     if (typeof _updateNativeView === 'function') {
       _updateNativeView('part2', { speakMinHint: hint });
     }
+  }
+
+  /** Seconds this take needs, when the page says so ahead of time; 0 when it does not. */
+  function _earlyMinSec() {
+    var session = _sessionData || {};
+    if (_testMode === 'test_full' || session.sitting_id || session.class_assignment_item_id) return 0;
+    return MIN_RECORD_SEC[session.part] || 0;
+  }
+
+  function _recordingMinHint() {
+    var minSec = _earlyMinSec();
+    if (!minSec) return '';
+    return _elapsedSecs < minSec
+      ? 'Nói ít nhất ' + _formatP2Seconds(minSec) + ' để được chấm. Còn ' + (minSec - _elapsedSecs) + ' giây nữa là đủ.'
+      : 'Đã đủ thời gian tối thiểu. Bạn có thể dừng hoặc nói tiếp.';
   }
 
   function _formatP2Seconds(totalSeconds) {
@@ -7420,7 +7504,7 @@
     if (_testMode || _sessionData.mode !== 'practice') return false;
     if (_sessionData.sitting_id || _sessionData.class_assignment_item_id) return false;
     if (_sheetReviewIdx >= 0) return false;
-    if (_currentIdx < _questions.length - 1) return false;
+    if (_nextUngradedIdx(_currentIdx + 1) >= 0) return false;
     return !_questions.some(function (q) { return q && q.question_type === 'followup'; });
   }
 
@@ -7493,8 +7577,9 @@
       _showRecError('Hãy nhấn "Dừng ghi âm" trước khi sang câu tiếp theo.');
       return;
     }
-    if (_currentIdx >= _questions.length - 1) return;
-    _currentIdx++;
+    var next = _nextUngradedIdx(_currentIdx + 1);
+    if (next < 0) return;
+    _currentIdx = next;
     _showPrep();
   }
 
@@ -7762,6 +7847,7 @@
     var generation = ++_playerGeneration;
     _playerActive = true;
     _roomResumeCompletionPending = false;
+    _resumed = { graded: {}, count: 0, openedAt: -1, openedFailed: false, everySaved: false };
     _partCompletionWaiting = false;
     _partCompletionLeft = false;
     _sittingId = null;
@@ -8045,25 +8131,21 @@
         }
       }
 
-      // Practice Part 3 follow-up resume: if a learner generated the optional
-      // follow-up, reloaded, and already answered every core question, land
-      // directly on the unanswered follow-up so "Bỏ qua, xem kết quả" is reachable.
-      if (!_testMode && _sessionData.mode === 'practice' && _sessionData.part === 3
-          && _sessionData.responses && _sessionData.responses.length
-          && _questions.some(_isFollowupQuestion)) {
-        var _practiceAnswered = {};
-        _sessionData.responses.forEach(function (r) {
-          if (r && r.question_id) _practiceAnswered[r.question_id] = true;
-        });
-        var _allCoreAnswered = _questions.every(function (q) {
-          return _isFollowupQuestion(q) || !!_practiceAnswered[q.id || q.question_id];
-        });
-        if (_allCoreAnswered) {
-          var _pendingFollowupIdx = _questions.findIndex(function (q) {
-            return _isFollowupQuestion(q) && !_practiceAnswered[q.id || q.question_id];
-          });
-          if (_pendingFollowupIdx >= 0) _currentIdx = _pendingFollowupIdx;
+      // Per-question self-study reopens at the first question without a
+      // finished grade: a graded one is not spoken (or graded) again. With every
+      // core question graded that is the optional Part 3 follow-up, if any.
+      if (_perQuestionSelfStudy()) {
+        if (_sessionData.response_lookup_failed === true) {
+          showError('Chưa tải được các câu đã trả lời. Hãy thử lại.');
+          return;
         }
+        _readResumed(_sessionData.responses);
+        if (_resumed.openedAt < 0) {
+          _roomResumeCompletionPending = true;
+          retryResumeCompletion();
+          return;
+        }
+        _currentIdx = _resumed.openedAt;
       }
 
       // Show a warning banner if Gemini was unavailable and fallback questions are being used

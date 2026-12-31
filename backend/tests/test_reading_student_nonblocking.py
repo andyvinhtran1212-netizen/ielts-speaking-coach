@@ -126,6 +126,11 @@ class _Query:
         self.filters.append(lambda r: str(r.get(col)) == str(val))
         return self
 
+    def is_(self, col, val):
+        assert val == "null"
+        self.filters.append(lambda r: r.get(col) is None)
+        return self
+
     def gt(self, col, val):
         self.filters.append(lambda r: r.get(col) is not None and _parse(r.get(col)) > _parse(val))
         return self

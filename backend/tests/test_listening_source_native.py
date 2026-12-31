@@ -2,6 +2,7 @@
 from copy import deepcopy
 import asyncio
 import json
+import threading
 
 from fastapi import FastAPI, HTTPException
 import httpx
@@ -68,7 +69,7 @@ def test_authenticated_day_and_explicit_study_serialization(monkeypatch, manifes
         'source_only_count': 0, 'parts': [], 'blocks': [block]}, 'source_study': {
         RESOURCE: {'resource_only': True, 'items': [], 'description': 'Opened study', 'transcript': []}}}}
     package = {'package_id': 'source', 'manifest_sha256': manifest or ''}
-    calls = []
+    calls = []; sign_threads = []
     async def auth(token):
         if token != 'Bearer learner': raise HTTPException(401, 'Sign in')
         calls.append('auth'); return {'id': 'learner'}
@@ -79,6 +80,7 @@ def test_authenticated_day_and_explicit_study_serialization(monkeypatch, manifes
     monkeypatch.setattr(listening, '_programme_attempt_state', lambda *_: ({}, False))
     def generated_only(path):
         assert '/figures/gpt-v1/' in path
+        sign_threads.append(threading.get_ident())
         return 'https://private.example/generated.png'
     monkeypatch.setattr(router, '_sign', generated_only)
     app = FastAPI(); app.include_router(router.router)
@@ -98,6 +100,9 @@ def test_authenticated_day_and_explicit_study_serialization(monkeypatch, manifes
             images = opened.json()['blocks'][0]['images']
             assert len(images) == (len(full['figures']) if manifest == SOURCE_MANIFEST else 0)
             assert all(image['asset_id'].startswith('gpt-v1:') for image in images)
+            # Signing a figure is a Storage call: it must never run on the event loop.
+            assert len(sign_threads) == len(images)
+            assert threading.get_ident() not in sign_threads
     asyncio.run(check())
 
 

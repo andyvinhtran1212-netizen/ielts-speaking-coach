@@ -1428,8 +1428,8 @@ async def list_sessions(
             )
             # nullsfirst=False keeps NULL bands (in-progress sessions) at the
             # bottom regardless of sort direction — otherwise score_desc would
-            # surface unfinished sessions at the top.
-            q = q.order(sort_col, desc=sort_desc, nullsfirst=False)
+            # surface unfinished sessions at the top. Tie-break on id (1160).
+            q = q.order(sort_col, desc=sort_desc, nullsfirst=False).order("id", desc=sort_desc)
 
             if paginated:
                 effective_page = page or 1
@@ -2889,6 +2889,16 @@ async def finalize_full_test(
 
     _validate_full_test_chain(all_ids, s_res.data or [])
     bind_owned_attempt((s_res.data or [])[0])
+
+    # An earlier hand-in landed but its reply was lost, and grading may already have
+    # finished some or all parts. Nothing is left to submit, so confirm it again.
+    statuses = {s.get("status") for s in s_res.data or []}
+    if statuses & {"completed", "analysis_failed"} and statuses <= {
+        "submitted",
+        "completed",
+        "analysis_failed",
+    }:
+        return {"accepted": True, "session_ids": all_ids}
 
     # The request can spend time validating the 9/1/5 question set before the
     # terminal write below.  Reject an already-expired open part now for a

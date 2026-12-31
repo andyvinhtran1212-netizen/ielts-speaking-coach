@@ -49,7 +49,7 @@ const when = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v
 
 function queue(raw) {
   const q = record(raw);
-  if (!q) return { state: 'error', count: null, oldestAt: null, overdue: false, aiFailed: null, atLeast: false };
+  if (!q) return { state: 'error', count: null, oldestAt: null, overdue: false, aiFailed: null, mock: null, atLeast: false };
   const baseState = q.unavailable ? 'unavailable' : q.error ? 'error' : 'ok';
   const n = baseState === 'ok' ? count(q.count) : null;
   const atLeast = baseState === 'ok' && q.at_least === true;
@@ -60,6 +60,7 @@ function queue(raw) {
     oldestAt: ok ? when(q.oldest_at) : null,
     overdue: ok && q.overdue === true,
     aiFailed: ok ? count(q.ai_failed) : null,
+    mock: ok ? count(q.mock) : null,
     atLeast: ok && atLeast,
   };
 }

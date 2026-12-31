@@ -206,7 +206,7 @@ def cohorts_for(kind: str, content_ids: Iterable[str]) -> dict:
         rows = _paged(
             lambda c=chunk: supabase_admin.table("exam_content_cohorts")
             .select("content_id, cohort_id")
-            .eq("content_kind", kind).in_("content_id", c).order("cohort_id")
+            .eq("content_kind", kind).in_("content_id", c).order("cohort_id").order("id")
         )
         for r in rows:
             out.setdefault(str(r["content_id"]), []).append(str(r["cohort_id"]))
@@ -239,6 +239,7 @@ def explanation_readiness_for(kind: str, content_ids: Iterable[str]) -> dict:
                 .eq("is_current", True)
                 .in_(fk, c)
                 .order(fk)
+                .order("id")
             )
             for row in rows:
                 paper_id = str(row.get(fk) or "")
@@ -294,7 +295,7 @@ def _mock_refs_for(kind: str, content_ids: Iterable[str]) -> dict:
             rows = _paged(
                 lambda c=chunk, col=column: supabase_admin.table("mock_exams")
                 .select(f"id,code,title,status,{col}")
-                .in_(col, c).order("created_at", desc=True)
+                .in_(col, c).order("created_at", desc=True).order("id", desc=True)
             )
             for row in rows:
                 content_id = str(row.get(column) or "")
@@ -320,7 +321,7 @@ def _cohort_content_ids(kind: str, cohort_id: Optional[str] = None) -> set[str]:
         )
         if cohort_id:
             query = query.eq("cohort_id", str(cohort_id))
-        return query.order("content_id")
+        return query.order("content_id").order("id")
 
     rows = _paged(build)
     return {str(row["content_id"]) for row in rows if row.get("content_id")}
@@ -337,7 +338,7 @@ def _mock_referenced_content_ids(kind: str) -> set[str]:
     for column in columns:
         rows = _paged(
             lambda c=column: supabase_admin.table("mock_exams")
-            .select(c).order(c)
+            .select(c).order(c).order("id")
         )
         out.update(str(row[column]) for row in rows if row.get(column))
     return out

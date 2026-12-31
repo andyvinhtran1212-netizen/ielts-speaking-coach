@@ -146,6 +146,10 @@ class AudienceUnavailableError(MockExamError):
     learner routes answer 503: never an open gate, never a 500."""
 
 
+class LiveEditCheckUnavailableError(MockExamError):
+    """Could not count active/worked sittings before a guarded exam edit (HTTP 503)."""
+
+
 class SittingLookupUnavailableError(MockExamError):
     """A sitting lookup failed while resolving a concurrent open race.
     The learner routes answer 503 instead of mapping to 400 (mục 908)."""
@@ -465,6 +469,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
         "active_section": exam.get("active_section") or "not_started",
         "reading_minutes": exam.get("reading_minutes") or 60,
         "writing_minutes": exam.get("writing_minutes") or 60,
+        "review_sla_days": exam.get("review_sla_days"),
     }
     if "reading" in available and exam.get("reading_test_id"):
         r = supabase_admin.table("reading_tests").select("test_id, title").eq(
@@ -2366,6 +2371,8 @@ def exam_reports_raw_scores(exam: Optional[dict], *, strict: bool = False) -> bo
 
     A paper with only self-check questions decides nothing. An unread exam or
     count means "not raw", so bands stay required; ``strict`` raises instead."""
+    if exam and isinstance(exam.get("raw_scores"), bool):
+        return exam["raw_scores"]  # settled once by the bulk sign-off
     kwargs = {"strict": True} if strict else {}
     if strict and not exam:
         raise LookupError("mock exam not found")
@@ -4402,6 +4409,117 @@ def admin_create_exam(payload: dict, created_by: str) -> dict:
     return result
 
 
+_PAPER_EDIT_FIELDS = (
+    "listening_test_id",
+    "reading_test_id",
+    "writing_task1_prompt_id",
+    "writing_task2_prompt_id",
+)
+_GUARDED_MINUTE_FIELDS = ("reading_minutes", "writing_minutes", "total_minutes")
+_ACTIVE_EXAM_SECTIONS = frozenset({"listening", "reading", "writing"})
+
+
+def _minutes_value(field: str, raw: Any) -> int | None:
+    if raw is None:
+        return 60 if field in ("reading_minutes", "writing_minutes") else None
+    return int(raw)
+
+
+def _norm_id(raw: Any) -> str:
+    return "" if raw is None else str(raw)
+
+
+def _is_speaking_only_sitting(row: dict) -> bool:
+    return row.get("assigned_skills") == ["speaking"]
+
+
+def _guard_live_exam_edit(exam_id: str, current: dict, upd: dict) -> None:
+    """Block risky edits while learners are taking or have worked this exam (mục 968 · D-1247).
+
+    Two levels (Phản biện 12:55 VN 25/12):
+    - Level A (paper IDs / skills): blocks when any non-void, non-speaking-only
+      sitting is currently taking or has worked the exam (status != 'registered'
+      or active_section in listening/reading/writing).
+    - Level B (status leaving 'published' or decreasing minutes): blocks when any
+      non-speaking-only sitting is lrw_in_progress (even if active_section='done')
+      or registered while active_section is listening/reading/writing.
+
+    Queries ``mock_exam_sittings`` ONLY when ``upd`` actually changes a guarded
+    field, and filters speaking-only rows in Python because ``assigned_skills``
+    may be NULL (PostgREST ``neq`` would silently drop NULL rows).
+    """
+    paper_changed = any(
+        k in upd and _norm_id(upd[k]) != _norm_id(current.get(k))
+        for k in _PAPER_EDIT_FIELDS
+    ) or (
+        "skills" in upd
+        and set(upd.get("skills") or ()) != set(current.get("skills") or ())
+    )
+
+    leaving_published = (
+        "status" in upd
+        and current.get("status") == "published"
+        and upd["status"] != "published"
+    )
+    minutes_decreased = False
+    for mf in _GUARDED_MINUTE_FIELDS:
+        if mf not in upd:
+            continue
+        cur_m = _minutes_value(mf, current.get(mf))
+        new_m = _minutes_value(mf, upd[mf])
+        if cur_m is not None and new_m is not None and new_m < cur_m:
+            minutes_decreased = True
+            break
+
+    live_risk = leaving_published or minutes_decreased
+    if not paper_changed and not live_risk:
+        return
+
+    try:
+        # Void rows are dropped here, not in the query: a sitting voided between
+        # two pages would shift the next one and could hide a live learner.
+        rows = [
+            r for r in _paged(
+                lambda: supabase_admin.table("mock_exam_sittings")
+                .select("status, assigned_skills")
+                .eq("mock_exam_id", str(exam_id))
+                .order("id")
+            )
+            if r.get("status") != "void"
+        ]
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[mock-exam] live edit sitting count failed exam=%s", exam_id)
+        raise LiveEditCheckUnavailableError(
+            "Chưa kiểm được kỳ có người đang thi không. Thử lại."
+        ) from exc
+
+    active_section = (current.get("active_section") or "not_started")
+    in_section = active_section in _ACTIVE_EXAM_SECTIONS
+    non_speaking = [r for r in rows if not _is_speaking_only_sitting(r)]
+
+    live_count = sum(
+        1
+        for r in non_speaking
+        if r.get("status") == "lrw_in_progress"
+        or (r.get("status") == "registered" and in_section)
+    )
+    worked_count = sum(
+        1
+        for r in non_speaking
+        if r.get("status") != "registered"
+        or (r.get("status") == "registered" and in_section)
+    )
+
+    if paper_changed and worked_count > 0:
+        raise SittingConflictError(
+            f"Kỳ này đã có {worked_count} em làm bài nên không đổi đề được. Hãy tạo kỳ mới."
+        )
+    if live_risk and live_count > 0:
+        raise SittingConflictError(
+            f"Kỳ này còn {live_count} em đang thi. Thu bài hoặc huỷ lượt của các em trước, rồi mới đổi được."
+        )
+
+
 def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) -> dict:
     _guard_listening_attachment(patch)
     upd = {k: v for k, v in patch.items() if k in _EXAM_WRITABLE}
@@ -4424,7 +4542,7 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
     readiness_fields = {
         "status", "listening_test_id", "reading_test_id",
         "writing_task1_prompt_id", "writing_task2_prompt_id",
-        "reading_minutes", "writing_minutes",
+        "reading_minutes", "writing_minutes", "total_minutes", "skills",
     }
     prep_checked = False
     prep_trigger_fields = {
@@ -4434,6 +4552,8 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
         current = get_published_exam_by_id(exam_id)
         if not current:
             raise NotFoundError(f"Mock exam {exam_id} không tồn tại.")
+        # Guard BEFORE readiness/fn_set_exam_mode/any write so mixed patches fail atomically.
+        _guard_live_exam_edit(exam_id, current, upd)
         candidate = {**current, **upd}
         if candidate.get("status") == "published":
             # Validate before fn_set_exam_mode: that RPC commits independently.
@@ -6992,9 +7112,10 @@ def _legacy_roster(exam: dict) -> Optional[dict]:
     cohort_id = exam.get("cohort_id")
     if not cohort_id:
         return None                      # unknowable — not "nobody"
-    rows = supabase_admin.table("students").select("id, user_id, full_name").eq(
-        "cohort_id", str(cohort_id),
-    ).execute().data or []
+    from services import class_membership_service
+    rows = class_membership_service.active_students_for_cohort(
+        supabase_admin, str(cohort_id), "id, user_id, full_name",
+    )
     out: dict = {}
     for r in rows:
         uid = r.get("user_id")

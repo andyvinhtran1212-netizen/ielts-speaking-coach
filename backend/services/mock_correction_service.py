@@ -17,6 +17,7 @@ from typing import Any, Iterable
 from uuid import uuid4
 
 from database import supabase_admin
+from services.supabase_paging import fetch_all
 
 logger = logging.getLogger(__name__)
 
@@ -1308,6 +1309,7 @@ def approve_content_version(
         page = (supabase_admin.table("web_explanation_objects")
                 .select("id,rights_status,editorial_status,binding_status")
                 .eq("content_version", content_version)
+                .order("id")
                 .range(start, start + 999).execute().data) or []
         before_rows.extend(page)
         if len(page) < 1000:
@@ -1350,7 +1352,7 @@ def content_health(content_version: str | None = None) -> dict:
         )
         if content_version:
             query = query.eq("content_version", content_version)
-        page = query.range(start, start + 999).execute().data or []
+        page = query.order("id").range(start, start + 999).execute().data or []
         rows.extend(page)
         if len(page) < 1000:
             break
@@ -1465,14 +1467,20 @@ def admin_performance_summary(
     def load_rows(current_skill: str | None, attempt_ids: set[str] | None = None) -> list[dict]:
         if attempt_ids is not None and not attempt_ids:
             return []
-        query = supabase_admin.table("mock_item_attempts").select(columns)
-        if learner_id:
-            query = query.eq("learner_id", learner_id)
-        if current_skill:
-            query = query.eq("skill", current_skill)
-        if attempt_ids is not None and current_skill:
-            query = query.in_(_attempt_fk(current_skill), list(attempt_ids))
-        return (query.order("submitted_at", desc=True).limit(5001).execute().data) or []
+
+        def _build():
+            query = supabase_admin.table("mock_item_attempts").select(columns)
+            if learner_id:
+                query = query.eq("learner_id", learner_id)
+            if current_skill:
+                query = query.eq("skill", current_skill)
+            if attempt_ids is not None and current_skill:
+                query = query.in_(_attempt_fk(current_skill), list(attempt_ids))
+            return query.order("submitted_at", desc=True).order("id", desc=True)
+
+        # Page through PostgREST's 1,000-row response cap so `len(rows) > 5000`
+        # actually detects truncation.
+        return fetch_all(_build, page=1000, max_pages=6, label="mock_item_attempts")[:5001]
 
     if scoped_attempts is None:
         rows = load_rows(skill)

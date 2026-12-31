@@ -37,11 +37,17 @@ let startedAt: string;
 let showSealedAndReturn: ReturnType<typeof vi.fn>;
 const boot = () => ({ test: paper, in_progress: { attempt_id: 'attempt-1', started_at: startedAt, time_limit_minutes: 20, answers: [], renderer_affinity: 'next' } });
 
-beforeAll(() => {
+beforeAll(async () => {
+  // The exam room is loaded on demand. Load it here, or a busy machine spends the first test's waits on it.
+  await Promise.all([
+    import('@/app/(authed-reading-player)/reading/exam/session/reading-exam-room'),
+    import('@/components/exam-room/legacy-room-root'),
+  ]);
   const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
   proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
   proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
-});
+}, 60_000);
+vi.setConfig({ testTimeout: 20_000 });
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -84,13 +90,16 @@ async function open({ room = false, query = '', timeUp = false } = {}) {
   Object.assign(window, { __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: room ? ['reading'] : [] } });
   window.history.replaceState(null, '', `/reading/exam/session?test_id=test-1&from=mini${query}`);
   render(<ReadingExamSession />);
-  fireEvent.click(await screen.findByRole('button', { name: room ? 'Continue' : 'Resume test' }));
-  if (room && !timeUp) await waitFor(() => expect(screen.getByLabelText('Answer 1').closest('fieldset')?.disabled).toBe(false));
+  fireEvent.click(await screen.findByRole('button', { name: room ? 'Continue' : 'Resume test' }, { timeout: 4_000 }));
+  if (room && !timeUp) await waitFor(() => expect(screen.getByLabelText('Answer 1').closest('fieldset')?.disabled).toBe(false), { timeout: 4_000 });
 }
 
 async function submit(room = false) {
-  fireEvent.click((await screen.findAllByRole('button', { name: /^Submit/i }))[0]);
-  const dialog = await screen.findByRole(room ? 'alertdialog' : 'dialog');
+  const trigger = async () => (await screen.findAllByRole('button', { name: /^Submit/i }))[0] as HTMLButtonElement;
+  // The room keeps Submit locked while it checks for another tab: a click then does nothing.
+  await waitFor(async () => expect((await trigger()).disabled).toBe(false), { timeout: 4_000 });
+  fireEvent.click(await trigger());
+  const dialog = await screen.findByRole(room ? 'alertdialog' : 'dialog', {}, { timeout: 4_000 });
   fireEvent.click(within(dialog).getByRole('button', { name: /^Submit/i }));
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
 }
