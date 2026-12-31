@@ -1232,6 +1232,13 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                 # Read after the review: an essay promoted or reopened since the
                 # preload must be seen before this student is signed off.
                 _sit = _sitting_now(sid)
+                _seen = (sittings_by_id or {}).get(sid)
+                if _sit is not None and _seen is not None and any(
+                        _sit.get(c) != _seen.get(c) for c in ("essay_task1_id", "essay_task2_id")):
+                    # The blind trial hid or kept the Writing draft by the old essays.
+                    review = get_review_for_sitting(
+                        sid, sittings_by_id={sid: _sit}, exams_by_id=exams_by_id) or review
+                    st = review.get("status")
                 _exam = (
                     exams_by_id.get(str(_sit.get("mock_exam_id")))
                     if _sit is not None and exams_by_id is not None
