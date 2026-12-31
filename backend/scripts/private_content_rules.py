@@ -189,12 +189,14 @@ def check_advanced_vocab(files: dict[str, bytes]) -> list[str]:
 
 _MASTER30 = "master30-assigned-practice"
 # "authored_order" counts the choice questions whose text names an option by letter.
-MASTER30_TOTALS = {"questions": 3100, "choice": 2700, "writing": 400, "authored_order": 382}
+MASTER30_TOTALS = {"questions": 3100, "choice": 2700, "writing": 400, "authored_order": 382, "trap_reasons": 8100}
+_TRAP_CODE = re.compile(r"\(N[1-6]\)")
 
 
 def _bank_errors(package: dict) -> Iterator[str]:
     """What the learner sees of the v3 banks: sizes, and no key pattern to tap along."""
     from services.course_option_order import course_option_order, course_question_as_shown
+    from services.learner_text_clean import strip_trap_code
 
     totals: Counter = Counter()
     for lesson_id, lesson in sorted(package["lessons"].items()):
@@ -209,6 +211,9 @@ def _bank_errors(package: dict) -> Iterator[str]:
                    "why_wrong": {str(i): text for i, text in enumerate(record.get("bay") or []) if text}}
             totals["choice"] += 1
             totals["authored_order"] += course_option_order(row) is None
+            totals["trap_reasons"] += len(row["why_wrong"])
+            if any(_TRAP_CODE.search(strip_trap_code(text)) for text in row["why_wrong"].values()):
+                yield f"{record['id']}: a learner would see an internal trap code"
             keys.append(course_question_as_shown(row)["answer"])
         # The best repeating four-letter pattern takes the commonest key at each place in it.
         best = sum(max(Counter(keys[place::4]).values(), default=0) for place in range(4))

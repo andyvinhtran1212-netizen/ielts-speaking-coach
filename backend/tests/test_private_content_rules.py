@@ -198,7 +198,8 @@ def banks() -> dict[str, bytes]:
 def bank_totals(monkeypatch):
     """The samples name an option by letter in nine questions of each bank."""
     monkeypatch.setattr(rules, "MASTER30_TOTALS",
-                        {"questions": 3100, "choice": 2700, "writing": 400, "authored_order": 270})
+                        {"questions": 3100, "choice": 2700, "writing": 400, "authored_order": 270,
+                         "trap_reasons": 8100})
 
 
 def test_complete_master30_packages_pass(banks):
@@ -232,6 +233,18 @@ def test_a_reviewed_bank_whose_shown_keys_follow_one_letter_is_named():
     assert rules.check_master30(files) == [
         f"{master30.ROOT}/v3.json: M30-B05: one repeating pattern of letters answers 60% or more of the questions",
         f"{master30.ROOT}/v3.json: authored_order is 351, expected 270"]
+
+
+def test_a_reviewed_reason_with_two_trap_codes_is_named():
+    def bank(number):
+        rows = master30.bank_rows(number)
+        if number == 5:
+            rows[1]["bay"][0] = "why 0 (N1) (N2)."
+        return rows
+
+    files = {f"{master30.ROOT}/{name}": data for name, data in master30.package_files(bank).items()}
+    assert rules.check_master30(files) == [
+        f"{master30.ROOT}/v3.json: B05-A1-001: a learner would see an internal trap code"]
 
 
 @pytest.fixture

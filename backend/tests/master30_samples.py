@@ -57,14 +57,15 @@ def v2_package() -> tuple[dict, dict]:
 
 
 def bank_rows(number: int) -> list[dict]:
-    """One invented v3 bank; every tenth explanation names an option by letter."""
+    """One invented v3 bank; every tenth explanation names an option by letter.
+    Each trap ends with an internal code, which the learner must not see."""
     prefix, rows = f"B{number:02d}", []
     for i in range(90):
         answer = i % 4
         rows.append({
             "id": f"{prefix}-A1-{i:03d}", "dang": "A1", "de": "Choose the correct form.",
             "pa": ["form a", "form b", "form c", "form d"], "dap_an": answer,
-            "bay": ["" if option == answer else f"why {option}" for option in range(4)],
+            "bay": ["" if option == answer else f"why {option} (N{option + 1})." for option in range(4)],
             "giai_thich": "Câu A sai." if i % 10 == 0 else "Rule."})
     for i in range(10 + EXTRAS.get(number, 0)):
         row = {"id": f"{prefix}-E1-{i:03d}", "dang": "E1", "de": "Write and explain.", "giai_thich": "Explanation.",

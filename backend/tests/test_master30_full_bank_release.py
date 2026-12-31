@@ -1,5 +1,7 @@
 """Release checks on complete v3 banks (invented; the real banks go through
 scripts/private_content_rules.py)."""
+import re
+
 import pytest
 
 from services import private_content
@@ -8,6 +10,13 @@ from services.grammar_lesson_full_content import question_counts, _sha, _review_
 from tests.master30_samples import EXTRAS, ROOT, _sample_banks, sample_banks  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("sample_banks")
+
+
+_EXPECTED_TRAP_CODE_RE = re.compile(r"\s*\(N[1-6]\)(\.?)\s*$")
+
+
+def _expected_without_trap_code(text: str) -> str:
+    return _EXPECTED_TRAP_CODE_RE.sub(r"\1", text)
 
 
 def test_all_thirty_release_preserves_original_inventory_and_feedback_secrecy():
@@ -55,7 +64,15 @@ def test_all_thirty_release_preserves_original_inventory_and_feedback_secrecy():
                 assert feedback['detailed_rubric'] == original['source_record']['tieu_chi_chi_tiet']
             else:
                 assert public['correct_index'] == original['source_record']['dap_an']
-                assert public['distractor_explanations'] == original['source_record']['bay']
+                expected_bay = [
+                    _expected_without_trap_code(item) if isinstance(item, str) else item
+                    for item in original['source_record']['bay']
+                ]
+                assert public['distractor_explanations'] == expected_bay
+                assert all(
+                    not (isinstance(item, str) and _EXPECTED_TRAP_CODE_RE.search(item))
+                    for item in public['distractor_explanations']
+                )
         total += len(questions)
         objective += counts['objective_count']
         writing += counts['writing_count']
