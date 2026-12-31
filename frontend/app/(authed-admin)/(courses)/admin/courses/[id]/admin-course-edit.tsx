@@ -15,7 +15,7 @@
 //   server's sentence.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 
-import { AdminV2Dialog, AdminV2Field, AdminV2Header, AdminV2Page, AdminV2StatusBanner } from '@/components/admin/v2';
+import { AdminV2Dialog, AdminV2Field, AdminV2Header, AdminV2Page, AdminV2StatusBanner, Tabs } from '@/components/admin/v2';
 import { Button, Notice, PageState, Select, TextArea, TextField } from '@/components/ui';
 import {
   fetchCourseProduct,
@@ -47,6 +47,7 @@ import {
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 
+import { AdminCourseCurriculum } from './admin-course-curriculum';
 import styles from '../admin-courses.module.css';
 
 type Banner = { kind: 'success' | 'warning' | 'error'; text: string } | null;
@@ -77,6 +78,8 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
   const [unconfirmed, setUnconfirmed] = useState<'saved' | { body: ProductPatchBody } | null>(null);
   const [reading, setReading] = useState(false);
   const [discardAsk, setDiscardAsk] = useState(false);
+  const [activeTab, setActiveTab] = useState<'info' | 'curriculum'>('info');
+  const [tabDiscardAsk, setTabDiscardAsk] = useState(false);
   const sequence = useRef(0);
   const dialogId = useId();
   const formRef = useRef<HTMLFormElement>(null);
@@ -278,6 +281,25 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
     else void reload();
   };
 
+  const handleTabChange = (next: string) => {
+    const target = next === 'curriculum' ? 'curriculum' : 'info';
+    if (target === activeTab) return;
+    if (activeTab === 'info' && target === 'curriculum' && dirty && !unconfirmed) {
+      setTabDiscardAsk(true);
+      return;
+    }
+    setActiveTab(target);
+  };
+
+  const confirmLeaveInfoTab = () => {
+    setTabDiscardAsk(false);
+    if (product) {
+      setForm(formFromProduct(product));
+      setErrors({});
+    }
+    setActiveTab('curriculum');
+  };
+
   const readOnly = archived || busy || reading || Boolean(unconfirmed);
   const featureSet = useMemo(() => new Set(form?.features ?? []), [form]);
   // Skills already sold cannot be taken off while someone holds or is buying the course.
@@ -313,9 +335,22 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
           {[KINDS[product.kind] ?? product.kind, product.slug, archived ? 'Đã lưu trữ' : statusLabel(product.status)].join(' · ')}
           {' · '}{product.open_orders} đơn đang mở · {product.active_learners} học viên đang học
         </>}
-        actions={<Button variant="secondary" disabled={busy || reading} onClick={askReload}>Tải lại</Button>}
+        actions={activeTab === 'info' ? <Button variant="secondary" disabled={busy || reading} onClick={askReload}>Tải lại</Button> : undefined}
       />
 
+      <Tabs
+        items={[
+          { id: 'info', label: 'Thông tin và học phí' },
+          { id: 'curriculum', label: 'Chương trình' },
+        ]}
+        active={activeTab}
+        label="Quản lý khoá học"
+        onChange={handleTabChange}
+      >
+        {activeTab === 'curriculum' ? (
+          <AdminCourseCurriculum product={product} />
+        ) : (
+          <>
       <AdminV2StatusBanner banner={banner} action={stale || unconfirmed ? (
         <Button variant="secondary" disabled={busy || reading} onClick={askReload}>Tải lại</Button>
       ) : undefined} />
@@ -426,6 +461,22 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
         </>}
       >
         <p id={`${dialogId}-discard`}>Tải lại sẽ bỏ những gì bạn vừa sửa mà chưa lưu.</p>
+      </AdminV2Dialog>
+          </>
+        )}
+      </Tabs>
+
+      <AdminV2Dialog
+        open={tabDiscardAsk}
+        title="Rời thẻ Thông tin và học phí?"
+        describedBy={`${dialogId}-tab-discard`}
+        onClose={() => setTabDiscardAsk(false)}
+        actions={<>
+          <Button variant="secondary" onClick={confirmLeaveInfoTab}>Chuyển thẻ và bỏ thay đổi</Button>
+          <Button onClick={() => setTabDiscardAsk(false)}>Ở lại sửa tiếp</Button>
+        </>}
+      >
+        <p id={`${dialogId}-tab-discard`}>Bạn có thay đổi chưa lưu. Chuyển sang thẻ Chương trình sẽ bỏ những gì bạn vừa sửa.</p>
       </AdminV2Dialog>
     </AdminV2Page>
   );

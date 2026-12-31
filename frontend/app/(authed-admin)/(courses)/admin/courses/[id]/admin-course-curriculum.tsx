@@ -1,0 +1,476 @@
+'use client';
+
+// Thẻ "Chương trình" trên /admin/courses/[id] (COURSELESSON-0064 FR-048 / mục 1449).
+// No optimistic state mutations: every write is followed by a fresh server read.
+// Unknown write outcomes lock all controls until a fresh server read succeeds.
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+
+import {
+  AdminV2Dialog,
+  AdminV2StatusBanner,
+  Button,
+  Notice,
+  PageState,
+  type AdminV2Banner,
+} from '@/components/admin/v2';
+import {
+  bulkPublishAdminCourseLessons,
+  getAdminCourseSellCheck,
+  listAdminCourseLessons,
+  patchAdminCourseLesson,
+  type AdminCourseLesson,
+  type SellCheckIssue,
+  type SellCheckResponse,
+} from '@/lib/admin-course-lessons-api';
+import {
+  adminLessonPreviewHref,
+  apiErrorCodeOf,
+  formatCurriculumSummary,
+  groupLessonsByStage,
+  isDefinitiveLessonWriteRefusal,
+  lessonKindLabel,
+  type LessonStageGroup,
+} from '@/lib/admin-course-lessons-model';
+import type { AdminCourseProduct } from '@/lib/admin-course-products-api';
+import { stageHeading } from '@/lib/course-label.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+
+import styles from './admin-course-curriculum.module.css';
+
+type PendingAction =
+  | { kind: 'publish_stage'; stage: LessonStageGroup; targets: AdminCourseLesson[] }
+  | { kind: 'publish_one'; lesson: AdminCourseLesson }
+  | { kind: 'unpublish_one'; lesson: AdminCourseLesson; isLastOpenOnline: boolean }
+  | { kind: 'toggle_preview'; lesson: AdminCourseLesson; nextPreview: boolean };
+
+function messageOf(caught: unknown, fallback: string) {
+  return learnerErrorMessage(caught, fallback) ?? fallback;
+}
+
+const UNKNOWN_WRITE_TEXT = 'Chưa rõ đã lưu chưa. Đang đọc lại trạng thái từ máy chủ trước khi cho thao tác tiếp.';
+const UNKNOWN_WRITE_RETRY_TEXT = 'Chưa rõ đã lưu chưa. Bấm Tải lại để kiểm tra trạng thái trên máy chủ trước khi thao tác tiếp.';
+const SELL_CHECK_FAILED_TEXT = 'Chưa kiểm được điều kiện mở bán. Vui lòng thử lại.';
+
+export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct }) {
+  const courseId = product.course_id;
+  const productId = product.id;
+  const dialogId = useId();
+
+  const [lessons, setLessons] = useState<AdminCourseLesson[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [sellCheck, setSellCheck] = useState<SellCheckResponse | null>(null);
+  const [sellCheckError, setSellCheckError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [unknownWrite, setUnknownWrite] = useState(false);
+  const [banner, setBanner] = useState<AdminV2Banner | null>(null);
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+
+  const reloadAll = useCallback(async (): Promise<{ lessonsOk: boolean; sellCheckOk: boolean }> => {
+    setLoading(true);
+    setLoadError(null);
+    setSellCheckError(null);
+    const [lessonsRes, sellCheckRes] = await Promise.allSettled([
+      listAdminCourseLessons(courseId),
+      getAdminCourseSellCheck(courseId),
+    ]);
+    let lessonsOk = false;
+    let sellCheckOk = false;
+    if (lessonsRes.status === 'fulfilled') {
+      setLessons(lessonsRes.value.lessons ?? []);
+      setUnknownWrite(false);
+      lessonsOk = true;
+    } else {
+      console.warn('[admin-course-curriculum] lessons read failed', lessonsRes.reason);
+      setLoadError(messageOf(lessonsRes.reason, 'Chưa tải được danh sách bài học.'));
+    }
+    if (sellCheckRes.status === 'fulfilled') {
+      setSellCheck(sellCheckRes.value);
+      sellCheckOk = true;
+    } else {
+      console.warn('[admin-course-curriculum] sell-check read failed', sellCheckRes.reason);
+      setSellCheck(null);
+      setSellCheckError(SELL_CHECK_FAILED_TEXT);
+    }
+    setLoading(false);
+    return { lessonsOk, sellCheckOk };
+  }, [courseId]);
+
+  const reloadSellCheckOnly = useCallback(async () => {
+    setSellCheckError(null);
+    try {
+      const fresh = await getAdminCourseSellCheck(courseId);
+      setSellCheck(fresh);
+    } catch (caught) {
+      console.warn('[admin-course-curriculum] sell-check retry failed', caught);
+      setSellCheck(null);
+      setSellCheckError(SELL_CHECK_FAILED_TEXT);
+    }
+  }, [courseId]);
+
+  useEffect(() => {
+    void reloadAll();
+  }, [reloadAll]);
+
+  const stages = useMemo(() => groupLessonsByStage(lessons ?? []), [lessons]);
+  const publishedCount = useMemo(
+    () => (lessons ?? []).filter((l) => l.is_published).length,
+    [lessons],
+  );
+  const summaryLine = useMemo(() => formatCurriculumSummary(lessons ?? []), [lessons]);
+  const controlsLocked = busy || loading || unknownWrite;
+
+  const jumpToLesson = (lessonId: string) => {
+    setHighlightedId(lessonId);
+    const el = document.getElementById(`lesson-${lessonId}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const focusTarget = el?.querySelector('button, input, a') as HTMLElement | null;
+    focusTarget?.focus();
+  };
+
+  const openPublishStage = (stage: LessonStageGroup) => {
+    const targets = stage.lessons.filter((l) => !l.is_published);
+    if (!targets.length) return;
+    setConfirmError(null);
+    setPending({ kind: 'publish_stage', stage, targets });
+  };
+
+  const openTogglePublish = (lesson: AdminCourseLesson) => {
+    setConfirmError(null);
+    if (!lesson.is_published) {
+      setPending({ kind: 'publish_one', lesson });
+      return;
+    }
+    const isLastOpenOnline = product.kind === 'online'
+      && product.status === 'open'
+      && publishedCount === 1;
+    setPending({ kind: 'unpublish_one', lesson, isLastOpenOnline });
+  };
+
+  const openTogglePreview = (lesson: AdminCourseLesson, nextPreview: boolean) => {
+    if (!lesson.is_published) return;
+    setConfirmError(null);
+    setPending({ kind: 'toggle_preview', lesson, nextPreview });
+  };
+
+  const executePending = async () => {
+    if (!pending || busy || unknownWrite) return;
+    setBusy(true);
+    setConfirmError(null);
+    setBanner(null);
+
+    try {
+      let successText = 'Đã cập nhật bài học.';
+      if (pending.kind === 'publish_stage') {
+        await bulkPublishAdminCourseLessons(courseId, {
+          is_published: true,
+          items: pending.targets.map((l) => ({
+            lesson_id: l.id,
+            expected_is_published: l.is_published,
+            expected_is_preview: l.is_preview,
+          })),
+        });
+        successText = `Đã xuất bản ${pending.targets.length} bài trong chương ${pending.stage.stage_no}.`;
+      } else if (pending.kind === 'publish_one') {
+        await bulkPublishAdminCourseLessons(courseId, {
+          is_published: true,
+          items: [{
+            lesson_id: pending.lesson.id,
+            expected_is_published: pending.lesson.is_published,
+            expected_is_preview: pending.lesson.is_preview,
+          }],
+        });
+        successText = `Đã xuất bản bài "${pending.lesson.title}".`;
+      } else if (pending.kind === 'unpublish_one') {
+        await bulkPublishAdminCourseLessons(courseId, {
+          is_published: false,
+          items: [{
+            lesson_id: pending.lesson.id,
+            expected_is_published: pending.lesson.is_published,
+            expected_is_preview: pending.lesson.is_preview,
+          }],
+        });
+        successText = `Đã gỡ xuất bản bài "${pending.lesson.title}".`;
+      } else {
+        await patchAdminCourseLesson(pending.lesson.id, { is_preview: pending.nextPreview });
+        successText = pending.nextPreview
+          ? `Đã bật bài học thử cho "${pending.lesson.title}".`
+          : `Đã tắt bài học thử cho "${pending.lesson.title}".`;
+      }
+
+      setPending(null);
+      const { lessonsOk } = await reloadAll();
+      if (!lessonsOk) {
+        setUnknownWrite(true);
+        setBanner({ kind: 'warning', text: UNKNOWN_WRITE_RETRY_TEXT });
+      } else {
+        setBanner({ kind: 'success', text: successText });
+      }
+    } catch (caught) {
+      const code = apiErrorCodeOf(caught);
+      if (isDefinitiveLessonWriteRefusal(caught)) {
+        const msg = messageOf(caught, 'Chưa cập nhật được bài học.');
+        if (code === 'lesson_changed' || code === 'lesson_not_in_course') {
+          setPending(null);
+          setBanner({ kind: 'error', text: msg });
+          await reloadAll();
+        } else {
+          setConfirmError(msg);
+        }
+        return;
+      }
+
+      console.warn('[admin-course-curriculum] write outcome unknown', caught);
+      setPending(null);
+      setUnknownWrite(true);
+      setBanner({ kind: 'error', text: UNKNOWN_WRITE_TEXT });
+      const { lessonsOk } = await reloadAll();
+      if (lessonsOk) {
+        setBanner({
+          kind: 'warning',
+          text: 'Chưa rõ đã lưu chưa lúc gửi yêu cầu. Đã đọc lại trạng thái mới nhất từ máy chủ; kiểm tra trước khi thao tác tiếp.',
+        });
+      } else {
+        setBanner({ kind: 'error', text: UNKNOWN_WRITE_RETRY_TEXT });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderIssue = (issue: SellCheckIssue, idx: number) => (
+    <li key={`${issue.code}-${issue.lesson_id ?? idx}`} className={styles.issueItem}>
+      {issue.lesson_id ? (
+        <button
+          type="button"
+          className={styles.issueJump}
+          onClick={() => jumpToLesson(issue.lesson_id as string)}
+        >
+          {issue.lesson_code ? `${issue.lesson_code}: ` : ''}{issue.message}
+        </button>
+      ) : (
+        <span>{issue.message}</span>
+      )}
+    </li>
+  );
+
+  if (loading && lessons === null) {
+    return <PageState kind="loading" title="Đang tải chương trình…" />;
+  }
+
+  if (loadError && lessons === null) {
+    return (
+      <Notice kind="error" action={<Button variant="secondary" onClick={() => void reloadAll()}>Tải lại</Button>}>
+        Chưa tải được chương trình: {loadError}
+      </Notice>
+    );
+  }
+
+  const allLessons = lessons ?? [];
+
+  return (
+    <div className={styles.root}>
+      <AdminV2StatusBanner
+        banner={banner}
+        action={unknownWrite ? (
+          <Button variant="secondary" disabled={busy || loading} onClick={() => void reloadAll()}>Tải lại</Button>
+        ) : undefined}
+      />
+
+      <section className={styles.sellCheck} aria-labelledby="sell-check-heading">
+        <div className={styles.sellCheckHeader}>
+          <h2 id="sell-check-heading" className={styles.sellCheckTitle}>Kiểm trước khi mở bán</h2>
+          <Button variant="secondary" disabled={busy || loading} onClick={() => void reloadAll()}>
+            Tải lại
+          </Button>
+        </div>
+
+        {sellCheckError ? (
+          <Notice
+            kind="error"
+            action={<Button variant="secondary" disabled={busy || loading} onClick={() => void reloadSellCheckOnly()}>Kiểm tra lại</Button>}
+          >
+            {sellCheckError}
+          </Notice>
+        ) : sellCheck ? (
+          sellCheck.blockers.length === 0 && sellCheck.warnings.length === 0 ? (
+            <Notice kind="success" live="none">Đã kiểm xong: chưa thấy vấn đề nào cần lưu ý.</Notice>
+          ) : (
+            <>
+              {sellCheck.blockers.length > 0 ? (
+                <div className={styles.issueGroup}>
+                  <h3 className={styles.issueGroupTitle}>Chặn mở bán</h3>
+                  <ul className={styles.issueList}>
+                    {sellCheck.blockers.map(renderIssue)}
+                  </ul>
+                </div>
+              ) : null}
+              {sellCheck.warnings.length > 0 ? (
+                <div className={styles.issueGroup}>
+                  <h3 className={styles.issueGroupTitle}>Nên xem</h3>
+                  <ul className={styles.issueList}>
+                    {sellCheck.warnings.map(renderIssue)}
+                  </ul>
+                </div>
+              ) : null}
+            </>
+          )
+        ) : (
+          <p className={styles.lessonCode}>Đang kiểm trước khi mở bán…</p>
+        )}
+      </section>
+
+      <div className={styles.summaryRow}>
+        <p className={styles.summaryText}>{summaryLine}</p>
+      </div>
+
+      {allLessons.length === 0 ? (
+        <Notice kind="info" live="none">Khoá chưa có bài học nào.</Notice>
+      ) : (
+        stages.map((stage) => {
+          const unpublishedCount = stage.lessons.filter((l) => !l.is_published).length;
+          return (
+            <section key={stage.stage_no} className={styles.stageCard} aria-label={stageHeading(stage.stage_no, stage.stage_title)}>
+              <div className={styles.stageHeader}>
+                <h2 className={styles.stageTitle}>{stageHeading(stage.stage_no, stage.stage_title)}</h2>
+                <Button
+                  variant="secondary"
+                  disabled={controlsLocked || unpublishedCount === 0}
+                  onClick={() => openPublishStage(stage)}
+                >
+                  Xuất bản cả chương
+                </Button>
+              </div>
+              <div className={styles.tableWrap}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Số</th>
+                      <th scope="col">Tên bài</th>
+                      <th scope="col">Loại</th>
+                      <th scope="col">Trạng thái</th>
+                      <th scope="col">Bài học thử</th>
+                      <th scope="col">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stage.lessons.map((lesson) => (
+                      <tr
+                        key={lesson.id}
+                        id={`lesson-${lesson.id}`}
+                        className={highlightedId === lesson.id ? styles.highlighted : undefined}
+                      >
+                        <td data-label="Số" className={styles.num}>{lesson.lesson_no}</td>
+                        <td data-label="Tên bài">
+                          <span className={styles.lessonTitle}>{lesson.title}</span>
+                          <span className={styles.lessonCode}>{lesson.lesson_code}</span>
+                        </td>
+                        <td data-label="Loại">{lessonKindLabel(lesson)}</td>
+                        <td data-label="Trạng thái">
+                          <span className={`${styles.statusPill} ${lesson.is_published ? styles.statusPublished : styles.statusDraft}`}>
+                            {lesson.is_published ? 'Đã xuất bản' : 'Bản nháp'}
+                          </span>
+                        </td>
+                        <td data-label="Bài học thử">
+                          <label className={styles.previewToggle}>
+                            <input
+                              type="checkbox"
+                              checked={lesson.is_preview}
+                              disabled={!lesson.is_published || controlsLocked}
+                              aria-label={`Bài học thử: ${lesson.title}`}
+                              onChange={(e) => openTogglePreview(lesson, e.target.checked)}
+                            />
+                            <span>{lesson.is_preview ? 'Đang mở thử' : 'Tắt'}</span>
+                          </label>
+                        </td>
+                        <td data-label="Thao tác">
+                          <div className={styles.rowActions}>
+                            <Button
+                              variant="secondary"
+                              disabled={controlsLocked}
+                              onClick={() => openTogglePublish(lesson)}
+                            >
+                              {lesson.is_published ? 'Gỡ xuất bản' : 'Xuất bản'}
+                            </Button>
+                            <Button
+                              variant="text"
+                              href={adminLessonPreviewHref(productId, lesson.id)}
+                            >
+                              Xem trước
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          );
+        })
+      )}
+
+      <AdminV2Dialog
+        open={Boolean(pending)}
+        size="md"
+        busy={busy}
+        title={
+          pending?.kind === 'publish_stage'
+            ? `Xuất bản ${pending.targets.length} bài trong chương?`
+            : pending?.kind === 'publish_one'
+              ? 'Xuất bản 1 bài học?'
+              : pending?.kind === 'unpublish_one'
+                ? 'Gỡ xuất bản bài học?'
+                : pending?.nextPreview
+                  ? 'Bật bài học thử?'
+                  : 'Tắt bài học thử?'
+        }
+        describedBy={`${dialogId}-body`}
+        onClose={() => { if (!busy) setPending(null); }}
+        actions={(
+          <>
+            <Button variant="secondary" disabled={busy} onClick={() => setPending(null)}>Quay lại</Button>
+            <Button disabled={busy || unknownWrite} onClick={() => void executePending()}>
+              {busy ? 'Đang lưu…' : pending?.kind === 'unpublish_one' ? 'Gỡ xuất bản' : 'Xác nhận'}
+            </Button>
+          </>
+        )}
+      >
+        <div id={`${dialogId}-body`}>
+          {pending?.kind === 'publish_stage' ? (
+            <p>
+              Xuất bản <strong>{pending.targets.length} bài</strong> trong &ldquo;{pending.stage.stage_title}&rdquo;. Học viên đang có khoá sẽ thấy ngay.
+            </p>
+          ) : null}
+          {pending?.kind === 'publish_one' ? (
+            <p>
+              Xuất bản <strong>1 bài</strong> (&ldquo;{pending.lesson.title}&rdquo;). Học viên đang có khoá sẽ thấy ngay.
+            </p>
+          ) : null}
+          {pending?.kind === 'unpublish_one' ? (
+            <>
+              <p>Học viên sẽ không mở được bài này. Tiến độ đã học vẫn giữ.</p>
+              {pending.isLastOpenOnline ? (
+                <Notice kind="warning" live="none" className={styles.dialogNote}>
+                  Khoá đang mở đăng ký sẽ không còn bài nào.
+                </Notice>
+              ) : null}
+            </>
+          ) : null}
+          {pending?.kind === 'toggle_preview' ? (
+            <p>
+              {pending.nextPreview
+                ? 'Ai cũng xem được bài này, không cần tài khoản.'
+                : 'Bài học này sẽ không còn mở học thử cho khách chưa có tài khoản.'}
+            </p>
+          ) : null}
+          {confirmError ? (
+            <Notice kind="error" className={styles.dialogNote}>{confirmError}</Notice>
+          ) : null}
+        </div>
+      </AdminV2Dialog>
+    </div>
+  );
+}
