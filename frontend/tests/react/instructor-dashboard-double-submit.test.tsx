@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { InstructorDashboard } from '@/app/(authed-instructor)/instructor/instructor-dashboard';
+import { PENDING_ACTIVATE_CODE_KEY, savePendingActivateCode } from '@/lib/activate-code-model.mjs';
 
 // PC-J114 (PC-J100 step c): `pending` is React state read from the submit
 // handler's closure, so two submits before the next render both passed it and
@@ -285,4 +286,32 @@ it.each(['cohort', 'student'] as const)('%s give: a retry from another tab sends
   expect(first).toMatch(UUID);
   expect(retry).toMatch(UUID);
   expect(retry).not.toBe(first);
+});
+
+it('InstructorDashboard sign-out clears pending activation code (1424)', async () => {
+  const actual = window;
+  const replace = vi.fn();
+  vi.stubGlobal('window', new Proxy(actual, {
+    get(target, key) {
+      if (key === 'location') return { ...target.location, pathname: '/instructor', search: '', replace };
+      return Reflect.get(target, key, target);
+    },
+  }));
+  const signOut = vi.fn(async () => ({ error: null }));
+  Object.defineProperty(window, 'getSupabase', {
+    configurable: true,
+    value: () => ({ auth: { getSession: async () => ({ data: { session: null } }), signOut } }),
+  });
+  savePendingActivateCode('INST-1111-2222', window.sessionStorage);
+  try {
+    render(<InstructorDashboard />);
+    expect(await screen.findByText('Nguyễn An')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
+    expect(window.sessionStorage.getItem(PENDING_ACTIVATE_CODE_KEY)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(window, 'getSupabase');
+    window.sessionStorage.clear();
+  }
 });

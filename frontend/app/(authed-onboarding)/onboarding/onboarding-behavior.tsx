@@ -13,6 +13,7 @@ import {
   onboardingDestination,
   validateOnboardingStep,
 } from '@/lib/onboarding-model.mjs';
+import { clearPendingActivateCode } from '@/lib/activate-code-model.mjs';
 import { clearWritingLocalDrafts } from '@/lib/auth/sign-out-state.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -96,6 +97,7 @@ export function OnboardingHeader() {
       const { error: signOutError } = await client.auth.signOut();
       if (signOutError) throw signOutError;
       clearWritingLocalDrafts();
+      clearPendingActivateCode();
       window.location.replace('/login');
     } catch (caught) {
       setError(messageOf(caught, 'Không thể đăng xuất. Vui lòng thử lại.'));

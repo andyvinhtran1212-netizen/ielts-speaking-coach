@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ActivateBehavior } from '@/app/(public-auth)/activate/activate-behavior';
+import { OnboardingHeader } from '@/app/(authed-onboarding)/onboarding/onboarding-behavior';
 import {
   ACTIVATE_MESSAGES,
   PENDING_ACTIVATE_CODE_KEY,
@@ -250,12 +251,13 @@ describe('ActivateBehavior (1424 / D-1902)', () => {
     expect(screen.queryByRole('definition')).toBeNull();
   });
 
-  it('prevents double-click confirm, refreshes /auth/me, remembers active, and reveals continue link', async () => {
+  it('prevents double-click confirm, sends { access_code }, refreshes /auth/me, remembers active, and reveals continue link', async () => {
     installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
     let meCalls = 0;
     let activateCalls = 0;
+    const sentBodies: Array<{ url: string; body: unknown }> = [];
     const actDeferred = deferred<Response>();
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (String(url).includes('/auth/me')) {
         meCalls += 1;
         return jsonResponse(200, {
@@ -266,10 +268,12 @@ describe('ActivateBehavior (1424 / D-1902)', () => {
         });
       }
       if (String(url).includes('/auth/activate/preview')) {
+        sentBodies.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
         return jsonResponse(200, { ok: true, grants: { kind: 'course', course_label: 'IELTS Core' } });
       }
       if (String(url).includes('/auth/activate')) {
         activateCalls += 1;
+        sentBodies.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
         return actDeferred.promise;
       }
       throw new Error(`unexpected ${url}`);
@@ -289,6 +293,10 @@ describe('ActivateBehavior (1424 / D-1902)', () => {
     expect(cta.getAttribute('href')).toBe('/course');
     expect(meCalls).toBe(2);
     expect(isRememberedActive(window.sessionStorage, 'u-1')).toBe(true);
+    expect(sentBodies).toEqual([
+      { url: 'https://api.test/auth/activate/preview', body: { access_code: 'AAAA-1111-2222' } },
+      { url: 'https://api.test/auth/activate', body: { access_code: 'AAAA-1111-2222' } },
+    ]);
   });
 
   it('reconciles lost confirm reply with ONE preview call (never retries /auth/activate) -> already_used_by_you refreshes /auth/me', async () => {
@@ -403,5 +411,237 @@ describe('ActivateBehavior (1424 / D-1902)', () => {
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(window.sessionStorage.getItem(PENDING_ACTIVATE_CODE_KEY)).toBeNull();
     expect(events).toEqual(['signed-out']);
+  });
+
+  it('handles 503 activation_incomplete and bare 503 via reconcile (never claims unused) and promote_incomplete as consumed', async () => {
+    for (const [label, body] of [
+      ['activation_incomplete', { detail: { error_code: 'activation_incomplete', message: 'unconfirmed' } }],
+      ['empty-503', null],
+    ] as const) {
+      installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+      let previewCalls = 0;
+      let activateCalls = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (String(url).includes('/auth/me')) {
+          return jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: false, onboarding_completed: false });
+        }
+        if (String(url).includes('/auth/activate/preview')) {
+          previewCalls += 1;
+          if (previewCalls === 1) return jsonResponse(200, { ok: true, grants: { course_label: 'C1' } });
+          return jsonResponse(503, { detail: { error_code: 'activation_unavailable' } });
+        }
+        if (String(url).includes('/auth/activate')) {
+          activateCalls += 1;
+          return body === null ? new Response('', { status: 503 }) : jsonResponse(503, body);
+        }
+        throw new Error(`unexpected ${url}`);
+      }));
+
+      render(<ActivateBehavior />);
+      fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'FIVE-0303-1111' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận mở khoá' }));
+
+      const status = await screen.findByRole('status');
+      expect(status.textContent, label).toContain(ACTIVATE_MESSAGES.uncertain);
+      expect(status.textContent, label).not.toContain('CHƯA được sử dụng');
+      expect(activateCalls).toBe(1);
+      expect(previewCalls).toBe(2);
+      cleanup();
+    }
+
+    // promote_incomplete -> consumed with support ref, preview cleared, NO reconcile preview call
+    installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+    let previewCalls = 0;
+    let activateCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: false, onboarding_completed: false });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        previewCalls += 1;
+        return jsonResponse(200, { ok: true, grants: { course_label: 'Teacher' } });
+      }
+      if (String(url).includes('/auth/activate')) {
+        activateCalls += 1;
+        return jsonResponse(503, {
+          detail: {
+            error_code: 'promote_incomplete',
+            ref: 'SUP-42',
+            message: 'Mã đã được kích hoạt nhưng chưa cấp quyền giảng viên.',
+          },
+        });
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'PROM-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận mở khoá' }));
+
+    expect((await screen.findByRole('status')).textContent).toContain('SUP-42');
+    expect(screen.queryByRole('button', { name: 'Xác nhận mở khoá' })).toBeNull();
+    expect(activateCalls).toBe(1);
+    expect(previewCalls).toBe(1);
+  });
+
+  it('clears preview immediately on confirm success and offers profile-refresh retry on /auth/me 503 (never re-shows confirm)', async () => {
+    installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+    let meCalls = 0;
+    let activateCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        meCalls += 1;
+        if (meCalls === 2) return jsonResponse(503, { detail: 'down' });
+        return jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: meCalls >= 3, onboarding_completed: true });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        return jsonResponse(200, { ok: true, grants: { course_label: 'C1' } });
+      }
+      if (String(url).includes('/auth/activate')) {
+        activateCalls += 1;
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'MEER-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận mở khoá' }));
+
+    const retryBtn = await screen.findByRole('button', { name: 'Thử lại làm mới hồ sơ' });
+    expect(screen.queryByRole('button', { name: 'Xác nhận mở khoá' })).toBeNull();
+    fireEvent.click(retryBtn);
+
+    expect((await screen.findByRole('link', { name: 'Vào khoá học' })).getAttribute('href')).toBe('/course');
+    expect(activateCalls).toBe(1);
+    expect(meCalls).toBe(3);
+  });
+
+  it('redirects to login without saving consumed code when /auth/me returns 401 after activation', async () => {
+    installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+    let meCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        meCalls += 1;
+        if (meCalls >= 2) return jsonResponse(401, { detail: 'expired' });
+        return jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: false, onboarding_completed: false });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        return jsonResponse(200, { ok: true, grants: { course_label: 'C1' } });
+      }
+      if (String(url).includes('/auth/activate')) {
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'GONE-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận mở khoá' }));
+
+    await waitFor(() => expect(loc.replace).toHaveBeenCalledWith('/login?next=/activate'));
+    expect(window.sessionStorage.getItem(PENDING_ACTIVATE_CODE_KEY)).toBeNull();
+  });
+
+  it('does not insert hyphens while typing; formats 12-char unhyphenated code only on blur', async () => {
+    installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: false, onboarding_completed: false })));
+
+    render(<ActivateBehavior />);
+    const input = (await screen.findByLabelText('Mã kích hoạt')) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: 'legacycode12345' } });
+    expect(input.value).toBe('LEGACYCODE12345');
+    fireEvent.blur(input);
+    expect(input.value).toBe('LEGACYCODE12345');
+
+    fireEvent.change(input, { target: { value: 'class-2026-abc' } });
+    expect(input.value).toBe('CLASS-2026-ABC');
+    fireEvent.blur(input);
+    expect(input.value).toBe('CLASS-2026-ABC');
+
+    fireEvent.change(input, { target: { value: 'abcd1234ef56' } });
+    expect(input.value).toBe('ABCD1234EF56');
+    fireEvent.blur(input);
+    expect(input.value).toBe('ABCD-1234-EF56');
+  });
+
+  it('uses neutral preview error copy (never "CHƯA được sử dụng") after confirm 200 + /auth/me 503', async () => {
+    installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+    let meCalls = 0;
+    let previewCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        meCalls += 1;
+        if (meCalls === 2) return jsonResponse(503, { detail: 'down' });
+        return jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: false, onboarding_completed: false });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        previewCalls += 1;
+        if (previewCalls === 1) return jsonResponse(200, { ok: true, grants: { course_label: 'C1' } });
+        return jsonResponse(503, { detail: { error_code: 'activation_unavailable', message: 'down' } });
+      }
+      if (String(url).includes('/auth/activate')) {
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'PV53-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận mở khoá' }));
+    await screen.findByRole('button', { name: 'Thử lại làm mới hồ sơ' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(ACTIVATE_MESSAGES.previewUnavailable);
+    expect(alert.textContent).not.toContain('CHƯA được sử dụng');
+  });
+
+  it('uses neutral preview error copy (never "CHƯA được sử dụng") after lost confirm reply + reconcile failure', async () => {
+    installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+    let previewCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: false, onboarding_completed: false });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        previewCalls += 1;
+        if (previewCalls === 1) return jsonResponse(200, { ok: true, grants: { course_label: 'C1' } });
+        throw new TypeError('network down');
+      }
+      if (String(url).includes('/auth/activate')) {
+        throw new TypeError('network lost');
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'PVNW-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận mở khoá' }));
+    await screen.findByText(ACTIVATE_MESSAGES.uncertain);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(ACTIVATE_MESSAGES.previewUnavailable);
+    expect(alert.textContent).not.toContain('CHƯA được sử dụng');
+  });
+
+  it('OnboardingHeader sign-out clears pending activation code', async () => {
+    const { signOut } = installSupabase({ access_token: 'tok-1', user: { email: 'a@test.vn', id: 'u-1' } });
+    savePendingActivateCode('ONBD-1111-2222', window.sessionStorage);
+    render(<OnboardingHeader />);
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }));
+
+    await waitFor(() => expect(loc.replace).toHaveBeenCalledWith('/login'));
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(window.sessionStorage.getItem(PENDING_ACTIVATE_CODE_KEY)).toBeNull();
   });
 });

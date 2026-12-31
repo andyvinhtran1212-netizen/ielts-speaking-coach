@@ -39,6 +39,7 @@ import {
   syncInstructorTabSearch,
 } from '@/lib/instructor-dashboard-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { clearPendingActivateCode } from '@/lib/activate-code-model.mjs';
 import { clearPersistedAuthSession, clearWritingLocalDrafts, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
 
 import { InstructorInactiveState, useInstructorInactiveGuard } from './instructor-inactive';
@@ -571,6 +572,7 @@ export function InstructorDashboard() {
     try { await client?.auth?.signOut?.(); } catch { /* redirect still clears page state */ }
     clearPersistedAuthSession(); // a failed revoke leaves the session persisted
     clearWritingLocalDrafts();
+    clearPendingActivateCode();
     window.location.replace('/');
   };
 
