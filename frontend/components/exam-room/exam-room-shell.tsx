@@ -139,6 +139,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   // ---- one writing tab (FR-017) ----------------------------------------
   const [guardState, setGuardState] = useState<TabGuardState>(tabGuard ? 'pending' : 'unsupported');
   const [handoverRefused, setHandoverRefused] = useState(false);
+  const [otherTabUnsaved, setOtherTabUnsaved] = useState(false);
   const guardRef = useRef<ReturnType<typeof createTabGuard> | null>(null);
   const tabGuardRef = useRef(tabGuard);
   tabGuardRef.current = tabGuard;
@@ -163,11 +164,13 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         if (next === 'read-only' && !reported) { reported = true; trackRef.current('exam_room_other_tab', { surface }); }
       },
       onHandoverRefused: () => setHandoverRefused(true),
+      onOtherTabUnsaved: setOtherTabUnsaved,
       locks: typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null,
       // The guard reads `e.data` only; the DOM MessageEvent type is wider than its port type.
       channelFactory: typeof BroadcastChannel === 'undefined' ? null : (name: string) => new BroadcastChannel(name) as unknown as TabGuardChannel,
       storage: safeLocalStorage(),
     });
+    setOtherTabUnsaved(false);
     guardRef.current = guard;
     guard.start();
     setGuardState(guard.state);
@@ -481,6 +484,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         {guardOn ? (
           <OtherTabNotice
             state={guardState}
+            otherTabUnsaved={otherTabUnsaved}
             strings={strings}
             onTakeover={() => guardRef.current?.requestTakeover()}
             onReload={() => guardRef.current?.reload()}
