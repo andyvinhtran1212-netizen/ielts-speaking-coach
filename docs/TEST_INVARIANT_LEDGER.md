@@ -1973,3 +1973,10 @@ When `reopen_review_after_regrade` fails during post-grade settlement, the job n
 | Previous check (item 647) | Replacement |
 |---|---|
 | `backend/tests/test_instructor_regrade_647.py::test_bg_regrade_reopen_error_is_logged_and_does_not_fail_job`: expected job status `completed` on reopen failure | Same file: expects job status `running` so the sweep retries the reopen cleanly |
+
+## Speaking answer save — 2026-12-27 (item 1169 / D-1527)
+
+| Retired check | Replacement |
+|---|---|
+| `backend/tests/test_grading_failure_is_recorded.py` source text after `_persist_response_with_fallback` | `test_grading_rerecord_clears_stale_final_band.py::test_core_row_fallback_clears_final_bands_when_the_regrade_fails` runs the route |
+| `backend/tests/test_grading_rerecord_clears_stale_final_band.py` source text for a graded re-record | Same file: `test_core_row_fallback_rerecord_without_azure_drops_old_pronunciation` already asserts both `final_*` columns are cleared |

@@ -582,7 +582,7 @@ def _browse_public_parents(content_rows: list[dict]) -> dict[str, dict]:
     for start in range(0, len(parent_ids), 100):
         rows = (
             supabase_admin.table("listening_public_practice_catalog")
-            .select("id,test_type,test_id,metadata")
+            .select("id,test_type,test_id,title,metadata")
             .in_("id", parent_ids[start:start + 100])
             .eq("status", "published")
             .eq("is_public", True)

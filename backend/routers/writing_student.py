@@ -3879,6 +3879,31 @@ class SelfPracticeSubmitReceiptOut(BaseModel):
     quota: SelfPracticeQuotaOut
 
 
+class SelfPracticeUnfinishedDraftOut(BaseModel):
+    session_id: str
+    draft_text: str
+    word_count: int = Field(ge=0)
+    updated_at: Optional[datetime | str] = None
+    reason: Literal["prompt_withdrawn", "access_ended"]
+    prompt_title: Optional[str] = None
+
+
+class SelfPracticeUnfinishedDraftsOut(BaseModel):
+    drafts: list[SelfPracticeUnfinishedDraftOut] = Field(default_factory=list)
+
+
+@router.get("/self-practice/unfinished-drafts", response_model=SelfPracticeUnfinishedDraftsOut)
+async def list_writing_self_practice_unfinished_drafts(
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.list_unfinished_drafts(
+        auth_user, content_window_closed=_content_window_closed
+    )
+
+
 @router.get("/self-practice/eligibility", response_model=SelfPracticeEligibilityOut)
 async def get_writing_self_practice_eligibility(
     response: Response,

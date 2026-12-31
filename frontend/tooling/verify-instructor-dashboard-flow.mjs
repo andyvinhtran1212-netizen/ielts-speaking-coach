@@ -317,6 +317,22 @@ await page.getByText('Đã giao bài cho lớp.', { exact: true }).waitFor();
 check('BL-18: đề chưa ai nhận thì không hỏi xác nhận', dialogs.length === dialogsBeforeFreshGive && await confirmDialog.count() === 0 && previewPosts.length === previewsBeforeFreshGive + 1
   && JSON.stringify(previewPosts.at(-1)?.prompt_ids) === '["p2"]' && assignmentPosts.at(-1)?.body.prompt_ids?.[0] === 'p2', `${dialogs.length - dialogsBeforeFreshGive} dialogs, ${previewPosts.length - previewsBeforeFreshGive} previews`);
 
+// 1187: the pinned error stays on screen and does not cover the field that got the focus.
+const viewportBefore = page.viewportSize();
+await page.setViewportSize({ width: 390, height: 844 });
+await assignmentForm.locator('select[name="prompt_id"]').selectOption('p2');
+await assignmentForm.locator('input[name="deadline"]').fill('0026-12-30T19:00');
+await assignmentForm.locator('input[name="deadline"]').evaluate((input) => window.scrollBy({ top: input.getBoundingClientRect().top - 60, behavior: 'instant' }));
+await assignmentForm.getByRole('button', { name: 'Giao bài', exact: true }).click();
+const pinnedError = page.locator('.ins-sticky-top [role="alert"]');
+await pinnedError.waitFor();
+await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+const pinned = await pinnedError.evaluate((alert) => ({ bottom: alert.getBoundingClientRect().bottom, field: document.activeElement?.getAttribute('name'), top: document.activeElement?.getBoundingClientRect().top ?? 0, height: innerHeight }));
+check('1187: dải lỗi nằm trong khung nhìn và không che ô đang có con trỏ', pinned.field === 'deadline' && pinned.top >= pinned.bottom && pinned.bottom <= pinned.height, JSON.stringify(pinned));
+await pinnedError.getByRole('button', { name: 'Đóng' }).click();
+await assignmentForm.locator('input[name="deadline"]').fill('');
+await page.setViewportSize(viewportBefore);
+
 await page.getByRole('button', { name: 'Chấm bài' }).click();
 // The student cell now also carries the PC-J36 identity line, so count rows by their first cell.
 const queueRows = page.locator('section[aria-labelledby="grade-title"] tbody tr');
