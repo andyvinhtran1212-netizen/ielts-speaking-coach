@@ -950,6 +950,7 @@ def _backfill_run(job_id: str, limit: int) -> None:
     empty columns.  Runs synchronously inside FastAPI's BG worker — no
     asyncio dependencies, all Supabase calls are blocking.
     """
+    from services.rate_limit import PaidAIQuotaRefused
     from services.vocab_enrichment import enrich_vocabulary_batch, VocabEnrichmentError
 
     try:
@@ -981,6 +982,9 @@ def _backfill_run(job_id: str, limit: int) -> None:
         enrichments = enrich_vocabulary_batch(unique_words)
     except VocabEnrichmentError as e:
         logger.error("[backfill %s] all chunks failed: %s", job_id, e)
+        return
+    except PaidAIQuotaRefused:
+        logger.warning("[backfill %s] stopped: AI_KILL_SWITCH is on, no row changed", job_id)
         return
 
     enrich_map = {e["headword"].lower(): e for e in enrichments}
