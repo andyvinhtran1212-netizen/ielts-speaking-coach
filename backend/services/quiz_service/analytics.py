@@ -1273,11 +1273,23 @@ def student_mistakes(user_id: str, skill_area: str | None = None) -> dict:
     # Mastery state per word, so a word already fixed reads as fixed.
     stats: dict[tuple[str, str], dict] = {}
     try:
+        from services import course_result_release as _release_mod
+        stat_banks = {k[0] for k in by_q}
+        # Word stats are per bank, so they also count a test on the same bank whose
+        # rows were left out above. A failed lookup drops the enrichment.
+        gates = _release_mod.learner_bank_gates(
+            user_id,
+            [b for b in stat_banks if (meta.get(b) or {}).get("skill_area") == COURSE_AREA],
+            db=supabase_admin,
+        )
+        stat_banks -= {
+            b for b in stat_banks if any(g.sealed_correctness for g in gates.get(str(b), []))
+        }
         s = (
             supabase_admin.table("quiz_word_stats")
             .select("bank_id, item_key, status, wrong_count, correct_count, is_difficult")
             .eq("user_id", user_id)
-            .in_("bank_id", list({k[0] for k in by_q})).execute()
+            .in_("bank_id", list(stat_banks)).execute()
         ).data or []
         stats = {(r["bank_id"], r["item_key"]): r for r in s}
     except Exception:  # noqa: BLE001 — enrichment only; the mistakes still render
@@ -1524,17 +1536,37 @@ def student_progress(
             for r in (*sessions, *all_sess)
             if r.get("bank_id") and str(r.get("class_assignment_item_id") or "") in sealed_item_ids
         }
+    if not for_staff:
+        # The session reads above are capped, the per-bank counts are not: ask for
+        # the gives on every returned Course bank instead of trusting the sessions.
+        from services import course_result_release as _release_mod
+        try:
+            bank_gates = _release_mod.learner_bank_gates(
+                user_id,
+                [b["bank_id"] for b in banks if b.get("skill_area") in (COURSE_AREA, None)],
+                db=supabase_admin,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[quiz] student progress release gates failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi truy vấn tiến độ. Vui lòng thử lại.") from None
+        sealed_bank_ids |= {
+            bid for bid, gates in bank_gates.items() if any(g.sealed_score for g in gates)
+        }
+    if sealed_item_ids or sealed_bank_ids:
+        def _withheld(row: dict) -> bool:
+            item_id = str(row.get("class_assignment_item_id") or "")
+            # A session tied to no give cannot prove it is not the sealed test.
+            return (item_id in sealed_item_ids if item_id
+                    else str(row.get("bank_id") or "") in sealed_bank_ids)
+
         sessions = [
             {**r, "accuracy": None, "total_correct": None, "words_mastered": None,
              "withheld_until_released": True}
-            if str(r.get("class_assignment_item_id") or "") in sealed_item_ids
-            else r
+            if _withheld(r) else r
             for r in sessions
         ]
         all_sess = [
-            {**r, "accuracy": None}
-            if str(r.get("class_assignment_item_id") or "") in sealed_item_ids
-            else r
+            {**r, "accuracy": None} if _withheld(r) else r
             for r in all_sess
         ]
     # Count only FINALIZED sessions: start_session inserts a row when the quiz page

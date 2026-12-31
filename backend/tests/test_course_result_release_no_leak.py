@@ -67,6 +67,9 @@ def _strip_ident(obj):
     return obj
 
 
+_ROW_CAP = 1000
+
+
 class _FakeQuery:
     def __init__(self, rows, err=None):
         self._rows = list(rows)
@@ -74,6 +77,11 @@ class _FakeQuery:
         self._filters = []
         self._in_filters = []
         self._limit = None
+        self._range = None
+
+    def range(self, start, end):
+        self._range = (start, end)
+        return self
 
     def select(self, *_a, **_kw):
         return self
@@ -103,9 +111,11 @@ class _FakeQuery:
             if any(str(r.get(c)) not in vs for c, vs in self._in_filters):
                 continue
             out.append(dict(r))
+        if self._range is not None:
+            out = out[self._range[0]:self._range[1] + 1]
         if self._limit is not None:
             out = out[:self._limit]
-        return SimpleNamespace(data=out)
+        return SimpleNamespace(data=out[:_ROW_CAP])   # PostgREST cuts silently
 
 
 class _FakeDB:
@@ -114,7 +124,11 @@ class _FakeDB:
         self._errors = errors or {}
 
     def table(self, name):
-        return _FakeQuery(self._tables.get(name, []), self._errors.get(name))
+        rows = self._tables.get(name)
+        if rows is None and name == "students":
+            rows = [{"id": i["student_id"], "user_id": "u1"}
+                    for i in self._tables.get("class_assignment_items", []) if i.get("student_id")]
+        return _FakeQuery(rows or [], self._errors.get(name))
 
 
 def _asg(mode="teacher_release", due_at=FUTURE_DUE, opens_at=None, expected=None, scheduled=None):
@@ -464,15 +478,9 @@ def test_audit_fixes_c1_c2_m1_m3_m4_m5_m6():
     assert dec["score"] is None and dec["passed_at"] is None
     assert dec["state"] == "submitted" and dec["course_action"] == "review"
 
-    # M1: _redact_resume_if_gated fails closed when lookup errors.
+    # M1 (resume refuses when the gate cannot be read): see
+    # test_resume_refuses_when_the_give_cannot_be_read.
     from services.quiz_service import sessions
-    rows = [{"item_key": "k1", "correct_count": 3, "wrong_count": 1, "status": "mastered", "is_difficult": False}]
-    with patch.object(sessions, "_assignment_item_for_review", side_effect=RuntimeError("boom")):
-        redacted = sessions._redact_resume_if_gated("u1", "bank-1", rows)
-    assert redacted[0]["correct_count"] is None
-    assert redacted[0]["wrong_count"] is None
-    assert redacted[0]["status"] is None
-    assert redacted[0]["is_difficult"] is None
 
     # M4: unsubmitted teacher_release item preserves open session progress on F5 (is_correct=None).
     open_item = {**_item("m4-1", passed=False, submitted_at=None), "passed_at": None, "score": None, "mastery": {}}
@@ -665,8 +673,7 @@ def test_commit_b_n_m2_n_m3_n_m4_n_m5():
     raw_rows = [{"item_key": "k1", "correct_count": 4, "wrong_count": 0, "status": "mastered", "is_difficult": False}]
 
     # N-M2: level=1 (score released) still strips word stats in resume and start_session.
-    with patch.object(sessions, "_assignment_item_for_review", return_value=item_lvl1), \
-         patch.object(sessions, "supabase_admin", db_lvl1):
+    with patch.object(sessions, "supabase_admin", db_lvl1):
         out_resume = sessions._redact_resume_if_gated("u1", "bank-1", raw_rows)
     assert out_resume[0]["correct_count"] is None and out_resume[0]["status"] is None
 
@@ -818,8 +825,7 @@ def test_learner_read_paths_release_matrix(
 
     # 3. sessions._redact_resume_if_gated
     ws = [{"item_key": "k1", "correct_count": 4, "wrong_count": 0, "status": "mastered", "is_difficult": False}]
-    with patch.object(sessions, "_assignment_item_for_review", return_value=item), \
-         patch.object(sessions, "supabase_admin", db):
+    with patch.object(sessions, "supabase_admin", db):
         red = sessions._redact_resume_if_gated("u1", "bank-1", ws)
     if expected_corr_sealed:
         assert red[0]["correct_count"] is None and red[0]["status"] is None
@@ -1008,3 +1014,172 @@ def test_student_progress_for_staff_bypass_and_learner_withheld_flag():
     assert admin_detail["recent_sessions"][0]["accuracy"] == 0.9
     assert admin_detail["recent_sessions"][0]["total_correct"] == 18
     assert admin_detail["recent_sessions"][0]["words_mastered"] == 18
+
+
+# ── Bank-keyed reads find the test from the give, not from item lookups or sessions ──
+
+_WORD_STATS = [{
+    "user_id": "u1", "bank_id": "bank-1", "item_key": "k1", "correct_count": 3,
+    "wrong_count": 1, "status": "mastered", "is_difficult": False,
+}]
+
+
+def _bank_db(items, *, releases=(), errors=None, asg=None, **tables):
+    db = _FakeDB({
+        "class_assignments": [asg or _asg("teacher_release", due_at=PAST_DUE)],
+        "class_assignment_items": items,
+        "course_result_releases": list(releases),
+        "quiz_word_stats": _WORD_STATS,
+        "quiz_banks": [{"id": "bank-1", "code": "B1", "title": "T", "skill_area": "course",
+                        "words_count": 20}],
+        **tables,
+    }, errors=errors)
+    db.rpc = lambda _name, _params: SimpleNamespace(execute=lambda: SimpleNamespace(
+        data=[{"bank_id": "bank-1", "mastered": 18, "in_progress": 2}]))
+    return db
+
+
+def _progress(db, **kwargs):
+    from services.quiz_service import analytics
+    seen = []
+    with patch.object(_FakeQuery, "not_", property(
+            lambda self: SimpleNamespace(is_=lambda *_a, **_kw: self)), create=True), \
+         patch.object(analytics, "supabase_admin", db), \
+         patch.object(analytics, "mastered_item_keys",
+                      side_effect=lambda _db, _u, bids: seen.append(list(bids)) or set()):
+        return analytics.student_progress("u1", **kwargs), seen
+
+
+@pytest.mark.parametrize("table", ["class_assignments", "students", "class_assignment_items"])
+def test_resume_refuses_when_the_give_cannot_be_read(table):
+    """Word stats load, the give does not: neither the counts nor blanked rows go out."""
+    from fastapi import HTTPException
+    from services.quiz_service import sessions
+
+    db = _bank_db([_item("r-1")], errors={table: RuntimeError("boom")})
+    with patch.object(sessions, "supabase_admin", db), pytest.raises(HTTPException) as err:
+        sessions.get_resume(user_id="u1", bank_id="bank-1")
+    assert err.value.status_code == 500
+
+
+@pytest.mark.parametrize("asg_patch", [
+    {}, {"status": "archived"}, {"cohort_id": "a-class-the-learner-left"},
+])
+def test_resume_stays_sealed_whatever_happened_to_the_give(asg_patch):
+    from services.quiz_service import sessions
+
+    asg = {**_asg("teacher_release", due_at=PAST_DUE), **asg_patch}
+    with patch.object(sessions, "supabase_admin", _bank_db([_item("r-1")], asg=asg)):
+        row = sessions.get_resume(user_id="u1", bank_id="bank-1")[0]
+    assert row["item_key"] == "k1"
+    assert row["correct_count"] is None and row["wrong_count"] is None and row["status"] is None
+
+
+@pytest.mark.parametrize("case", ["immediate", "released", "someone_else", "not_given"])
+def test_resume_is_untouched_when_nothing_is_withheld(case):
+    from services.quiz_service import sessions
+
+    item = _item("r-1")
+    db = _bank_db(
+        [] if case == "not_given" else [item],
+        asg=_asg("immediate" if case == "immediate" else "teacher_release", due_at=PAST_DUE),
+        releases=[{"item_id": "r-1", "level": "full", "level_rank": 3,
+                   "created_at": "2026-12-24T09:30:00+00:00"}] if case == "released" else [],
+        **({"students": [{"id": "stu-other", "user_id": "u1"}]} if case == "someone_else" else {}),
+    )
+    with patch.object(sessions, "supabase_admin", db):
+        assert sessions.get_resume(user_id="u1", bank_id="bank-1")[0]["correct_count"] == 3
+
+
+def test_resume_works_before_migration_473():
+    from services.quiz_service import sessions
+
+    class _MissingColumn(Exception):
+        code = "42703"
+
+    db = _bank_db([_item("r-1")], errors={
+        "class_assignments": _MissingColumn("column class_assignments.result_release_mode does not exist")})
+    with patch.object(sessions, "supabase_admin", db):
+        assert sessions.get_resume(user_id="u1", bank_id="bank-1")[0]["correct_count"] == 3
+
+
+def _long_history(sealed_item):
+    """1,000 newer sessions fill the first page; the sealed test is the row after them."""
+    base = {"user_id": "u1", "code": "B0", "words_mastered": 1, "total_questions": 10,
+            "total_correct": 5, "duration_sec": 60, "ended_by": "completed",
+            "ended_at": "2026-12-24T09:30:00+00:00"}
+    rows = [{**base, "id": f"s-{n}", "bank_id": "bank-0", "class_assignment_item_id": None,
+             "accuracy": 0.5} for n in range(_ROW_CAP)]
+    return rows + [{**base, "id": "s-sealed", "bank_id": "bank-1", "accuracy": 0.9,
+                    "class_assignment_item_id": sealed_item["id"]}]
+
+
+def test_progress_withholds_a_sealed_bank_whose_session_is_past_the_first_page():
+    item = _item("far-1")
+    db = _bank_db([item], quiz_sessions=_long_history(item))
+    learner, counted = _progress(db)
+    assert all(s["bank_id"] == "bank-0" for s in learner["recent_sessions"])
+    bank = learner["banks"][0]
+    assert bank["mastered"] is None and bank["in_progress"] is None
+    assert bank["withheld_until_released"] is True
+    assert counted == [[]]
+    assert learner["totals"]["avg_accuracy"] == 0.5
+
+    staff, _ = _progress(db, for_staff=True)
+    assert staff["banks"][0]["mastered"] == 18
+
+
+def test_progress_withholds_a_session_tied_to_no_give_on_a_sealed_bank():
+    session = {**_long_history(_item("x"))[-1], "class_assignment_item_id": None}
+    learner, _ = _progress(_bank_db([_item("u-1")], quiz_sessions=[session]))
+    assert learner["recent_sessions"][0]["accuracy"] is None
+    assert learner["totals"]["avg_accuracy"] is None
+
+
+def test_progress_refuses_when_the_give_cannot_be_read():
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as err:
+        _progress(_bank_db([_item("p-1")], errors={"class_assignments": RuntimeError("boom")}))
+    assert err.value.status_code == 500
+
+
+def test_a_course_session_never_starts_without_its_give():
+    """The second read of the give fails: no untied session, so no per-answer feedback."""
+    from fastapi import HTTPException
+    from services.quiz_service import sessions
+
+    with patch.object(sessions, "_bank_meta_or_404",
+                      return_value={"id": "bank-1", "code": "B1", "skill_area": "course"}), \
+         patch.object(sessions, "_assignment_item_for", return_value=None), \
+         patch.object(sessions, "supabase_admin", _bank_db([_item("n-1")], releases=[{
+             "item_id": "n-1", "level": "full", "level_rank": 3,
+             "created_at": "2026-12-24T09:30:00+00:00"}])), \
+         pytest.raises(HTTPException) as err:
+        sessions.start_session(user_id="u1", bank_id="bank-1")
+    assert err.value.status_code == 503
+
+
+def test_mistakes_drop_word_stats_of_a_bank_with_a_sealed_test():
+    """An older open copy stays listed, without the counts the sealed copy also fed."""
+    from services.quiz_service import analytics
+
+    open_copy = {**_asg("immediate", due_at=PAST_DUE), "id": "asg-old"}
+    db = _bank_db(
+        [_item("new-1"), {**_item("old-1"), "assignment_id": "asg-old", "student_id": "stu-new-1"}],
+        quiz_attempts=[{"user_id": "u1", "is_correct": False, "bank_id": "bank-1",
+                        "session_id": "s-old", "item_key": "k1", "qid": "Q1", "answer_given": "1",
+                        "created_at": "2026-12-20T09:00:00+00:00"}],
+        quiz_sessions=[{"id": "s-old", "class_assignment_item_id": "old-1"}],
+        quiz_questions=[{"bank_id": "bank-1", "qid": "Q1", "item_key": "k1", "type": "mcq",
+                         "prompt": "P?", "options": ["A", "B"], "answer": 0}],
+    )
+    db._tables["class_assignments"].append(open_copy)
+
+    def listed():
+        with patch.object(analytics, "supabase_admin", db), \
+             patch.object(analytics, "single_attempt_answers_sealed", return_value=False):
+            return analytics.student_mistakes("u1")["items"][0]
+
+    assert listed()["status"] is None and listed()["wrong_count"] == 0
+    db._tables["class_assignments"][0]["result_release_mode"] = "immediate"
+    assert listed()["status"] == "mastered" and listed()["wrong_count"] == 1

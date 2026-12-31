@@ -223,6 +223,11 @@ def start_session(
     ) if assignment_item_id else _assignment_item_for(bank_id, user_id))
             if bank.get("skill_area") == COURSE_AREA else None)
     first_session_id = None
+    if bank.get("skill_area") == COURSE_AREA and item is None:
+        # The gate above just saw a live give, so "none" here is a failed or raced
+        # read. A session tied to no give would be graded answer by answer, even
+        # for a one-sitting test.
+        raise HTTPException(503, "Chưa tải được bài giao. Vui lòng thử lại.")
     if bank.get("skill_area") == COURSE_AREA:
         # FR-016 maintenance: an assignment the learner already opened (its clock
         # has an opened_at) is a run in progress and keeps working; a first run is new work.
@@ -323,19 +328,21 @@ def _strip_word_stat_rows(rows: list[dict]) -> list[dict]:
 
 
 def _redact_resume_if_gated(user_id: str, bank_id: str, rows: list[dict]) -> list[dict]:
-    """FR-100 (M1): fail closed if gate lookup fails; strip word-stat signals when gated."""
+    """FR-100: strip word-stat signals while any test on this bank is unreleased.
+
+    A failed lookup refuses the read, like the word-stat read above it: blanked
+    rows would look like "no progress" and be saved over the real counts.
+    """
     if not rows:
         return rows
-    try:
-        item = _assignment_item_for_review(bank_id, user_id)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[quiz] resume gate lookup failed bank=%s; failing closed: %s", bank_id, exc)
-        return _strip_word_stat_rows(rows)
-    if not item:
-        return rows
     from services import course_result_release as _release_mod
+    try:
+        gates = _release_mod.learner_bank_gates(user_id, [bank_id], db=supabase_admin)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[quiz] resume gate lookup failed bank=%s: %s", bank_id, exc, exc_info=True)
+        raise HTTPException(500, "Lỗi đọc tiến độ. Vui lòng thử lại.") from None
     # N-M2: gate word-stat signals on sealed_correctness (level < 2), not sealed_score.
-    if _release_mod.result_gate(item.get("id"), user_id=user_id, item=item, db=supabase_admin).sealed_correctness:
+    if any(g.sealed_correctness for g in gates.get(str(bank_id), [])):
         return _strip_word_stat_rows(rows)
     return rows
 

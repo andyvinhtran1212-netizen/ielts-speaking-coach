@@ -599,6 +599,65 @@ def batch_result_gates(
     return out
 
 
+def learner_bank_gates(
+    user_id: str, bank_ids: Iterable[str], *, db: Any = None,
+) -> dict[str, list[ResultGate]]:
+    """Release gates of every teacher_release test this learner was given on these banks.
+
+    For reads that are keyed by bank (word stats, per-bank progress) and so cannot
+    name an item. Found from the gives themselves, not from the learner's sessions
+    (a capped session list can miss one) and not from ``_assignment_item_for``
+    (whose ``None`` also means "could not read", "left the class" or "closed").
+
+    Raises when a read fails: the caller must refuse, never show the numbers.
+    """
+    client = db if db is not None else supabase_admin
+    ids = sorted({str(b) for b in bank_ids if b})
+    if not ids or _schema_marked_missing(client):
+        return {}
+    from services.supabase_paging import fetch_all
+    try:
+        bank_of: dict[str, str] = {}
+        for chunk in _chunks(ids):
+            for row in fetch_all(lambda c=chunk: (
+                client.table("class_assignments")
+                .select("id, content_id")
+                .eq("result_release_mode", RELEASE_MODE_TEACHER)
+                .in_("content_id", c)
+                .order("id")
+            ), label="course_release.bank_gives"):
+                bank_of[str(row["id"])] = str(row.get("content_id"))
+    except Exception as exc:  # noqa: BLE001
+        if is_missing_schema_error(exc):
+            logger.warning("[course-release] migration 473 not applied yet; bank gate disabled: %s", exc)
+            _mark_schema_missing(client)
+            return {}
+        raise
+    if not bank_of:
+        return {}
+    student_ids = [
+        str(r["id"]) for r in (
+            client.table("students").select("id").eq("user_id", user_id).execute().data
+        ) or []
+    ]
+    if not student_ids:
+        return {}
+    bank_of_item: dict[str, str] = {}
+    for chunk in _chunks(sorted(bank_of)):
+        for row in fetch_all(lambda c=chunk: (
+            client.table("class_assignment_items")
+            .select("id, assignment_id")
+            .in_("assignment_id", c)
+            .in_("student_id", student_ids)
+            .order("id")
+        ), label="course_release.bank_items"):
+            bank_of_item[str(row["id"])] = bank_of[str(row["assignment_id"])]
+    out: dict[str, list[ResultGate]] = {}
+    for item_id, gate in batch_result_gates(bank_of_item, db=client).items():
+        out.setdefault(bank_of_item[item_id], []).append(gate)
+    return out
+
+
 def strip_attempt_for_gate(attempt: dict[str, Any]) -> dict[str, Any]:
     """Remove score/pass/action fields from a single attempt dict (FR-084/FR-093)."""
     return {k: v for k, v in attempt.items() if k not in SEALED_ATTEMPT_DROP_KEYS}
