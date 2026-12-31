@@ -891,6 +891,13 @@ def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | 
         row.update(product_grant)
     res, code = insert_one_with_unique_code(lambda: supabase_admin.table("access_codes"), row)
     new_code = (res.data or [{**row, "code": code}])[0]
+    # 1435 / D-1915: if a lost-reply re-read returns another recipient's code
+    # for this derived id, refuse before assigning or triggering orphan cleanup.
+    if code_id and "used_by" in new_code and str(new_code["used_by"] or "") != str(user_id):
+        raise _replay_conflict(
+            new_code.get("code"),
+            "Yêu cầu gửi lại không khớp người nhận của mã đã cấp.",
+        )
     def _assign() -> None:
         if code_id:
             _ensure_assignment_for_replay(new_code["id"], user_id, admin_id, reason, new_code.get("code"))
@@ -1295,6 +1302,8 @@ async def generate_and_assign_code(
                 product_grant=product_grant,
                 code_id=derived_id,
             ))
+        except HTTPException:
+            raise
         except Exception as exc:
             if derived_id and is_id_collision(exc):
                 existing = await asyncio.to_thread(_find_code_by_id, derived_id)
