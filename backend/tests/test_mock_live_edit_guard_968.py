@@ -64,6 +64,7 @@ class _FakeDb:
         self.sittings = list(sittings)
         self.fail_count = fail_count
         self.count_queries = 0
+        self.after_page = None
         self.updates = 0
         self.rpc_calls: list[str] = []
 
@@ -74,7 +75,8 @@ class _FakeDb:
             def __init__(self):
                 self._op = "select"
                 self._payload = None
-                self._neqs: list[tuple[str, object]] = []
+                self._ordered = False
+                self._range = None
 
             def select(self, *_a, **_kw):
                 self._op = "select"
@@ -88,8 +90,12 @@ class _FakeDb:
             def eq(self, *_a, **_kw):
                 return self
 
-            def neq(self, col, val):
-                self._neqs.append((col, val))
+            def order(self, col, **_kw):
+                self._ordered = col == "id"
+                return self
+
+            def range(self, start, end):
+                self._range = (start, end)
                 return self
 
             def limit(self, *_a):
@@ -101,9 +107,13 @@ class _FakeDb:
                     if db.fail_count:
                         raise RuntimeError("DB timeout")
                     rows = list(db.sittings)
-                    for col, val in self._neqs:
-                        rows = [r for r in rows if r.get(col) is not None and r.get(col) != val]
-                    return SimpleNamespace(data=rows)
+                    if self._range is not None:
+                        assert self._ordered, "pages need a stable order"
+                        rows = rows[self._range[0]:self._range[1] + 1]
+                    page = rows[:1000]  # PostgREST's silent row cap
+                    if db.after_page is not None:
+                        db.after_page(db)
+                    return SimpleNamespace(data=page)
                 if name == "mock_exams" and self._op == "update":
                     db.updates += 1
                     db.exam.update(self._payload)
@@ -149,6 +159,32 @@ def test_level_b_live_in_progress_always_blocks_even_when_done(monkeypatch: pyte
     assert db.updates == 0
     assert db.exam["status"] == "published"
     assert db.exam["title"] == "Mock 968"
+
+
+@pytest.mark.parametrize("change", [{"status": "archived"}, {"reading_test_id": R_ID_2}])
+@pytest.mark.parametrize("void_first", [False, True])
+def test_live_sitting_past_the_first_thousand_still_blocks(monkeypatch, change, void_first) -> None:
+    waiting = [{"status": "registered", "assigned_skills": None} for _ in range(1000)]
+    db = _FakeDb(
+        _base_exam(active_section="done"),
+        waiting + [{"status": "lrw_in_progress", "assigned_skills": None}],
+    )
+    if void_first:  # a colleague voids one sitting while the pages are read
+        db.after_page = lambda d: d.sittings[0].update(status="void")
+    _patch_service(monkeypatch, db)
+    with pytest.raises(svc.SittingConflictError):
+        svc.admin_update_exam(EXAM_ID, change)
+    assert db.count_queries == 2
+    assert db.updates == 0
+
+
+def test_a_thousand_waiting_sittings_do_not_block(monkeypatch) -> None:
+    db = _FakeDb(
+        _base_exam(active_section="not_started"),
+        [{"status": "registered", "assigned_skills": None} for _ in range(1000)],
+    )
+    _patch_service(monkeypatch, db)
+    assert svc.admin_update_exam(EXAM_ID, {"status": "archived"})["status"] == "archived"
 
 
 def test_registered_blocks_when_in_reading_but_allowed_before_start(monkeypatch: pytest.MonkeyPatch) -> None:

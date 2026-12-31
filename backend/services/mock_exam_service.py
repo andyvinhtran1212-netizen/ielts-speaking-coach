@@ -4475,13 +4475,17 @@ def _guard_live_exam_edit(exam_id: str, current: dict, upd: dict) -> None:
         return
 
     try:
-        rows = (
-            supabase_admin.table("mock_exam_sittings")
-            .select("status, assigned_skills")
-            .eq("mock_exam_id", str(exam_id))
-            .neq("status", "void")
-            .execute()
-        ).data or []
+        # Void rows are dropped here, not in the query: a sitting voided between
+        # two pages would shift the next one and could hide a live learner.
+        rows = [
+            r for r in _paged(
+                lambda: supabase_admin.table("mock_exam_sittings")
+                .select("status, assigned_skills")
+                .eq("mock_exam_id", str(exam_id))
+                .order("id")
+            )
+            if r.get("status") != "void"
+        ]
     except Exception as exc:  # noqa: BLE001
         logger.exception("[mock-exam] live edit sitting count failed exam=%s", exam_id)
         raise LiveEditCheckUnavailableError(
