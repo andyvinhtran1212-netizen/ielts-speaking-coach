@@ -50,6 +50,10 @@ from services.class_assignment_service import (
     TaskMismatchError,
     validate_class_item_for_test,
 )
+from services.homework_done_read import (
+    HomeworkDoneReadResponse,
+    read_homework_done,
+)
 from services import cambridge_access_gate
 from services.class_archive_service import require_class_attempt_accepts_work
 from services.name_search import fetch_ordered_rows_for_user_batches, matching_ids
@@ -470,6 +474,29 @@ async def get_in_progress_listening_attempt(
         sitting_id,
         class_item,
         standalone,
+    )
+
+
+@user_router.get(
+    "/tests/{test_id}/attempts/homework-done",
+    response_model=HomeworkDoneReadResponse,
+)
+async def get_listening_homework_done(
+    test_id: uuid.UUID,
+    response: Response,
+    class_item: uuid.UUID = Query(...),
+    authorization: str | None = Header(default=None),
+):
+    """HOMEWORK-ROOM-DONE-1: caller's latest submitted attempt for this homework item (no score)."""
+    response.headers["Cache-Control"] = "private, no-store"
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        read_homework_done,
+        supabase_admin,
+        skill="listening",
+        user_id=user["id"],
+        test_id=str(test_id),
+        class_item_id=str(class_item),
     )
 
 
