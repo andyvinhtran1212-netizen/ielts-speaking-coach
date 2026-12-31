@@ -20,6 +20,7 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.replace_teacher_resource_file(uuid, text, text, text, bigint, text, uuid);
 DROP TABLE public.teacher_resource_opens;
 DROP TABLE public.teacher_resource_access;
 DROP TABLE public.teacher_resource_files;

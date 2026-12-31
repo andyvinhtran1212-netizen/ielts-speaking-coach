@@ -178,6 +178,8 @@ _STAFF_ACTOR = _many(
     reading_passages.created_by reading_tests.created_by
     reading_tests.web_explanations_released_by speaking_lesson_sets.created_by
     student_cohort_memberships.added_by students.archived_by students.created_by
+    teacher_resources.created_by teacher_resource_files.uploaded_by
+    teacher_resource_access.granted_by teacher_resource_access.revoked_by
     students.instructor_id user_feedback.resolved_by vocab_context_lookup_terms.created_by
     vocab_curated_cohort_events.changed_by vocab_learning_units.created_by
     vocab_pathways.created_by vocab_speaking_signal_maps.created_by

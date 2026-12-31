@@ -42,7 +42,7 @@ band 501+ of the commercialization register); 381 and 382 are reserved for FU-22
 (383, 384, 385, 387, 388, 389 and 502 present; 386 abandoned; Andy,
 2026-11-20, `specs/0055-course-access-credits-enrollment/approval-decision.md`),
 504 is reserved for #2600 and 505 for COURSEACCESS-0055 G04-T10b,
-546 is TEACHERKIT-0110 (teacher resource library; number provisional, 545 is reserved for the private-content bucket),
+546 is TEACHERKIT-0111 (teacher resource library; mục 1441 · D-1930; 545 is reserved for the private-content bucket),
 so the next new migration is `547`. The free numbers below 501 (bands 401–499
 and 500) are assigned only by the Leader from the commercialization register;
 the PR that takes one adds its row.

@@ -1,7 +1,9 @@
--- TEACHERKIT-0110. Teacher resource library: four tables and a private bucket.
+-- TEACHERKIT-0111. Teacher resource library: four tables and a private bucket.
 -- No apply on merge: pending_feature teacher_resources. Staging first under the
 -- advisory lock after Andy's typed approval; production needs its own approval.
 --
+-- Staff columns (created_by, uploaded_by, granted_by, revoked_by) are history
+-- only: ON DELETE SET NULL, and no CHECK depends on them.
 -- All tables are RLS-enabled with no client policy and no client grant: every
 -- read and write goes through FastAPI as service_role. View access is its own
 -- table, never users.role (the instructor role can mint learner codes).
@@ -30,6 +32,7 @@ CREATE TABLE IF NOT EXISTS public.teacher_resources (
     internal_note  text CONSTRAINT teacher_resources_internal_note CHECK (char_length(internal_note) <= 2000),
     published      boolean NOT NULL DEFAULT false,
     published_at   timestamptz,
+    created_by     uuid REFERENCES public.users(id) ON DELETE SET NULL,
     created_at     timestamptz NOT NULL DEFAULT now(),
     updated_at     timestamptz NOT NULL DEFAULT now(),
     -- coalesce: a CHECK that evaluates to NULL passes.
@@ -45,8 +48,8 @@ CREATE TABLE IF NOT EXISTS public.teacher_resources (
 CREATE INDEX IF NOT EXISTS ix_teacher_resources_listing
     ON public.teacher_resources (published, skill, published_at DESC);
 
--- One row per file slot: replacing a file is one upsert, so a published
--- package never has a moment without the file.
+-- One row per file slot, switched only by replace_teacher_resource_file below,
+-- so a published package never has a moment without the file.
 CREATE TABLE IF NOT EXISTS public.teacher_resource_files (
     resource_id  uuid NOT NULL REFERENCES public.teacher_resources(id) ON DELETE CASCADE,
     kind         text NOT NULL CONSTRAINT teacher_resource_files_kind
@@ -57,6 +60,7 @@ CREATE TABLE IF NOT EXISTS public.teacher_resource_files (
     size_bytes   bigint NOT NULL CONSTRAINT teacher_resource_files_size
                  CHECK (size_bytes BETWEEN 1 AND 52428800),
     sha256       text NOT NULL CONSTRAINT teacher_resource_files_sha CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    uploaded_by  uuid REFERENCES public.users(id) ON DELETE SET NULL,
     uploaded_at  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (resource_id, kind)
 );
@@ -68,8 +72,10 @@ CREATE TABLE IF NOT EXISTS public.teacher_resource_access (
     source      text NOT NULL CONSTRAINT teacher_resource_access_source
                 CHECK (source IN ('manual', 'rental')),
     expires_at  timestamptz,
-    revoked_at  timestamptz,
+    granted_by  uuid REFERENCES public.users(id) ON DELETE SET NULL,
     granted_at  timestamptz NOT NULL DEFAULT now(),
+    revoked_by  uuid REFERENCES public.users(id) ON DELETE SET NULL,
+    revoked_at  timestamptz,
     PRIMARY KEY (user_id, source)
 );
 
@@ -104,6 +110,39 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.teacher_resources, public.teacher
     TO service_role;
 REVOKE ALL ON SEQUENCE public.teacher_resource_opens_id_seq FROM PUBLIC, anon, authenticated;
 GRANT USAGE ON SEQUENCE public.teacher_resource_opens_id_seq TO service_role;
+
+-- Switches one file slot and returns the object it replaced (NULL for a first
+-- upload). The package row lock makes two replaces of one package run one after
+-- the other, so each caller gets, and deletes, a different object.
+CREATE OR REPLACE FUNCTION public.replace_teacher_resource_file(
+    p_resource_id uuid, p_kind text, p_object_path text, p_filename text,
+    p_size_bytes bigint, p_sha256 text, p_uploaded_by uuid
+) RETURNS text
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    replaced text;
+BEGIN
+    PERFORM 1 FROM public.teacher_resources WHERE id = p_resource_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'teacher_resource_not_found';
+    END IF;
+    SELECT object_path INTO replaced FROM public.teacher_resource_files
+     WHERE resource_id = p_resource_id AND kind = p_kind;
+    INSERT INTO public.teacher_resource_files AS f
+        (resource_id, kind, object_path, filename, size_bytes, sha256, uploaded_by, uploaded_at)
+    VALUES (p_resource_id, p_kind, p_object_path, p_filename, p_size_bytes, p_sha256, p_uploaded_by, now())
+    ON CONFLICT (resource_id, kind) DO UPDATE
+        SET object_path = EXCLUDED.object_path, filename = EXCLUDED.filename,
+            size_bytes = EXCLUDED.size_bytes, sha256 = EXCLUDED.sha256,
+            uploaded_by = EXCLUDED.uploaded_by, uploaded_at = EXCLUDED.uploaded_at;
+    RETURN replaced;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.replace_teacher_resource_file(uuid, text, text, text, bigint, text, uuid)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.replace_teacher_resource_file(uuid, text, text, text, bigint, text, uuid)
+    TO service_role;
 
 -- 50 MiB is the PPTX cap; the 20 MiB PDF cap is in services/storage_limits.py.
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -155,6 +194,11 @@ BEGIN
         END LOOP;
     END LOOP;
 
+    IF has_function_privilege('anon', 'public.replace_teacher_resource_file(uuid, text, text, text, bigint, text, uuid)', 'EXECUTE')
+       OR has_function_privilege('authenticated', 'public.replace_teacher_resource_file(uuid, text, text, text, bigint, text, uuid)', 'EXECUTE')
+       OR NOT has_function_privilege('service_role', 'public.replace_teacher_resource_file(uuid, text, text, text, bigint, text, uuid)', 'EXECUTE') THEN
+        RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = '546 replace_teacher_resource_file grants are incorrect';
+    END IF;
     IF NOT EXISTS (
         SELECT 1 FROM storage.buckets
          WHERE id = 'teacher-resources' AND public = false
