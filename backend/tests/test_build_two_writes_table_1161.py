@@ -247,3 +247,33 @@ def test_a_query_kept_in_a_variable_or_a_table_from_a_lookup_counts_as_a_write(t
         "held": {"drafts"}, "looked_up": {"a_attempts", "b_attempts"}, "only_reads": set()}
     assert found["held"].write_keys["drafts"] == {"user_id"}
     assert "drafts" in found["only_reads"].reads
+
+
+def test_a_quoted_sql_body_does_not_borrow_the_block_after_it(tmp_path):
+    bt = _load_builder()
+    (tmp_path / "001_a.sql").write_text(
+        """
+CREATE TABLE note_rows (id int);
+CREATE FUNCTION fn_ready() RETURNS boolean LANGUAGE sql AS 'SELECT true';
+CREATE FUNCTION fn_quoted() RETURNS void LANGUAGE sql AS 'DELETE FROM note_rows';
+DO $$ BEGIN UPDATE note_rows SET id = 1; END $$;
+""",
+        encoding="utf-8",
+    )
+    assert bt.build_rpc_table_map_from_migrations(tmp_path) == {"fn_ready": set(), "fn_quoted": {"note_rows"}}
+
+
+def test_a_dispatch_table_leads_to_the_functions_it_names(tmp_path):
+    bt = _load_builder()
+    routers = tmp_path / "routers"
+    routers.mkdir()
+    (routers / "__init__.py").write_text("", encoding="utf-8")
+    (routers / "sample_router.py").write_text(
+        "def _save(db):\n    db.table('note_rows').insert({}).execute()\n"
+        "HANDLERS = {'save': _save}\n"
+        "def run(db, kind):\n    return HANDLERS[kind](db)\n", encoding="utf-8")
+    analyzer = bt.ImportGraphAnalyzer(tmp_path, rpc_table_map={})
+    route = bt.RouteInfo(method="POST", path="/run", module="routers.sample_router",
+                         endpoint_name="run", source_file="routers/sample_router.py")
+    analyzer.resolve_route(route)
+    assert route.all_writes == {"note_rows"}

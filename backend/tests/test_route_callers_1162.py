@@ -275,3 +275,62 @@ def test_the_method_comes_from_the_whole_request_call(tmp_path, source, methods)
     exact, first = rc._build_route_indexes(routes)
     static_hits, dynamic_hits = rc._scan_files_for_routes(tmp_path, [caller], routes, exact, first)
     assert {method for method, _ in {**static_hits, **dynamic_hits}} == methods
+
+
+def _item_routes(rc, methods=tuple(sorted(_ALL_METHODS))):
+    path = "/__selftest__/items/{item_id}"
+    regex, static_cnt, param_cnt, segs = rc._compile_route_pattern(path)
+    return [rc.RouteInfo(
+        method=method, path=path, endpoint_module="selftest", endpoint_name="stub",
+        endpoint_file="", endpoint_line=0, include_in_schema=True, docstring="",
+        regex=regex, static_segments=static_cnt, param_count=param_cnt, segments=segs,
+    ) for method in methods]
+
+
+@pytest.mark.parametrize("source, methods", [
+    ('client.patch(f"/__selftest__/items/{item}", json={})', {"PATCH"}),
+    ('client.request(\n    "DELETE",\n    BASE + "/items/" + item,\n)', {"DELETE"}),
+    ('call(f"{HOST}/__selftest__/items/%s" % item, method="PUT" if new else "POST")', {"PUT", "POST"}),
+    ('CASES = [("GET PATCH", "/__selftest__/items/{}".format(1))]', {"GET", "PATCH"}),
+    ('urlopen(f"{HOST}/__selftest__/items/{item}")', {"GET"}),
+    ('request(f"/__selftest__/items/{item}", method=verb)', _ALL_METHODS),
+    ('store.get(key, lambda: load(f"/__selftest__/items/{item}"))', _ALL_METHODS),
+    ('def read():\n    """GET \'/__selftest__/items/1\' is documented here."""\n    return 1  # "/__selftest__/items/1"', set()),
+])
+def test_python_callers_are_read_from_the_syntax_tree(tmp_path, source, methods):
+    rc = _load_tool()
+    routes = _item_routes(rc)
+    caller = tmp_path / "caller.py"
+    caller.write_text(f'BASE = "/__selftest__"\n{source}\n', encoding="utf-8")
+    exact, first = rc._build_route_indexes(routes)
+    static_hits, dynamic_hits = rc._scan_files_for_routes(tmp_path, [caller], routes, exact, first)
+    assert {method for method, _ in {**static_hits, **dynamic_hits}} == methods
+
+
+def test_a_route_decorator_is_not_a_caller_of_its_own_route(tmp_path):
+    rc = _load_tool()
+    routes = _item_routes(rc, ("GET",))
+    source = tmp_path / "router.py"
+    source.write_text(
+        'router = APIRouter(prefix="/__selftest__/items/1")\n'
+        '@router.get(\n    "/__selftest__/items/{item_id}",\n)\n'
+        "async def read(item_id):\n    return item_id\n", encoding="utf-8")
+    exact, first = rc._build_route_indexes(routes)
+    found = rc._scan_files_for_routes(tmp_path, [source], routes, exact, first, skip_own_route_def=True)
+    assert found == ({}, {})
+
+
+def test_a_hand_note_gives_way_to_a_call_and_an_unread_method_is_reported(tmp_path):
+    rc = _load_tool()
+    page = tmp_path / "frontend/app/page.tsx"
+    page.parent.mkdir(parents=True)
+    page.write_text(
+        "const url = `/__selftest__/items/${id}`;\nawait api.post(\n  `/__selftest__/items/${id}`,\n);\n", encoding="utf-8")
+    nobody = {f"{method} /__selftest__/items/{{item_id}}": {"label": rc.LABEL_UNUSED, "note": "read by hand"}
+              for method in ("POST", "PUT")}
+    rows, _ = rc._classify_all(tmp_path, _item_routes(rc, ("GET", "POST", "PUT")), overrides=nobody)
+    assert {row["method"]: (row["label"], row["note"]) for row in rows} == {
+        "GET": (rc.LABEL_ACTIVE, rc.NOTE_METHOD_UNREAD),  # only the variable names it
+        "POST": (rc.LABEL_ACTIVE, ""),  # the note is outdated
+        "PUT": (rc.LABEL_UNUSED, "read by hand"),
+    }

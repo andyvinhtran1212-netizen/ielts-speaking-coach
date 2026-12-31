@@ -10,17 +10,22 @@ pointing into it), and emits a deterministic Markdown table (+ optional JSON).
 Zero permission/authorization commentary is emitted into the output table.
 
 A frontend path takes its HTTP method from the whole request call it is written in, over any number of lines.
-Known limits, left out on purpose because they need a type checker; each one can only keep a route listed as called:
+Python files are read with ``ast``: string expressions only, never comments or docstrings.
+Known limits, left out on purpose because they need a type checker. Each one can only keep a route listed as called,
+and the row then says that the method could not be read:
 - a path kept in a variable or returned by a helper (``const url = '/x'; fetch(url, {method: 'POST'})``) counts for
   every method of that path;
 - so does a request whose method or options come from a variable or a spread;
-- a page address, type name or comment that spells the same path as an API route counts as a caller.
-``route_callers_overrides.json`` records the routes a person has read by hand.
+- a page address, a type name, a comment in a frontend file, or a string in a log call that spells the same path as an
+  API route counts as a caller.
+``route_callers_overrides.json`` records the routes a person has read by hand; "nobody calls it" there gives way to a
+call that names the method.
 """
 from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import inspect
 import json
 import os
@@ -38,6 +43,7 @@ LABEL_SCRIPT_CI = "Chỉ script hoặc CI"
 LABEL_EXTERNAL = "Bên ngoài gọi"
 LABEL_DYNAMIC = "Ghép động, cần người đọc"
 LABEL_UNUSED = "Không thấy ai gọi"
+NOTE_METHOD_UNREAD = "chưa đọc được phương thức tại nơi gọi"
 
 # Known external callbacks / probes (matched by path prefix or exact path).
 _EXTERNAL_EXACT = {
@@ -70,7 +76,6 @@ _OUTSIDE_REPO_RE = re.compile(
 )
 
 # Regexes to extract URL-like literals and template strings from JS/TS/Py/YAML.
-_STR_LITERAL_RE = re.compile(r"""(?:"([^"\n\\]*(?:\\.[^"\n\\]*)*)"|'([^'\n\\]*(?:\\.[^'\n\\]*)*)'|`([^`\\]*(?:\\.[^`\\]*)*)`)""")
 _TEMPLATE_EXPR_RE = re.compile(r"\$\{[^}]*\}")
 _PY_FSTRING_EXPR_RE = re.compile(r"\{[^{}]*\}")
 _ROUTE_PARAM_RE = re.compile(r"\{[^/}]+\}")
@@ -424,16 +429,8 @@ def _fold_concat_expressions(raw_line: str) -> list[str]:
     return results
 
 
-def _collect_file_consts(lines: list[str], *, is_python: bool = False) -> dict[str, str]:
+def _collect_file_consts(lines: list[str]) -> dict[str, str]:
     consts: dict[str, str] = {}
-    if is_python:
-        pat = re.compile(r"""^\s*([A-Z_][A-Z0-9_]*)\s*=\s*['"](/[^'"\n]+)['"]""")
-        for line in lines:
-            m = pat.match(line)
-            if m:
-                consts[m.group(1)] = _normalize_path(m.group(2))
-        return consts
-
     # JS/TS: capture const/let/var path assignments (including template literals with ${...})
     # AND simple arrow helpers `const fn = (...) => '/path/...'`
     lit_pat = re.compile(
@@ -968,6 +965,7 @@ def _js_read_call(text: str, m: re.Match) -> _JsCall | None:
     return call
 
 
+@functools.lru_cache(maxsize=None)
 def _js_calls(text: str) -> list[_JsCall]:
     found = []
     for m in _JS_CALL_RE.finditer(text):
@@ -1018,6 +1016,127 @@ _NON_CALLER_BACKEND_FILES = frozenset({
 })
 
 
+_PY_VERBS = {"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DELETE"}
+_PY_METHOD_NAMES = frozenset(_PY_VERBS.values())
+
+
+def _py_text(node: ast.AST, consts: dict[str, str]) -> str | None:
+    """The text of a string expression, with ``{param}`` for every part known only at run time."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.JoinedStr):
+        out = ""
+        for part in node.values:
+            if isinstance(part, ast.Constant):
+                out += str(part.value)
+            else:
+                name = part.value.id if isinstance(part.value, ast.Name) else ""
+                out += consts.get(name, "{param}")
+        return out
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        sides = [_py_text(side, consts) for side in (node.left, node.right)]
+        if sides == [None, None]:
+            return None
+        names = [side.id if isinstance(side, ast.Name) else "" for side in (node.left, node.right)]
+        return "".join(consts.get(name, "{param}") if text is None else text for text, name in zip(sides, names))
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        left = _py_text(node.left, consts)
+        return None if left is None else re.sub(r"%\(\w+\)[sd]|%[sd]", "{param}", left)
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format"
+            and isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str)):
+        return re.sub(r"\{[^{}]*\}", "{param}", node.func.value.value)
+    return None
+
+
+def _py_named_methods(node: ast.AST | None) -> set[str]:
+    if isinstance(node, ast.Constant):
+        words = set(node.value.split()) if isinstance(node.value, str) else set()  # "POST", "GET PATCH"
+        return words if words <= _PY_METHOD_NAMES else set()
+    if isinstance(node, ast.IfExp):
+        sides = [_py_named_methods(node.body), _py_named_methods(node.orelse)]
+        return sides[0] | sides[1] if all(sides) else set()
+    return set()
+
+
+def _py_call_methods(call: ast.Call) -> set[str] | None:
+    """HTTP methods a call names; an empty set when it leaves the method open, None when it is no request."""
+    name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+    keywords = {k.arg: k.value for k in call.keywords}
+    if "method" in keywords or None in keywords:
+        return _py_named_methods(keywords.get("method"))
+    if isinstance(call.func, ast.Attribute) and name in _PY_VERBS:
+        return {_PY_VERBS[name]}
+    for arg in call.args:
+        if _py_named_methods(arg):
+            return _py_named_methods(arg)
+    if name in ("urlopen", "Request"):  # urllib: POST when a body is given
+        return {"POST"} if "data" in keywords or len(call.args) > 1 else {"GET"}
+    return None
+
+
+def _py_path_strings(text: str, *, skip_route_defs: bool) -> list[tuple[int, str, set[str]]]:
+    """``(line, text, methods)`` for every string expression of a Python file, docstrings and comments left out."""
+    tree = ast.parse(text)
+    consts = {
+        target.id: node.value.value
+        for node in ast.walk(tree) if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str) and node.value.value.startswith("/")
+        for target in node.targets if isinstance(target, ast.Name)
+    }
+    found: list[tuple[int, str, set[str]]] = []
+
+    def _visit(node: ast.AST, methods: set[str]) -> None:
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            return  # a docstring
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            methods = set()
+            if skip_route_defs and not isinstance(node, ast.Lambda):
+                for child in ast.iter_child_nodes(node):
+                    if child not in node.decorator_list:
+                        _visit(child, methods)
+                return
+        value = _py_text(node, consts)
+        if value is not None:
+            found.append((node.lineno, value, methods))
+            for child in ast.walk(node):  # a path can sit inside an f-string: f"{api('/x')}"
+                if isinstance(child, ast.Call) and _py_text(child, consts) is None:
+                    _visit(child, methods)
+            return
+        if isinstance(node, ast.Call):
+            if skip_route_defs and getattr(node.func, "id", "") == "APIRouter":
+                return
+            named = _py_call_methods(node)
+            methods = methods if named is None else named
+        elif isinstance(node, (ast.Tuple, ast.List)):
+            named = set().union(*[_py_named_methods(item) for item in node.elts]) if node.elts else set()
+            methods = named or methods  # ("GET", "/x")
+        for child in ast.iter_child_nodes(node):
+            _visit(child, methods)
+
+    _visit(tree, set())
+    return found
+
+
+@functools.lru_cache(maxsize=None)
+def _scan_python_file(text: str, *, skip_route_defs: bool) -> list[tuple[int, tuple[str, bool, bool], set[str]]]:
+    """``(line, candidate, methods)`` for the paths in a Python file."""
+    out = []
+    for line, value, methods in _py_path_strings(text, skip_route_defs=skip_route_defs):
+        if "/" not in value:
+            continue
+        rows = value.split("\n")
+        for offset, row in enumerate(rows):
+            # A one-line string is the path itself; a longer one is a script or a message that may quote paths.
+            quoted = "'" + row.replace("\\", "").replace("'", "") + "'" if len(rows) == 1 else row
+            hint = methods
+            if len(rows) > 1:
+                named = _detect_method_hint(row)
+                hint = {named} if named else set()
+            for candidate in _extract_url_candidates_from_line(quoted, is_python=True):
+                out.append((line + offset, candidate, hint))
+    return out
+
+
 def _scan_files_for_routes(
     repo_root: Path,
     files: list[Path],
@@ -1027,7 +1146,9 @@ def _scan_files_for_routes(
     *,
     skip_own_route_def: bool = False,
     exported_helpers: dict[str, str] | None = None,
+    called: set[tuple[str, str]] | None = None,
 ) -> tuple[dict[tuple[str, str], list[str]], dict[tuple[str, str], list[str]]]:
+    """References by route, literal and dynamic. ``called`` collects the routes whose method the call itself names."""
     static_hits: dict[tuple[str, str], list[str]] = defaultdict(list)
     dynamic_hits: dict[tuple[str, str], list[str]] = defaultdict(list)
     helpers = exported_helpers or {}
@@ -1039,58 +1160,69 @@ def _scan_files_for_routes(
             rel = path.as_posix()
         if skip_own_route_def and rel in _NON_CALLER_BACKEND_FILES:
             continue
-        is_py = path.suffix.lower() == ".py"
         try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+
+        def _record(ln: int, candidate: tuple[str, bool, bool], hints: set[str | None]) -> None:
+            matched, is_ambig = [], False
+            for hint in sorted(hints or {None}, key=str):
+                hits, ambig = _match_candidate_to_routes(*candidate, routes, exact_by_path, by_first_seg, hint)
+                if called is not None and hint and not ambig:
+                    called.update((r.method, r.path) for r in hits)
+                matched, is_ambig = matched + hits, is_ambig or ambig
+            ref = f"{rel}:{ln}"
+            for r in matched:
+                key = (r.method, r.path)
+                if skip_own_route_def and rel == r.endpoint_file and abs(ln - r.endpoint_line) <= 8:
+                    continue
+                bucket = dynamic_hits if is_ambig else static_hits
+                if len(bucket[key]) < 5 and ref not in bucket[key]:
+                    bucket[key].append(ref)
+
+        if path.suffix.lower() == ".py":
+            for ln, candidate, methods in _scan_python_file(text, skip_route_defs=skip_own_route_def):
+                _record(ln, candidate, methods)
+            continue
+
+        lines = text.splitlines()
         file_consts = dict(helpers)
-        file_consts.update(_collect_file_consts(lines, is_python=is_py))
-        string_unions = {} if is_py else _collect_string_unions(lines)
+        file_consts.update(_collect_file_consts(lines))
+        string_unions = _collect_string_unions(lines)
 
         # Also recognize simple suffix-wrapper helpers in JS/TS like:
         # `const leaseRequest = useCallback((attemptId, suffix = '') => window.api.postWith(`/api/.../write-lease${suffix}`, ...))`
         suffix_helpers: dict[str, tuple[str, str]] = {}
-        if not is_py:
-            full_text = "\n".join(lines)
-            for hm in re.finditer(
-                r"""(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:useCallback\(\s*)?\([^)]*suffix[^)]*\)\s*=>[\s\S]{0,160}?`(/(?:api|admin|instructor)/[^`]*?)\$\{suffix\}`""",
-                full_text,
-            ):
-                base_p = re.sub(r"\$\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", "{param}", hm.group(2))
-                hm_method = _detect_method_hint(hm.group(0)) or ""
-                suffix_helpers[hm.group(1)] = (_normalize_path(base_p), hm_method)
+        js_text = "\n".join(lines)
+        for hm in re.finditer(
+            r"""(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:useCallback\(\s*)?\([^)]*suffix[^)]*\)\s*=>[\s\S]{0,160}?`(/(?:api|admin|instructor)/[^`]*?)\$\{suffix\}`""",
+            js_text,
+        ):
+            base_p = re.sub(r"\$\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", "{param}", hm.group(2))
+            suffix_helpers[hm.group(1)] = (_normalize_path(base_p), _detect_method_hint(hm.group(0)) or "")
 
-        js_text = "" if is_py else "\n".join(lines)
         js_calls: list[_JsCall] | None = None  # read on the first line that names a path
         line_starts = [0]
         for text_line in lines:
             line_starts.append(line_starts[-1] + len(text_line) + 1)
 
         for ln, line in enumerate(lines, 1):
-            if skip_own_route_def and is_py:
-                if re.match(r"^\s*@\w*router\.(?:get|post|put|patch|delete|api_route)\(", line):
-                    continue
-                if re.match(r"^\s*@app\.(?:get|post|put|patch|delete|api_route)\(", line):
-                    continue
-                if "APIRouter(" in line:
-                    continue
             scan_line = line
-            if not is_py:
-                nxt_starts_plus = ln < len(lines) and lines[ln].lstrip().startswith("+")
-                if line.rstrip().endswith("+") or nxt_starts_plus:
-                    parts = [line.rstrip()]
-                    k = ln
-                    while k < len(lines) and k < ln + 3:
-                        nxt = lines[k].strip()
-                        if not parts[-1].endswith("+") and not nxt.startswith("+"):
-                            break
-                        parts.append(nxt)
-                        k += 1
-                    scan_line = " ".join(parts)
+            nxt_starts_plus = ln < len(lines) and lines[ln].lstrip().startswith("+")
+            if line.rstrip().endswith("+") or nxt_starts_plus:
+                parts = [line.rstrip()]
+                k = ln
+                while k < len(lines) and k < ln + 3:
+                    nxt = lines[k].strip()
+                    if not parts[-1].endswith("+") and not nxt.startswith("+"):
+                        break
+                    parts.append(nxt)
+                    k += 1
+                scan_line = " ".join(parts)
 
             candidates = _extract_url_candidates_from_line(
-                scan_line, is_python=is_py, file_consts=file_consts, string_unions=string_unions,
+                scan_line, file_consts=file_consts, string_unions=string_unions,
             )
             # Check previous 1 line too when method call wraps across lines (e.g. `window.api.get(\n  '/path'\n)`).
             prev_line = lines[ln - 2] if ln >= 2 else ""
@@ -1117,116 +1249,20 @@ def _scan_files_for_routes(
                 continue
             # A path written inside a request call takes the method of that whole call, whatever line it is on.
             by_call: dict[str, set[str | None]] = defaultdict(set)
-            if not is_py:
-                if js_calls is None:
-                    js_calls = _js_calls(js_text)
-                for lit in re.finditer(r"['\"`]", line):
-                    around = _js_call_around(js_text, js_calls, line_starts[ln - 1] + lit.start())
-                    if around is None:
-                        continue
-                    call, (arg_a, arg_b) = around
-                    arg_text = " ".join(js_text[arg_a:arg_b].split())
-                    for cand, _, _ in _extract_url_candidates_from_line(
-                            arg_text, is_python=False, file_consts=file_consts, string_unions=string_unions):
-                        by_call[cand].update(call.methods or {None})
-            for cand, is_dyn, is_prefix in candidates:
-                matched, is_ambig = [], False
-                for hint in sorted(by_call.get(cand) or {method_hint}, key=str):
-                    hits, ambig = _match_candidate_to_routes(
-                        cand, is_dyn, is_prefix, routes, exact_by_path, by_first_seg, hint,
-                    )
-                    matched, is_ambig = matched + hits, is_ambig or ambig
-                ref = f"{rel}:{ln}"
-                for r in matched:
-                    key = (r.method, r.path)
-                    if skip_own_route_def and rel == r.endpoint_file and abs(ln - r.endpoint_line) <= 8:
-                        continue
-                    bucket = dynamic_hits if is_ambig else static_hits
-                    if len(bucket[key]) < 5 and ref not in bucket[key]:
-                        bucket[key].append(ref)
+            if js_calls is None:
+                js_calls = _js_calls(js_text)
+            for lit in re.finditer(r"['\"`]", line):
+                around = _js_call_around(js_text, js_calls, line_starts[ln - 1] + lit.start())
+                if around is None:
+                    continue
+                call, (arg_a, arg_b) = around
+                arg_text = " ".join(js_text[arg_a:arg_b].split())
+                for cand, _, _ in _extract_url_candidates_from_line(
+                        arg_text, file_consts=file_consts, string_unions=string_unions):
+                    by_call[cand].update(call.methods or {None})
+            for candidate in candidates:
+                _record(ln, candidate, by_call.get(candidate[0]) or {method_hint})
     return static_hits, dynamic_hits
-
-
-def _compute_exclusive_services(repo_root: Path, routes: list[RouteInfo]) -> dict[tuple[str, str], list[str]]:
-    """Find ``services.<name>`` modules referenced only by one route's handler file/function."""
-    # Parse each router file once to map endpoint_name -> imported/referenced services modules.
-    file_cache: dict[str, ast.AST | None] = {}
-    file_service_imports: dict[str, dict[str, str]] = {}
-
-    def _parse(rel: str):
-        if rel in file_cache:
-            return file_cache[rel]
-        p = repo_root / rel
-        if not p.exists():
-            file_cache[rel] = None
-            return None
-        try:
-            tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
-        except SyntaxError:
-            tree = None
-        file_cache[rel] = tree
-        svc_map: dict[str, str] = {}
-        if tree is not None:
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    if node.module == "services":
-                        for alias in node.names:
-                            local = alias.asname or alias.name
-                            svc_map[local] = f"services.{alias.name}"
-                    elif node.module.startswith("services."):
-                        mod_root = ".".join(node.module.split(".")[:2])
-                        for alias in node.names:
-                            local = alias.asname or alias.name
-                            svc_map[local] = mod_root
-                elif isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name.startswith("services."):
-                            local = alias.asname or alias.name
-                            svc_map[local] = ".".join(alias.name.split(".")[:2])
-        file_service_imports[rel] = svc_map
-        return tree
-
-    # Count how many distinct routes use each service module.
-    route_services: dict[tuple[str, str], set[str]] = {}
-    service_route_count: Counter[str] = Counter()
-    for r in routes:
-        if not r.endpoint_file:
-            continue
-        tree = _parse(r.endpoint_file)
-        if tree is None:
-            continue
-        svc_map = file_service_imports.get(r.endpoint_file, {})
-        used: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == r.endpoint_name:
-                for sub in ast.walk(node):
-                    if isinstance(sub, ast.Name) and sub.id in svc_map:
-                        used.add(svc_map[sub.id])
-                break
-        route_services[(r.method, r.path)] = used
-        for svc in used:
-            service_route_count[svc] += 1
-
-    # Exclude services also imported anywhere outside this router file in services/ or jobs/ or scripts/.
-    other_py = _iter_files(repo_root, ["backend/services", "backend/jobs", "backend/scripts"], {".py"}, skip_tests=True)
-    global_svc_refs: set[str] = set()
-    for p in other_py:
-        own_mod = f"services.{p.stem}"
-        try:
-            text = p.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for m in re.finditer(r"\bservices\.([a-zA-Z0-9_]+)\b", text):
-            ref = f"services.{m.group(1)}"
-            if ref != own_mod:
-                global_svc_refs.add(ref)
-
-    exclusive: dict[tuple[str, str], list[str]] = {}
-    for key, svcs in route_services.items():
-        only = sorted(s for s in svcs if service_route_count[s] == 1 and s not in global_svc_refs)
-        if only:
-            exclusive[key] = only
-    return exclusive
 
 
 def _extract_spec_markers(repo_root: Path, r: RouteInfo) -> list[str]:
@@ -1299,16 +1335,15 @@ def _classify_all(
     )
 
     exported_helpers = _collect_exported_path_helpers(fe_files)
+    fe_called: set[tuple[str, str]] = set()
     fe_static, fe_dynamic = _scan_files_for_routes(
-        repo_root, fe_files, routes, exact_by_path, by_first_seg, exported_helpers=exported_helpers,
+        repo_root, fe_files, routes, exact_by_path, by_first_seg, exported_helpers=exported_helpers, called=fe_called,
     )
     sc_static, sc_dynamic = _scan_files_for_routes(repo_root, script_ci_files, routes, exact_by_path, by_first_seg)
     self_static, self_dynamic = _scan_files_for_routes(
         repo_root, backend_self_files, routes, exact_by_path, by_first_seg, skip_own_route_def=True,
     )
     test_static, _ = _scan_files_for_routes(repo_root, test_files, routes, exact_by_path, by_first_seg)
-
-    exclusive_services = _compute_exclusive_services(repo_root, routes)
 
     # Pre-read file flags for legacy fallback check.
     legacy_flag_cache: dict[str, str | None] = {}
@@ -1343,8 +1378,8 @@ def _classify_all(
         refs: list[str] = []
         note = ""
 
-        if key_str in overrides:
-            ov = overrides[key_str]
+        ov = overrides.get(key_str)
+        if ov and not (ov["label"] == LABEL_UNUSED and key in fe_called):  # a new call outdates "nobody calls it"
             label = ov["label"]
             refs = ov.get("refs", [])
             note = ov.get("note", "")
@@ -1371,6 +1406,8 @@ def _classify_all(
                 label = LABEL_LEGACY
                 note = f"cờ: {flags[0]}"
 
+        if label == LABEL_ACTIVE and not note and key not in fe_called:
+            note = NOTE_METHOD_UNREAD
         counts[label] += 1
         rows.append({
             "method": r.method,
@@ -1382,7 +1419,6 @@ def _classify_all(
             "include_in_schema": r.include_in_schema,
             "outside_repo": outside_repo,
             "tests": tests_hit if label == LABEL_UNUSED else [],
-            "exclusive_services": exclusive_services.get(key, []) if label == LABEL_UNUSED else [],
             "specs": _extract_spec_markers(repo_root, r) if label == LABEL_UNUSED else [],
         })
 
@@ -1402,6 +1438,7 @@ def _render_markdown(base_sha: str, rows: list[dict], counts: dict[str, int]) ->
         f"- **{LABEL_EXTERNAL}:** **{counts.get(LABEL_EXTERNAL, 0)}**",
         f"- **{LABEL_DYNAMIC}:** **{counts.get(LABEL_DYNAMIC, 0)}**",
         f"- **{LABEL_UNUSED}:** **{counts.get(LABEL_UNUSED, 0)}**",
+        f"- Trong số đường đang dùng, **{sum(1 for r in rows if r['note'] == NOTE_METHOD_UNREAD)}** đường có ghi chú \"{NOTE_METHOD_UNREAD}\": giao diện có nhắc đường đó, nhưng có thể chỉ gọi bằng phương thức khác.",
         "",
         "- **Lưu ý phạm vi:** nhãn \"Không thấy ai gọi\" chỉ phản ánh **trong kho này** (không quét kho nội dung riêng, video-making hay script tay trên Mac mini). Trước khi xoá thật phải đếm lượt gọi trên prod. Không ghi nhận xét về quyền vào trong bảng này.",
         "- **Tái tạo bằng 1 lệnh:** `PYTHONPATH=backend python3 scripts/route_callers.py --out <file.md>`",
@@ -1425,15 +1462,14 @@ def _render_markdown(base_sha: str, rows: list[dict], counts: dict[str, int]) ->
         "",
         f"## 2. Chi tiết các đường `{LABEL_UNUSED}` ({len(unused)} đường)",
         "",
-        "| Method | Đường | Tệp test đang gọi | Dịch vụ chỉ phục vụ nó | Mục / spec | Có thể có nơi gọi ngoài kho |",
-        "|---|---|---|---|---|---|",
+        "| Method | Đường | Tệp test đang gọi | Mục / spec | Có thể có nơi gọi ngoài kho |",
+        "|---|---|---|---|---|",
     ])
     for row in unused:
         tests_s = ", ".join(f"`{t}`" for t in row["tests"]) or "—"
-        svcs_s = ", ".join(f"`{s}`" for s in row["exclusive_services"]) or "—"
         specs_s = ", ".join(f"`{s}`" for s in row["specs"]) or "—"
         lines.append(
-            f"| `{row['method']}` | `{row['path']}` | {tests_s} | {svcs_s} | {specs_s} | {row['outside_repo']} |"
+            f"| `{row['method']}` | `{row['path']}` | {tests_s} | {specs_s} | {row['outside_repo']} |"
         )
 
     return "\n".join(lines) + "\n"

@@ -49,11 +49,6 @@
     "refs": [],
     "note": "đã đọc tay: cảnh báo cũ từ `bulk-${kind}` trùng tiền tố; không thấy lời gọi API trong kho"
   },
-  "POST /admin/mock-exams/sittings/{sitting_id}/record-speaking": {
-    "label": "Không thấy ai gọi",
-    "refs": [],
-    "note": "đã đọc tay: chỉ có chú thích ở `frontend/public/js/practice.js:4592`"
-  },
   "POST /admin/mock-exams/sittings/{sitting_id}/retest": {
     "label": "Không thấy ai gọi",
     "refs": [],
@@ -198,5 +193,10 @@
     "label": "Không thấy ai gọi",
     "refs": [],
     "note": "đã đọc tay: trang gán bài chỉ gọi PATCH và DELETE; `admin-writing-navigation-model.mjs:102` là địa chỉ trang"
+  },
+  "POST /admin/cohorts/{cohort_id}/members": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `admin-class-detail.tsx:209` chỉ gọi GET; `exercise-book/http-api.ts:98` là đường exercise-book-grants"
   }
 }

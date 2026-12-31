@@ -16,6 +16,10 @@ Fixes all 6 review findings from ``1161-tra-lai.md``:
    Filtering by different columns proves nothing: one row can match both.
 6. Supports isolated unit testing of the AST resolver against synthetic modules.
 
+Known limits, left out on purpose: a table name passed as a function argument, assembled in an f-string or built by
+dynamic SQL (``EXECUTE``) inside a database function; rows written by database triggers; and dependencies declared on
+a router instead of on the route.
+
 Usage:
     cd backend
     python3 scripts/build_two_writes_table_1161.py \
@@ -464,6 +468,11 @@ class ImportGraphAnalyzer:
                 elif z and z[0] == "c":
                     for sql_txt in self._const_literals(z[1], z[2]):
                         _collect_sql(sql_txt)
+                    # A dispatch table names functions: HANDLERS = {"a": handle_a}
+                    for sub in ast.walk(self.modules[z[1]].consts[z[2]]):
+                        held = self.resolve_symbol(z[1], sub.id) if isinstance(sub, ast.Name) else None
+                        if held and held[0] == "f":
+                            refs.add((held[1], held[2]))
             elif isinstance(q, ast.Attribute) and isinstance(q.value, ast.Name):
                 z = self.resolve_symbol(mod_name, q.value.id)
                 if z and z[0] == "m":
@@ -545,12 +554,12 @@ def build_rpc_table_map_from_migrations(migrations_dir: Path, extra_json: Path |
             known_tables.update(name.lower() for name in alter_table_re.findall(no_comment))
             for m in _SQL_FUNC_DEF_RE.finditer(no_comment):
                 fn_name = m.group(1).lower()
-                # Extract body delimited by $$ or $tag$
+                # Extract body delimited by $$, $tag$ or a plain quote
                 tail = no_comment[m.end():]
-                dm = re.search(r"\$([A-Za-z0-9_]*)\$", tail)
+                dm = re.search(r"\bas\s+(\$[A-Za-z0-9_]*\$|')", tail, re.IGNORECASE)
                 if not dm:
                     continue
-                delim = dm.group(0)
+                delim = dm.group(1)
                 start = dm.end()
                 end = tail.find(delim, start)
                 if end != -1:
