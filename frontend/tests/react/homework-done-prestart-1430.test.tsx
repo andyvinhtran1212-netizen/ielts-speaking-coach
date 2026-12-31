@@ -1,7 +1,7 @@
 // Mục 1430 · D-1909 (HOMEWORK-ROOM-DONE-1): Listening and Reading prestart
 // screens explain when a homework item already has a submitted attempt without
 // writing any score, flashing "Start test", or blocking the learner on error/timeout.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
@@ -12,6 +12,7 @@ import {
   HOMEWORK_DONE_RECORDED_COPY,
   HOMEWORK_DONE_TIMEOUT_MS,
   HOMEWORK_DONE_UNRECORDED_COPY,
+  useHomeworkDone,
 } from '@/lib/use-homework-done';
 
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
@@ -320,6 +321,27 @@ describe('Listening prestart (1430)', () => {
     expect(homeworkCalls(api.getWith)).toHaveLength(0);
     expect(homeworkCalls(api.get)).toHaveLength(0);
   });
+
+  it('does not call homework-done for admin_preview or mock_embed', async () => {
+    (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: ['listening'] };
+    const apiAdmin = makeListeningApi({ homework: async () => SUBMITTED_ATTEMPT(true) });
+    Object.defineProperty(window, 'api', { configurable: true, value: apiAdmin });
+    window.history.replaceState(null, '', `/listening/test/session?id=listen-1&class_item=${CLASS_ITEM}&admin_preview=1`);
+    render(<ListeningTestSession />);
+    await waitFor(() => expect(apiAdmin.get).toHaveBeenCalled());
+    expect(homeworkCalls(apiAdmin.getWith)).toHaveLength(0);
+    expect(homeworkCalls(apiAdmin.get)).toHaveLength(0);
+    cleanup();
+
+    const apiEmbed = makeListeningApi({ homework: async () => SUBMITTED_ATTEMPT(true) });
+    Object.defineProperty(window, 'api', { configurable: true, value: apiEmbed });
+    window.history.replaceState(null, '', `/listening/test/session?id=listen-1&class_item=${CLASS_ITEM}&mock_embed=1`);
+    render(<ListeningTestSession />);
+    await waitFor(() => expect(apiEmbed.get).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(homeworkCalls(apiEmbed.getWith)).toHaveLength(0);
+    expect(homeworkCalls(apiEmbed.get)).toHaveLength(0);
+  });
 });
 
 describe('Reading prestart (1430)', () => {
@@ -353,6 +375,18 @@ describe('Reading prestart (1430)', () => {
       render(<ReadingExamSession />);
       expect(await screen.findByText(HOMEWORK_DONE_UNRECORDED_COPY)).toBeTruthy();
       expect(screen.queryByText(/class result/i)).toBeNull();
+    });
+
+    it(`[${modeLabel}] shows normal Start test when attempt is null`, async () => {
+      (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: roomFlag ? ['reading'] : [] };
+      const api = makeReadingApi({ homework: async () => ({ attempt: null }) });
+      Object.defineProperty(window, 'api', { configurable: true, value: api });
+      window.history.replaceState(null, '', `/reading/exam/session?test_id=read-1&class_item=${CLASS_ITEM}`);
+
+      render(<ReadingExamSession />);
+      expect(await screen.findByRole('button', { name: 'Start test' })).toBeTruthy();
+      expect(screen.queryByText(/already submitted/i)).toBeNull();
+      expect(homeworkCalls(api.getWith)).toHaveLength(1);
     });
 
     it(`[${modeLabel}] matches behavior on admission_required prestart variant`, async () => {
@@ -436,5 +470,74 @@ describe('Reading prestart (1430)', () => {
     render(<ReadingExamSession />);
     expect(await screen.findByRole('button', { name: 'Start test' })).toBeTruthy();
     expect(homeworkCalls(api.getWith)).toHaveLength(0);
+  });
+
+  it('does not call homework-done without class_item', async () => {
+    (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: ['reading'] };
+    const api = makeReadingApi({ homework: async () => SUBMITTED_ATTEMPT(true) });
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=read-1');
+
+    render(<ReadingExamSession />);
+    expect(await screen.findByRole('button', { name: 'Start test' })).toBeTruthy();
+    expect(homeworkCalls(api.getWith)).toHaveLength(0);
+  });
+
+  it('does not call homework-done for admin_preview, mock_embed, or share links', async () => {
+    (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: ['reading'] };
+    for (const extra of ['admin_preview=1', 'mock_embed=1', 'share=share-token-1']) {
+      const api = makeReadingApi({ homework: async () => SUBMITTED_ATTEMPT(true) });
+      Object.defineProperty(window, 'api', { configurable: true, value: api });
+      window.history.replaceState(null, '', `/reading/exam/session?test_id=read-1&class_item=${CLASS_ITEM}&${extra}`);
+
+      render(<ReadingExamSession />);
+      await waitFor(() => expect(api.getWith.mock.calls.length + api.get.mock.calls.length).toBeGreaterThan(0));
+      await act(async () => { await Promise.resolve(); });
+      expect(homeworkCalls(api.getWith)).toHaveLength(0);
+      expect(homeworkCalls(api.get)).toHaveLength(0);
+      cleanup();
+    }
+  });
+});
+
+describe('useHomeworkDone re-entering prestart (1430)', () => {
+  it('resets synchronously to loading when enabled cycles true -> false -> true so Start test never flashes stale state', async () => {
+    let call = 0;
+    let resolveSecond!: (value: unknown) => void;
+    const secondPromise = new Promise((resolve) => { resolveSecond = resolve; });
+    const getWith = vi.fn(() => {
+      call += 1;
+      if (call === 1) return Promise.resolve({ attempt: null });
+      return secondPromise;
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith } });
+
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useHomeworkDone({
+        skill: 'listening',
+        testId: 'listen-1',
+        classItem: CLASS_ITEM,
+        enabled,
+      }),
+      { initialProps: { enabled: true } },
+    );
+
+    expect(result.current.status).toBe('loading');
+    await waitFor(() => expect(result.current.status).toBe('none'));
+    expect(call).toBe(1);
+
+    // Leave prestart -> cleanup aborts and clears cached result.
+    rerender({ enabled: false });
+    expect(result.current.status).toBe('idle');
+
+    // Return to prestart while second fetch is still pending -> MUST be 'loading', not stale 'none'.
+    rerender({ enabled: true });
+    expect(result.current.status).toBe('loading');
+    expect(call).toBe(2);
+
+    await act(async () => {
+      resolveSecond(SUBMITTED_ATTEMPT(true));
+    });
+    await waitFor(() => expect(result.current.status).toBe('done'));
   });
 });

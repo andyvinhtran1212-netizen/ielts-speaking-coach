@@ -145,6 +145,7 @@ export function useHomeworkDone({
     return () => {
       cancelled = true;
       controller?.abort();
+      setResult(null);
     };
   }, [active, cleanClassItem, cleanTestId, requestKey, skill]);
 
