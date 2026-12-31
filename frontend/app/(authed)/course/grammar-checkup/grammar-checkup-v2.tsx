@@ -155,7 +155,7 @@ function ReportView({ report }: { report: Report }) {
         ) : null}
       </PageBlock>
 
-      <PageBlock id="groups" title="Các nhóm khác">
+      <PageBlock id="groups" title="Nhóm làm tốt và nhóm chưa đủ dữ liệu" note="Tối đa hai nhóm làm tốt">
         {report.strengths.length || report.insufficient_evidence.length ? (
           <ul className={page.list}>
             {report.strengths.map((row) => (
@@ -174,7 +174,7 @@ function ReportView({ report }: { report: Report }) {
               </li>
             ))}
           </ul>
-        ) : <p className={page.meta}>Chưa có nhóm nào khác trong lượt này.</p>}
+        ) : <p className={page.meta}>Lượt này chưa có nhóm nào làm tốt rõ, và không có nhóm nào thiếu dữ liệu.</p>}
       </PageBlock>
 
       <PageBlock id="next" title="Làm gì tiếp">

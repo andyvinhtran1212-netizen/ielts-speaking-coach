@@ -73,6 +73,13 @@ import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted,
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
+import {
+  HOMEWORK_DONE_ERROR_COPY,
+  HOMEWORK_DONE_LOADING_COPY,
+  homeworkDoneMessage,
+  useHomeworkDone,
+  type HomeworkDoneViewState,
+} from '@/lib/use-homework-done';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import type { ListeningRoomSubmit, ListeningTestRoomProps } from './listening-test-room';
 import { boundedRequest, discardGuardedAttempt } from './listening-discard-attempt';
@@ -913,6 +920,30 @@ export function ListeningTestSession() {
     paperId: testData?.id || params?.testId,
   });
   const mockSectionPermitted = liveMockAuth === 'authorized';
+  const homeworkDoneRaw = useHomeworkDone({
+    skill: 'listening',
+    testId: testData?.id || params?.testId,
+    classItem: params?.classItem,
+    enabled: Boolean(
+      phase === 'prestart'
+      && params?.classItem
+      && !resumeAvailable
+      && !params?.sittingId
+      && !params?.mockEmbed
+      && !params?.adminPreview,
+    ),
+  });
+  const homeworkDone: HomeworkDoneViewState | undefined = useMemo(() => {
+    if (homeworkDoneRaw.status === 'idle') return undefined;
+    return {
+      status: homeworkDoneRaw.status,
+      attempt: homeworkDoneRaw.attempt,
+      resultsHref: homeworkDoneRaw.attempt
+        ? listeningReviewHref(homeworkDoneRaw.attempt.attempt_id, params?.from || 'my-class', { classItem: params?.classItem })
+        : null,
+      retry: homeworkDoneRaw.retry,
+    };
+  }, [homeworkDoneRaw.attempt, homeworkDoneRaw.retry, homeworkDoneRaw.status, params?.classItem, params?.from]);
   const mockSectionChecking = shouldCheckLiveMock && (liveMockAuth === 'idle' || liveMockAuth === 'checking');
   const allowNarrowSectionEntry = phoneGate.decision === 'allowed' || mockSectionPermitted;
 
@@ -2825,6 +2856,7 @@ export function ListeningTestSession() {
       attemptId={attempt?.attempt_id || null}
       ownerKey={user?.id || ''}
       backHref={backHref}
+      homeworkDone={homeworkDone}
       closedElsewhere={closedElsewhere}
       tabGuardEnabled={!nonRoomTabGuard.holdingOrReleasing}
       sectionNums={sections.map((section: any) => Number(section.section_num))}
@@ -2987,7 +3019,29 @@ export function ListeningTestSession() {
           practiceHref="/practice"
           loadingFallback={<div className="empty-state">Đang tải bài Listening…</div>}
         >
-          <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>{soundCheckSection}<div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void startFreshIfAllowed()}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div></section>
+          <section className="ft-prestart">
+            <h1>Listening test</h1>
+            <p>Start the test to continue to Listening.</p>
+            {soundCheckSection}
+            {homeworkDone?.status === 'done' && homeworkDone.attempt && homeworkDone.resultsHref ? (
+              <p className="ft-resume-note" role="status">{homeworkDoneMessage(homeworkDone.attempt)}</p>
+            ) : homeworkDone?.status === 'loading' ? (
+              <p className="ft-resume-note" role="status">{HOMEWORK_DONE_LOADING_COPY}</p>
+            ) : homeworkDone?.status === 'error' ? (
+              <p className="ft-resume-note" role="status">{HOMEWORK_DONE_ERROR_COPY}{' '}<button className="ft-control-btn ghost" type="button" onClick={homeworkDone.retry}>Retry</button></p>
+            ) : null}
+            <div className="listening-next-actions">
+              {homeworkDone?.status === 'done' && homeworkDone.resultsHref ? (
+                <>
+                  <a className="ft-control-btn" href={homeworkDone.resultsHref}>View results</a>
+                  <button className="ft-control-btn ghost" type="button" onClick={() => void startFreshIfAllowed()}>Start a new attempt</button>
+                </>
+              ) : homeworkDone?.status !== 'loading' ? (
+                <button className="ft-control-btn" type="button" onClick={() => void startFreshIfAllowed()}>Start test</button>
+              ) : null}
+              <a className="ft-control-btn ghost" href={backHref}>← Back</a>
+            </div>
+          </section>
         </ExamEntryGate>
       ) : null}
       {phase === 'prestart' && testData ? (
@@ -3007,9 +3061,23 @@ export function ListeningTestSession() {
             <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? 'You can pause, seek and replay the practice audio.' : 'The recording plays once. You cannot rewind or restart it.'}</li></ul></div>
             {soundCheckSection}
             {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {answers.size} saved answers. Resume to keep your answers and audio position.</p> : null}
+            {!resumeAvailable && homeworkDone?.status === 'done' && homeworkDone.attempt && homeworkDone.resultsHref ? (
+              <p className="ft-resume-note" role="status">{homeworkDoneMessage(homeworkDone.attempt)}</p>
+            ) : !resumeAvailable && homeworkDone?.status === 'loading' ? (
+              <p className="ft-resume-note" role="status">{HOMEWORK_DONE_LOADING_COPY}</p>
+            ) : !resumeAvailable && homeworkDone?.status === 'error' ? (
+              <p className="ft-resume-note" role="status">{HOMEWORK_DONE_ERROR_COPY}{' '}<button className="ft-control-btn ghost" type="button" onClick={homeworkDone.retry}>Retry</button></p>
+            ) : null}
             <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
               {resumeAvailable ? <button className="ft-control-btn" id="ft-resume-btn" type="button" onClick={resume}>Resume test</button> : null}
-              {!(isFullListeningEntry && !allowNarrowSectionEntry) ? (
+              {!resumeAvailable && homeworkDone?.status === 'done' && homeworkDone.resultsHref ? (
+                <>
+                  <a className="ft-control-btn" href={homeworkDone.resultsHref}>View results</a>
+                  {!(isFullListeningEntry && !allowNarrowSectionEntry) ? (
+                    <button className="ft-control-btn ghost" id="btn-start" type="button" onClick={() => askThenStart()}>Start a new attempt</button>
+                  ) : null}
+                </>
+              ) : !(isFullListeningEntry && !allowNarrowSectionEntry) && (resumeAvailable || homeworkDone?.status !== 'loading') ? (
                 <button className="ft-control-btn ghost" id="btn-start" type="button" onClick={() => askThenStart()}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
               ) : null}
             </div>

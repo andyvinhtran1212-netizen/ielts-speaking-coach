@@ -19,6 +19,12 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
+import {
+  HOMEWORK_DONE_ERROR_COPY,
+  HOMEWORK_DONE_LOADING_COPY,
+  homeworkDoneMessage,
+  type HomeworkDoneViewState,
+} from '@/lib/use-homework-done';
 import styles from './reading-exam-room.module.css';
 // Tokens, base.css and fonts come from LegacyRoomRoot (lazyLegacyRoom in the session).
 
@@ -212,6 +218,7 @@ export function ReadingRoomPrestart(props: {
   startWarning?: string;
   /** Not 0: the server refused a start that would close more than the learner agreed to; the box opens by itself. */
   askAgain?: number;
+  homeworkDone?: HomeworkDoneViewState;
   onResume(): void;
   /**
    * Start a fresh attempt. A promise resolving `false` means it could not start and the current attempt is
@@ -221,7 +228,7 @@ export function ReadingRoomPrestart(props: {
    */
   onStart(): void | Promise<boolean | 'unreachable' | 'changed'>;
 }) {
-  const { title, meta, backHref, resumeAvailable, overdue, allowNewAttempt = true, startQuestion = null, startWarning = '', askAgain = 0, onResume, onStart } = props;
+  const { title, meta, backHref, resumeAvailable, overdue, allowNewAttempt = true, startQuestion = null, startWarning = '', askAgain = 0, homeworkDone, onResume, onStart } = props;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startFailed, setStartFailed] = useState<false | 'kept' | 'unreachable'>(false);
@@ -239,17 +246,35 @@ export function ReadingRoomPrestart(props: {
       if (ok === false) setStartFailed('kept'); else if (ok === 'unreachable') setStartFailed('unreachable'); else if (ok !== 'changed') setConfirmOpen(false);
     });
   };
+  const hwStatus = !resumeAvailable ? homeworkDone?.status : undefined;
+  const hwDone = hwStatus === 'done' && homeworkDone?.attempt && homeworkDone.resultsHref ? homeworkDone : null;
+  const hwLoading = hwStatus === 'loading';
+  const hwError = hwStatus === 'error' ? homeworkDone : null;
   return (
     <ReadingRoomScreen>
       <div className="exam-card">
         <h1 className="exam-card__title">{title}</h1>
         <div className="exam-card__meta">{meta}</div>
         {overdue ? <Notice kind="warning" lang="en">{READING_OVERDUE_COPY}</Notice> : null}
+        {hwDone ? <Notice kind="info" lang="en">{homeworkDoneMessage(hwDone.attempt!)}</Notice> : null}
+        {hwLoading ? <p className="exam-card__note" role="status">{HOMEWORK_DONE_LOADING_COPY}</p> : null}
+        {hwError ? (
+          <Notice kind="warning" lang="en" action={<Button variant="secondary" onClick={hwError.retry}>Retry</Button>}>
+            {HOMEWORK_DONE_ERROR_COPY}
+          </Notice>
+        ) : null}
         <div className="exam-rules"><h3>Before you start</h3><ul><li>The timer runs continuously once you start.</li><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>Your answers are submitted automatically when time runs out.</li></ul></div>
         <div className="reading-next-prestart-actions">
           <Button variant="secondary" href={backHref}>Back</Button>
           {resumeAvailable && !overdue ? <Button onClick={onResume}>Continue</Button> : null}
-          {!allowNewAttempt ? null : overdue || !resumeAvailable
+          {hwDone ? (
+            <>
+              <Button href={hwDone.resultsHref!}>View results</Button>
+              {allowNewAttempt ? (
+                <Button variant="secondary" onClick={startQuestion ? () => setConfirmOpen(true) : onStart}>Start a new attempt</Button>
+              ) : null}
+            </>
+          ) : !allowNewAttempt || hwLoading ? null : overdue || !resumeAvailable
             ? <Button onClick={startQuestion ? () => setConfirmOpen(true) : onStart}>{overdue ? 'Start a new attempt' : 'Start test'}</Button>
             : <Button variant="secondary" onClick={() => setConfirmOpen(true)}>Start a new attempt</Button>}
         </div>
