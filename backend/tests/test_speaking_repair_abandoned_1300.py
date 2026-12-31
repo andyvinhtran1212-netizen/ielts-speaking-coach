@@ -413,6 +413,79 @@ def test_full_test_25h_one_part_missing_question_not_transitioned(monkeypatch):
     assert len(p3_updates) == 1
     assert p3_updates[0]["status"] == "grading_failed"
     assert p3_updates[0]["error_message"] != admin_sessions._ABANDONED_RESCUE_MESSAGE
+    # One click is enough: the two finished parts get the time of the last answer.
+    by_id = {row["id"]: row for row in db.tables["sessions"]}
+    assert (by_id["p1"]["completed_at"], by_id["p2"]["completed_at"]) == (t3, t3)
+    assert by_id["p3"]["completed_at"] is None
+
+
+def _run_repair(path: str):
+    if path == "response":
+        return asyncio.run(admin_sessions.admin_regrade_response("r-old", "Bearer x"))
+    if path == "session":
+        return asyncio.run(admin_sessions.admin_regrade_session("old", True, "Bearer x"))
+    return asyncio.run(admin_sessions.admin_rebuild_summary("old", None, None, "Bearer x"))
+
+
+@pytest.mark.parametrize("path", ["response", "session", "rebuild"])
+@pytest.mark.parametrize("completed", [False, True])
+def test_retry_after_step2_failure_respects_a_retake_started_in_between(monkeypatch, path, completed):
+    ts = _hours_ago(24.5)
+    q_old, r_old = _complete_qa("old", "r-old", "q-old", ts)
+    db = _GuardedFakeDB(
+        sessions=[_session_row("old", hours_old=26, item_id="item-1")], questions=[q_old], responses=[r_old],
+    )
+    ai_calls = _setup(monkeypatch, db)
+    handins: list[str] = []
+    monkeypatch.setattr(admin_sessions, "_record_repaired_class_handin",
+                        lambda sess, *_a: handins.append(sess["id"]) or True)
+    db.fail_step2 = True
+    with pytest.raises(RuntimeError):
+        _run_repair("rebuild")
+    db.fail_step2 = False
+    if completed:  # a session the learner handed in keeps today's rule: always repairable
+        db.tables["sessions"][0]["completed_at"] = ts
+
+    q_new, r_new = _complete_qa("new", "r-new", "q-new", _hours_ago(0.2))
+    db.tables["sessions"].append(_session_row("new", hours_old=0.5, item_id="item-1"))
+    db.tables["questions"].append(q_new)
+    db.tables["responses"].append(r_new)
+    writes = len(db.session_updates)
+
+    if completed:
+        _run_repair(path)
+        assert db.tables["sessions"][0]["status"] == "completed"
+        assert handins == ["old"]
+        return
+    with pytest.raises(HTTPException) as exc:
+        _run_repair(path)
+    assert (exc.value.status_code, exc.value.detail) == (409, admin_sessions._CLASS_RETAKE_ACTIVE_DETAIL)
+    assert (ai_calls, handins, len(db.session_updates)) == ([], [], writes)
+    assert db.tables["sessions"][0]["status"] == "grading_failed"
+
+
+def test_retake_answered_while_the_retry_is_grading_is_seen_before_the_final_write(monkeypatch):
+    ts = _hours_ago(24.5)
+    q_old, r_old = _complete_qa("old", "r-old", "q-old", ts)
+    old = _session_row("old", hours_old=26, item_id="item-1", status="grading_failed")
+    db = _GuardedFakeDB(sessions=[old], questions=[q_old], responses=[r_old])
+    _setup(monkeypatch, db)
+    grade = admin_sessions._run_regrade_response
+
+    async def _grade_then_retake(*args):
+        out = await grade(*args)
+        q_new, r_new = _complete_qa("new", "r-new", "q-new", _hours_ago(0.1))
+        db.tables["sessions"].append(_session_row("new", hours_old=0.5, item_id="item-1"))
+        db.tables["questions"].append(q_new)
+        db.tables["responses"].append(r_new)
+        return out
+
+    monkeypatch.setattr(admin_sessions, "_run_regrade_response", _grade_then_retake)
+    with pytest.raises(HTTPException) as exc:
+        _run_repair("response")
+    assert exc.value.status_code == 409
+    assert db.session_updates == []
+    assert db.tables["sessions"][0]["status"] == "grading_failed"
 
 
 def test_class_retake_guards_all_three_paths(monkeypatch):

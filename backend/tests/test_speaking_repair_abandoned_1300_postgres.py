@@ -430,6 +430,8 @@ def test_pg_08_full_test_25h_one_part_missing_question_not_transitioned(pg_env):
     out = asyncio.run(admin_sessions.admin_rebuild_summary(p1, p2, p3, "Bearer x"))
     assert [row["ok"] for row in out["sessions"]] == [True, True, False]
     assert _get_session(pg_env.schema, p3)["error_message"] != admin_sessions._ABANDONED_RESCUE_MESSAGE
+    assert _get_session(pg_env.schema, p1)["completed_at"] is not None
+    assert _get_session(pg_env.schema, p2)["completed_at"] is not None
 
 
 def _seed_class_item(schema: str, uid: str) -> str:

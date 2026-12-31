@@ -1285,12 +1285,17 @@ def _rebuild_all_sessions_sync(
                         now=now,
                     )
                     lookup[sid] = {**session_row, **step1_row}
-    return [
-        _rebuild_single_session_sync(
+    # A part that is still in_progress here has an unanswered question. Write it
+    # first: _resolve_repair_completed_at gives the other parts no completed_at
+    # until every part has left in_progress.
+    write_order = sorted(all_ids, key=lambda sid: (lookup.get(sid) or {}).get("status") != "in_progress")
+    results = {
+        sid: _rebuild_single_session_sync(
             sid, admin_email, now, lookup.get(sid), precomputed_bands=precomputed_bands.get(sid)
         )
-        for sid in all_ids
-    ]
+        for sid in write_order
+    }
+    return [results[sid] for sid in all_ids]
 
 
 async def _run_regrade_response(
@@ -1523,9 +1528,18 @@ def _reread_session_for_write(session_id: str) -> dict:
 
 
 def _assert_class_retake_not_active(session: dict) -> None:
-    """Block rescuing an expired in-progress class session while an active retake has answers (Mục 1300)."""
+    """Block rescuing an abandoned class session while an active retake has answers (Mục 1300).
+
+    ``grading_failed`` without ``completed_at`` is also abandoned: only an admin
+    repair leaves that state (step 2 failed, or a question is missing).
+    """
     item_id = session.get("class_assignment_item_id")
-    if not item_id or session.get("status") != "in_progress" or is_resume_active(session):
+    if (
+        not item_id
+        or session.get("status") not in ("in_progress", "grading_failed")
+        or _is_session_ever_completed(session)
+        or is_resume_active(session)
+    ):
         return
     session_id = session.get("id")
     user_id = session.get("user_id")
@@ -1716,6 +1730,9 @@ def _commit_repaired_session_sync(
                     raise HTTPException(409, _STATUS_CHANGED_CONFLICT_DETAIL)
                 fresh = {**fresh, "status": "grading_failed"}
                 effective = {**effective, "status": "grading_failed"}
+            else:
+                # Step 1 ran earlier; a retake may have started since then.
+                _assert_class_retake_not_active(effective)
             if not repaired_completed_at:
                 repaired_completed_at = _resolve_repair_completed_at(effective)
             sess_update: dict = {
