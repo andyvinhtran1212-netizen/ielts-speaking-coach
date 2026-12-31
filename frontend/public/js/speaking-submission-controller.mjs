@@ -160,9 +160,12 @@ function classifySubmissionError(error, sessionId, questionId) {
       ? detail.trim()
       : (detail && typeof detail === 'object' && typeof detail.message === 'string' ? detail.message.trim() : '');
     if (!hasErrorCode && backendMessage) {
+      const mentionsTeacher = /liên hệ giáo viên/i.test(backendMessage);
       return new SpeakingSubmissionError(
         'access_lost',
-        `${backendMessage} Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.`,
+        mentionsTeacher
+          ? backendMessage
+          : `${backendMessage} Hãy liên hệ giáo viên hoặc kiểm tra mã kích hoạt.`,
         context,
       );
     }

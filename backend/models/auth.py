@@ -31,6 +31,20 @@ class AuthMeResponse(BaseModel):
     # COURSEACCESS-0055 FR-019: a course entitlement opens every Speaking mode
     # while credit_metering is on (separate from the access-code permissions).
     speaking_course_access: bool = False
+    # LEARNER-CODE-EXPIRED-NOTICE-1 (D-1931): latest VN expiry date (YYYY-MM-DD)
+    # per missing Speaking scope from unrevoked expired non-product codes.
+    expired_scopes: dict[str, str] | None = None
+
+
+class StudentPermissionsResponse(BaseModel):
+    writing: bool
+    speaking_practice_single: bool
+    speaking_practice_part: bool
+    speaking_practice_full: bool
+    is_admin_override: bool
+    permissions_unavailable: bool = False
+    # LEARNER-CODE-EXPIRED-NOTICE-1 (D-1931): Writing expired-scope date only.
+    expired_scopes: dict[str, str] | None = None
 
 
 class AuthActiveStatusResponse(BaseModel):

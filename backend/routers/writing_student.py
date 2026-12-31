@@ -219,13 +219,20 @@ def _require_writing_permission_sync(student: dict) -> dict:
     activation_gate.ensure_account_active(user_id)
     # WF entitlement bridge (approach c): code grants Writing OR the student has
     # a writing assignment (being given writing = may do it). Live, additive.
-    if (not has_writing_permission(get_user_access_code_permissions(user_id))
+    perms = get_user_access_code_permissions(user_id)
+    if (not has_writing_permission(perms)
             and not student_has_writing_assignment(student.get("id"))):
+        from services.expired_code_notice import expired_scope_403_detail
         raise HTTPException(
             status_code=403,
-            detail=(
-                "Quyền Writing chưa được kích hoạt cho tài khoản này. "
-                "Liên hệ admin để được hỗ trợ."
+            detail=expired_scope_403_detail(
+                user_id,
+                ("writing",),
+                (
+                    "Quyền Writing chưa được kích hoạt cho tài khoản này. "
+                    "Liên hệ admin để được hỗ trợ."
+                ),
+                live_permissions=perms,
             ),
         )
     return student
@@ -2424,13 +2431,20 @@ async def upsert_my_draft(
 
 
 def _check_submit_writing_permission_sync(user_id: str, student_id: str) -> None:
-    if (not has_writing_permission(get_user_access_code_permissions(user_id))
+    perms = get_user_access_code_permissions(user_id)
+    if (not has_writing_permission(perms)
             and not student_has_writing_assignment(student_id)):
+        from services.expired_code_notice import expired_scope_403_detail
         raise HTTPException(
             status_code=403,
-            detail=(
-                "Quyền Writing chưa được kích hoạt cho tài khoản này. "
-                "Liên hệ admin để được hỗ trợ."
+            detail=expired_scope_403_detail(
+                user_id,
+                ("writing",),
+                (
+                    "Quyền Writing chưa được kích hoạt cho tài khoản này. "
+                    "Liên hệ admin để được hỗ trợ."
+                ),
+                live_permissions=perms,
             ),
         )
 

@@ -59,6 +59,23 @@ export interface paths {
         patch: operations["update_profile_auth_profile_patch"];
         trace?: never;
     };
+    "/auth/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate Account */
+        post: operations["activate_account_auth_activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/activate/preview": {
         parameters: {
             query?: never;
@@ -77,23 +94,6 @@ export interface paths {
          *     every check inside ``POST /auth/activate``.
          */
         post: operations["preview_activate_account_auth_activate_preview_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/activate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Activate Account */
-        post: operations["activate_account_auth_activate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18535,6 +18535,10 @@ export interface components {
              * @default false
              */
             speaking_course_access: boolean;
+            /** Expired Scopes */
+            expired_scopes?: {
+                [key: string]: string;
+            } | null;
         };
         /** AuthProfileResponse */
         AuthProfileResponse: {
@@ -29407,6 +29411,28 @@ export interface components {
             /** Degraded */
             degraded?: ("online" | "other_products" | "class" | "assigned_open")[];
         };
+        /** StudentPermissionsResponse */
+        StudentPermissionsResponse: {
+            /** Writing */
+            writing: boolean;
+            /** Speaking Practice Single */
+            speaking_practice_single: boolean;
+            /** Speaking Practice Part */
+            speaking_practice_part: boolean;
+            /** Speaking Practice Full */
+            speaking_practice_full: boolean;
+            /** Is Admin Override */
+            is_admin_override: boolean;
+            /**
+             * Permissions Unavailable
+             * @default false
+             */
+            permissions_unavailable: boolean;
+            /** Expired Scopes */
+            expired_scopes?: {
+                [key: string]: string;
+            } | null;
+        };
         /**
          * StudentQuizQuestion
          * @description One question as the learner's player may see it (SA-BANK-ANSWERS §5.1).
@@ -31343,41 +31369,6 @@ export interface operations {
             };
         };
     };
-    preview_activate_account_auth_activate_preview_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ActivateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuthActivatePreviewResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     activate_account_auth_activate_post: {
         parameters: {
             query?: never;
@@ -31400,6 +31391,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthActivateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_activate_account_auth_activate_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthActivatePreviewResponse"];
                 };
             };
             /** @description Validation Error */
@@ -58691,7 +58717,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StudentPermissionsResponse"];
                 };
             };
             /** @description Validation Error */

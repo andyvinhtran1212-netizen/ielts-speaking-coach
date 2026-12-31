@@ -367,10 +367,16 @@ def _resolve_actor_sync(auth_user: dict) -> tuple[Optional[dict], Optional[str],
     # STRICT FR-001: never use student_has_writing_assignment (assignment bridge).
     perms = get_user_access_code_permissions(user_id)
     if not has_writing_permission(perms):
+        from services.expired_code_notice import expired_scope_403_detail
         return (
             student,
             "writing_permission_required",
-            "Quyền Writing chưa được kích hoạt cho tài khoản này. Liên hệ admin để được hỗ trợ.",
+            expired_scope_403_detail(
+                user_id,
+                ("writing",),
+                "Quyền Writing chưa được kích hoạt cho tài khoản này. Liên hệ admin để được hỗ trợ.",
+                live_permissions=perms,
+            ),
         )
     return student, None, None
 

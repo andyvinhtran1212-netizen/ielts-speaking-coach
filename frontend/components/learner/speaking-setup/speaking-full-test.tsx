@@ -20,7 +20,15 @@ import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice'
 import { TextField } from '@/components/ui/text-field';
 import { formatFullTestCreditNotice } from '@/lib/full-test-credits';
 import { createLearnerTabDrafts, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
-import { effectiveSpeakingPermissions, hasPermission, PERMISSIONS_UNREAD_COPY, permissionsUnread } from '@/lib/speaking-copy.mjs';
+import { routeFor } from '@/lib/route-registry.mjs';
+import {
+  effectiveSpeakingPermissions,
+  expiredCodeLockCopy,
+  expiredScopeDateVi,
+  hasPermission,
+  PERMISSIONS_UNREAD_COPY,
+  permissionsUnread,
+} from '@/lib/speaking-copy.mjs';
 import { useFullTestCredits } from '@/lib/use-full-test-credits';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { av2FontClass } from '@/styles/av2/fonts';
@@ -175,14 +183,35 @@ function Body({ accountId }: { accountId: string }) {
   // No permission list: let the learner try, the server decides.
   const permissions = effectiveSpeakingPermissions(profile.me);
   if (permissions && !hasPermission(permissions, 'practice_full')) {
-    return permissionsUnread(profile.me) ? (
-      <PageState
-        kind="error"
-        title="Chưa mở được phần thi này"
-        body={PERMISSIONS_UNREAD_COPY}
-        action={<Button onClick={() => window.location.reload()}>Tải lại trang</Button>}
-      />
-    ) : (
+    if (permissionsUnread(profile.me)) {
+      return (
+        <PageState
+          kind="error"
+          title="Chưa mở được phần thi này"
+          body={PERMISSIONS_UNREAD_COPY}
+          action={<Button onClick={() => window.location.reload()}>Tải lại trang</Button>}
+        />
+      );
+    }
+    const expiredDate = expiredScopeDateVi(profile.me, ['practice_full']);
+    if (expiredDate) {
+      const copy = expiredCodeLockCopy(expiredDate);
+      const activateLive = routeFor('/activate')?.status === 'live';
+      return (
+        <PageState
+          kind="locked"
+          title={copy.title}
+          body={copy.body}
+          action={(
+            <>
+              {activateLive ? <Button href="/activate">{copy.primaryLabel}</Button> : null}
+              <Button href="/account" variant="secondary">{copy.secondaryLabel}</Button>
+            </>
+          )}
+        />
+      );
+    }
+    return (
       <PageState
         kind="locked"
         title={`${TITLE} chưa mở cho bạn`}

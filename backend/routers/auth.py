@@ -281,7 +281,7 @@ def _me_sync_learner_v2(user_id: str, opted_in: bool) -> bool:
     return is_learner_v2_enabled(user_id, per_user=opted_in)
 
 
-@router.get("/me", response_model=AuthMeResponse)
+@router.get("/me", response_model=AuthMeResponse, response_model_exclude_unset=True)
 async def get_me(response: Response, authorization: str | None = Header(default=None)):
     # FE migration pilot 3 (authenticated read) entry checklist: effective
     # private responses must be uncacheable by ANY cache layer between the
@@ -372,6 +372,20 @@ async def get_me(response: Response, authorization: str | None = Header(default=
         speaking_course_access = await asyncio.to_thread(
             _course_speaking_entitlement, user_id,
         )
+    # LEARNER-CODE-EXPIRED-NOTICE-1 (D-1931): only read expired legacy codes
+    # when the learner has NO live Speaking scope left.
+    expired_scopes: dict[str, str] = {}
+    if (
+        user.get("is_active")
+        and not user.get("suspended_at")
+        and not permissions_unavailable
+        and not speaking_course_access
+        and not any(has_permission(live_permissions, scope) for scope in _MODE_SCOPE.values())
+    ):
+        from services.expired_code_notice import expired_speaking_scopes_safe
+        expired_scopes = await asyncio.to_thread(
+            expired_speaking_scopes_safe, user_id, live_permissions,
+        )
     # Phase D Wave 2 — strict default-deny via the canonical helper so
     # frontends can rely on `=== true` without re-implementing the rule.
     # Two-key curated rollout: learner cohort opt-in AND the hot runtime read
@@ -397,7 +411,7 @@ async def get_me(response: Response, authorization: str | None = Header(default=
     else:
         learner_v2_enabled = await asyncio.to_thread(
             _me_sync_learner_v2, user_id, learner_v2_opt_in)
-    return {
+    payload = {
         "id": user["id"],
         "email": user["email"],
         "display_name": user.get("display_name"),
@@ -420,6 +434,9 @@ async def get_me(response: Response, authorization: str | None = Header(default=
         "learner_v2_enabled": learner_v2_enabled,
         "speaking_course_access": speaking_course_access,
     }
+    if expired_scopes:
+        payload["expired_scopes"] = expired_scopes
+    return payload
 
 
 # ── GET /auth/check-active ────────────────────────────────────────────────────

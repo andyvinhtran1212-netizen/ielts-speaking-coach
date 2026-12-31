@@ -60,7 +60,10 @@ async def home_summary(authorization: str | None = Header(default=None)):
     )
 
 
-@router.get("/permissions")
+from models.auth import StudentPermissionsResponse
+
+
+@router.get("/permissions", response_model=StudentPermissionsResponse, response_model_exclude_unset=True)
 async def my_permissions(authorization: str | None = Header(default=None)):
     """Per-skill permission flags for the authenticated user.
 
@@ -75,9 +78,20 @@ async def my_permissions(authorization: str | None = Header(default=None)):
     # also answers all-false for one, so no caller can leak an unactivated grant.
     # It keeps the WF entitlement bridge (c): a writing assignment surfaces
     # writing=true, consistent with the backend request-time gates.
-    return await aget_account_permissions_summary(
+    summary = await aget_account_permissions_summary(
         auth_user["id"], account_display_name(auth_user),
     )
+    if (
+        not summary.get("writing")
+        and not summary.get("permissions_unavailable")
+    ):
+        from services.expired_code_notice import expired_writing_scopes_safe
+        expired = await asyncio.to_thread(
+            expired_writing_scopes_safe, str(auth_user["id"]), [],
+        )
+        if expired:
+            summary = {**summary, "expired_scopes": expired}
+    return summary
 
 
 async def _require_learner_v2(user_id: str) -> None:

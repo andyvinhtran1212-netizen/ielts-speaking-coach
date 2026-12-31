@@ -334,9 +334,15 @@ def _require_permission(user_id: str, mode: str) -> None:
     if _course_speaking_entitlement(user_id):
         return
 
+    from services.expired_code_notice import expired_scope_403_detail
     raise HTTPException(
         status_code=403,
-        detail=f"Tài khoản không có quyền sử dụng chế độ này (cần: {required})",
+        detail=expired_scope_403_detail(
+            user_id,
+            (required,),
+            f"Tài khoản không có quyền sử dụng chế độ này (cần: {required})",
+            live_permissions=perms,
+        ),
     )
 
 
@@ -487,9 +493,15 @@ def require_speaking_entitlement(user_id: str, session: dict | None) -> None:
             raise HTTPException(status_code=500, detail="Lỗi khi kiểm tra quyền. Vui lòng thử lại.") from None
         if not any(has_permission(perms, scope) for scope in sorted(SPEAKING_PERMISSIONS)) \
                 and not _course_speaking_entitlement(user_id):
+            from services.expired_code_notice import expired_scope_403_detail
             raise HTTPException(
                 status_code=403,
-                detail="Tài khoản không có quyền sử dụng Speaking",
+                detail=expired_scope_403_detail(
+                    user_id,
+                    sorted(SPEAKING_PERMISSIONS),
+                    "Tài khoản không có quyền sử dụng Speaking",
+                    live_permissions=perms,
+                ),
             )
         return
     if session.get("class_assignment_item_id"):
