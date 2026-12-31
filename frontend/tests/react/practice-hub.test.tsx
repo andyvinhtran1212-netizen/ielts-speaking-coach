@@ -41,7 +41,7 @@ beforeEach(() => {
   learnerMe.current = { status: 'loading', me: null };
   docReplace = vi.spyOn(documentNavigation, 'replace').mockImplementation(() => {});
 });
-afterEach(() => { cleanup(); replace.mockReset(); docReplace.mockRestore(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); replace.mockReset(); docReplace.mockRestore(); });
 
 it('four skill cards in the order Speaking, Writing, Listening, Reading, to the existing hubs, with no band or credit count', async () => {
   install(async () => today({ resume: RESUME }));
@@ -196,4 +196,24 @@ it('another tab signing out removes the learner’s practice data and sends this
   expect(screen.queryByText('Test 2')).toBeNull();
   expect(docReplace).toHaveBeenCalledExactlyOnceWith('/login');
   expect(getWith).toHaveBeenCalledTimes(1);
+});
+
+/** Item 927: [what, the two server fields, the line]. */
+const CLASS_LINES = [
+  ['still open', { class_due_at: '2026-12-25T12:00:00Z', class_closed: false }, 'Bài của lớp · hạn 19:00, 25/12'],
+  ['past the deadline', { class_due_at: '2026-12-25T12:00:00Z', class_closed: true }, 'Đã quá hạn nộp cho lớp. Bạn vẫn làm tiếp được để luyện.'],
+  ['fields left out', {}, null],
+  ['fields empty', { class_due_at: null, class_closed: null }, null],
+] as const;
+
+it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  // Dates outside the current year carry the year, so the clock is pinned to the year of the data.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T03:00:00Z') });
+  install(async () => today({ resume: [{ ...RESUME[0], ...fields }] }));
+  render(<PracticeHubPage accountId="learner-1" />);
+  const block = await screen.findByRole('region', { name: 'Làm tiếp' });
+  const row = within(block).getByRole('listitem');
+  expect(within(row).getByRole('link', { name: 'Làm tiếp' })).toBeTruthy();
+  if (line) expect(within(row).getByText(line)).toBeTruthy();
+  else expect(row.textContent).not.toMatch(/lớp|hạn/);
 });

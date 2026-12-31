@@ -55,7 +55,7 @@ Mọi dòng ở trạng thái `PENDING`: spec đang `draft`, chưa có dòng mã
 | FR-090 | kind=test; ref=planned nonce and robots tests for the four new prefixes; React /profile flag off renders old tree; login-model flag on /start, off /onboarding (T17) | PENDING |
 | FR-091 | kind=test; ref=planned React auth-provider inactive_open on /home renders the page; staging scenario 16 (T26) | PENDING |
 | FR-092 | kind=test; ref=planned React auth-provider inactive_open on /course renders NeedsCourseScreen and the page never mounts (T26) | PENDING |
-| FR-093 | kind=test; ref=planned node activation-gate missing learner_v2_enabled gives inactive and /login; unknown stays open (T26) | PENDING |
+| FR-093 | kind=test; ref=planned node activation-gate missing learner_v2_enabled gives inactive and /login; unknown stays open (T26) + planned pytest runtime flags with a fake clock, sync and async: a failed read returns the last value read (on or off) for up to 600 s, off after that or when never read, and a healthy read of off still takes effect after 15 s (item 1306) | PENDING |
 | FR-094 | kind=test; ref=planned pytest activation gate inventory with exactly two new exemptions, today for inactive queries no work tables, other learner route still 403, check-active flag field in both DB branches (T26) | PENDING |
 | FR-095 | kind=test; ref=planned React assigned-v2 flag on draws new tree with course tabs, flag off draws MyClassWorkspace (T30a) | PENDING |
 | FR-096 | kind=test; ref=planned pytest student_assigned four groups; React group order, empty groups hidden, overdue banner count (T30a) + reopened failed course work (course_action retake) groups as todo (HOLD patch) | PENDING |

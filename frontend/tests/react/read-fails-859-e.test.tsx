@@ -90,7 +90,7 @@ describe('mục 859 Phần E: UI renders read failures truthfully', () => {
     expect(screen.getByText('0/5 · còn 5')).toBeTruthy();
   });
 
-  it('FlashcardStacksV2 renders Chưa đọc được số thẻ when card_count is null', async () => {
+  it('FlashcardStacksV2 renders Chưa đếm được when card_count is null', async () => {
     mockGetCurrentUser.mockResolvedValue({ flashcard_enabled: true });
     mockGetBrowserJson.mockImplementation(async (path: string) => {
       if (path === '/api/flashcards/stacks') {
@@ -105,7 +105,7 @@ describe('mục 859 Phần E: UI renders read failures truthfully', () => {
     });
 
     render(<FlashcardStacksV2 />);
-    expect(await screen.findByText('Chưa đọc được số thẻ')).toBeTruthy();
+    expect(await screen.findByText('Chưa đếm được')).toBeTruthy();
     expect(screen.getByText('Chưa có thẻ nào')).toBeTruthy();
     expect(screen.queryByText('Bạn chưa có thẻ nào')).toBeNull();
   });
@@ -152,10 +152,10 @@ describe('mục 859 Phần E: UI renders read failures truthfully', () => {
 
     const handle = await mount(container, { embedded: true });
     try {
-      await waitFor(() => expect(container.textContent).toContain('Chưa đọc được số thẻ'));
+      await waitFor(() => expect(container.textContent).toContain('Chưa đếm được'));
       expect(container.textContent).not.toContain('Bạn chưa có thẻ flashcard nào.');
       expect([...container.querySelectorAll('.mode-card .lede')].map((el) => el.textContent))
-        .toEqual(['Chưa đọc được số thẻ', '5 thẻ', '7 thẻ', 'Chưa đọc được số thẻ']);
+        .toEqual(['Chưa đếm được', '5 thẻ', '7 thẻ', 'Chưa đếm được']);
       fireEvent.click(container.querySelector('[data-action="open-stack-modal"]')!);
       await waitFor(() => expect(container.textContent).toContain('Chưa đọc được chủ đề.'));
     } finally {

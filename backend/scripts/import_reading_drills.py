@@ -157,7 +157,7 @@ async def commit(base: Path, types: list[str]) -> int:
             print(f"{t:5} SKIPPED — {len(errs)} validation error(s)")
             continue
         result = await _commit_l3_parsed(
-            parsed, dry_run=False, admin=ADMIN, test_type="mini",
+            parsed, dry_run=False, admin=ADMIN, test_type="mini", audience="library",
         )
         test_uuid = result.get("committed_id")
         img = await _attach_image(base, t, test_uuid) if test_uuid else "skipped"

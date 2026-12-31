@@ -139,10 +139,14 @@ _STUDENT_QUESTION_COLUMNS = (
     "grammar_article_slug, answer, accept, explain, why_wrong, hint"
 )
 _STUDENT_BANK_FIELDS = frozenset(c.strip() for c in _STUDENT_BANK_COLUMNS.split(","))
-# Derived on the server: `article_url` from `grammar_article_slug`, and
-# `option_order` for Course choice questions.
+# Derived on the server: `article_url` from `grammar_article_slug`,
+# `option_order` for Course choice questions, and `answer_word_count` /
+# `text_match_eligible` for self-study text questions (SERVERCHECK-0108 T001).
 _STUDENT_QUESTION_FIELDS = frozenset(
-    c.strip() for c in _STUDENT_QUESTION_COLUMNS.split(",")) | {"article_url", "option_order"}
+    c.strip() for c in _STUDENT_QUESTION_COLUMNS.split(",")) | {
+        "article_url", "option_order", "answer_word_count", "text_match_eligible",
+        "accepts_vietnamese",
+    }
 # A Course bank is graded on the server for every completion mode, so none of
 # these leave it: keys, explanations, per-option traps, hints and the
 # key-bearing parts of match/missing-letter/syllable rows.
@@ -265,8 +269,17 @@ def course_question_as_shown(row: dict) -> dict:
 
 
 def _student_question(row: dict, *, course: bool) -> dict:
+    from services.quiz_answer_grader import (
+        quiz_accepts_vietnamese, quiz_answer_word_count, quiz_text_match_eligible,
+    )
+
     out = {k: v for k, v in row.items() if k in _STUDENT_QUESTION_FIELDS}
+    out["answer_word_count"] = quiz_answer_word_count(row)
+    out["text_match_eligible"] = quiz_text_match_eligible(row)
+    out["accepts_vietnamese"] = quiz_accepts_vietnamese(row)
     if course:
+        # Graded banks show no word-count prompt, so its length is not for the browser.
+        out["answer_word_count"] = None
         for field in _COURSE_WITHHELD_FIELDS:
             out.pop(field, None)
         out["option_order"] = course_option_order(row)

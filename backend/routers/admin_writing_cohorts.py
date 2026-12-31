@@ -364,7 +364,7 @@ def _cohort_student_essays_sync(cohort_id: UUID, student_id: UUID):
     try:
         essays = (
             supabase_admin.table("writing_essays")
-            .select("id, task_type, status, is_flagged, created_at")
+            .select("id, task_type, status, is_flagged, created_at, sitting_id")
             .eq("student_id", str(student_id))
             .eq("is_self_practice", False)
             .is_("deleted_at", "null")
@@ -377,14 +377,29 @@ def _cohort_student_essays_sync(cohort_id: UUID, student_id: UUID):
             raise
         essays = (
             supabase_admin.table("writing_essays")
-            .select("id, task_type, status, is_flagged, created_at")
+            .select("id, task_type, status, is_flagged, created_at, sitting_id")
             .eq("student_id", str(student_id))
             .is_("deleted_at", "null")
             .order("created_at", desc=True)
             .execute()
         ).data or []
     # Band lives on writing_feedback, not writing_essays — merge it in.
+    from services.essay_service import is_mock_blind_trial_active
+
+    has_unreviewed_mock = any(
+        e.get("sitting_id") is not None and e.get("status") == "graded"
+        for e in essays
+    )
+    hide_unreviewed_mock_band = (
+        is_mock_blind_trial_active() if has_unreviewed_mock else False
+    )
     bands = _fetch_bands_by_essay_ids([e["id"] for e in essays])
     for e in essays:
-        e["overall_band_score"] = bands.get(e["id"])
+        sitting_id = e.pop("sitting_id", None)
+        is_blind_row = (
+            hide_unreviewed_mock_band
+            and sitting_id is not None
+            and e.get("status") == "graded"
+        )
+        e["overall_band_score"] = None if is_blind_row else bands.get(e["id"])
     return {"essays": essays}

@@ -1,7 +1,7 @@
 // The review desk must show the server's refusal where the reviewer is looking:
 // inside the release dialog, not at the top of a page the dialog covers.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-mrr-1', email: 'admin@test.local', role: 'admin' }),
@@ -18,7 +18,7 @@ const rosterRow = (sittingId: string, reviewId: string | null, name: string) => 
   listening: { score: 30, max: 40, band: 7 }, reading: { score: 28, max: 40, band: 6.5 },
   writing: { task1_wc: 160, task2_wc: 260, task1_essay_id: null, task2_essay_id: null, band: 6.5, band_is_final: false },
   speaking: { count: 3, band: null, band_is_final: false },
-  review_status: reviewId ? 'claimed' : null, claimed: Boolean(reviewId), needs_retest: false, retest_flags: {},
+  review_status: reviewId ? 'claimed' : null, claimed: Boolean(reviewId), needs_retest: false, retest_flags: {}, band_mismatches: [],
 });
 const detail = (reviewId: string, sittingId: string, name: string) => ({
   review: { id: reviewId, sitting_id: sittingId, status: 'reviewed', claimed_by: 'admin-mrr-1', ai_draft: {}, final_bands: {}, per_skill_notes: {}, retest_flags: {}, examiner_comment_vi: '' },
@@ -29,6 +29,12 @@ const detail = (reviewId: string, sittingId: string, name: string) => ({
 let rosterFails: boolean;
 let get: ReturnType<typeof vi.fn>;
 const detailReads = () => get.mock.calls.filter(([path]) => String(path).startsWith('/admin/mock-reviews/')).map(([path]) => path);
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 beforeEach(() => {
   rosterFails = false;
@@ -43,6 +49,8 @@ beforeEach(() => {
     if (path === '/admin/mock-reviews/rev-minh') return detail('rev-minh', MINH, 'Minh');
     throw new Error(`unexpected GET ${path}`);
   });
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute('open'); };
   Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn() } });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as { api?: unknown }).api; });
@@ -60,6 +68,7 @@ describe('mock-reviews release dialog', () => {
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Trả kết quả' }));
     const dialog = await screen.findByRole('dialog');
+    await settle();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận công bố' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain(refusal);
 

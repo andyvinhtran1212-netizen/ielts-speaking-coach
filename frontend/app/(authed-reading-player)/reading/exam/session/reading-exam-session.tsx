@@ -2,7 +2,9 @@
 
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { createClockWatch } from '@/lib/clock-jump.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { anonymousReadingScope, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { startErrorMessage } from '@/lib/class-start-error.mjs';
@@ -300,6 +302,12 @@ function rendersInlinePrompt(question: Question, options: Option[]) {
 // EXAMREAD-0067 FR-017 (0066): a tab that is not the writer shows its answer fields read-only (the frame also
 // disables the panes; this puts the state on the fields themselves). The legacy page is always writable.
 const ReadingWriteContext = createContext(true);
+
+/** The question put to the server before an automatic submit, and any other clock read, waits this long at most. */
+const CLOCK_READ_LIMIT_MS = 5000;
+/** With this much time or less left on the server's clock, time is up. */
+const TIME_UP_TOLERANCE_S = 2;
+type AttemptReading = { state: 'in_progress' | 'not_in_progress' | 'unknown'; deadlinePassed?: boolean; sampled: boolean };
 
 function readingSelectOptions(question: Question, options: Option[]): string[] | null {
   const type = question.question_type || '';
@@ -827,6 +835,7 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
           </div>
           <span className="exam-result-status">Đã nộp</span>
         </header>
+        <ClassLateNote kind="reading" attemptId={attemptId} classWork={!adminPreview && (Boolean(classItem) || from === 'my-class')} />
 
         <section className="exam-result-hero" aria-label="Tổng quan kết quả">
           <div className="exam-result-band">
@@ -942,6 +951,7 @@ export function ReadingExamSession() {
   const clockOffsetMsRef = useRef(0);
   const hasClockSampleRef = useRef(false);
   const slowBootUnsampledRef = useRef(false);
+  const [clockWatch] = useState(() => createClockWatch());
   const [clockRefreshState, setClockRefreshState] = useState<'idle' | 'refreshing' | 'failed'>('idle');
   const clockRefreshStateRef = useRef<'idle' | 'refreshing' | 'failed'>('idle');
   const updateClockRefreshState = useCallback((next: 'idle' | 'refreshing' | 'failed') => {
@@ -951,14 +961,21 @@ export function ReadingExamSession() {
   const writeRightSeqRef = useRef(0);
   const recordClockSample = useCallback((serverNow: string | undefined, sentAt: number, receivedAt: number, fromBoot = false) => {
     clockOffsetMsRef.current = clockOffsetMs(serverNow, sentAt, receivedAt, clockOffsetMsRef.current);
-    if (hasUsableClockSample(serverNow, sentAt, receivedAt)) {
+    const usable = hasUsableClockSample(serverNow, sentAt, receivedAt);
+    clockWatch.mark({ good: usable });
+    if (usable) {
       hasClockSampleRef.current = true;
       slowBootUnsampledRef.current = false;
     } else if (fromBoot && serverNow && Number.isFinite(sentAt) && Number.isFinite(receivedAt)
         && receivedAt - sentAt > 5000 && !hasClockSampleRef.current) {
       slowBootUnsampledRef.current = true;
     }
-  }, []);
+  }, [clockWatch]);
+  // The server is being asked how much time is left before an automatic submit: the paper is locked meanwhile.
+  // The ref names the question in progress; an answer that comes back after it changed is dropped.
+  const timeCheckRef = useRef<object | null>(null);
+  const [timeChecking, setTimeChecking] = useState(false);
+  const endTimeCheck = useCallback(() => { timeCheckRef.current = null; setTimeChecking(false); }, []);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [displaySize, setDisplaySize] = useState('medium');
@@ -1430,6 +1447,7 @@ export function ReadingExamSession() {
     setMockFlushed(false);
     submittingRef.current = false;
     autoSubmittedRef.current = false;
+    endTimeCheck();
     writeRightSeqRef.current += 1;
     updateClockRefreshState('idle');
     if (activeAttemptIdRef.current !== nextAttempt.attempt_id) {
@@ -1601,6 +1619,7 @@ export function ReadingExamSession() {
   const updateAnswer = useCallback((qNum: number, value: string) => {
     if (
       collectionFrozenRef.current
+      || timeCheckRef.current
       || (guardedRef.current && !canWriteRef.current)
       || (activeAttemptIdRef.current && closedAttemptIdRef.current === activeAttemptIdRef.current)
     ) {
@@ -1628,6 +1647,11 @@ export function ReadingExamSession() {
 
   const pastGrace = useCallback(() => !!attempt
     && Date.now() + clockOffsetMsRef.current > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
+  // A device clock that jumped is not believed until the server's time is read again: the count goes on from the last
+  // sample, so a jump cannot end the paper early, also when that read keeps failing while a submit would get through.
+  const secondsLeft = useCallback(() => (attempt
+    ? readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes, clockWatch.jumped() ? clockWatch.steadyNow() : Date.now(), clockOffsetMsRef.current)
+    : 0), [attempt, clockWatch]);
 
   /** FR-010: after an ambiguous reply the canonical attempt decides; a submitted one shows its stored result and is never POSTed again. */
   const recoverSubmitted = useCallback(async (): Promise<any | null> => {
@@ -1650,9 +1674,10 @@ export function ReadingExamSession() {
    * (already submitted, held back by the confidence step or a sealed mock, or abandoned: never POST again),
    * `unknown` = the read itself failed (nothing is promised and nothing is sent).
    * `deadlinePassed` is the server's `submit_deadline_passed` of the attempt in progress (absent when not sent).
+   * `sampled` = the reply also corrected the clock; without it the time left is still the old guess.
    */
-  const readAttemptState = useCallback(async (): Promise<{ state: 'in_progress' | 'not_in_progress' | 'unknown'; deadlinePassed?: boolean }> => {
-    if (!attempt || !params) return { state: 'unknown' };
+  const readAttemptState = useCallback(async (): Promise<AttemptReading> => {
+    if (!attempt || !params) return { state: 'unknown', sampled: false };
     try {
       const path = params.share
         ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
@@ -1661,17 +1686,64 @@ export function ReadingExamSession() {
       const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
       const receivedAt = Date.now();
       const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: Attempt | null }).inProgress;
-      if (live?.attempt_id !== attempt.attempt_id) return { state: 'not_in_progress' };
+      if (live?.attempt_id !== attempt.attempt_id) return { state: 'not_in_progress', sampled: false };
       recordClockSample(live.server_now, sentAt, receivedAt);
-      return { state: 'in_progress', deadlinePassed: typeof live.submit_deadline_passed === 'boolean' ? live.submit_deadline_passed : undefined };
+      return {
+        state: 'in_progress',
+        deadlinePassed: typeof live.submit_deadline_passed === 'boolean' ? live.submit_deadline_passed : undefined,
+        sampled: hasUsableClockSample(live.server_now, sentAt, receivedAt),
+      };
     } catch {
-      return { state: 'unknown' };
+      return { state: 'unknown', sampled: false };
     }
   }, [anonHeaders, attempt, params, passwordHeaders, recordClockSample]);
+
+  // One clock read at a time; one that takes longer than the limit could not give a sample any more and counts as failed.
+  const clockReadRef = useRef<Promise<AttemptReading> | null>(null);
+  const clockRetryRef = useRef({ wanted: false, at: 0, delay: CLOCK_READ_LIMIT_MS });
+  const readClock = useCallback((): Promise<AttemptReading> => {
+    if (clockReadRef.current) return clockReadRef.current;
+    let limit = 0;
+    const reading = Promise.race([
+      readAttemptState(),
+      new Promise<AttemptReading>((resolve) => {
+        limit = window.setTimeout(() => resolve({ state: 'unknown', sampled: false }), CLOCK_READ_LIMIT_MS);
+      }),
+    ]).then((value) => {
+      window.clearTimeout(limit);
+      clockReadRef.current = null;
+      const retry = clockRetryRef.current;
+      retry.wanted = retry.wanted && !value.sampled;
+      // A failed read is tried again after 5 seconds. A reply without a usable time would only repeat itself, and it
+      // carries the whole paper, so those are spaced out.
+      retry.delay = value.sampled || value.state === 'unknown' ? CLOCK_READ_LIMIT_MS : Math.min(60_000, retry.delay * 2);
+      retry.at = value.sampled ? 0 : performance.now() + retry.delay;
+      return value;
+    });
+    clockReadRef.current = reading;
+    return reading;
+  }, [readAttemptState]);
+
+  /** The device clock jumped (or the page asked for it): read the server's time again and show it. */
+  const correctClock = useCallback(() => {
+    if (clockReadRef.current || performance.now() < clockRetryRef.current.at) return;
+    if (!clockRetryRef.current.wanted && !clockWatch.jumped()) return;
+    void readClock().then((reading) => {
+      if (reading.sampled && activeAttemptIdRef.current === attempt?.attempt_id) setRemaining(secondsLeft());
+    });
+  }, [attempt?.attempt_id, clockWatch, readClock, secondsLeft]);
+
+  /** The server says there is time left: the paper opens again and the real end submits as usual. */
+  const reopenPaper = useCallback(() => {
+    autoSubmittedRef.current = false;
+    setRemaining(secondsLeft());
+    setSubmitOutcome('idle');
+  }, [secondsLeft]);
 
   const submit = useCallback(async () => {
     if (!attempt || submittingRef.current || phase === 'submitting' || phase === 'results' || phase === 'sealed') return;
     submittingRef.current = true;
+    endTimeCheck();
     setSubmitOpen(false);
     setSubmitNotice(null);
     setExpiredError(false);
@@ -1724,7 +1796,7 @@ export function ReadingExamSession() {
         return;
       }
       if (isReimport503) {
-        if (readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes) === 0) {
+        if (secondsLeft() === 0) {
           autoSubmittedRef.current = true;
         }
         const rawDetailMessage = typeof caught?.detail?.message === 'string' ? caught.detail.message.trim() : '';
@@ -1736,7 +1808,7 @@ export function ReadingExamSession() {
         setPhase('inprogress');
         return;
       }
-      if (caught?.status === 422 && pastGrace()) {
+      if (caught?.status === 422 && (pastGrace() || clockWatch.jumped())) {
         const live = await readAttemptState();
         if (live.state === 'in_progress' && live.deadlinePassed === true) {
           setExpiredError(true);
@@ -1751,7 +1823,7 @@ export function ReadingExamSession() {
     } finally {
       submittingRef.current = false;
     }
-  }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, recoverSubmitted, user?.id]);
+  }, [flagApi.flush, anonHeaders, attempt, clockWatch, endTimeCheck, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, recoverSubmitted, secondsLeft, user?.id]);
 
   // ---- EXAMREAD-0067 exam-room branch: every request below is the one the legacy branch sends. ----
 
@@ -1768,6 +1840,7 @@ export function ReadingExamSession() {
       return;
     }
     submittingRef.current = true;
+    endTimeCheck();
     if (auto) setSubmitOutcome('submitting');
     try {
       await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
@@ -1806,7 +1879,7 @@ export function ReadingExamSession() {
         setPhase('results');
         return;
       }
-      if (caught?.status === 422 && pastGrace()) {
+      if (caught?.status === 422 && (pastGrace() || clockWatch.jumped())) {
         // "No score" is only said once the server confirms the attempt is still in progress; a submitted attempt held back
         // (confidence step, sealed mock) or an unverifiable one stays "not confirmed".
         const live = await readAttemptState();
@@ -1827,12 +1900,45 @@ export function ReadingExamSession() {
         }
         return;
       }
-      if (auto) { setSubmitOutcome(pastGrace() ? 'unconfirmed_manual' : 'unconfirmed'); return; }
+      // After a clock jump the grace period cannot be judged from this device: the retry asks the server first.
+      if (auto) { setSubmitOutcome(pastGrace() && !clockWatch.jumped() ? 'unconfirmed_manual' : 'unconfirmed'); return; }
       throw caught;
     } finally {
       submittingRef.current = false;
     }
-  }, [anonHeaders, attempt, copyScope, deviceStorage, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, recoverSubmitted, user?.id]);
+  }, [anonHeaders, attempt, clockWatch, copyScope, deviceStorage, endTimeCheck, flagApi.flush, params?.mockEmbed, params?.share, pastGrace, phase, readAttemptState, recoverSubmitted, user?.id]);
+
+  // The latest render's submit: the question below outlives the render that asked it.
+  const sendRef = useRef<() => void>(() => {});
+  sendRef.current = () => { void (roomOn ? submitRoom(true) : submit()); };
+  /**
+   * Time is up by `secondsLeft`, which a jump of the device clock does not move. The server is still asked first: with
+   * time left the paper opens again; with none left, or without an answer within the limit, the submit goes out.
+   */
+  const submitAtTimeUp = useCallback(async () => {
+    if (!attempt || submittingRef.current || timeCheckRef.current) return;
+    const question = {};
+    timeCheckRef.current = question;
+    setTimeChecking(true);
+    const reading = await readClock();
+    if (timeCheckRef.current !== question) return;
+    endTimeCheck();
+    if (activeAttemptIdRef.current !== attempt.attempt_id) return;
+    if (guardedRef.current && !canWriteRef.current) {
+      autoSubmittedRef.current = false;
+      setSubmitOutcome((current) => (current === 'submitting' ? 'unconfirmed_manual' : current));
+      return;
+    }
+    if (reading.sampled && secondsLeft() > TIME_UP_TOLERANCE_S) { reopenPaper(); return; }
+    sendRef.current();
+  }, [attempt, endTimeCheck, readClock, reopenPaper, secondsLeft]);
+  /** "Try again" after an automatic submit that was not confirmed: it rescues that submit, so the time is asked first too. */
+  const retryAtTimeUp = useCallback(() => {
+    if (!attempt || submittingRef.current || timeCheckRef.current
+      || (guardedRef.current && !canWriteRef.current) || closedAttemptIdRef.current === attempt.attempt_id) return;
+    setSubmitOutcome('submitting');
+    void submitAtTimeUp();
+  }, [attempt, submitAtTimeUp]);
 
   // FR-010: an unconfirmed automatic submit is sent again at most AUTO_SUBMIT_RETRY_LIMIT times (timer and `online`
   // counted together), then `unconfirmed_manual`. Before each try the canonical attempt decides: a submitted one shows
@@ -1863,7 +1969,7 @@ export function ReadingExamSession() {
       if (retryBusyRef.current) return;
       retryBusyRef.current = true;
       try {
-        if (pastGrace() || retryCountRef.current >= AUTO_SUBMIT_RETRY_LIMIT) { setSubmitOutcome('unconfirmed_manual'); return; }
+        if ((pastGrace() && !clockWatch.jumped()) || retryCountRef.current >= AUTO_SUBMIT_RETRY_LIMIT) { setSubmitOutcome('unconfirmed_manual'); return; }
         const stored = await recoverSubmitted();
         if (stored) {
           setSubmitOutcome('confirmed');
@@ -1873,7 +1979,7 @@ export function ReadingExamSession() {
         }
         // /review can withhold a committed result (confidence step, sealed mock), so a null above proves nothing:
         // only a server that still lists the attempt as in progress allows another POST.
-        const { state } = await readAttemptState();
+        const { state, sampled } = await readAttemptState();
         if (state === 'not_in_progress') {
           if (attempt?.attempt_id) {
             closedAttemptIdRef.current = attempt.attempt_id;
@@ -1885,6 +1991,8 @@ export function ReadingExamSession() {
         // Offline or a failed read sends nothing and costs no try: the submit is queued until the network returns
         // (FR-010), bounded by the grace period above. Only a POST that is really sent counts toward the limit.
         if (state === 'unknown') return;
+        if (sampled && secondsLeft() > TIME_UP_TOLERANCE_S) { reopenPaper(); return; }
+        if (sampled && pastGrace()) { setSubmitOutcome('unconfirmed_manual'); return; }
         retryCountRef.current += 1;
         await submitRoom(true);
         if (retryCountRef.current >= AUTO_SUBMIT_RETRY_LIMIT) setSubmitOutcome((current) => (current === 'unconfirmed' ? 'unconfirmed_manual' : current));
@@ -1896,7 +2004,7 @@ export function ReadingExamSession() {
     retryNowRef.current = () => void retry();
     if (onlineMissedRef.current) void retry();
     return () => { window.clearInterval(id); retryNowRef.current = null; };
-  }, [attempt?.attempt_id, pastGrace, readAttemptState, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
+  }, [attempt?.attempt_id, clockWatch, pastGrace, readAttemptState, recoverSubmitted, reopenPaper, roomOn, secondsLeft, submitOutcome, submitRoom]);
 
   const flushRoom = useCallback(async () => {
     try { await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]); } catch { /* counted below */ }
@@ -2087,18 +2195,32 @@ export function ReadingExamSession() {
   useEffect(() => {
     if (phase !== 'inprogress' || !attempt || params?.mockEmbed || uncalibratedSlowBoot) return undefined;
     const tick = () => {
-      const next = readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes, Date.now(), clockOffsetMsRef.current);
+      const next = secondsLeft();
       setRemaining(next);
+      correctClock();
       // A read-only tab waits: it submits only if it is promoted to writer after the time ran out.
-      if (next === 0 && !autoSubmittedRef.current && writeAllowed) {
+      if (next === 0 && !autoSubmittedRef.current && !submittingRef.current && writeAllowed) {
         autoSubmittedRef.current = true;
-        if (roomOn) void submitRoom(true); else void submit();
+        void submitAtTimeUp();
       }
     };
     tick();
     const interval = window.setInterval(tick, 1000);
-    return () => window.clearInterval(interval);
-  }, [attempt, params?.mockEmbed, phase, roomOn, submit, submitRoom, uncalibratedSlowBoot, writeAllowed]);
+    // Back from another tab, from sleep or from being offline: read the clock when it jumped or was not read lately.
+    const onReturn = () => {
+      if (document.visibilityState === 'hidden' || !(clockWatch.jumped() || clockWatch.stale())) return;
+      clockRetryRef.current.wanted = true;
+      clockRetryRef.current.at = 0;
+      correctClock();
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('online', onReturn);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('online', onReturn);
+    };
+  }, [attempt, clockWatch, correctClock, params?.mockEmbed, phase, secondsLeft, submitAtTimeUp, uncalibratedSlowBoot, writeAllowed]);
 
   const passages = test?.passages || [];
   const currentPassage = passages.find((passage) => Number(passage.passage_order || 1) === currentPart) || passages[0] || null;
@@ -2710,7 +2832,7 @@ export function ReadingExamSession() {
     const preview = !!params.adminPreview;
     const isFullTest = roomFullTest && !params.classItem;
     return (
-      <ReadingWriteContext.Provider value={writeAllowed}>
+      <ReadingWriteContext.Provider value={writeAllowed && !timeChecking}>
         <ReadingExamRoom
           title={test.title}
           subtitle={`Passage ${currentPart} of ${passages.length || 1}`}
@@ -2758,7 +2880,7 @@ export function ReadingExamSession() {
             onSubmit: () => submitRoom(false),
             outcome: submitOutcome,
             savedUpTo: clockTime(lastSavedAt) ?? undefined,
-            onRetry: () => void submitRoom(true),
+            onRetry: retryAtTimeUp,
             disabledReason: !writeAllowed
               ? (isAttemptClosed
                 ? 'This test attempt is no longer open.'
@@ -2930,7 +3052,7 @@ export function ReadingExamSession() {
           />
           <section ref={setQuestionScopeEl} className="exam-questions" id="exam-questions" aria-label="Questions">
             <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
-            <div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
+            <ReadingWriteContext.Provider value={!timeChecking}><div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
               key={`${run[0].question_type || 'question'}-${run[0].q_num}`}
               run={run}
               part={currentPart}
@@ -2941,7 +3063,7 @@ export function ReadingExamSession() {
               onAnswer={updateAnswer}
               onFlag={toggleFlag}
               onCurrent={setCurrentQuestion}
-            />)}</div>
+            />)}</div></ReadingWriteContext.Provider>
           </section>
         </main>
         {selectionToolbar}

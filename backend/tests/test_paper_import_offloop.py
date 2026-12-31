@@ -78,7 +78,8 @@ def test_two_imports_of_one_paper_do_not_mix(monkeypatch):
 
     async def both():
         return await asyncio.gather(*(admin_reading._commit_l3_parsed(
-            SimpleNamespace(test_id="P1", version=v, as_preview=lambda: {}), False, {"id": "a1"})
+            SimpleNamespace(test_id="P1", version=v, as_preview=lambda: {}), False, {"id": "a1"},
+            audience="exam_only")
             for v in ("A", "B")))
     assert [r["action"] for r in asyncio.run(both())] == ["updated", "updated"]
     assert [q["prompt"] for q in db.rows["reading_questions"]] == [db.rows["reading_passages"][0]["title"]]
@@ -166,135 +167,65 @@ def test_diagram_upload_keeps_an_answer_saved_meanwhile(monkeypatch):
     assert saved[0]["payload"]["template"]["title"] == "Cycle"
 
 
-def test_diagram_delete_keeps_an_answer_saved_meanwhile(monkeypatch):
-    payload = {
-        "answer": "old",
+def _record_delete(monkeypatch, module, table_name, row, fetch_name):
+    """Call order of a delete: the row read, the row write, any Storage call."""
+    db = FakeDB({table_name: [row]})
+    calls, table = [], db.table
+
+    def recorded(name):
+        query = table(name)
+        update = query.update
+        query.update = lambda value: (calls.append(("write", value)), update(value))[1]
+        return query
+
+    def fetch(_id):
+        calls.append(("read", None))
+        return dict(row)
+
+    db.table = recorded
+    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
+        remove=lambda paths: calls.append(("remove", paths))))
+    monkeypatch.setattr(module, "require_admin", AsyncMock(return_value={"id": "a1"}))
+    monkeypatch.setattr(module, "supabase_admin", db)
+    monkeypatch.setattr(module, fetch_name, fetch)
+    return calls
+
+
+# Deleting only unlinks the image (D-1215). A Storage call used to sit between the
+# read and the write, long enough for an edit saved meanwhile to be lost, so the
+# write has to follow the read directly.
+def test_diagram_delete_writes_right_after_reading_and_keeps_the_rest(monkeypatch):
+    question = {"id": "q1", "passage_id": "p1", "payload": {
+        "answer": "kept",
         "template": {
             "title": "Cycle",
             "image_storage_path": "t1/q1-old.png",
             "image_source": "manual_upload",
         },
-    }
-    question = {"id": "q1", "passage_id": "p1", "payload": payload}
-    db = FakeDB({"reading_questions": [question]})
-    saved, table = [], db.table
-
-    def recorded(name):
-        query = table(name)
-        update = query.update
-        query.update = lambda value: (saved.append(value), update(value))[1]
-        return query
-    db.table = recorded
-    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
-        remove=lambda _paths: question.update(payload={**payload, "answer": "new"})))
-    monkeypatch.setattr(admin_reading, "require_admin", AsyncMock(return_value={"id": "a1"}))
-    monkeypatch.setattr(admin_reading, "supabase_admin", db)
-    monkeypatch.setattr(admin_reading, "_fetch_question_or_404", lambda _id: dict(question))
+    }}
+    calls = _record_delete(
+        monkeypatch, admin_reading, "reading_questions", question, "_fetch_question_or_404")
     res = asyncio.run(admin_reading.admin_delete_diagram_image("q1", authorization="x"))
     assert res == {"question_id": "q1", "deleted": True}
-    assert saved[0]["payload"]["answer"] == "new"
-    assert saved[0]["payload"]["template"] == {"title": "Cycle"}
+    assert [name for name, _ in calls][-2:] == ["read", "write"]
+    assert "remove" not in [name for name, _ in calls]
+    assert calls[-1][1] == {"payload": {"answer": "kept", "template": {"title": "Cycle"}}}
 
 
-def test_diagram_delete_keeps_a_newer_image_uploaded_meanwhile(monkeypatch):
-    payload = {
-        "answer": "old",
-        "template": {
-            "title": "Cycle",
-            "image_storage_path": "t1/q1-old.png",
-            "image_source": "manual_upload",
-        },
-    }
-    newer = {
-        "answer": "old",
-        "template": {
-            "title": "Cycle",
-            "image_storage_path": "t1/q1-new.png",
-            "image_source": "manual_upload",
-        },
-    }
-    question = {"id": "q1", "passage_id": "p1", "payload": payload}
-    db = FakeDB({"reading_questions": [question]})
-    saved, table = [], db.table
-
-    def recorded(name):
-        query = table(name)
-        update = query.update
-        query.update = lambda value: (saved.append(value), update(value))[1]
-        return query
-    db.table = recorded
-    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
-        remove=lambda _paths: question.update(payload=newer)))
-    monkeypatch.setattr(admin_reading, "require_admin", AsyncMock(return_value={"id": "a1"}))
-    monkeypatch.setattr(admin_reading, "supabase_admin", db)
-    monkeypatch.setattr(admin_reading, "_fetch_question_or_404", lambda _id: dict(question))
-    res = asyncio.run(admin_reading.admin_delete_diagram_image("q1", authorization="x"))
-    assert res == {"question_id": "q1", "deleted": False}
-    assert saved == []
-    assert question["payload"]["template"]["image_storage_path"] == "t1/q1-new.png"
-
-
-def test_map_delete_keeps_an_answer_saved_meanwhile(monkeypatch):
-    payload = {
+def test_map_delete_writes_right_after_reading_and_keeps_the_rest(monkeypatch):
+    exercise = {"id": "e1", "content_id": "c1", "payload": {
         "template_kind": "plan_label",
-        "answer": "old",
+        "answer": "kept",
         "map_image_storage_path": "t1/e1-old.png",
         "map_image_source": "manual_upload",
-    }
-    exercise = {"id": "e1", "content_id": "c1", "payload": payload}
-    db = FakeDB({"listening_exercises": [exercise]})
-    saved, table = [], db.table
-
-    def recorded(name):
-        query = table(name)
-        update = query.update
-        query.update = lambda value: (saved.append(value), update(value))[1]
-        return query
-    db.table = recorded
-    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
-        remove=lambda _paths: exercise.update(payload={**payload, "answer": "new"})))
-    monkeypatch.setattr(admin_audit, "require_admin", AsyncMock(return_value={"id": "a1"}))
-    monkeypatch.setattr(admin_audit, "supabase_admin", db)
-    monkeypatch.setattr(admin_audit, "_fetch_exercise_or_404", lambda _id: dict(exercise))
+    }}
+    calls = _record_delete(
+        monkeypatch, admin_audit, "listening_exercises", exercise, "_fetch_exercise_or_404")
     res = asyncio.run(admin_audit.admin_delete_map_image("e1", authorization="x"))
     assert res == {"deleted": True, "had_image": True}
-    assert saved[0]["payload"]["answer"] == "new"
-    assert "map_image_storage_path" not in saved[0]["payload"]
-    assert "map_image_source" not in saved[0]["payload"]
-
-
-def test_map_delete_keeps_a_newer_image_uploaded_meanwhile(monkeypatch):
-    payload = {
-        "template_kind": "plan_label",
-        "answer": "old",
-        "map_image_storage_path": "t1/e1-old.png",
-        "map_image_source": "manual_upload",
-    }
-    newer = {
-        "template_kind": "plan_label",
-        "answer": "old",
-        "map_image_storage_path": "t1/e1-new.png",
-        "map_image_source": "manual_upload",
-    }
-    exercise = {"id": "e1", "content_id": "c1", "payload": payload}
-    db = FakeDB({"listening_exercises": [exercise]})
-    saved, table = [], db.table
-
-    def recorded(name):
-        query = table(name)
-        update = query.update
-        query.update = lambda value: (saved.append(value), update(value))[1]
-        return query
-    db.table = recorded
-    db.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
-        remove=lambda _paths: exercise.update(payload=newer)))
-    monkeypatch.setattr(admin_audit, "require_admin", AsyncMock(return_value={"id": "a1"}))
-    monkeypatch.setattr(admin_audit, "supabase_admin", db)
-    monkeypatch.setattr(admin_audit, "_fetch_exercise_or_404", lambda _id: dict(exercise))
-    res = asyncio.run(admin_audit.admin_delete_map_image("e1", authorization="x"))
-    assert res == {"deleted": False, "had_image": True}
-    assert saved == []
-    assert exercise["payload"]["map_image_storage_path"] == "t1/e1-new.png"
+    assert [name for name, _ in calls][-2:] == ["read", "write"]
+    assert "remove" not in [name for name, _ in calls]
+    assert calls[-1][1] == {"payload": {"template_kind": "plan_label", "answer": "kept"}}
 
 
 class _SlowDB(paper_db._DB):

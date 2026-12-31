@@ -4,6 +4,7 @@ import { roomAudioError } from '@/lib/listening-room-audio-error';
 import { useListeningDrillPlayback } from '@/lib/listening-drill-playback';
 import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
@@ -43,6 +44,8 @@ import {
   normalizeListeningTest,
   validListeningQNum,
 } from '@/lib/listening-test-controller.mjs';
+import { boundedExamFlush } from '@/lib/exam-save-deadline.mjs';
+import { reconcileReadingReload } from '@/lib/reading-exam-controller.mjs';
 import { clockOffsetMs } from '@/lib/server-clock.mjs';
 import {
   addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay, sameValue,
@@ -624,6 +627,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
   return <main className="exam-result-shell listening-next-result">
     <section className="exam-result-page" aria-labelledby="listening-result-title">
       <header className="exam-result-heading"><div><p className="exam-result-eyebrow">{fullTest ? 'LISTENING · HOÀN THÀNH FULL TEST' : 'LISTENING · HOÀN THÀNH'}</p><h1 id="listening-result-title">Kết quả</h1><p>{test.title}</p></div><span className="exam-result-status">{drill?.dictation_required ? "Đã nộp phần nghe · Còn chép chính tả" : "Đã nộp"}</span></header>
+      <ClassLateNote kind="listening" attemptId={attempt?.attempt_id} classWork={!adminPreview && (Boolean(classItem) || from === 'my-class')} />
 
       <section className="exam-result-hero" aria-label="Tổng quan kết quả">
         <div className="exam-result-band"><span>Band ước lượng</span><strong className={textBandLabel ? 'listening-next-band-label' : undefined}>{bandLabel}</strong><small>Kết quả luyện tập</small></div>
@@ -789,6 +793,7 @@ export function ListeningTestSession() {
   const canWriteRef = useRef(true);
   // The browser's one-writing-tab lock alone; `canWriteRef` also needs the server's write lease.
   const tabRightRef = useRef(true);
+  const savesOnTheWayRef = useRef(new Set<Promise<unknown>>());
   const [tabRight, setTabRight] = useState(true);
   const nonRoomCanEditRef = useRef(true);
   const nonRoomCanPersistRef = useRef<() => boolean>(() => true);
@@ -1344,9 +1349,16 @@ export function ListeningTestSession() {
     const trackedSave = async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
       if (closedElsewhereRef.current) return null;
       if (!examRoomRef.current && !nonRoomCanPersistRef.current()) return null;
+      // No lock, no save: the answer stays unsent and goes out once this tab may write again.
+      if (examRoomRef.current && !tabRightRef.current) throw new TypeError('tab-not-writer');
       if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
       try {
-        const reply: any = await Promise.resolve(innerSave(qNum, value, options));
+        const request = Promise.resolve(innerSave(qNum, value, options));
+        savesOnTheWayRef.current.add(request);
+        const over = () => { savesOnTheWayRef.current.delete(request); };
+        request.then(over, over);
+        const reply: any = await request;
+        if (!examRoomRef.current) { if (value) ackedRef.current.set(qNum, value); else ackedRef.current.delete(qNum); }
         if (active && !closedElsewhereRef.current) {
           serverHasOneRef.current = true;
           setNothingSavedVisible(false);
@@ -1361,6 +1373,10 @@ export function ListeningTestSession() {
     };
     coordinator = createListeningSaveCoordinator({ save: trackedSave });
     coordinator.seed(answersRef.current);
+    if (!examRoom && ackedForRef.current !== attempt.attempt_id) {
+      ackedForRef.current = attempt.attempt_id;
+      ackedRef.current = new Map(answersRef.current);
+    }
     if (examRoom && ackedForRef.current !== attempt.attempt_id) {
       // FR-014 `baseValue`: what the server holds for this attempt right now.
       ackedForRef.current = attempt.attempt_id;
@@ -2400,6 +2416,20 @@ export function ListeningTestSession() {
     coordinatorRef.current?.update(q, action.value);
   }, [attempt, setDivergenceList, user?.id]);
 
+  // The answers read from the server replace the ones on this page, except an answer still waiting to
+  // be saved: it stays and is sent again while the server holds what it was typed over. One that
+  // another tab changed meanwhile loses to the server (same rule as Reading).
+  const keepUnsent = useCallback((server: AnswerMap) => {
+    const base = ackedRef.current; const local = answersRef.current;
+    // By value, not from the save queue: a save that was due while this tab could not write left the queue unsent.
+    const pending = [...new Set([...local.keys(), ...base.keys()])].filter((q) => (local.get(q) ?? '') !== (base.get(q) ?? ''));
+    const { answers: next, keep } = reconcileReadingReload({ server, base, pending, local });
+    ackedRef.current = new Map(server);
+    answersRef.current = next; setAnswers(new Map(next));
+    coordinatorRef.current?.seed?.(next);
+    for (const q of keep) coordinatorRef.current?.update(q, next.get(q) ?? '');
+  }, []);
+
   // FR-015: a read-only tab reloads the canonical answers and stays silent.
   const reloadRoomFromServer = useCallback(async () => {
     if (!params || !attempt) return;
@@ -2412,11 +2442,13 @@ export function ListeningTestSession() {
     const restored = listeningAnswersFromRows(canonical.answers);
     const canonicalStored = listeningStoredValuesFromRows(canonical.answers);
     if (restored.size > 0) { serverHasOneRef.current = true; setNothingSavedVisible(false); }
-    ackedRef.current = leaseRef.current.guarded ? new Map(canonicalStored) : new Map(restored);
+    // A guarded attempt compares the device copy again once it has the lease.
+    if (!leaseRef.current.guarded) { keepUnsent(restored); return; }
+    ackedRef.current = new Map(canonicalStored);
     answersRef.current = restored;
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);
-  }, [attempt, params, resumePath]);
+  }, [attempt, keepUnsent, params, resumePath]);
   useEffect(() => {
     leaseUnmountedRef.current = false;
     return () => {
@@ -2528,11 +2560,8 @@ export function ListeningTestSession() {
     clockOffsetMsRef.current = clockOffsetMs(canonical.server_now, sentAt, receivedAt, clockOffsetMsRef.current);
     const restored = listeningAnswersFromRows(canonical.answers);
     if (restored.size > 0) { serverHasOneRef.current = true; setNothingSavedVisible(false); }
-    ackedRef.current = new Map(restored);
-    answersRef.current = restored;
-    setAnswers(new Map(restored));
-    coordinatorRef.current?.seed?.(restored);
     setSaveStates(new Map());
+    keepUnsent(restored);
     if (testData && !isPracticeListeningTest(testData, { sittingId: params?.sittingId })) {
       const nextAttempt: Attempt = { ...attempt, ...canonical };
       const nextOffset = await resolveAudioOffset(nextAttempt, testData);
@@ -2564,7 +2593,7 @@ export function ListeningTestSession() {
         }
       }
     }
-  }, [attempt, duration, params, resolveAudioOffset, resumePath, testData]);
+  }, [attempt, duration, keepUnsent, params, resolveAudioOffset, resumePath, testData]);
 
   const nonRoomGuardEnabled = Boolean(
     !examRoom
@@ -2582,7 +2611,11 @@ export function ListeningTestSession() {
       return flushListeningCoordinatorForHandover(coordinatorRef.current);
     },
     reloadFromServer: reloadNonRoomFromServer,
-    onBeforeStop: () => coordinatorRef.current?.flush?.({ keepalive: true }),
+    // The lock goes back once the last saves have answered (five seconds at most), so entering again reads them.
+    onBeforeStop: async () => {
+      await coordinatorRef.current?.flush?.({ keepalive: true });
+      await boundedExamFlush([...savesOnTheWayRef.current].map((save) => save.catch(() => {})), 5_000);
+    },
     onLoseWriteRight: () => {
       audioRef.current?.pause();
       setPlaying(false);

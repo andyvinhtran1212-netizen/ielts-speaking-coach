@@ -1,8 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ExamContentLibrary } from '@/app/(authed-admin)/(mock-exams)/admin/mock-exams/exam-content-library';
 import { getAdminExamContentPage } from '@/lib/admin-exam-content-api';
+
+// jsdom has no showModal/close; the v2 dialogs are native <dialog> elements.
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
 
 vi.mock('@/lib/admin-exam-content-api', () => ({ getAdminExamContentPage: vi.fn() }));
 const page = (status = 'published') => ({ items: [{ id: 'paper-1', kind: 'reading', code: 'PAPER-1', title: 'Fixture paper', status, publish_ready: true, cohort_ids: ['class-1'], mock_exams: [], is_public: false }], total: 1, total_complete: true, levels: [], levels_complete: true, failed_level_kinds: [], failed_kinds: [] });
@@ -113,6 +120,28 @@ describe('mock content mutation errors survive canonical reload', () => {
     await screen.findByText('Bản nháp', { selector: 'span.mex-pill' });
     expect(screen.queryByText(/Máy chủ đã xác nhận thao tác/)).toBeNull();
     expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['Sửa cấp khóa PAPER-1', 'Lưu cấp khóa'], ['Mở công khai', 'Mở công khai'], ['Phạm vi lớp', 'Lưu toàn bộ lớp'],
+    ['Giao cho lớp', 'Giao cho cả lớp'], ['Về draft', 'Xác nhận'],
+  ])('"%s" stays open on Esc while its write is on the way, and shows the refusal', async (opener, submit) => {
+    const write = deferred(); patch.mockReturnValue(write.promise); post.mockReturnValue(write.promise);
+    render(<ExamContentLibrary accountId="admin-1" cohorts={cohorts} />);
+    await screen.findByText('PAPER-1');
+    fireEvent.click(screen.getByRole('button', { name: opener, hidden: true }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: submit }));
+    fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' });
+    const dialog = screen.getByRole('dialog');
+    for (const name of ['Đóng', 'Hủy']) {
+      const button = within(dialog).queryByRole('button', { name });
+      if (button) expect(button.hasAttribute('disabled')).toBe(true);
+    }
+    await act(async () => write.reject(new Error('Write refused')));
+    expect(await within(screen.getByRole('dialog')).findByText('Write refused')).toBeTruthy();
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: submit }).hasAttribute('disabled')).toBe(false));
+    fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('ignores a write completion after owner change, without stealing the new list request', async () => {
