@@ -6,6 +6,7 @@ import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, u
 
 import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { boundedExamFlush, boundedExamSave, EXAM_PRE_SUBMIT_DEADLINE_MS, EXAM_READ_DEADLINE_MS, EXAM_SUBMIT_DEADLINE_MS } from '@/lib/exam-save-deadline.mjs';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
@@ -44,7 +45,6 @@ import {
   normalizeListeningTest,
   validListeningQNum,
 } from '@/lib/listening-test-controller.mjs';
-import { boundedExamFlush } from '@/lib/exam-save-deadline.mjs';
 import { reconcileReadingReload } from '@/lib/reading-exam-controller.mjs';
 import { clockOffsetMs } from '@/lib/server-clock.mjs';
 import {
@@ -647,7 +647,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
         return <span className={empty ? 'is-empty' : row.correct ? 'is-correct' : 'is-wrong'} aria-label={`Câu ${row.q_num}: ${empty ? 'chưa làm' : row.correct ? 'đúng' : 'sai'}`} key={row.q_num}>{row.q_num}</span>;
       })}</div></section>
 
-      <section className="exam-result-next-step" aria-labelledby="listening-next-title"><div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="listening-next-title">Làm gì tiếp</h2><p>{selfCheckOnly ? 'Đối chiếu đáp án với transcript và giải thích cho từng câu.' : examResultNextStepSummaryVi(outcomes, 'Nghe lại đoạn liên quan và đối chiếu transcript cùng giải thích chi tiết.')}</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from, { classItem })}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Xem lại đáp án'} <span aria-hidden="true">→</span></a> : null}{onRetry ? <button className="ft-control-btn ghost" type="button" onClick={onRetry}>Làm lại đề này</button> : null}{nextTest ? <a className="ft-control-btn" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Chép chính tả</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Về danh sách đề</a></div></section>
+      <section className="exam-result-next-step" aria-labelledby="listening-next-title"><div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="listening-next-title">Làm gì tiếp</h2><p>{selfCheckOnly ? 'Đối chiếu đáp án với transcript và giải thích cho từng câu.' : examResultNextStepSummaryVi(outcomes, 'Nghe lại đoạn liên quan và đối chiếu transcript cùng giải thích chi tiết.')}</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from, { classItem })}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Xem lại đáp án'} <span aria-hidden="true">→</span></a> : null}{onRetry ? <button className="ft-control-btn ghost" type="button" onClick={onRetry}>Làm lại đề này</button> : null}{nextTest ? <a className="ft-control-btn" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Chép chính tả</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Về danh sách đề</a>{onRetry && classItem ? <p className="exam-result-retry-note">Làm lại chỉ để luyện thêm, không đổi điểm ở lớp.</p> : null}</div></section>
     </section>
   </main>;
 }
@@ -1153,11 +1153,16 @@ export function ListeningTestSession() {
     restored.clear(); for (const [q, value] of shown) restored.set(q, value);
   }, [leaseRequest, params, resumePath, setDivergenceList, user?.id]);
 
-  const renewLease = useCallback(async () => {
+  // A renewal that runs out of time is cancelled and its late answer dropped: after the submit
+  // the server answers "closed", which must not read as "another tab took the test".
+  const renewLease = useCallback(async (deadlineMs = EXAM_READ_DEADLINE_MS) => {
     const lease = leaseRef.current;
     if (!attempt || !lease.guarded || !lease.token || lease.lost) return;
     try {
-      const reply: any = await leaseRequest(attempt.attempt_id, '/renew', { lease_token: lease.token });
+      const token = lease.token;
+      const reply: any = await boundedExamSave((signal: AbortSignal) => leaseRequest(
+        attempt.attempt_id, '/renew', { lease_token: token }, { noRedirect: true, signal },
+      ), deadlineMs);
       lease.ttl = Number(reply?.expires_in_seconds) || lease.ttl;
     } catch (caught: any) {
       const kind = classifyLeaseError(caught).kind;
@@ -1259,9 +1264,9 @@ export function ListeningTestSession() {
     const path = `/api/listening/tests/attempts/${encodeURIComponent(attemptId)}`;
     try {
       if (typeof window.api?.getWith === 'function') {
-        return await window.api.getWith<any>(path, {}, { noRedirect: true });
+        return await boundedExamSave((signal: AbortSignal) => window.api.getWith<any>(path, {}, { noRedirect: true, signal }), EXAM_READ_DEADLINE_MS) as any;
       }
-      return await window.api.get<any>(path);
+      return await boundedExamSave(() => window.api.get<any>(path), EXAM_READ_DEADLINE_MS) as any;
     } catch (caught: any) {
       const httpStatus = Number(caught?.status);
       if (httpStatus === 401) {
@@ -1766,7 +1771,9 @@ export function ListeningTestSession() {
       accountId: user?.id, method: 'POST', path,
       input: [...answersRef.current].sort(([a], [b]) => a - b),
       acknowledged,
-    }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers));
+    }, (headers: Record<string, string>) => boundedExamSave(
+      (signal: AbortSignal) => window.api.postWith(path, {}, headers, { signal }), EXAM_SUBMIT_DEADLINE_MS,
+    ));
     const showSubmitted = (response: any) => {
       reportBuffering();
       audioRef.current?.pause();
@@ -1823,7 +1830,7 @@ export function ListeningTestSession() {
       try {
         if (testData?.skill_drill_homework) {
           audioRef.current?.pause();
-          await drillPlayback.current().catch(() => {});
+          await boundedExamFlush([drillPlayback.current()], EXAM_PRE_SUBMIT_DEADLINE_MS);
         }
         showSubmitted(await sendSubmit());
       } catch (caught: any) {
@@ -2153,7 +2160,9 @@ export function ListeningTestSession() {
         accountId: user?.id, method: 'POST', path,
         input: [...answersRef.current].sort(([a], [b]) => a - b),
         acknowledged: (r: any) => listeningSubmitOutcome({ attemptId: attempt.attempt_id, sittingId, reply: r }).next === 'results',
-      }, (headers: Record<string, string>) => window.api.postWith(path, leaseBody(leaseRef.current.token), headers, { noRedirect: true }));
+      }, (headers: Record<string, string>) => boundedExamSave(
+        (signal: AbortSignal) => window.api.postWith(path, leaseBody(leaseRef.current.token), headers, { noRedirect: true, signal }), EXAM_SUBMIT_DEADLINE_MS,
+      ));
       reportBuffering();
     } catch (caught) { error = caught; }
     if (generation !== submitGeneration.current) return;
@@ -2223,7 +2232,7 @@ export function ListeningTestSession() {
     if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
     if (divergencesRef.current.length) { setSubmitBlocked('Choose which answer to keep for each highlighted question before submitting.'); return; }
     // An idle tab may hold an expired token: renew first (a replaced token ends the attempt's write right).
-    if (leaseRef.current.guarded) await renewLease().catch(() => {});
+    if (leaseRef.current.guarded) await renewLease(EXAM_PRE_SUBMIT_DEADLINE_MS).catch(() => {});
     if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
     const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
     if (!clean) {
@@ -2233,7 +2242,7 @@ export function ListeningTestSession() {
     setPhase('submitting');
     if (testData?.skill_drill_homework) {
       audioRef.current?.pause();
-      await drillPlayback.current().catch(() => {});
+      await boundedExamFlush([drillPlayback.current()], EXAM_PRE_SUBMIT_DEADLINE_MS);
     }
     await runRoomSubmit(0);
   }, [attempt, drillPlayback, flagApi.flush, leaseUnsettled, phase, renewLease, runRoomSubmit, testData?.skill_drill_homework]);

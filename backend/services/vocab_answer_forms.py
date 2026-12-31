@@ -41,12 +41,25 @@ def is_accepted(answer: str, headword: str) -> bool:
     return _normalize(answer) in forms
 
 
+def _normalize_keep_parens(text: str) -> str:
+    text = unicodedata.normalize("NFC", text or "")
+    text = re.sub(f"[{_QUOTES}]", "'", text)
+    text = re.sub(f"[{_DASHES}]", " ", text)
+    return " ".join(text.split()).lower()
+
+
 def forms_pattern(headword: str) -> re.Pattern:
     forms = accepted_forms(headword)
     if not forms:
         return re.compile(r"(?<!\w)" + re.escape(headword.strip()) + r"(?!\w)", re.I)
 
+    candidates = list(forms)
+    if "(" in headword or ")" in headword:
+        literal = _normalize_keep_parens(headword)
+        if literal and literal not in candidates:
+            candidates.insert(0, literal)
+
     def one(form):
         return f"[\\s{_DASHES}]+".join(
             re.escape(w).replace("'", f"[{_QUOTES}]") for w in form.split())
-    return re.compile(r"(?<!\w)(?:" + "|".join(map(one, forms)) + r")(?!\w)", re.I)
+    return re.compile(r"(?<!\w)(?:" + "|".join(map(one, candidates)) + r")(?!\w)", re.I)

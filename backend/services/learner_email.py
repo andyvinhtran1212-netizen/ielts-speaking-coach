@@ -23,6 +23,9 @@ Rules (plan 5.11):
   all match the row payload (timestamps compared with ``ent.parse_ts``,
   ``received_vnd`` numerically or both null, text fields verbatim without
   stripping). An overdue ``supplement_by`` still sends while ``needs_info``.
+* ``order_confirmed`` re-reads the order's entitlement on every attempt and
+  is skipped (``no_longer_applies``) once that entitlement is revoked. A
+  future ``starts_at`` (early renewal) or a missing entitlement still sends.
 * ``course_open_alert`` (FR-050, G04-T17) goes to the row's ``to_email``
   with "Chào bạn," and no ``users`` read. Before every attempt, retries
   included, G05's ``fn_course_open_alert_send_check(alert_id, to_email)``
@@ -194,6 +197,7 @@ def _account_link() -> str:
 
 
 _OLD_ASK_LINE = "Cần hỏi: trả lời thư này."
+_ORDER_PAGE_ASK_LINE = "Cần hỏi hoặc gửi thông tin: mở trang đơn ở trên."
 
 
 def _site_contact_text(value: object) -> Optional[str]:
@@ -248,18 +252,36 @@ def _needs_info_fields(payload: dict) -> dict:
     title = payload.get("product_title") or ""
     kind = payload.get("info_kind")
     tuition, received = payload.get("tuition_vnd"), payload.get("received_vnd")
+    has_reply = bool(_reply_to())
+    has_contact = bool(_contact_line())
     if kind == "underpaid":
         info = (f"Chúng tôi chưa mở được {title} cho đơn đăng ký {code}: khoản chuyển của bạn còn thiếu tiền. "
                 "Bạn không mất khoản đã chuyển.")
+        if has_reply:
+            refund_how = "trả lời thư này để được hoàn khoản đã chuyển."
+        elif has_contact:
+            refund_how = "liên hệ qua kênh bên dưới để được hoàn khoản đã chuyển."
+        else:
+            refund_how = "mở trang đơn bên dưới và ghi vào ô bổ sung rằng bạn muốn hoàn khoản đã chuyển."
         todo = (f"Bạn cần làm gì: chuyển thêm phần còn thiếu với cùng nội dung {code}; khoá mở khi đủ. "
-                "Không muốn chuyển thêm: trả lời thư này để được hoàn khoản đã chuyển.")
+                f"Không muốn chuyển thêm: {refund_how}")
     elif kind == "not_found":
         info = f"Chúng tôi chưa tìm thấy khoản chuyển khớp mã đơn đăng ký {code} cho {title}."
-        todo = (f"Có thể nội dung bị thiếu hoặc ghi khác {code}. Bạn không cần chuyển lại. Gửi mã đơn, số tiền, "
-                "giờ chuyển và ảnh biên lai bằng cách trả lời thư này.")
+        if has_reply:
+            send = "Gửi mã đơn, số tiền, giờ chuyển và ảnh biên lai bằng cách trả lời thư này."
+        elif has_contact:
+            send = "Gửi mã đơn, số tiền, giờ chuyển và ảnh biên lai qua kênh liên hệ bên dưới."
+        else:  # the order page takes text only, and asks for these three
+            send = "Gửi số tiền, giờ chuyển và tên ngân hàng của bạn ở trang đơn bên dưới."
+        todo = (f"Có thể nội dung bị thiếu hoặc ghi khác {code}. Bạn không cần chuyển lại. {send}")
     else:
         info = f"Chúng tôi cần bạn bổ sung thông tin cho đơn đăng ký {code} trước khi mở {title}."
-        todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và trả lời thư này."
+        if has_reply:
+            todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và trả lời thư này."
+        elif has_contact:
+            todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và bổ sung qua kênh liên hệ bên dưới."
+        else:
+            todo = "Bạn cần làm gì: đọc lời nhắn dưới đây và bổ sung ở trang đơn bên dưới."
     lines = []
     missing: Optional[int] = None
     if tuition is not None:
@@ -365,6 +387,7 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         fields["bank_lines"] = _bank_lines()
     elif template == "order_needs_info":
         fields.update(_needs_info_fields(payload))
+        fields["ask_line"] = contact_line or (_OLD_ASK_LINE if _reply_to() else _ORDER_PAGE_ASK_LINE)
     elif template.startswith("account_"):
         fields["erase_on"] = vn_date(payload.get("erase_after")) or ""
         fields["export_expires_on"] = vn_date(payload.get("expires_at")) or ""
@@ -486,12 +509,29 @@ def _now() -> datetime:
 
 
 def fetch_due(limit: int, now: datetime) -> list[dict]:
-    res = (
+    """Fetch due outbox rows, prioritizing non-``course_open_alert`` mail first
+    so order letters are never starved behind a 200-row open-alert batch (1282).
+    Within each group rows stay ordered by ``next_attempt_at``."""
+    if limit <= 0:
+        return []
+    cutoff = now.isoformat()
+    primary = (
         supabase_admin.table("learner_email_outbox").select(_ROW_COLUMNS)
-        .eq("status", "pending").lte("next_attempt_at", now.isoformat())
+        .eq("status", "pending").lte("next_attempt_at", cutoff)
+        .neq("template", "course_open_alert")
         .order("next_attempt_at").limit(limit).execute()
     )
-    return list(res.data or [])
+    rows = list(primary.data or [])
+    if len(rows) >= limit:
+        return rows[:limit]
+    remaining = limit - len(rows)
+    alerts = (
+        supabase_admin.table("learner_email_outbox").select(_ROW_COLUMNS)
+        .eq("status", "pending").lte("next_attempt_at", cutoff)
+        .eq("template", "course_open_alert")
+        .order("next_attempt_at").limit(remaining).execute()
+    )
+    return rows + list(alerts.data or [])
 
 
 def claim(row: dict, now: datetime) -> bool:
@@ -573,6 +613,28 @@ def fetch_credit_expiry(order_id: str) -> Optional[str]:
     ent_rows = list(ent_res.data or [])
     raw = (ent_rows[0] if ent_rows else {}).get("credits_expire_at")
     return str(raw) if raw else None
+
+
+def fetch_order_entitlement_state(order_id: str) -> Optional[dict]:
+    """Read ``status, revoked_at`` for the entitlement linked to ``order_id``.
+    Returns ``None`` when the order or entitlement row is absent; read errors
+    propagate so the outbox retries instead of treating an outage as revoked."""
+    if not order_id:
+        return None
+    order_res = (
+        supabase_admin.table("enrollment_orders").select("entitlement_id")
+        .eq("id", order_id).limit(1).execute()
+    )
+    order_rows = list(order_res.data or [])
+    entitlement_id = (order_rows[0] if order_rows else {}).get("entitlement_id")
+    if not entitlement_id:
+        return None
+    ent_res = (
+        supabase_admin.table("entitlements").select("status, revoked_at")
+        .eq("id", str(entitlement_id)).limit(1).execute()
+    )
+    ent_rows = list(ent_res.data or [])
+    return ent_rows[0] if ent_rows else None
 
 
 def fetch_order_product_slug(order_id: str) -> Optional[str]:
@@ -679,6 +741,18 @@ def still_wanted(row: dict, now: datetime) -> bool:
             and state.get("admin_message") == payload.get("admin_message")
             and _same_vnd(state.get("received_vnd"), payload.get("received_vnd"))
         )
+    if template == "order_confirmed":
+        order_id = str(payload.get("order_id") or "").strip()
+        if not order_id:
+            logger.warning("[mail] order_confirmed missing order_id; sending")
+            return True
+        ent_state = fetch_order_entitlement_state(order_id)
+        if ent_state is None:
+            logger.warning("[mail] order_confirmed order=%s missing entitlement; sending", order_id)
+            return True
+        # Check revocation ONLY (never "active" / starts_at <= now): early
+        # renewals start in the future and must still send (1282).
+        return ent_state.get("status") != "revoked" and ent_state.get("revoked_at") is None
     if template == "course_expiring":
         return course_expiry_mail.still_wanted(payload, now)
     return True

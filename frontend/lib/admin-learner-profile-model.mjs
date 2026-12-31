@@ -253,16 +253,22 @@ export function sideView(side) {
  * @param {string} [learnerRef]
  * @param {string | null} [userId]
  */
-export function learnerCreditsSide(access, credits, learnerRef = '', userId = null) {
-  const cards = balanceCards(access);
-  const courses = cards.map((card) => ({
-    key: card.key,
-    title: card.title,
-    text: [card.title, card.stateText, card.expires].filter(Boolean).join(' · '),
-    balance: card.balance,
-    balanceText: card.balance === null ? 'Không có kho lượt' : `${card.balance.toLocaleString('vi-VN')} lượt`,
-    carryText: card.carryText,
-  }));
+export function learnerCreditsSide(access, credits, learnerRef = '', userId = null, now = Date.now()) {
+  const cards = balanceCards(access, now);
+  const courses = cards.map((card) => {
+    const statusText = card.balance === null && card.notStarted && card.startsAt
+      ? `Chưa bắt đầu · từ ${card.startsAt}`
+      : card.stateText;
+    const usableText = card.usableFrom ? `dùng được từ ${card.usableFrom}` : '';
+    return {
+      key: card.key,
+      title: card.title,
+      text: [card.title, statusText, usableText, card.expires].filter(Boolean).join(' · '),
+      balance: card.balance,
+      balanceText: card.balance === null ? 'Không có kho lượt' : `${card.balance.toLocaleString('vi-VN')} lượt`,
+      carryText: card.carryText,
+    };
+  });
   const carried = cards
     .filter((card) => card.carryText)
     .map((card) => (cards.length > 1 ? `${card.title}: ${card.carryText}` : card.carryText));

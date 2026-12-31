@@ -336,6 +336,28 @@ def _build_summary(
     return lines[:3]
 
 
+def _preflight_assessment() -> tuple[dict | None, str, str]:
+    """Run pronunciation early-exit checks before any ffmpeg WAV conversion.
+
+    Returns ``(fixture_result, key, region)``. Raises the same errors as
+    ``assess_pronunciation`` when the kill switch is on or Azure credentials
+    are missing. Shared by ``assess_pronunciation`` and
+    ``grading._azure_assess_bounded`` so rules live in one place (1142 / #4080).
+    """
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("pronunciation")
+    from services import provider_fixtures
+    if provider_fixtures.fixture_mode_enabled():
+        return provider_fixtures.fixture_pronunciation(), "", ""
+    key = getattr(settings, "AZURE_SPEECH_KEY", "") or ""
+    region = getattr(settings, "AZURE_SPEECH_REGION", "") or ""
+    if not key or not region:
+        raise ValueError(
+            "AZURE_SPEECH_KEY và AZURE_SPEECH_REGION phải được khai báo trong .env"
+        )
+    return None, key, region
+
+
 # ── Public API ─────────────────────────────────────────────────────────────────
 
 async def assess_pronunciation(
@@ -368,18 +390,9 @@ async def assess_pronunciation(
         ValueError:   AZURE_SPEECH_KEY or AZURE_SPEECH_REGION not set.
         RuntimeError: Azure returned a non-200 or non-JSON response.
     """
-    from services.rate_limit import enforce_ai_kill_switch
-    enforce_ai_kill_switch("pronunciation")
-    from services import provider_fixtures
-    if provider_fixtures.fixture_mode_enabled():
-        return provider_fixtures.fixture_pronunciation()
-    key    = getattr(settings, "AZURE_SPEECH_KEY",    "") or ""
-    region = getattr(settings, "AZURE_SPEECH_REGION", "") or ""
-
-    if not key or not region:
-        raise ValueError(
-            "AZURE_SPEECH_KEY và AZURE_SPEECH_REGION phải được khai báo trong .env"
-        )
+    fixture_result, key, region = _preflight_assessment()
+    if fixture_result is not None:
+        return fixture_result
 
     url = (
         f"https://{region}.stt.speech.microsoft.com"

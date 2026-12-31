@@ -35,6 +35,7 @@ import {
   isBelowRecordedTotal,
   recordedTotal,
   buildConfirmedOrdersCsv,
+  buildRefundCheckView,
   buildSevenDayCardView,
   canCancelOrder,
   canConfirmOrder,
@@ -43,6 +44,7 @@ import {
   formatAdminDateTime,
   formatAdminVnd,
   formatTodayReconcileSummary,
+  formatVietnamDateTime,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
   openAlertLines,
@@ -170,6 +172,95 @@ function scrollToElement(element: HTMLElement | null | undefined, block: ScrollL
 function isValidationHttpError(caught: unknown): boolean {
   const status = (caught as { status?: number } | null)?.status;
   return status === 422;
+}
+
+function RefundCheckBlock({ detail }: { detail: AdminOrderDetail }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  useEffect(() => {
+    setCopyState('idle');
+  }, [detail.id, detail.refund_check?.entitlement?.revoked_at]);
+
+  const view = buildRefundCheckView(detail);
+  if (!view) return null;
+
+  async function handleCopyTemplate(text: string) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopyState('copied');
+      } else {
+        setCopyState('failed');
+      }
+    } catch {
+      setCopyState('failed');
+    }
+  }
+
+  return (
+    <section
+      className={cx('eo-refund-check', styles.refundBox)}
+      aria-label={view.heading}
+    >
+      <h3>{view.heading}</h3>
+      {view.kind === 'error' ? (
+        <p className={styles.warn} role="status">
+          {view.errorLine}
+        </p>
+      ) : (
+        <>
+          <p className={styles.line}>{view.deadlineLine}</p>
+          {view.pastDeadlineLine && (
+            <p className={styles.warn} role="status">
+              {view.pastDeadlineLine}
+            </p>
+          )}
+          {view.renewalNoteLine && (
+            <p className={styles.line}>{view.renewalNoteLine}</p>
+          )}
+          <p className={styles.line}>{view.firstSubmissionLine}</p>
+          {view.manualReviewDetail && (
+            <p className={styles.muted}>{view.manualReviewDetail}</p>
+          )}
+          {view.sourceWarnings.map((warning) => (
+            <p key={warning} className={styles.warn} role="status">
+              ⚠ {warning}
+            </p>
+          ))}
+          <p className={styles.line}>{view.receivedLine}</p>
+          <div className={styles.refundCourse}>
+            <p className={styles.muted}>{view.courseWritingLine}</p>
+            <p className={styles.muted}>{view.coursePronLine}</p>
+          </div>
+          {view.revokedLine && (
+            <div className={styles.refundRevoked}>
+              <p className={styles.line}>{view.revokedLine}</p>
+              <p className={styles.muted}>{view.revokeReasonLine}</p>
+            </div>
+          )}
+          <div className={styles.refundTemplate}>
+            <span className={styles.sub}>Mẫu lý do thu hồi quyền (chỉ để chép tay):</span>
+            <div className={styles.refundTemplateRow}>
+              <code className={styles.refundCode}>{view.revokeReasonTemplate}</code>
+              <Button
+                variant="secondary"
+                size="sm"
+                className={styles.compact}
+                onClick={() => void handleCopyTemplate(view.revokeReasonTemplate)}
+              >
+                Sao chép mẫu
+              </Button>
+            </div>
+            {copyState === 'copied' && (
+              <span className={styles.sub} role="status">Đã sao chép mẫu</span>
+            )}
+            {copyState === 'failed' && (
+              <span className={styles.sub} role="status">Không tự sao chép được, hãy bôi đen dòng mẫu.</span>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
 }
 
 export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: string } = {}) {
@@ -1630,6 +1721,8 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                     <th scope="col">Học viên</th>
                     <th scope="col">Học phí</th>
                     <th scope="col">Trạng thái</th>
+                    <th scope="col">Ngày thu hồi quyền</th>
+                    <th scope="col">Lý do thu hồi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1662,6 +1755,16 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                           {order.status === 'expired' && order.late_transfer_reported_at && (
                             <span className={styles.sub}>Báo chuyển khoản muộn</span>
                           )}
+                        </td>
+                        <td>
+                          {order.entitlement_revoked_at ? (
+                            <span className={styles.sub}>{formatVietnamDateTime(order.entitlement_revoked_at)}</span>
+                          ) : (
+                            <span className={styles.sub}>—</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className={styles.sub}>{order.entitlement_revoke_reason || '—'}</span>
                         </td>
                       </tr>
                     );
@@ -1873,6 +1976,8 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                   <p className={styles.muted}>Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.</p>
                 )}
               </div>
+
+              <RefundCheckBlock detail={detail} />
 
               <div>
                 <h3>Thư đã gửi</h3>
