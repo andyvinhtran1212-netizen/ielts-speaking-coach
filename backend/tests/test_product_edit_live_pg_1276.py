@@ -285,10 +285,10 @@ async def test_unused_activation_code_on_class_product_live_fields(pg_full, wire
     # Patch class product BEFORE redemption: access_days=90, ai_credits=99, review_mode='teacher_review'.
     patch = await _call(
         client, "patch", f"/admin/course-products/{class_product}",
-        json={"access_days": 90, "ai_credits": 99, "review_mode": "teacher_review", "features": ["writing"]},
+        json={"access_days": 90, "ai_credits": 99, "review_mode": "teacher_review"},
         headers=ADMIN_AUTH,
     )
-    # Current behavior (1276-ket-luan-bang.md B.3): _guard_feature_removal does not count unused codes.
+    # Taking a skill off is left out: item 1283 (D-1680) refuses it while an unused code exists.
     assert patch.status_code == 200
 
     # Redeem code_null -> grant_days NULL reads LIVE 90 days (end-of-day VN, mig 518), credits=10 (code), review_mode live.
