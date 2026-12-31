@@ -1,8 +1,8 @@
 """Mục 985 · D-1265 (MOCK-BULK-BANDS-READS-1) tests.
 
 Verifies:
-  1. 24-student non-blind bulk_save_final_bands runs in <= 60 DB calls (~53)
-     and non-review reads stay constant regardless of class size.
+  1. 24-student non-blind bulk_save_final_bands runs in <= 80 DB calls (408 before):
+     6 preloads, then 3 per student (review, Writing approval, guarded update).
   2. Blind-trial mode passes sittings_by_id into _strip_unreviewed_writing_drafts
      (0 extra sitting reads) while keeping _reviewed_essay_statuses fresh, with
      a separately measured ceiling and both reviewed & unreviewed writing pairs.
@@ -265,27 +265,48 @@ def _build_mixed_db() -> tuple[_CountingDB, list[str]]:
     return _CountingDB(tables), sids
 
 
-def test_24_students_non_blind_under_60_queries_and_constant_preload(monkeypatch):
-    monkeypatch.setattr(essay_service, "is_mock_blind_trial_active", lambda: False)
-    db24, sids24 = _build_class_db(24)
-    monkeypatch.setattr(mrw, "supabase_admin", db24)
-    res24 = mrw.bulk_save_final_bands(sids24, _ADMIN_1)
-    assert len(res24["saved"]) == 24
-    assert res24["skipped"] == []
-    total24 = len(db24.queries)
-    assert total24 <= 60, f"expected <= 60 queries for 24 students, got {total24}"
-    # Constant O(1) preload: 5 original batch reads + 1 writing_essays(id, task_type)
-    # preload added when merging b58d60bdc's _essays_are_task1 check.
-    non_review_24 = sum(1 for t, _, _ in db24.queries if t != "mock_exam_reviews")
-    assert non_review_24 == 6
+def _count(db, table, op="select"):
+    return sum(1 for t, o, _ in db.queries if t == table and o == op)
 
-    # Scaling check: 40 students keeps exact same 6 non-review reads.
-    db40, sids40 = _build_class_db(40)
-    monkeypatch.setattr(mrw, "supabase_admin", db40)
-    res40 = mrw.bulk_save_final_bands(sids40, _ADMIN_1)
-    assert len(res40["saved"]) == 40
-    non_review_40 = sum(1 for t, _, _ in db40.queries if t != "mock_exam_reviews")
-    assert non_review_40 == non_review_24 == 6
+
+def test_24_students_non_blind_read_budget_and_constant_preload(monkeypatch):
+    monkeypatch.setattr(essay_service, "is_mock_blind_trial_active", lambda: False)
+    for count in (24, 40):
+        db, sids = _build_class_db(count)
+        monkeypatch.setattr(mrw, "supabase_admin", db)
+        res = mrw.bulk_save_final_bands(sids, _ADMIN_1)
+        assert len(res["saved"]) == count
+        assert res["skipped"] == []
+        # Same 5 preloads whatever the class size; writing_essays is one preload
+        # (task types) plus one fresh approval read per student.
+        others = [t for t, _, _ in db.queries if t not in ("mock_exam_reviews", "writing_essays")]
+        assert len(others) == 5
+        assert _count(db, "writing_essays") == 1 + count
+        assert _count(db, "mock_exam_reviews") == count
+        assert len(db.queries) == 6 + 3 * count   # 78 for 24 students
+
+
+@pytest.mark.parametrize("blind", [False, True])
+def test_essay_reopened_for_grading_mid_batch_is_not_signed_off(monkeypatch, blind):
+    """reviewed -> grading after the preload: that student is skipped, the rest are saved."""
+    monkeypatch.setattr(essay_service, "is_mock_blind_trial_active", lambda: blind)
+    db, sids = _build_class_db(3)
+    target = sids[1]
+
+    def reopen(table, op, filters):
+        if table == "mock_exam_reviews" and op == "select" and ("eq", "sitting_id", target) in filters:
+            essay_id = next(s for s in db.tables["mock_exam_sittings"] if s["id"] == target)["essay_task2_id"]
+            next(e for e in db.tables["writing_essays"] if e["id"] == essay_id)["status"] = "grading"
+
+    db.on_query = reopen
+    monkeypatch.setattr(mrw, "supabase_admin", db)
+    out = mrw.bulk_save_final_bands(sids, _ADMIN_1)
+
+    assert out["saved"] == [s for s in sids if s != target]
+    assert [s["sitting_id"] for s in out["skipped"]] == [target]
+    assert "Writing chưa duyệt xong" in out["skipped"][0]["reason"]
+    review = next(r for r in db.tables["mock_exam_reviews"] if r["sitting_id"] == target)
+    assert review["final_bands"] == {} and review["status"] == "claimed"
 
 
 def test_24_students_blind_trial_reuses_sittings_map_and_reads_statuses_fresh(monkeypatch):
@@ -308,7 +329,8 @@ def test_24_students_blind_trial_reuses_sittings_map_and_reads_statuses_fresh(mo
     # writing_essays status lookup remained fresh per student (for saved rows).
     status_reads = sum(1 for t, op, _ in db.queries if t == "writing_essays" and op == "select")
     assert status_reads >= 23
-    assert len(db.queries) <= 127
+    # Blind mode reads the statuses twice per student: to strip drafts, then to approve.
+    assert len(db.queries) <= 150
 
 
 def test_mixed_scenarios_and_blind_mode_match_exact_results(monkeypatch):

@@ -1083,8 +1083,9 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
         current writing essay bands) in small chunks and full pages.
       - Still read each student's review row FRESH immediately before writing,
         compute suggested bands from that fresh row, and pass that exact row
-        into save_final_bands so each student costs 1 review read + 1 guarded
-        update (no stale batch review overwriting concurrent admin edits).
+        into save_final_bands so each student costs 1 review read + 1 read of
+        Writing approval + 1 guarded update (no stale batch review overwriting
+        concurrent admin edits, no sign-off of an essay being graded again).
       - If any batch preload fails, log ONE warning and fall back to per-row
         reads ONLY for that failed table.
 
@@ -1149,7 +1150,7 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
             }
         essay_type_rows = _batch_select_by_ids(
             "writing_essays",
-            "id, status, grading_skipped_at, task_type, essay_text, word_count",
+            "id, task_type",
             "id",
             essay_ids,
             label="writing essay types",
@@ -1192,7 +1193,9 @@ def bulk_save_final_bands(sitting_ids: Iterable, admin_id: UUID | str) -> dict:
                     review["sitting_id"],
                     sitting=_sit,
                     exam=_exam,
-                    essay_by_id=essay_type_rows,
+                    # No essay map: approval is read now. The preload is older than this
+                    # student's turn, and an essay reopened for grading since then
+                    # must not be signed off with its old band.
                 )
             except Exception:  # noqa: BLE001 — fail closed without leaking internals
                 logger.exception("[mock-review] bulk save writing check failed sitting=%s", sid)
