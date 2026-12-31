@@ -20,7 +20,8 @@ import main
 from routers import sessions as sessions_router
 
 
-_NOW = datetime(2026, 12, 28, 10, 0, 0, tzinfo=timezone.utc)
+# The route reads the real clock for the due date, so the data follows it.
+_NOW = datetime.now(timezone.utc).replace(microsecond=0)
 _FUTURE_EXPIRY = (_NOW + timedelta(hours=20)).isoformat()
 _PAST_EXPIRY = (_NOW - timedelta(hours=2)).isoformat()
 _DUE_AT = (_NOW + timedelta(days=3)).isoformat()
