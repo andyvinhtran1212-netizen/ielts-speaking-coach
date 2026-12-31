@@ -30,6 +30,8 @@ import {
 } from '@/lib/reading-exam-controller.mjs';
 import { corePlayerRouteRetired, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
 import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
+import { usePassageMarkdown } from '@/lib/use-passage-markdown';
+import { PlainPassage } from '@/components/plain-passage';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
@@ -214,33 +216,7 @@ function questionOptions(question: Question) {
   return Array.isArray(question.payload?.options) ? question.payload!.options! : [];
 }
 
-function useRenderedMarkdown(markdown: string, passage = false, scopeKey = '') {
-  const source = markdown || '';
-  const [rendered, setRendered] = useState<{ scopeKey: string; source: string; html: string }>({
-    scopeKey: '',
-    source: '',
-    html: '',
-  });
-  useEffect(() => {
-    if (!source) return undefined;
-    let disposed = false;
-    void whenGlobalReady(
-      () => typeof (window as any).renderMarkdown === 'function',
-      'window.renderMarkdown (Reading exam)',
-    ).then((ready) => {
-      if (!disposed && ready) {
-        const out = (window as any).renderMarkdown(source, { breaks: false });
-        setRendered({
-          scopeKey,
-          source,
-          html: passage ? formatReadingPassage(out, document) : out,
-        });
-      }
-    });
-    return () => { disposed = true; };
-  }, [source, passage, scopeKey]);
-  return source && rendered.scopeKey === scopeKey && rendered.source === source ? rendered.html : '';
-}
+const formatPassageHtml = (html: string) => formatReadingPassage(html, document);
 
 const PassageView = memo(function PassageView({
   passage,
@@ -258,7 +234,7 @@ const PassageView = memo(function PassageView({
       {html ? (
         <div className="reading-next-passage-body" dangerouslySetInnerHTML={markup} />
       ) : (
-        <div className="reading-next-passage-body">{passage.body_markdown || ''}</div>
+        <div className="reading-next-passage-body"><PlainPassage markdown={passage.body_markdown || ''} /></div>
       )}
     </>
   );
@@ -2230,11 +2206,15 @@ export function ReadingExamSession() {
     : '';
   // Lifted into ReadingExamSession so rendered HTML and `activePassageHtml` commit atomically
   // in the exact same React render (zero 1-commit lag on first mouseUp after passage switch).
-  const activePassageHtml = useRenderedMarkdown(
-    ['inprogress', 'submitting'].includes(phase) && currentPassage ? (currentPassage.body_markdown || '') : '',
-    true,
-    ['inprogress', 'submitting'].includes(phase) ? currentPassageKey : '',
-  );
+  // Empty while the plain version is on screen: highlights and notes are stored with the length of the
+  // full text, so taking them on the plain one would wipe what the learner has already marked.
+  const activePassageHtml = usePassageMarkdown({
+    markdown: ['inprogress', 'submitting'].includes(phase) && currentPassage ? (currentPassage.body_markdown || '') : '',
+    scopeKey: ['inprogress', 'submitting'].includes(phase) ? currentPassageKey : '',
+    scopeRef: passageScopeRef,
+    where: 'Reading exam',
+    format: formatPassageHtml,
+  });
   const safeHighlightStorage = useCallback((): Storage | null => {
     try { return window.sessionStorage; } catch { return null; }
   }, []);
