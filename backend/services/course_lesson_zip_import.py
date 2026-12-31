@@ -29,10 +29,14 @@ MAX_ZIP_BYTES = 10 * 1024 * 1024       # 10 MB compressed archive
 MAX_ZIP_ENTRIES = 500
 MAX_UNCOMPRESSED_BYTES = 30 * 1024 * 1024  # 30 MB actual decompressed bytes
 MAX_YAML_BYTES = 64 * 1024             # 64 KB per YAML file / front matter block
+# Real courses use well under 1 KB per lesson. PyYAML reads about 100 KB a second,
+# and the commit parses while it holds the course lock.
+MAX_YAML_TOTAL_BYTES = 512 * 1024
 MAX_YAML_DEPTH = 20
 MAX_PROBLEM_LINES = 50
 MAX_PROBLEM_MESSAGE_LEN = 300
 _EXTRACT_CHUNK_BYTES = 64 * 1024
+_PG_INT_MAX = 2_147_483_647
 _ALLOWED_COMPRESS_TYPES = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
 
@@ -115,7 +119,7 @@ def extract_and_validate_zip(zip_bytes: bytes, dest_dir: Path) -> tuple[Path | N
 
     try:
         zf = zipfile.ZipFile(io.BytesIO(zip_bytes), "r")
-    except (zipfile.BadZipFile, OSError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 — e.g. NotImplementedError for an unknown zip version
         return None, [_problem("archive.zip", None, f"tệp không phải .zip hợp lệ: {exc}")]
 
     with zf:
@@ -191,7 +195,7 @@ def extract_and_validate_zip(zip_bytes: bytes, dest_dir: Path) -> tuple[Path | N
                                 f"tổng dung lượng sau giải nén vượt quá {MAX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB",
                             )]
                         dst.write(chunk)
-            except (RuntimeError, zipfile.BadZipFile, zlib.error, OSError) as exc:
+            except (RuntimeError, zipfile.BadZipFile, zlib.error, EOFError, OSError) as exc:
                 return None, [_problem("/".join(rel_parts), None, f"không giải nén được tệp: {exc}")]
 
     return root_resolved, []
@@ -248,14 +252,26 @@ def _read_bounded_text(path: Path, rel: str, max_bytes: int) -> tuple[str | None
 def validate_extracted_yaml(root: Path) -> list[ZipImportProblem]:
     """Validate all ``course.yaml``, ``stage.yaml`` and ``.md`` front matter blocks."""
     problems: list[ZipImportProblem] = []
+    total_bytes = 0
+
+    def check(rel: str, text: str, line_offset: int) -> bool:
+        """False once the whole archive is over the total, so nothing more is scanned."""
+        nonlocal total_bytes
+        total_bytes += len(text.encode("utf-8"))
+        if total_bytes > MAX_YAML_TOTAL_BYTES:
+            problems.append(_problem(
+                rel, None, f"tổng phần YAML của cả tệp nén vượt quá {MAX_YAML_TOTAL_BYTES // 1024} KB"))
+            return False
+        problems.extend(validate_yaml_block(rel, text, line_offset=line_offset))
+        return True
 
     course_file = root / "course.yaml"
     if course_file.is_file():
         text, err = _read_bounded_text(course_file, "course.yaml", MAX_YAML_BYTES)
         if err is not None:
             problems.append(err)
-        elif text is not None:
-            problems.extend(validate_yaml_block("course.yaml", text, line_offset=0))
+        elif text is not None and not check("course.yaml", text, 0):
+            return _cap(problems)
 
     for entry in sorted(root.iterdir()):
         if not entry.is_dir():
@@ -266,8 +282,8 @@ def validate_extracted_yaml(root: Path) -> list[ZipImportProblem]:
             text, err = _read_bounded_text(stage_file, rel_stage, MAX_YAML_BYTES)
             if err is not None:
                 problems.append(err)
-            elif text is not None:
-                problems.extend(validate_yaml_block(rel_stage, text, line_offset=0))
+            elif text is not None and not check(rel_stage, text, 0):
+                return _cap(problems)
 
         for md_file in sorted(entry.glob("*.md")):
             rel_md = f"{entry.name}/{md_file.name}"
@@ -278,8 +294,8 @@ def validate_extracted_yaml(root: Path) -> list[ZipImportProblem]:
             if raw is None:
                 continue
             match = cli._FRONT_MATTER_RE.match(raw)  # noqa: SLF001 — reuse exact splitter
-            if match:
-                problems.extend(validate_yaml_block(rel_md, match.group(1), line_offset=1))
+            if match and not check(rel_md, match.group(1), 1):
+                return _cap(problems)
 
     return _cap(problems)
 
@@ -377,6 +393,26 @@ def compute_plan_hash(
     return hashlib.sha256(raw).hexdigest()
 
 
+def _unstorable_problems(items: list[cli.PlanItem]) -> list[ZipImportProblem]:
+    """Values the parser accepts but PostgreSQL refuses, so the check says so before the write does."""
+    out: list[ZipImportProblem] = []
+    for item in items:
+        for name, value in item.row.items():
+            if isinstance(value, int) and value > _PG_INT_MAX:
+                out.append(_problem(item.lesson.path, None, f"{name}: số quá lớn"))
+            elif isinstance(value, str) and re.search("[\x00\ud800-\udfff]", value):
+                out.append(_problem(item.lesson.path, None, f"{name}: có ký tự không lưu được"))
+    return out
+
+
+def _hide_temp_dir(problem: ZipImportProblem, root: Path) -> ZipImportProblem:
+    return _problem(
+        "archive.zip" if problem.path == str(root) else problem.path,
+        problem.line,
+        problem.message.replace(f"{root}/", ""),
+    )
+
+
 def plan_from_zip(
     *,
     zip_bytes: bytes,
@@ -389,7 +425,7 @@ def plan_from_zip(
         dest = Path(tmp)
         root, zip_problems = extract_and_validate_zip(zip_bytes, dest)
         if zip_problems or root is None:
-            return ZipImportPlan(problems=_cap(zip_problems))
+            return ZipImportPlan(problems=[_hide_temp_dir(p, dest.resolve()) for p in _cap(zip_problems)])
 
         yaml_problems = validate_extracted_yaml(root)
         if yaml_problems:
@@ -406,7 +442,11 @@ def plan_from_zip(
         except Exception as exc:  # noqa: BLE001
             return ZipImportPlan(problems=[_problem("archive.zip", None, f"lỗi lập kế hoạch nạp: {exc}")])
 
-        problems = [_problem(p.path, p.line, p.message) for p in raw_problems]
+        problems = [_hide_temp_dir(ZipImportProblem(p.path, p.line, p.message), root) for p in raw_problems]
+        unstorable = _unstorable_problems(items)
+        bad_paths = {p.path for p in unstorable}
+        items = [item for item in items if item.lesson.path not in bad_paths]
+        problems.extend(unstorable)
         return ZipImportPlan(
             items=items,
             warnings=[_clip(w) for w in warnings],

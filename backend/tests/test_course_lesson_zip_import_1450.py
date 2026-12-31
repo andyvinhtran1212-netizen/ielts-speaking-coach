@@ -112,6 +112,25 @@ def test_stage_yaml_900kb_rejected_before_parsing():
     assert plan.problems[0].path == "S01-nen-tang/stage.yaml"
 
 
+def test_total_yaml_of_the_archive_is_capped_and_later_files_are_not_scanned(monkeypatch):
+    files = {name: text for name, text in _valid_files().items() if not name.endswith(".md")}
+    for no in range(1, 13):
+        files[f"S01-nen-tang/B{no:02d}.md"] = (
+            f"---\nlesson_code: B{no:02d}\nlesson_no: {no}\ntitle: Bài\nsummary: {'a' * 60_000}\n---\nx\n")
+    scanned: list[str] = []
+    real = zi.validate_yaml_block
+    monkeypatch.setattr(zi, "validate_yaml_block", lambda rel, *a, **k: scanned.append(rel) or real(rel, *a, **k))
+    plan = zi.plan_from_zip(zip_bytes=_make_zip(files), course_code=COURSE_CODE, existing_lessons=[], banks=[])
+    assert [p.path for p in plan.problems] == ["S01-nen-tang/B09.md"] and "512 KB" in plan.problems[0].message
+    assert scanned[-1] == "S01-nen-tang/B08.md"
+
+    big_bodies = {name: (text + "chữ " * 40_000 if name.endswith(".md") else text) for name, text in files.items()}
+    for name in [n for n in big_bodies if n.endswith(".md")]:
+        big_bodies[name] = big_bodies[name].replace("a" * 60_000, "ngắn")
+    ok = zi.plan_from_zip(zip_bytes=_make_zip(big_bodies), course_code=COURSE_CODE, existing_lessons=[], banks=[])
+    assert ok.problems == [] and len(ok.items) == 12, "the cap counts YAML only, never the lesson text"
+
+
 # ── ZIP & YAML rules (item 6) + "&" allowed + temp dir cleanup ───────────
 
 
@@ -490,6 +509,78 @@ def test_blank_plan_hash_runs_dry_run_with_zero_writes(blank_hash):
     assert res.status_code == 200
     assert res.json()["committed"] is False
     assert res.json()["audit_logged"] is False
+
+
+@pytest.mark.parametrize("old,new,column", [
+    ("lesson_no: 1", "lesson_no: 3000000000", "lesson_no"),
+    ('title: "Listening & Reading"', 'title: "a\\0b"', "title"),
+    ('title: "Listening & Reading"', 'title: "a\\ud800b"', "title"),
+    ("Nội dung giả.", "Nội dung\x00giả.", "body_md"),
+])
+def test_values_postgres_would_refuse_are_problems_in_the_check(old, new, column):
+    """The parser accepts them; without this the check says OK and the write is a 500."""
+    files = _valid_files()
+    name = "S01-nen-tang/B01.md"
+    assert old in files[name]
+    files[name] = files[name].replace(old, new)
+    banks = [{"id": BANK_ID, "code": "NP-01", "skill_area": "grammar", "is_published": True}]
+    plan = zi.plan_from_zip(zip_bytes=_make_zip(files), course_code=COURSE_CODE, existing_lessons=[], banks=banks)
+    assert [(p.path, p.message.split(":")[0]) for p in plan.problems] == [(name, column)]
+    assert plan.items == []  # the title is echoed in the response, which must stay encodable
+
+
+def test_wrong_archive_never_shows_the_server_temp_path():
+    plan = zi.plan_from_zip(zip_bytes=_make_zip({"bai.docx": "x"}), course_code=COURSE_CODE, existing_lessons=[], banks=[])
+    assert {p.path for p in plan.problems} == {"course.yaml", "archive.zip"}
+
+    clash = zi.plan_from_zip(
+        zip_bytes=_make_zip({"course.yaml": f"code: {COURSE_CODE}\n", "S01-a": "x", "S01-a/B01.md": "y"}),
+        course_code=COURSE_CODE, existing_lessons=[], banks=[],
+    )
+    assert clash.problems
+    for problem in [*plan.problems, *clash.problems]:
+        assert "aver_lesson_zip_" not in f"{problem.path} {problem.message}"
+
+
+def test_unknown_zip_version_becomes_a_problem():
+    raw = bytearray(_make_zip(_valid_files()))
+    raw[raw.index(b"PK\x01\x02") + 6] = 99  # "version needed to extract" 9.9
+    plan = zi.plan_from_zip(zip_bytes=bytes(raw), course_code=COURSE_CODE, existing_lessons=[], banks=[])
+    assert [p.path for p in plan.problems] == ["archive.zip"]
+
+
+def _lesson_row(**kw):
+    return {
+        "id": "55555555-0000-0000-0000-000000000005", "course_id": COURSE, "stage_no": 1, "stage_title": "S",
+        "lesson_no": 1, "lesson_code": "B01", "title": "Cũ", "summary": None, "body_md": "Cũ", "video_source": None,
+        "video_ref": None, "video_seconds": None, "practice_bank_id": None, "is_published": False,
+        "is_preview": False, "updated_at": "2026-12-31T00:00:00+00:00", **kw,
+    }
+
+
+@pytest.mark.parametrize("lesson,bank", [
+    ({"is_published": True}, {}),
+    ({"is_published": True, "is_preview": True}, {}),
+    ({"body_md": "Khác"}, {}),
+    ({}, {"is_published": False}),
+    ({}, {"id": "44444444-0000-0000-0000-00000000000f"}),
+])
+def test_plan_hash_changes_with_flags_content_and_banks(lesson, bank):
+    base_bank = {"id": BANK_ID, "code": "NP-01", "skill_area": "grammar", "is_published": True}
+
+    def digest(row, bank_row):
+        return zi.compute_plan_hash(zip_bytes=b"z", course_id=COURSE, existing_lessons=[row], banks=[bank_row])
+
+    assert digest(_lesson_row(**lesson), {**base_bank, **bank}) != digest(_lesson_row(), base_bank)
+
+
+@pytest.mark.parametrize("published", [True, False])
+def test_only_published_lessons_need_the_acknowledgement(published):
+    banks = [{"id": BANK_ID, "code": "NP-01", "skill_area": "grammar", "is_published": True}]
+    with patch.object(mod, "supabase_admin", _RouteDb(lessons=[_lesson_row(is_published=published)], banks=banks)):
+        out = mod._dry_run_import(COURSE, _make_zip(_valid_files()))
+    assert out.update_count == 1
+    assert [u.lesson_code for u in out.published_updates] == (["B01"] if published else [])
 
 
 def test_commit_unique_violation_returns_409_not_500():

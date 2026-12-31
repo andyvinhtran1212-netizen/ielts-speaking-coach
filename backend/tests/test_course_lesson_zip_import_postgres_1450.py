@@ -197,3 +197,93 @@ def test_concurrent_imports_only_one_commits_and_existing_flags_preserved(pg):
     detail = json.loads(audits[0]["detail"])
     assert detail["counts"] == {"insert": 1, "update": 1, "unchanged": 0}
     assert "Nội dung mới" not in audits[0]["detail"]
+
+
+@pytest.mark.parametrize("other_change", [
+    # another import holds the course row and adds a lesson that clashes with nothing in the file
+    """SELECT 1 FROM public.courses WHERE id = '{cid}' FOR UPDATE;
+       INSERT INTO public.course_lessons (course_id, stage_no, stage_title, lesson_no, lesson_code, title)
+       VALUES ('{cid}', 1, 'S', 9, 'B09', 'Bài chín')""",
+    # an admin publishes the lesson through the PATCH route, which locks only the lesson row
+    "UPDATE public.course_lessons SET is_published = true WHERE course_id = '{cid}'",
+])
+def test_commit_waits_for_an_open_change_then_refuses_the_stale_plan(pg, other_change):
+    cid = pg.course()
+    pg.sql("""INSERT INTO public.course_lessons (course_id, stage_no, stage_title, lesson_no, lesson_code, title, body_md)
+              VALUES ($1::uuid, 1, 'S', 1, 'B01', 'Cũ', 'Cũ')""", cid)
+    z = _make_zip([("B01", 1, "Mới", "Nội dung mới")])
+    plan_hash = zi.compute_plan_hash(zip_bytes=z, course_id=cid, existing_lessons=pg.existing(cid), banks=[])
+    name = pg.sql("SELECT current_database() AS d")[0]["d"]
+    eng = pg.engine()
+
+    async def go():
+        other = await asyncpg.connect(_url(name, "postgresql"))
+        try:
+            tx = other.transaction()
+            await tx.start()
+            await other.execute(other_change.format(cid=cid))
+            with patch.object(admin_pkg, "_db_engine", eng):
+                task = asyncio.create_task(mod._commit_import(ADMIN, cid, z, plan_hash))
+                for _ in range(200):  # until the import is blocked by the open transaction (or finished without waiting)
+                    waiting = await other.fetchval(
+                        "SELECT count(*) FROM pg_locks WHERE NOT granted AND pid IN "
+                        "(SELECT pid FROM pg_stat_activity WHERE datname = current_database())")
+                    if waiting or task.done():
+                        break
+                    await asyncio.sleep(0.02)
+                await tx.commit()
+                return await task
+        finally:
+            await other.close()
+            await eng.dispose()
+
+    with pytest.raises(HTTPException) as exc:
+        pg.run(go())
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "plan_changed"
+    assert {r["lesson_code"]: r["title"] for r in pg.existing(cid)}["B01"] == "Cũ"
+    assert pg.audit() == []
+
+
+def test_importing_the_same_content_again_writes_nothing_and_logs_nothing(pg):
+    cid = pg.course()
+    z = _make_zip([("B01", 1, "Bài một", "Nội dung 1")])
+    eng = pg.engine()
+
+    async def go():
+        try:
+            with patch.object(admin_pkg, "_db_engine", eng):
+                first = await mod._commit_import(ADMIN, cid, z, zi.compute_plan_hash(
+                    zip_bytes=z, course_id=cid, existing_lessons=[], banks=[]))
+                async with eng.connect() as conn:
+                    rows = (await conn.execute(mod._SELECT_COURSE_LESSONS_FOR_UPDATE, {"course_id": cid})).scalars().all()
+                again = await mod._commit_import(ADMIN, cid, z, zi.compute_plan_hash(
+                    zip_bytes=z, course_id=cid, existing_lessons=[mod._json_row(r) for r in rows], banks=[]))
+                return first, again
+        finally:
+            await eng.dispose()
+
+    first, again = pg.run(go())
+    assert (first.insert_count, first.audit_logged) == (1, True)
+    assert (again.insert_count, again.update_count, again.unchanged_count, again.audit_logged) == (0, 0, 1, False)
+    assert len(pg.audit()) == 1
+
+
+def test_a_failed_write_never_logs_the_lesson_text(pg, caplog):
+    cid = pg.course()
+    pg.sql("ALTER TABLE public.course_lessons ADD CONSTRAINT zz_refuse CHECK (title <> 'Bài một')")
+    z = _make_zip([("B01", 1, "Bài một", "CHỮ BÀI RIÊNG")])
+    eng = pg.engine()
+
+    async def go():
+        try:
+            with patch.object(admin_pkg, "_db_engine", eng):
+                await mod._commit_import(ADMIN, cid, z, zi.compute_plan_hash(
+                    zip_bytes=z, course_id=cid, existing_lessons=[], banks=[]))
+        finally:
+            await eng.dispose()
+
+    with pytest.raises(HTTPException) as exc:
+        pg.run(go())
+    assert exc.value.status_code == 500
+    assert "import commit failed" in caplog.text and "CHỮ BÀI RIÊNG" not in caplog.text
+    assert pg.existing(cid) == [] and pg.audit() == []

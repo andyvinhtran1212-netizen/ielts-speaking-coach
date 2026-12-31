@@ -779,7 +779,7 @@ async def _commit_import(
                 existing_lessons=existing_lessons,
                 banks=banks,
             )
-            if not hmac.compare_digest(fresh_hash, expected_plan_hash):
+            if not hmac.compare_digest(fresh_hash.encode(), expected_plan_hash.encode()):
                 raise HTTPException(409, {
                     "code": "plan_changed",
                     "message": "Bài học vừa đổi ở nơi khác. Kiểm lại trước khi ghi.",
@@ -857,7 +857,9 @@ async def _commit_import(
                 "code": "lesson_conflict",
                 "message": "Trùng số bài hoặc mã bài do có thao tác nạp khác chạy cùng lúc. Kiểm lại trước khi ghi.",
             }) from None
-        logger.error("[admin_course_lessons] import commit failed: %s", exc.__class__.__name__, exc_info=True)
+        # No exc_info: SQLAlchemy puts the bound values, so the lesson text, in the message.
+        logger.error("[admin_course_lessons] import commit failed: %s (%s)",
+                     exc.__class__.__name__, getattr(exc, "orig", None).__class__.__name__)
         raise HTTPException(500, "Lỗi khi nạp bài học. Vui lòng thử lại.") from None
 
 
@@ -894,7 +896,7 @@ async def import_course_lessons_zip(
     if len(zip_bytes) > zip_import.MAX_ZIP_BYTES:
         raise HTTPException(422, {
             "code": "archive_too_large",
-            "message": f"Tệp nén vượt quá {zip_import.MAX_ZIP_BYTES // (1024 * 1024)} MB.",
+            "message": "Tệp nén vượt quá 10 MB.",
         })
     normalized_hash = (plan_hash or "").strip()
     if not normalized_hash:
