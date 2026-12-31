@@ -23,6 +23,7 @@ from services.access_code_gen import (
     insert_one_with_unique_code,
     insert_with_unique_codes,
     is_id_collision,
+    is_uncertain_write_error,
     is_unique_violation,
     normalize_access_code,
 )
@@ -848,6 +849,19 @@ def _assign_user_to_code(code_id: str, user_id: str, admin_id: str | None, reaso
     }, on_conflict="user_id,code_id").execute()
 
 
+def _has_active_assignment(code_id: str, user_id: str) -> bool:
+    """Re-read after a failed assignment; an unreadable table counts as no assignment."""
+    try:
+        rows = (
+            supabase_admin.table("user_code_assignments").select("id, is_active")
+            .eq("code_id", code_id).eq("user_id", user_id).limit(1).execute().data
+        ) or []
+    except Exception as exc:
+        logger.warning("[admin] assignment re-read failed code=%s: %s", code_id, exc)
+        return False
+    return bool(rows) and rows[0].get("is_active") is True
+
+
 def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | None,
                            code_type: str = "direct", cohort_id: str | None = None,
                            permissions: list | None = None, session_limit=None,
@@ -877,10 +891,47 @@ def _issue_code_and_assign(*, user_id: str, admin_id: str | None, reason: str | 
         row.update(product_grant)
     res, code = insert_one_with_unique_code(lambda: supabase_admin.table("access_codes"), row)
     new_code = (res.data or [{**row, "code": code}])[0]
-    if code_id:
-        _ensure_assignment_for_replay(new_code["id"], user_id, admin_id, reason, new_code.get("code"))
-    else:
-        _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
+    def _assign() -> None:
+        if code_id:
+            _ensure_assignment_for_replay(new_code["id"], user_id, admin_id, reason, new_code.get("code"))
+        else:
+            _assign_user_to_code(new_code["id"], user_id, admin_id, reason)
+
+    try:
+        try:
+            _assign()
+        except Exception as assign_exc:
+            if not is_uncertain_write_error(assign_exc):
+                raise
+            # Mục 1219 (D-1585): retry assignment at most once on uncertain errors.
+            logger.warning(
+                "[admin] assign user to code uncertain code=%s; retrying once: %s",
+                new_code.get("id"), assign_exc,
+            )
+            _assign()
+    except Exception:
+        # A request that can be resent (916) may already have been: the resend found this code,
+        # assigned it and told the admin it is issued. Revoking it now would take it away.
+        if code_id and _has_active_assignment(new_code["id"], user_id):
+            return new_code
+        # Mục 1210 (D-1576): compensate ONLY this issuance so a failed/timed-out
+        # assignment never leaves an active orphaned access code behind (mirrors
+        # _activate_with_issued_code). Revoke the code first so even a later
+        # assignment-cleanup failure cannot keep granting access, and never mask
+        # the original exception.
+        try:
+            supabase_admin.table("access_codes").update({
+                "is_revoked": True, "is_active": False,
+            }).eq("id", new_code["id"]).eq("used_by", user_id).execute()
+        except Exception as cleanup_exc:
+            logger.error("[admin] orphan code revoke failed code=%s: %s", new_code.get("id"), cleanup_exc)
+        try:
+            supabase_admin.table("user_code_assignments").update({
+                "is_active": False, "revoked_at": _now_iso(),
+            }).eq("code_id", new_code["id"]).eq("user_id", user_id).execute()
+        except Exception as cleanup_exc:
+            logger.error("[admin] orphan assignment cleanup failed code=%s: %s", new_code.get("id"), cleanup_exc)
+        raise
     return new_code
 
 

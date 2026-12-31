@@ -7,7 +7,7 @@ import { Button } from '../ui/button';
 import { Notice } from '../ui/notice';
 import type { ExamRoomStrings } from './strings';
 
-export type TabGuardState = 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported';
+export type TabGuardState = 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'load-failed' | 'unsupported';
 
 export function OtherTabNotice({ state, strings, onTakeover, onReload }: {
   state: TabGuardState; strings: ExamRoomStrings; onTakeover(): void; onReload(): void;
@@ -20,10 +20,10 @@ export function OtherTabNotice({ state, strings, onTakeover, onReload }: {
       </Notice>
     );
   }
-  if (state === 'stuck') {
+  if (state === 'stuck' || state === 'load-failed') {
     return (
       <Notice kind="warning" lang={lang} action={<Button variant="secondary" size="sm" onClick={onReload}>{strings.reload}</Button>}>
-        {strings.otherTabStuck}
+        {state === 'stuck' ? strings.otherTabStuck : strings.tabLoadFailed}
       </Notice>
     );
   }

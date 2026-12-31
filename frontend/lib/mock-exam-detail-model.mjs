@@ -546,7 +546,9 @@ export function buildLegacyMockRedirectTarget(kind, rawParams = {}) {
   };
   if (get('embed') === '1') return null;
   const examId = get('mock_exam_id') || get('exam_id');
-  if (!examId) return '/admin/mock-tests';
+  // The paper library (publish, make public, set level, assign, preview) lives only
+  // on the old exams page, so that page stays open when no exam is named.
+  if (!examId) return kind === 'mock-exams' ? null : '/admin/mock-tests';
   const tab = kind === 'mock-live' ? 'theo-doi' : kind === 'mock-reviews' ? 'cham' : 'de';
   const qs = new URLSearchParams();
   qs.set('tab', tab);

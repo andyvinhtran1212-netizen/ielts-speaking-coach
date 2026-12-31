@@ -43,6 +43,8 @@ let getWith: ReturnType<typeof vi.fn>;
 const noteCalls = () => getWith.mock.calls.filter(([path]) => String(path).startsWith('/api/class/late-note'));
 
 beforeEach(() => {
+  // Dates outside the current year carry the year, so the clock is pinned to the year of the data.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T03:00:00Z') });
   auth.value = { status: 'signed-in', user: { id: 'learner-1' } };
   answer = async () => LATE;
   getWith = vi.fn(async (path: string) => {
@@ -72,7 +74,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 type Origin = 'class' | 'self';
 const readingResult = (origin: Origin, from: string | null = null) => <ReadingResult result={RESULT} title="Bài thử" attemptId="att-1" anonId={null}

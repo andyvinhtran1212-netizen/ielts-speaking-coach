@@ -839,6 +839,8 @@ async def create_assignments(
         )
     except (assign_svc.InvalidWindowError, assign_svc.UnservableSkillError) as e:
         raise HTTPException(400, str(e))
+    except assign_svc.ServableCheckError as e:
+        raise HTTPException(503, detail={"error_code": "exam_check_unavailable", "message": str(e)})
 
 
 @router.delete("/{exam_id}/assignments/{student_id}")

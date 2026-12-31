@@ -82,12 +82,9 @@ describe('roster TEST LẠI — wiring', () => {
 });
 
 describe('roster — bulk release (công bố hàng loạt)', () => {
-  test('only a reviewed sitting counts toward the release button', () => {
-    assert.match(TSX, /disabled=\{!actionRows\(\['reviewed'\]\)\.length \|\| Boolean\(busy\)\} onClick=\{\(\) => setReleaseTarget\(\{ kind: 'bulk'/);
-  });
-  // Confirmation title and non-reversible copy: tests/react/admin-mock-reviews-v2.test.tsx.
+  // Only reviewed sittings count, confirmation title and non-reversible copy: tests/react/admin-mock-reviews-v2.test.tsx.
   test('refusals are named per sitting, not just counted', () => {
-    assert.match(TSX, /skips\.map\(\(skip\) => <li key=\{`\$\{skip\.sittingId\}:\$\{skip\.reason\}`\}><code>\{skip\.sittingId\.slice\(0, 8\)\}<\/code> — \{skip\.reason\}<\/li>\)/);
+    assert.match(TSX, /skips\.map\(\(skip\) => \{ const info = resolveRosterDisplayName\(skip\.sittingId, rows\)/);
   });
   test('a failed batch refetches rather than leaving a stale roster', () => {
     assert.match(reconcileBulk(), /catch \(caught\) \{\s*await loadRoster\(\);/);
