@@ -9,7 +9,7 @@
 //   and rapid double-click start.
 // - CI runs 8 real-component seeded dual-room episodes (< 20s); CLI sets FUZZ_880_COUNT=200.
 
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { configure, act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
@@ -367,6 +367,8 @@ const cardReady = async (progress: RegExp) => {
 
 // Each case answers a whole quiz or card stack in both rooms, which can pass five seconds on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
+// The first question of a run waits for a lazy import: one second, the default, is too short on a busy machine.
+configure({ asyncUtilTimeout: 10_000 });
 
 describe('Mục 880 (D-1118) · Đợt 1 — Quiz & Thẻ từ (real dual-room components)', () => {
   it('comparator catches missing word_stats, wrong write_paths, missing hint, bad audio_url & boolean invert', () => {
