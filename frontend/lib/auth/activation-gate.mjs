@@ -9,10 +9,11 @@
 //
 // Staff consoles (/admin, /instructor) are gated too (Q-13): a staff role does
 // not replace activation, and a direct visit never passes through /login.
-// Only /login itself (no loop) and hybrid/public layouts, which mount
+// Only /login itself (no loop), /teacher-resources (TEACHERKIT-0111 FR-002: a
+// teacher with a grant need not be activated; its API decides) and hybrid/public layouts, which mount
 // AuthProvider without `activationGate`, are never redirected.
 
-export const ACTIVATION_EXEMPT_PREFIXES = Object.freeze(['/login']);
+export const ACTIVATION_EXEMPT_PREFIXES = Object.freeze(['/login', '/teacher-resources']);
 
 // LEARNERCORE-0063 FR-091 (G07-T26): with learner_v2 on, an inactive account
 // may open these pages. Matched by path segment, never by string prefix:

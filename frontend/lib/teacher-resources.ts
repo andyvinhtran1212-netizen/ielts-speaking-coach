@@ -1,4 +1,4 @@
-// TEACHERKIT-0110: words and small rules shared by /teacher-resources and
+// TEACHERKIT-0111: words and small rules shared by /teacher-resources and
 // /admin/teacher-resources. The server decides everything that matters
 // (access, file type, what a package still needs); this only presents it.
 

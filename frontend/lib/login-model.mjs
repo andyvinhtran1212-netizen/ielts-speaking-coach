@@ -47,9 +47,10 @@ export function loginDestination(profile, next = null) {
 }
 
 // LOGIN-NEXT-INACTIVE-BUYER-1 (D-317): purchase-path pages an account that is
-// not activated yet may open straight from /login. Matched by pathname SEGMENT:
+// not activated yet may open straight from /login, and the teacher library, whose
+// own grant does not need activation (TEACHERKIT-0111 FR-002). Matched by pathname SEGMENT:
 // `/coursesX`, `/account/orders-x`, bare `/enroll` and `/account` never match.
-const INACTIVE_BUYER_PATH = /^\/(?:courses(?:\/.*)?|enroll\/[^/]+|account\/orders(?:\/.*)?)$/;
+const INACTIVE_BUYER_PATH = /^\/(?:courses(?:\/.*)?|enroll\/[^/]+|account\/orders(?:\/.*)?|teacher-resources)$/;
 const BUYER_NEXT_PROBE_ORIGIN = 'https://learner-next.invalid';
 
 /**

@@ -1,4 +1,4 @@
-/* /admin/teacher-resources (TEACHERKIT-0110). Only --av2-* tokens; doubled
+/* /admin/teacher-resources (TEACHERKIT-0111). Only --av2-* tokens; doubled
    classes outrank `.av2-root` element rules and admin-surface.css. */
 .stack.stack, .editor.editor { display: flex; flex-direction: column; gap: var(--av2-space-6); min-width: 0; }
 .inline.inline { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--av2-space-5); }

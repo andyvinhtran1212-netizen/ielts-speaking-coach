@@ -16010,7 +16010,10 @@ export interface components {
             /** Staff */
             staff: number;
         };
-        /** AccessGrant */
+        /**
+         * AccessGrant
+         * @description Always a manual grant; a ``source`` sent by the browser is refused (FR-014).
+         */
         AccessGrant: {
             /** Email */
             email: string;

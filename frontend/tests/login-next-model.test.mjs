@@ -101,6 +101,7 @@ describe('inactiveBuyerDestination (LOGIN-NEXT-INACTIVE-BUYER-1, D-317)', () => 
     assert.equal(inactiveBuyerDestination(inactive, '/courses/x/enroll?ref=1'), '/courses/x/enroll?ref=1');
     assert.equal(inactiveBuyerDestination(inactive, '/courses/x/enroll?ref=1#top'), '/courses/x/enroll?ref=1#top');
     assert.equal(inactiveBuyerDestination(inactive, '/enroll/AVER-1'), '/enroll/AVER-1');
+    assert.equal(inactiveBuyerDestination(inactive, '/teacher-resources'), '/teacher-resources');
     assert.equal(inactiveBuyerDestination(inactive, '/account/orders'), '/account/orders');
     assert.equal(inactiveBuyerDestination(inactive, '/account/orders/AVER-1'), '/account/orders/AVER-1');
   });

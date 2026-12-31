@@ -26,12 +26,14 @@ test('learner and staff paths require activation; only /login does not', () => {
     '/admin', '/admin/users', '/instructor', '/instructor/grade', '/instructor/compare']) {
     assert.equal(requiresActivation(path), true, path);
   }
-  for (const path of ['/login', '/login/']) {
+  for (const path of ['/login', '/login/', '/teacher-resources', '/teacher-resources/']) {
     assert.equal(requiresActivation(path), false, path);
   }
   assert.equal(requiresActivation('/loginx'), true);
+  assert.equal(requiresActivation('/teacher-resourcesx'), true);
+  assert.equal(requiresActivation('/admin/teacher-resources'), true);
   assert.equal(requiresActivation(undefined), false);
-  assert.deepEqual([...ACTIVATION_EXEMPT_PREFIXES], ['/login']);
+  assert.deepEqual([...ACTIVATION_EXEMPT_PREFIXES], ['/login', '/teacher-resources']);
 });
 
 test('only a well-formed 2xx answer decides; everything else fails open', () => {

@@ -1,8 +1,8 @@
 'use client';
 
-// /teacher-resources (TEACHERKIT-0110): published lesson packages for accounts
+// /teacher-resources (TEACHERKIT-0111): published lesson packages for accounts
 // with view access. The server checks access on every read and every file; this
-// page only words the answer. A file opens through a 60-second link that the
+// page only words the answer. A file opens through a short-lived signed link that the
 // server logs before handing it out.
 import { useCallback, useEffect, useRef, useState } from 'react';
 

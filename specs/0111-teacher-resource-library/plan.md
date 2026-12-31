@@ -55,6 +55,6 @@ Xem `rollout.md`.
 
 Test API với cơ sở dữ liệu giả cho quyền, sổ và khuôn; test Postgres thật cho migration; test React cho hai trang; một lượt bấm trên staging sau khi có duyệt.
 
-## Mã nháp đang có trên nhánh
+## Mã trên nhánh
 
-Nhánh `claude/project-thread-wx6uvq` có mã nháp tới `05251e5f4`, viết trước khi có kết luận soát và trước khi spec được duyệt. Mã đó chưa theo bản spec này ở FR-002, FR-006 (chữ), FR-009 và FR-016, và không được dùng để mở PR. Sau khi spec được duyệt và vào staging, mã được sửa theo spec và ghi thành commit mới đứng sau commit duyệt.
+Nhánh `claude/project-thread-wx6uvq`: mã nháp tới `05251e5f4` có trước khi spec được duyệt; phần sửa theo spec là commit sau commit duyệt. PR mã sau bản 6/1 ghi lại toàn bộ thành commit mới trên staging, đứng sau PR spec.

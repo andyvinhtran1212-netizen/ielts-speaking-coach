@@ -1,6 +1,6 @@
 'use client';
 
-// /admin/teacher-resources (TEACHERKIT-0110): put a lesson package together,
+// /admin/teacher-resources (TEACHERKIT-0111): put a lesson package together,
 // publish it, say who may view, and read the open log. Every change is followed
 // by the row the server now holds; nothing here decides what is allowed.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';

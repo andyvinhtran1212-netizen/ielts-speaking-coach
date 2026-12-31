@@ -1,4 +1,4 @@
-// Route group of /teacher-resources (TEACHERKIT-0110): a v2 learner page on
+// Route group of /teacher-resources (TEACHERKIT-0111): a v2 learner page on
 // the "Bản in" tree. AuthedShell keeps the session gate and the runtime
 // boundary; LearnerFrame puts the page in LearnerShell with the real profile.
 // Own group, so no legacy stylesheet of another learner page reaches it.

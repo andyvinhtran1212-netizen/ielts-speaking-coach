@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { av2FontClass } from '@/styles/av2/fonts';
 
-// TEACHERKIT-0110: the admin shell and base sheets come from (authed-admin)/layout.tsx.
+// TEACHERKIT-0111: the admin shell and base sheets come from (authed-admin)/layout.tsx.
 // Fonts load here so they work even when ADMIN_FRAME_V2 is off.
 export default function AdminTeacherResourcesLayout({ children }: { children: ReactNode }) {
   return <div className={av2FontClass}>{children}</div>;
