@@ -120,9 +120,9 @@ CREATE TABLE public.class_assignment_items (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE TABLE public.sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), class_assignment_item_id uuid);
-CREATE TABLE public.reading_test_attempts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), class_assignment_item_id uuid, status text);
-CREATE TABLE public.listening_test_attempts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), class_assignment_item_id uuid, status text);
+CREATE TABLE public.sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, class_assignment_item_id uuid);
+CREATE TABLE public.reading_test_attempts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, class_assignment_item_id uuid, status text);
+CREATE TABLE public.listening_test_attempts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, class_assignment_item_id uuid, status text);
 CREATE TABLE public.quiz_sessions (
     id uuid PRIMARY KEY, user_id uuid, bank_id uuid, class_assignment_item_id uuid,
     total_correct int, total_wrong int, accuracy real, words_mastered int, words_carried_over int
