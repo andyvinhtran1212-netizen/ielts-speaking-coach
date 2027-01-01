@@ -13,6 +13,7 @@ import {
 } from '@/lib/admin-code-replay';
 import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { normalizeUsersPayload, selectUsers, validateCodeDraft, vnEndOfDayIso } from '@/lib/admin-users-model.mjs';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 
 import { AdminSecurityHistory } from './admin-security-history';
@@ -400,6 +401,11 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError, initialUserI
     try {
       if (expiresInputRef.current?.validity?.badInput) {
         throw new RangeError('Ngày hết hạn không hợp lệ.');
+      }
+      const yearError = checkDueDateYear(generate.expiresAt, new Date(), 10);
+      if (yearError) {
+        setGenerate({ ...generate, error: yearError });
+        return;
       }
       expiresAt = vnEndOfDayIso(generate.expiresAt);
     } catch (caught) {

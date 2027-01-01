@@ -114,7 +114,8 @@ export const EXAM_ROOM_STRINGS_EN = Object.freeze({
   otherTab: 'This test is open in another tab.',
   otherTabOnceAudioWarning: 'Switching to this tab stops the recording in the other tab and resumes from the elapsed test time here. Any missed or remaining audio after the elapsed time cannot be replayed.',
   useThisTab: 'Use this tab',
-  otherTabStuck: 'The other tab is not responding. Close it, then select Reload.',
+  otherTabStuck: 'The other tab is not responding. Check that tab first. If it is frozen, close it, then select Reload.',
+  otherTabUnsaved: 'The other tab still has answers that are not saved. Go back to that tab and keep working there. Do not close it.',
   tabLoadFailed: 'Could not load your saved answers. Check your connection, then select Reload.',
   reload: 'Reload',
 

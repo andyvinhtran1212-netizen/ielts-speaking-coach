@@ -144,14 +144,11 @@ it('Writing: give', async () => {
   fireEvent.click(await within(dialog).findByRole('checkbox', { name: /Made-up prompt/ }));
   fireEvent.change(within(dialog).getByLabelText(/Hạn nộp/), { target: { value: '0026-12-30T19:00' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Rà lại trước khi giao' }));
-  const confirm = await within(dialog).findByRole('button', { name: 'Xác nhận giao 1 bài' }) as HTMLButtonElement;
-  await waitFor(() => expect(confirm.disabled).toBe(false));
-  expect(post.mock.calls.map(([path]) => path)).toEqual(['/admin/writing/assignments/duplicates-preview']); // reads only
-  post.mockClear();
-  fireEvent.click(confirm);
+  // Mục 1187 · D-1547: short year is now caught immediately at "Rà lại" with zero POSTs.
   await within(dialog).findByText(SHORT_YEAR_ERROR);
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Quay lại chỉnh' }));
-  await expectRefused(within(dialog).getByLabelText(/Hạn nộp/) as HTMLInputElement, '0026-12-30T19:00');
+  expect(post).not.toHaveBeenCalled();
+  expect(within(dialog).queryByRole('button', { name: 'Xác nhận giao 1 bài' })).toBeNull();
+  expect((within(dialog).getByLabelText(/Hạn nộp/) as HTMLInputElement).value).toBe('0026-12-30T19:00');
 });
 
 const exam = {

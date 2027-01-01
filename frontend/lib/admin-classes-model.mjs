@@ -149,14 +149,41 @@ export function courseOptionLabel(course) {
 
 /** @param {Record<string, any> | null} [cohort] */
 export function cohortDraft(cohort = null) {
+  const name = cohort?.name || '';
+  const codePrefix = cohort?.code_prefix || '';
+  const description = cohort?.description || '';
+  const courseId = cohort?.course_id || '';
   return {
     id: cohort?.id || null,
-    name: cohort?.name || '',
-    codePrefix: cohort?.code_prefix || '',
-    description: cohort?.description || '',
-    courseId: cohort?.course_id || '',
+    name,
+    codePrefix,
+    description,
+    courseId,
     error: '',
+    baseline: cohort?.id ? {
+      name: text(name).trim(),
+      course_id: text(courseId).trim() || null,
+      code_prefix: text(codePrefix).trim() || null,
+      description: text(description).trim() || null,
+    } : null,
   };
+}
+
+/**
+ * Mục 1260: diff normalized cohort PATCH body against the baseline snapshot
+ * captured when the edit dialog opened. Never sends untouched fields.
+ */
+export function changedCohortBody(draft) {
+  const validation = validateCohortDraft(draft);
+  if (!validation.ok || !validation.body) return validation;
+  const baseline = draft?.baseline;
+  if (!baseline || !draft?.id) return { ...validation, changed: true };
+  /** @type {Record<string, any>} */
+  const body = {};
+  for (const key of ['name', 'course_id', 'code_prefix', 'description']) {
+    if (validation.body[key] !== baseline[key]) body[key] = validation.body[key];
+  }
+  return { ok: true, body, changed: Object.keys(body).length > 0 };
 }
 
 export function validateCohortDraft(draft) {

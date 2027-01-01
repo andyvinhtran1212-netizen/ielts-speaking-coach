@@ -62,6 +62,7 @@ import {
   sortGroup,
   stateOptions,
   statusCopy,
+  statusNote,
   vnDateTime,
   type Assigned,
   type AssignedItem,
@@ -106,6 +107,7 @@ function Row({ entry, named, opening, onOpen }: {
   const submitted = vnDateTime(row.submittedAt);
   const late = lateCopy(row);
   const band = bandCopy(entry);
+  const note = statusNote(entry);
   const label = entry.action === 'none' ? null : ACTION_LABELS[entry.action];
   return (
     <li className={styles.row}>
@@ -119,6 +121,7 @@ function Row({ entry, named, opening, onOpen }: {
           {band ? <span> · {band}</span> : null}
           {late ? <span className={styles.late}>{late}</span> : null}
         </span>
+        {note ? <span className={styles.meta}>{note}</span> : null}
         <span className={styles.meta}>{due ? `Hạn ${due}` : 'Không có hạn nộp'}</span>
       </div>
       {label ? (

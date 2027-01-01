@@ -14,12 +14,13 @@ export function currentVietnamYear(now: Date = new Date()): number {
 
 /**
  * Validate the year of a user-entered ISO date or datetime-local string on submit.
- * Returns SHORT_YEAR_ERROR when the year is outside [2020, currentVietnamYear + 5],
+ * Returns SHORT_YEAR_ERROR when the year is outside [2020, currentVietnamYear + maxOffset],
  * or null when empty, non-ISO (handled by format validation), or in range.
  */
 export function checkDueDateYear(
   value: string | null | undefined,
   now: Date = new Date(),
+  maxOffset: number = DUE_YEAR_MAX_OFFSET,
 ): string | null {
   const raw = String(value ?? '').trim();
   if (!raw) return null;
@@ -27,7 +28,7 @@ export function checkDueDateYear(
   if (!match) return null;
   const year = Number.parseInt(match[1], 10);
   if (!Number.isFinite(year)) return null;
-  const maxYear = currentVietnamYear(now) + DUE_YEAR_MAX_OFFSET;
+  const maxYear = currentVietnamYear(now) + maxOffset;
   if (year < DUE_YEAR_MIN || year > maxYear) return SHORT_YEAR_ERROR;
   return null;
 }
