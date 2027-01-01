@@ -19,15 +19,23 @@ PAST_DUE = (NOW - timedelta(hours=6)).isoformat()
 FUTURE_DUE = (NOW + timedelta(days=2)).isoformat()
 
 ASGS = {
-    "a-unrel": {"id": "a-unrel", "due_at": FUTURE_DUE, "cohort_id": "c1"},
-    "a-score": {"id": "a-score", "due_at": FUTURE_DUE, "cohort_id": "c1"},
-    "a-corr": {"id": "a-corr", "due_at": FUTURE_DUE, "cohort_id": "c1"},
-    "a-full-fut": {"id": "a-full-fut", "due_at": FUTURE_DUE, "cohort_id": "c1"},
+    "a-unrel": {"id": "a-unrel", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": "teacher_release"},
+    "a-score": {"id": "a-score", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": "teacher_release"},
+    "a-corr": {"id": "a-corr", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": "teacher_release"},
+    "a-full-fut": {"id": "a-full-fut", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": "teacher_release"},
     "a-full-all": {"id": "a-full-all", "due_at": FUTURE_DUE, "cohort_id": "c2", "result_release_mode": "teacher_release"},
     "a-full-past": {"id": "a-full-past", "due_at": PAST_DUE, "cohort_id": "c1", "result_release_mode": "teacher_release"},
     "a-unsub-tr": {"id": "a-unsub-tr", "due_at": PAST_DUE, "cohort_id": "c1", "result_release_mode": "teacher_release"},
     "a-imm-unsub": {"id": "a-imm-unsub", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": "immediate",
                     "content_config": {"completion_mode": "single_attempt"}},
+    "a-imm-incomp": {"id": "a-imm-incomp", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": "immediate",
+                     "content_config": {"completion_mode": "single_attempt"}},
+    "a-null-unsub": {"id": "a-null-unsub", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": None,
+                     "content_config": {"completion_mode": "single_attempt"}},
+    "a-null-done": {"id": "a-null-done", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": None,
+                    "content_config": {"completion_mode": "single_attempt"}},
+    "a-imm": {"id": "a-imm", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": "immediate",
+              "content_config": {"completion_mode": "single_attempt"}},
 }
 RANKS = {
     "i-score": 1,
@@ -99,14 +107,21 @@ def _build_fixture_data() -> dict[str, list[dict]]:
         ("i-imm", "a-imm", "b-7"),
         ("i-unsub-tr", "a-unsub-tr", "b-8"),
         ("i-imm-unsub", "a-imm-unsub", "b-9"),
+        ("i-imm-incomp", "a-imm-incomp", "b-10"),
+        ("i-null-unsub", "a-null-unsub", "b-11"),
+        ("i-null-done", "a-null-done", "b-12"),
     ]
     for iid, aid, bid in specs:
-        submitted_at = None if iid in {"i-unsub-tr", "i-imm-unsub"} else "2026-12-30T10:00:00Z"
+        submitted_at = None if iid in {"i-unsub-tr", "i-imm-unsub", "i-null-unsub"} else "2026-12-30T10:00:00Z"
+        if iid == "i-imm-incomp":
+            mastery = {"attempts": []}
+        else:
+            mastery = {"attempts": [{"pct": 90, "next_action": "completed"}]}
         items.append({
             "id": iid, "assignment_id": aid, "student_id": "stu-1",
             "state": "opened" if submitted_at is None else "submitted",
             "submitted_at": submitted_at,
-            "score": 90, "mastery": {"attempts": [{"pct": 90}]},
+            "score": 90, "mastery": mastery,
             "passed_at": "2026-12-30T10:00:00Z", "internal_item_col": f"INT_ITEM_{iid}",
         })
         sections.append({
@@ -280,13 +295,15 @@ def test_zip_json_redacts_every_release_level_and_strips_internal_course_cols():
     assert words_by_key[("b-1", "word-other-imm")]["correct_count"] == 4
     assert "withheld_until_released" not in words_by_key[("b-1", "word-other-imm")]
 
-    # 1b. unsubmitted immediate single_attempt item is corr_sealed.
-    assert items["i-imm-unsub"]["mastery"] is None
-    assert secs["i-imm-unsub"]["correct"] is None and secs["i-imm-unsub"]["score"] is None
-    assert wrs["i-imm-unsub"]["clean"] is None and "ok" not in wrs["i-imm-unsub"]["items"][0]
-    assert prs["i-imm-unsub"]["pronunciation_score"] is None
-    assert sess["i-imm-unsub"]["total_correct"] is None
-    assert words_by_key[("b-9", "word-i-imm-unsub")]["correct_count"] is None
+    # 1b. unsubmitted / incomplete immediate or NULL single_attempt items are corr_sealed.
+    for iid, bid in (("i-imm-unsub", "b-9"), ("i-imm-incomp", "b-10"), ("i-null-unsub", "b-11")):
+        assert items[iid]["mastery"] is None
+        assert secs[iid]["correct"] is None and secs[iid]["score"] is None
+        assert secs[iid]["answer_key"] is None and secs[iid]["content_snapshot"] is None
+        assert wrs[iid]["clean"] is None and "ok" not in wrs[iid]["items"][0]
+        assert prs[iid]["pronunciation_score"] is None
+        assert sess[iid]["total_correct"] is None
+        assert words_by_key[(bid, f"word-{iid}")]["correct_count"] is None
 
     # 2. score only: overall score shown; per-section, correctness, answers, grading still hidden.
     assert items["i-score"]["score"] == 90 and items["i-score"]["mastery"] is None
@@ -317,8 +334,8 @@ def test_zip_json_redacts_every_release_level_and_strips_internal_course_cols():
         assert "provider_payloads" not in prs[iid]["results"]
         assert sess[iid]["total_correct"] == 9
 
-    # 4. full (all active submitted), full (after due_at), and immediate: exported whole (minus internal cols).
-    for iid in ("i-full-all", "i-full-past", "i-imm"):
+    # 4. full (all active submitted), full (after due_at), immediate, and NULL-mode completed: exported whole (minus internal cols).
+    for iid in ("i-full-all", "i-full-past", "i-imm", "i-null-done"):
         assert secs[iid]["answer_key"] is not None and secs[iid]["content_snapshot"] is not None
         assert wrs[iid]["items"][0]["corrected"] == f"CORRECTED_{iid}"
         assert wrs[iid]["items"][0]["revision"]["corrected"] == f"REV_CORR_{iid}"

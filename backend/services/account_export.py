@@ -1502,6 +1502,7 @@ async def _redact_unreleased_course_tests(
     """FR-097: withhold scores/correctness/answers/KP evidence of teacher_release tests
     per release level (unreleased, score, score_correctness, full) and 0046 FR-011."""
     from services.course_result_release import _answers_open_for_assignment, _now_utc
+    from services.quiz_service.read_play import single_attempt_answers_sealed
 
     item_rows = data.get("class_assignment_items.student_id") or []
     if not item_rows or "class_assignments" not in present:
@@ -1532,32 +1533,33 @@ async def _redact_unreleased_course_tests(
     if "content_config" in extra_asg_cols:
         select_cols.append("content_config")
     # Keep the SQL text matching existing unit-test fakes that inspect
-    # "result_release_mode = 'teacher_release'" while also reading immediate rows.
+    # "result_release_mode = 'teacher_release'" while also reading immediate and legacy NULL rows.
     asg_rows = (await conn.execute(text(
         f"SELECT {', '.join(select_cols)} FROM public.class_assignments "
         "WHERE id::text = ANY(:ids) "
-        "  AND (result_release_mode = 'teacher_release' OR result_release_mode = 'immediate')"
+        "  AND (result_release_mode = 'teacher_release'"
+        "       OR result_release_mode = 'immediate'"
+        "       OR result_release_mode IS NULL)"
     ), {"ids": asg_ids})).mappings().all()
     if not asg_rows:
         return
     teacher_asgs: dict[str, dict] = {}
-    immediate_single_attempt_asgs: set[str] = set()
+    other_asgs: dict[str, dict] = {}
     for r in asg_rows:
         row_d = dict(r)
+        cfg = row_d.get("content_config")
+        if isinstance(cfg, str):
+            try:
+                row_d["content_config"] = json.loads(cfg)
+            except Exception:
+                row_d["content_config"] = None
         aid = str(row_d["id"])
         mode = row_d.get("result_release_mode")
-        # Legacy fakes omit result_release_mode after filtering for teacher_release.
-        if mode is None or mode == "teacher_release":
+        if mode == "teacher_release":
             teacher_asgs[aid] = row_d
-        elif mode == "immediate":
-            cfg = row_d.get("content_config")
-            if isinstance(cfg, str):
-                try:
-                    cfg = json.loads(cfg)
-                except Exception:
-                    cfg = None
-            if isinstance(cfg, dict) and cfg.get("completion_mode") == "single_attempt":
-                immediate_single_attempt_asgs.add(aid)
+        else:
+            # NULL defaults to 'immediate' (never 'teacher_release').
+            other_asgs[aid] = row_d
 
     item_asg: dict[str, str] = {}
     item_submitted: dict[str, bool] = {}
@@ -1573,7 +1575,7 @@ async def _redact_unreleased_course_tests(
         if aid in teacher_asgs:
             gated_item_ids.add(iid)
             item_asg[iid] = aid
-        elif aid in immediate_single_attempt_asgs and not is_submitted:
+        elif aid in other_asgs and single_attempt_answers_sealed(r, other_asgs[aid]):
             immediate_unsubmitted_items.add(iid)
 
     if not gated_item_ids and not immediate_unsubmitted_items:
@@ -1772,7 +1774,7 @@ async def _redact_unreleased_course_tests(
         word_sealed = (
             (bid and ikey and (bid, ikey) in corr_sealed_word_keys)
             or (bid and bid in corr_sealed_bank_fallback)
-            or (last_sid in corr_sealed_sessions and not (bid and ikey))
+            or last_sid in corr_sealed_sessions
         )
         if word_sealed:
             for col in (

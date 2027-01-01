@@ -164,7 +164,7 @@ INSERT INTO public.class_assignment_items
         '{_id("51b", n)}', '{_id("51a", n)}', '{STUDENT}',
         {"NULL" if n == UNSUBMITTED_TEACHER else "now()"},
         91,
-        '{{"attempts": [{{"correct": 18, "total": 20, "pct": 90}}]}}'::jsonb, now()
+        '{{"attempts": [{{"correct": 18, "total": 20, "pct": 90, "next_action": "completed"}}]}}'::jsonb, now()
     );
 INSERT INTO public.class_assignment_items
     (id, assignment_id, student_id, submitted_at, score)

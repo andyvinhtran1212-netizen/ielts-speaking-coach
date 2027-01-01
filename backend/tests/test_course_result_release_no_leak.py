@@ -397,7 +397,7 @@ async def test_account_export_redacts_unreleased_teacher_release_rows():
             if "information_schema.columns" in s:
                 return _FakeResult([(1,)])
             if "FROM public.class_assignments" in s:
-                return _FakeResult([{"id": "asg-1"}])
+                return _FakeResult([{"id": "asg-1", "result_release_mode": "teacher_release"}])
             if "FROM public.course_result_releases" in s:
                 return _FakeResult([])
             return _FakeResult([])
