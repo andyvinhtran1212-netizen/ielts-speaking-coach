@@ -480,6 +480,10 @@ def _pre_320_history() -> str:
                       "SET search_path = public, pg_temp;",
                       (MIGRATIONS / "198_class_action_log.sql").read_text(encoding="utf-8"),
                       (MIGRATIONS / "116_writing_grade_ratings.sql").read_text(encoding="utf-8"),
+                      # 538 replaces 224's terminal guard and refuses to run without it.
+                      m326._function(
+                          (MIGRATIONS / "224_active_player_resume_ttl.sql").read_text(encoding="utf-8"),
+                          "fn_guard_active_player_terminal_mutation"),
                       _public_practice_shape(), _trial_evidence_shape()))
 
 

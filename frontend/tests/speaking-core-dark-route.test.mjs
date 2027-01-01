@@ -71,7 +71,9 @@ describe('/practice/session stable Next implementation route', () => {
     assert.deepEqual(nativeIcons, legacyIcons);
     const legacyActions = [...LEGACY.matchAll(/onclick="PracticeApp\.([A-Za-z0-9_]+)/g)]
       .map((match) => match[1]);
-    const nativeActions = [...SHELL.matchAll(/callPractice\('([A-Za-z0-9_]+)'/g)]
+    // The prep screen's native-only finish button (item 1364) is run for real in
+    // tests/react/practice-single-mode-resume.test.tsx.
+    const nativeActions = [...SHELL.replace(/<button data-prep-finish-graded=.*/, '').matchAll(/callPractice\('([A-Za-z0-9_]+)'/g)]
       .map((match) => match[1]);
     const nativeSheetActions = new Set([
       'sheetListen', 'sheetToggleRecording', 'sheetRetrySubmission',

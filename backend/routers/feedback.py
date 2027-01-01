@@ -619,22 +619,12 @@ async def _resolve_feedback_names(clean_rows: list[dict]) -> list[dict]:
     return names
 
 
-@router.get("/admin/feedback", response_model=AdminFeedbackInboxOut)
-async def admin_list_feedback(
-    skill: str | None = Query(default=None),
-    type: str | None = Query(default=None),
-    status: str | None = Query(default=None),
-    test_id: str | None = Query(default=None),
-    authorization: str | None = Header(default=None),
-):
-    await require_admin(authorization)
-    if skill is not None and skill not in _SKILLS:
-        raise HTTPException(422, f"skill must be one of {sorted(_SKILLS)}")
-    if type is not None and type not in _TYPES:
-        raise HTTPException(422, f"type must be one of {sorted(_TYPES)}")
-    if status is not None and status not in _STATUSES:
-        raise HTTPException(422, f"status must be one of {sorted(_STATUSES)}")
-
+def _admin_list_feedback_sync(
+    skill: str | None,
+    type: str | None,
+    status: str | None,
+    test_id: str | None,
+) -> dict:
     snapshot_to = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
     rows: list[dict] = []
     data_status = "complete"
@@ -749,15 +739,34 @@ async def admin_list_feedback(
         if r.get("status") == "new":
             g["new_count"] += 1
 
-    names = await _resolve_feedback_names(clean_rows)
-
     return {
         "data_status": data_status, "snapshot_to": snapshot_to,
         "skill": skill, "feedback_type": type, "status": status,
         "test_id": test_id, "items": clean_rows, "count": len(clean_rows),
-        "groups": groups, "names": names, "truncated": truncated,
+        "groups": groups, "names": [], "truncated": truncated,
         "malformed_count": malformed_count,
     }
+
+
+@router.get("/admin/feedback", response_model=AdminFeedbackInboxOut)
+async def admin_list_feedback(
+    skill: str | None = Query(default=None),
+    type: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    test_id: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+):
+    await require_admin(authorization)
+    if skill is not None and skill not in _SKILLS:
+        raise HTTPException(422, f"skill must be one of {sorted(_SKILLS)}")
+    if type is not None and type not in _TYPES:
+        raise HTTPException(422, f"type must be one of {sorted(_TYPES)}")
+    if status is not None and status not in _STATUSES:
+        raise HTTPException(422, f"status must be one of {sorted(_STATUSES)}")
+
+    payload = await asyncio.to_thread(_admin_list_feedback_sync, skill, type, status, test_id)
+    payload["names"] = await _resolve_feedback_names(payload["items"])
+    return payload
 
 
 class StatusIn(BaseModel):
@@ -782,9 +791,11 @@ async def admin_patch_feedback_status(
         patch["resolved_at"] = None
         patch["resolved_by"] = None
 
-    res = (
-        supabase_admin.table("user_feedback").update(patch)
-        .eq("id", feedback_id).execute()
+    res = await asyncio.to_thread(
+        lambda: (
+            supabase_admin.table("user_feedback").update(patch)
+            .eq("id", feedback_id).execute()
+        )
     )
     if not res.data:
         raise HTTPException(404, "Feedback not found")

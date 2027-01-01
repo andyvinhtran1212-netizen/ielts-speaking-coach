@@ -723,3 +723,37 @@ it('the card "Các khoá và bài học" opens the page instead of bouncing back
   await screen.findByRole('region', { name: 'Cần làm' });
   expect(screen.getByRole('link', { name: 'Các khoá và bài học' }).getAttribute('href')).toBe('/course?view=all');
 });
+
+// Mục 1178 · D-1537: failed assigned writing stays in "Chờ giáo viên duyệt" with
+// label "Chưa chấm được" and FAILED_ASSIGNED note; flagged wins over failed.
+it('shows "Chưa chấm được" and the assigned retry note when grading_failed is true', async () => {
+  mount(payload([item('w-fail', 'awaiting_review', 'review_submitted', {
+    skill: 'writing',
+    submitted: '2026-12-26T10:00:00Z',
+    review_state: 'submitted',
+    grading_failed: true,
+    result_path: '/writing/result?id=essay-fail',
+    assignment: { title: 'Task 2: Môi trường' },
+  })]));
+  const group = await screen.findByRole('region', { name: 'Chờ giáo viên duyệt' });
+  expect(group.textContent).toContain('Chưa chấm được');
+  expect(group.textContent).toContain('Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.');
+  expect(screen.getByRole('button', { name: 'Xem bài đã nộp' })).toBeTruthy();
+});
+
+it('keeps "Bị đánh dấu" and omits the failed note when both is_flagged and grading_failed are true', async () => {
+  mount(payload([item('w-flag-fail', 'awaiting_review', 'review_submitted', {
+    skill: 'writing',
+    submitted: '2026-12-26T10:00:00Z',
+    review_state: 'submitted',
+    is_flagged: true,
+    grading_failed: true,
+    result_path: '/writing/result?id=essay-flag-fail',
+    assignment: { title: 'Task 2: Đô thị' },
+  })]));
+  const group = await screen.findByRole('region', { name: 'Chờ giáo viên duyệt' });
+  expect(group.textContent).toContain('Bị đánh dấu');
+  expect(group.textContent).not.toContain('Chưa chấm được');
+  expect(group.textContent).not.toContain('Lần chấm này bị lỗi');
+  expect(screen.getByRole('button', { name: 'Xem bài đã nộp' })).toBeTruthy();
+});

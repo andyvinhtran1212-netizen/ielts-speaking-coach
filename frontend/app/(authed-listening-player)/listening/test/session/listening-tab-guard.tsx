@@ -8,6 +8,7 @@ import '@/styles/av2/tokens.css';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { stuckText } from '@/components/exam-room/other-tab-notice';
 import { examRoomStrings } from '@/components/exam-room/strings';
 import { trackExamRoomEvent } from '@/components/exam-room/track';
 import { Button } from '@/components/ui/button';
@@ -55,6 +56,7 @@ export function useListeningTabGuard({
   const active = Boolean(enabled && attemptKey);
   const [state, setState] = useState<ListeningTabState>(active ? 'pending' : 'unsupported');
   const [refused, setRefused] = useState(false);
+  const [otherTabUnsaved, setOtherTabUnsaved] = useState(false);
   const [releasingToExamRoom, setReleasingToExamRoom] = useState(false);
   const controllerRef = useRef<ReturnType<typeof createListeningTabGuardController> | null>(null);
   const hadActiveLockRef = useRef(false);
@@ -99,6 +101,7 @@ export function useListeningTabGuard({
           loseRef.current?.();
         }
       },
+      onOtherTabUnsaved: setOtherTabUnsaved,
       onFirstReadOnly: () => {
         trackExamRoomEvent('exam_room_other_tab', { surface: 'listening' });
       },
@@ -108,6 +111,7 @@ export function useListeningTabGuard({
         : (name: string) => new BroadcastChannel(name) as unknown as Channel,
       storage: safeLocalStorage(),
     });
+    setOtherTabUnsaved(false);
     controllerRef.current = controller;
     hadActiveLockRef.current = true;
     setReleasingToExamRoom(false);
@@ -168,6 +172,7 @@ export function useListeningTabGuard({
   return {
     state: effectiveState,
     refused: effectiveRefused,
+    otherTabUnsaved: active && otherTabUnsaved,
     canEdit,
     canPersist,
     canSubmit,
@@ -181,12 +186,14 @@ export function useListeningTabGuard({
 export function ListeningTabNotice({
   state,
   refused,
+  otherTabUnsaved = false,
   onceAudio = false,
   onTakeover,
   onReload,
 }: {
   state: ListeningTabState;
   refused: boolean;
+  otherTabUnsaved?: boolean;
   onceAudio?: boolean;
   onTakeover(): void;
   onReload(): void;
@@ -218,7 +225,7 @@ export function ListeningTabNotice({
           </Button>
         )}
       >
-        {state === 'stuck' ? EXAM_ROOM_STRINGS_EN.otherTabStuck : EXAM_ROOM_STRINGS_EN.tabLoadFailed}
+        {stuckText(state, otherTabUnsaved, EXAM_ROOM_STRINGS_EN)}
       </Notice>
     );
   } else if (state === 'writer' && refused) {

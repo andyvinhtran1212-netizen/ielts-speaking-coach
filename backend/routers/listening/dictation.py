@@ -22,6 +22,7 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
 from services.maintenance_guard import ablock_new_work
 from services import listening_blackeye as blackeye
+from services.listening_titles import learner_section_title
 from starlette.concurrency import run_in_threadpool
 from config import settings
 from models.dictation_grading import (
@@ -171,7 +172,9 @@ def _section_cue_start(cue_points: list, section_num) -> float | None:
     return best
 
 
-def _dictation_boot_sections(test_id: str, cue_points: list, only: list | None = None) -> list[dict]:
+def _dictation_boot_sections(
+    test_id: str, cue_points: list, only: list | None = None, *, paper_code: str | None = None,
+) -> list[dict]:
     """The sections a learner can choose from when dictation opens."""
     sec_res = (
         supabase_admin.table("listening_content")
@@ -198,7 +201,7 @@ def _dictation_boot_sections(test_id: str, cue_points: list, only: list | None =
         hints = [proper_noun_hints(txt) or None for txt in sentences]
         sections_out.append({
             "section_num": s.get("section_num"),
-            "title":       s.get("title"),
+            "title":       learner_section_title(s.get("title"), paper_code),
             "cue_start":   _section_cue_start(cue_points, s.get("section_num")),
             "sentences":   sentences,
             "timings":     timings if any(timings) else None,
@@ -261,7 +264,8 @@ async def get_listening_test_dictation(
 
     cue_points = test.get("cue_points") or []
     sections_out = await run_in_threadpool(
-        _dictation_boot_sections, test_id, cue_points, config["sections"] if config is not None else None)
+        _dictation_boot_sections, test_id, cue_points,
+        config["sections"] if config is not None else None, paper_code=test.get("test_id"))
 
     content_read_monitor.note_open(_user["id"], "listening_dictation", str(test_id))
     return {
@@ -1403,7 +1407,12 @@ async def get_listening_dictation_session(
     row = res.data[0]
     await run_in_threadpool(_assert_class_dictation_report_allowed, row, user["id"])
     title = await run_in_threadpool(_stored_dictation_test_title, row)
-    return {**row, **_dictation_policy(session_contract, row), "test_title": title}
+    extra_section = (
+        {"section_title": learner_section_title(row.get("section_title"), row.get("test_id_external"))}
+        if "section_title" in row
+        else {}
+    )
+    return {**row, **_dictation_policy(session_contract, row), "test_title": title, **extra_section}
 
 
 def _dictation_practice_attempt(session: dict, attempt: dict | None) -> dict | None:
@@ -1752,15 +1761,7 @@ def _admin_dictation_reports_aggregate_sync(
     }
 
 
-@admin_router.get("/dictation-reports/{session_id}", response_model=AdminDictationReportDetailResponse,
-                  response_model_exclude_unset=True,
-                  responses={503: {"model": DictationPolicyErrorResponse}})
-async def admin_get_dictation_report(
-    session_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Admin: one session's full report (per-sentence detail + trends)."""
-    await require_admin(authorization)
+def _admin_get_dictation_report_sync(session_id: str) -> dict:
     res = (supabase_admin.table("dictation_sessions").select("*")
            .eq("id", session_id).limit(1).execute())
     if not res.data:
@@ -1776,3 +1777,15 @@ async def admin_get_dictation_report(
     row["association_lookup_failed"] = bool(lookup_failures)
     row["association_lookup_failures"] = sorted(lookup_failures)
     return row
+
+
+@admin_router.get("/dictation-reports/{session_id}", response_model=AdminDictationReportDetailResponse,
+                  response_model_exclude_unset=True,
+                  responses={503: {"model": DictationPolicyErrorResponse}})
+async def admin_get_dictation_report(
+    session_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Admin: one session's full report (per-sentence detail + trends)."""
+    await require_admin(authorization)
+    return await run_in_threadpool(_admin_get_dictation_report_sync, session_id)

@@ -806,7 +806,7 @@ export function createRunner({
       // Batch eager vẫn do request thường sở hữu; nếu nó hỏng, chính request đó
       // sẽ trả batch về hàng đợi. Chỉ phục hồi phần `queued` mà keepalive đã lấy.
       pending = (keepalive ? queued : batch).concat(pending);
-      if (!keepalive) scheduleTimedEagerRetry();
+      if (!keepalive) scheduleTimedEagerRetry(Boolean(err && err.status === 401));
       throw err;
     } finally {
       if (!keepalive && eagerBatch === batch) eagerBatch = [];
@@ -826,7 +826,7 @@ export function createRunner({
     return Math.max(0, expires - now());
   }
 
-  function scheduleTimedEagerRetry() {
+  function scheduleTimedEagerRetry(isUnauthorized) {
     if (!mastery || !mastery.is_timed || eagerRetryScheduled
         || !sessionId || sessionEnded || !pending.length) return;
     const remaining = timerRemainingMilliseconds();
@@ -835,16 +835,26 @@ export function createRunner({
     // delay while a useful admission window remains; do not stop merely
     // because every distinct backoff step has been used once.
     if (!(remaining > 25)) return;
-    const retryIndex = Math.min(eagerRetryAttempt, eagerRetryDelays.length - 1);
-    const configured = eagerRetryDelays[retryIndex];
-    eagerRetryAttempt = Math.min(eagerRetryAttempt + 1, eagerRetryDelays.length);
-    // Equal jitter in (configured/2, configured]: when staging is congested
-    // thirty browsers that failed together must not all retry on the same
-    // beat. `random() = 0` is the plain backoff step.
-    const jittered = Math.round(configured * (1 - random() * 0.5));
-    // Leave a small admission margin instead of deliberately firing at the
-    // exact boundary.  Very short remaining windows retry immediately once.
-    const delay = Math.max(0, Math.min(jittered, remaining - 25));
+    let delay;
+    if (isUnauthorized) {
+      // 1126 PR 2 (D-1461): jump straight to the 4s ceiling on 401 without
+      // jittering below 4s so an expired tab never hammers the server.
+      eagerRetryAttempt = eagerRetryDelays.length;
+      const minUnauthorizedDelay = eagerRetryDelays[eagerRetryDelays.length - 1];
+      if (remaining - 25 < minUnauthorizedDelay) return;
+      delay = minUnauthorizedDelay;
+    } else {
+      const retryIndex = Math.min(eagerRetryAttempt, eagerRetryDelays.length - 1);
+      const configured = eagerRetryDelays[retryIndex];
+      eagerRetryAttempt = Math.min(eagerRetryAttempt + 1, eagerRetryDelays.length);
+      // Equal jitter in (configured/2, configured]: when staging is congested
+      // thirty browsers that failed together must not all retry on the same
+      // beat. `random() = 0` is the plain backoff step.
+      const jittered = Math.round(configured * (1 - random() * 0.5));
+      // Leave a small admission margin instead of deliberately firing at the
+      // exact boundary.  Very short remaining windows retry immediately once.
+      delay = Math.max(0, Math.min(jittered, remaining - 25));
+    }
     eagerRetryScheduled = true;
     schedule(function () {
       eagerRetryScheduled = false;

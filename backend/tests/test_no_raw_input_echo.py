@@ -47,6 +47,7 @@ J213 = "SkillNotInSittingError keys clipped by _clip_skill_key (PC-J213, PR #201
 
 ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     # path, enclosing function, interpolated expression → (count, reason)
+    ("routers/admin/access_codes.py", "validate_code_expires_at", "str(exc)"): (1, "InvalidDueYearError: the message is a constant"),
     ("routers/admin/access_codes.py", "generate_access_codes", "str(e)"): (1, "validate_permissions_or_raise: refused values via clip_user_values"),
     ("routers/admin/access_code_admin.py", "generate_and_assign_code", "str(e)"): (1, "validate_permissions_or_raise: refused values via clip_user_values"),
     ("routers/admin/access_code_admin.py", "patch_access_code", "str(e)"): (1, "validate_permissions_or_raise: refused values via clip_user_values"),
@@ -238,7 +239,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("services/quiz_service/read_play.py", "_save_course_section_result", "section"): (4, LITERAL_ARG),
     ("services/quiz_service/sentence_lab.py", "course_verdict", "expected_graded"): (1, SERVER_NUMBER),
     ("services/quiz_service/sentence_lab.py", "course_verdict", "missing"): (1, SERVER_NUMBER),
-    ("services/quiz_service/sentence_lab.py", "submit_course_writing", "str(answers.get(q['qid']) or '')"): (2, "lists stored qids; str() only feeds the emptiness/length filter"),
+    ("services/quiz_service/sentence_lab.py", "_writing_submit_prepare", "str(answers.get(q['qid']) or '')"): (2, "lists stored qids; str() only feeds the emptiness/length filter"),
     ("services/rate_limit.py", "enforce_exercise_rate_limit", "daily_limit; exercise_type"): (1, SERVER_NUMBER + "; exercise_type is a literal at every caller"),
     ("services/rate_limit.py", "enforce_grading_rate_limit", "daily_limit"): (1, SERVER_NUMBER),
     ("services/student_service.py", "_read_csv_rows", "', '.join(missing)"): (1, "subset of the constant _CSV_REQUIRED_COLS"),

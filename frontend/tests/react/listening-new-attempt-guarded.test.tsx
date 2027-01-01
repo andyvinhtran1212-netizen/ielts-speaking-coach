@@ -1,5 +1,8 @@
 // Item 965: "Start a new attempt" over a write-guarded Listening attempt. The server answers 409
 // `attempt_guarded` to a plain start, so the page closes the old attempt first, or says what blocks it.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { Activity } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -370,4 +373,25 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: 'Start test' }));
   expect(await screen.findByText('Không thể bắt đầu bài Listening. Kiểm tra kết nối và thử lại.')).toBeTruthy();
   expect(screen.queryByText(/quá hạn/)).toBeNull();
+});
+
+// The real api.js answers the abandon with a 401: the session ran out between the two requests.
+it('401 at the abandon keeps the old attempt and its local copy', async () => {
+  keepCopy();
+  const mocked = window.api as any;
+  const claim = (e: Event) => { e.preventDefault(); (window as any).__averSessionExpiredOpen = true; };
+  window.addEventListener('aver:session-expired', claim);
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail: 'expired' }), { status: 401 })));
+  Object.defineProperty(window, 'api', { configurable: true, writable: true, value: undefined });
+  (0, eval)(readFileSync(resolve(process.cwd(), 'public/js/api.js'), 'utf8'));
+  const real = window.api as any;
+  const old = mocked.postWith;
+  mocked.postWith = vi.fn((path: string, ...rest: any[]) => { if (path.endsWith('/abandon')) { calls.push('abandon'); return real.postWith(path, ...rest); } return old(path, ...rest); });
+  Object.defineProperty(window, 'api', { configurable: true, value: mocked });
+  try {
+    await openPage(); await confirmNew(); await later(500);
+    expect(copy()).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Resume test' })).toBeTruthy();
+    expect(writes()).toEqual(['lease', 'abandon']);
+  } finally { window.removeEventListener('aver:session-expired', claim); vi.unstubAllGlobals(); delete (window as any).__averSessionExpiredOpen; }
 });

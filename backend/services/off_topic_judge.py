@@ -29,6 +29,8 @@ when the response was clearly off-topic.
 from __future__ import annotations
 
 import asyncio
+
+import asyncio
 import json
 import logging
 import re
@@ -259,7 +261,8 @@ class OffTopicJudge:
         # writes are themselves best-effort (log_fallback_events
         # swallows DB errors), so this never blocks the response.
         if events:
-            log_fallback_events(
+            await asyncio.to_thread(
+                log_fallback_events,
                 session_id=session_id,
                 question_id=question_id,
                 response_id=response_id,

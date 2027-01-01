@@ -582,7 +582,7 @@ def _browse_public_parents(content_rows: list[dict]) -> dict[str, dict]:
     for start in range(0, len(parent_ids), 100):
         rows = (
             supabase_admin.table("listening_public_practice_catalog")
-            .select("id,test_type,test_id,metadata")
+            .select("id,test_type,test_id,title,metadata")
             .in_("id", parent_ids[start:start + 100])
             .eq("status", "published")
             .eq("is_public", True)
@@ -893,7 +893,8 @@ async def _change_listening_package_status(
     )
 
     try:
-        return set_package_status(
+        return await asyncio.to_thread(
+            set_package_status,
             supabase_admin,
             package_id=package_id,
             manifest_sha256=body.manifest_sha256,
@@ -1431,6 +1432,16 @@ def _assemble_listening_player_payload(test: dict, *, include_audio: bool = True
     }
 
 
+def _admin_listening_player_preview_sync(test_id: str) -> dict:
+    rows = (
+        supabase_admin.table("listening_tests").select("*")
+        .eq("id", test_id).limit(1).execute().data or []
+    )
+    if not rows:
+        raise HTTPException(404, "Test bundle not found")
+    return _assemble_listening_player_payload(rows[0])
+
+
 @admin_router.get("/tests/{test_id}/player-preview")
 async def admin_listening_player_preview(
     test_id: uuid.UUID,
@@ -1438,13 +1449,7 @@ async def admin_listening_player_preview(
 ):
     """Render any lifecycle state with the exact student player contract."""
     await require_admin(authorization)
-    rows = (
-        supabase_admin.table("listening_tests").select("*")
-        .eq("id", str(test_id)).limit(1).execute().data or []
-    )
-    if not rows:
-        raise HTTPException(404, "Test bundle not found")
-    return _assemble_listening_player_payload(rows[0])
+    return await asyncio.to_thread(_admin_listening_player_preview_sync, str(test_id))
 
 
 def _get_published_listening_test_sync(
