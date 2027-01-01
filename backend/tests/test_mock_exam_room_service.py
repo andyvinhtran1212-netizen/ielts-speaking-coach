@@ -918,3 +918,30 @@ def test_release_and_analysis_paginate_and_batch_reviews_no_n_plus_1(db, monkeyp
     assert sum(b["count"] for b in card["band_distribution"]["listening"]) == 1005
     assert single_calls == [], "analysis must batch reviews, never N+1"
     assert all(size <= 200 for _t, _c, size in db.in_sizes), db.in_sizes
+
+
+def test_ops_thresholds_unwrapped_for_min_papers_and_idle(monkeypatch):
+    from types import SimpleNamespace
+    from services import ops_thresholds
+
+    # 1. Stored DB response row overrides defaults.
+    monkeypatch.setattr(
+        ops_thresholds,
+        "_read_stored",
+        lambda: SimpleNamespace(data=[{"value": {"band_dist_min_papers": 7, "exam_idle_minutes": 12}}]),
+    )
+    assert room._min_papers() == 7
+    assert room.idle_threshold_minutes() == 12
+
+    # 2. Empty DB response falls back to ops_thresholds defaults (None, 5).
+    monkeypatch.setattr(ops_thresholds, "_read_stored", lambda: SimpleNamespace(data=[]))
+    assert room._min_papers() is None
+    assert room.idle_threshold_minutes() == 5
+
+    # 3. Read failure degrades to None / None without raising.
+    def _boom():
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr(ops_thresholds, "_read_stored", _boom)
+    assert room._min_papers() is None
+    assert room.idle_threshold_minutes() is None
