@@ -23,8 +23,11 @@ ASGS = {
     "a-score": {"id": "a-score", "due_at": FUTURE_DUE, "cohort_id": "c1"},
     "a-corr": {"id": "a-corr", "due_at": FUTURE_DUE, "cohort_id": "c1"},
     "a-full-fut": {"id": "a-full-fut", "due_at": FUTURE_DUE, "cohort_id": "c1"},
-    "a-full-all": {"id": "a-full-all", "due_at": FUTURE_DUE, "cohort_id": "c2"},
-    "a-full-past": {"id": "a-full-past", "due_at": PAST_DUE, "cohort_id": "c1"},
+    "a-full-all": {"id": "a-full-all", "due_at": FUTURE_DUE, "cohort_id": "c2", "result_release_mode": "teacher_release"},
+    "a-full-past": {"id": "a-full-past", "due_at": PAST_DUE, "cohort_id": "c1", "result_release_mode": "teacher_release"},
+    "a-unsub-tr": {"id": "a-unsub-tr", "due_at": PAST_DUE, "cohort_id": "c1", "result_release_mode": "teacher_release"},
+    "a-imm-unsub": {"id": "a-imm-unsub", "due_at": FUTURE_DUE, "cohort_id": "c1", "result_release_mode": "immediate",
+                    "content_config": {"completion_mode": "single_attempt"}},
 }
 RANKS = {
     "i-score": 1,
@@ -32,6 +35,7 @@ RANKS = {
     "i-full-fut": 3,
     "i-full-all": 3,
     "i-full-past": 3,
+    "i-unsub-tr": 3,  # bogus release row must be ignored when submitted_at is NULL
 }
 
 
@@ -56,7 +60,9 @@ class _FakeConn:
         if "information_schema.columns" in s:
             return _FakeResult([(1,)] if self.has_release_col else [])
         if "pg_attribute" in s and (params or {}).get("tbl") == "public.class_assignments":
-            return _FakeResult([{"attname": "due_at"}, {"attname": "cohort_id"}])
+            return _FakeResult([
+                {"attname": "due_at"}, {"attname": "cohort_id"}, {"attname": "content_config"},
+            ])
         if "pg_attribute" in s and (params or {}).get("tbl") == "public.students":
             return _FakeResult([(1,)])
         if "FROM public.class_assignments" in s:
@@ -91,11 +97,16 @@ def _build_fixture_data() -> dict[str, list[dict]]:
         ("i-full-all", "a-full-all", "b-5"),
         ("i-full-past", "a-full-past", "b-6"),
         ("i-imm", "a-imm", "b-7"),
+        ("i-unsub-tr", "a-unsub-tr", "b-8"),
+        ("i-imm-unsub", "a-imm-unsub", "b-9"),
     ]
     for iid, aid, bid in specs:
+        submitted_at = None if iid in {"i-unsub-tr", "i-imm-unsub"} else "2026-12-30T10:00:00Z"
         items.append({
             "id": iid, "assignment_id": aid, "student_id": "stu-1",
-            "state": "submitted", "score": 90, "mastery": {"attempts": [{"pct": 90}]},
+            "state": "opened" if submitted_at is None else "submitted",
+            "submitted_at": submitted_at,
+            "score": 90, "mastery": {"attempts": [{"pct": 90}]},
             "passed_at": "2026-12-30T10:00:00Z", "internal_item_col": f"INT_ITEM_{iid}",
         })
         sections.append({
@@ -117,10 +128,22 @@ def _build_fixture_data() -> dict[str, list[dict]]:
                 "explain": f"WEXPLAIN_{iid}", "feedback": {"reason": f"WFB_{iid}"},
                 "error": f"WERR_{iid}", "ok": True, "status": "accepted", "score": 1,
                 "key_sha": f"KEYSHA_{iid}",
+                "revision": {
+                    "answer": f"MY_REV_{iid}",
+                    "status": "accepted",
+                    "score": 1,
+                    "ok": True,
+                    "corrected": f"REV_CORR_{iid}",
+                    "issues": [{"note": f"REV_ISSUE_{iid}"}],
+                    "feedback": {"reason": f"REV_FB_{iid}"},
+                    "model": f"REV_MODEL_{iid}",
+                    "graded_at": "2026-12-30T10:10:00Z",
+                },
             }],
         })
         prons.append({
-            "id": f"pr-{iid}", "bank_id": bid, "user_id": "u1",
+            "id": f"pr-{iid}", "client_id": f"PR_CID_{iid}",
+            "bank_id": bid, "user_id": "u1",
             "class_assignment_item_id": iid, "attempt_no": 1, "status": "completed",
             "provider": f"PROVIDER_{iid}", "locale": "en-GB", "voice": "bf_emma",
             "pronunciation_score": 88.0, "accuracy_score": 89.0,
@@ -137,16 +160,25 @@ def _build_fixture_data() -> dict[str, list[dict]]:
             "id": f"ses-{iid}", "bank_id": bid, "user_id": "u1",
             "class_assignment_item_id": iid, "total_correct": 9, "total_wrong": 1,
             "accuracy": 0.9, "words_mastered": 5, "words_carried_over": 0,
-            "grammar_revision": f"REV_{iid}",
+            "grammar_revision": f"GRAMMAR_REV_{iid}",
         })
         attempts.append({
             "id": f"att-{iid}", "user_id": "u1", "session_id": f"ses-{iid}",
+            "bank_id": bid, "item_key": f"word-{iid}",
             "is_correct": True, "answer_given": f"CHOICE_{iid}", "client_id": f"CID_{iid}",
         })
         words.append({
-            "id": f"ws-{iid}", "user_id": "u1", "bank_id": bid, "last_session_id": "later-ses",
+            "id": f"ws-{iid}", "user_id": "u1", "bank_id": bid, "item_key": f"word-{iid}",
+            "last_session_id": "later-ses",
             "correct_count": 9, "wrong_count": 1, "status": "mastered",
         })
+        if iid == "i-unrel":
+            # Same bank_id as sealed item, but a different word practiced via immediate session.
+            words.append({
+                "id": "ws-peer-imm", "user_id": "u1", "bank_id": bid, "item_key": "word-other-imm",
+                "last_session_id": "ses-i-imm",
+                "correct_count": 4, "wrong_count": 0, "status": "mastered",
+            })
         kps.append({
             "id": f"kp-{iid}", "source": "quiz", "created_at": "2026-12-30T10:07:00Z",
             "signal": 1, "context": {"session_id": f"ses-{iid}"},
@@ -207,8 +239,8 @@ def test_zip_json_redacts_every_release_level_and_strips_internal_course_cols():
 
     # Internal columns/keys never appear anywhere in the exported ZIP JSON.
     for secret in (
-        "INT_ITEM_", "EXT_SEC_", "MODEL_", "KEYSHA_", "PROVIDER_",
-        "AZURE_", "REV_", "CID_", "STAFF_UUID_SECRET", "REQ_KEY_SECRET",
+        "INT_ITEM_", "EXT_SEC_", "MODEL_", "REV_MODEL_", "KEYSHA_", "PROVIDER_",
+        "AZURE_", "GRAMMAR_REV_", "CID_", "PR_CID_", "STAFF_UUID_SECRET", "REQ_KEY_SECRET",
         "open_epoch", "position_epoch", "position_seq",
     ):
         assert secret not in raw_all, secret
@@ -219,33 +251,53 @@ def test_zip_json_redacts_every_release_level_and_strips_internal_course_cols():
     wrs = _by_item(parsed["course_writing_submissions.user_id"])
     prs = _by_item(parsed["course_pronunciation_submissions.user_id"])
     sess = _by_item(parsed["quiz_sessions.user_id"])
-    words = _by_item(parsed["quiz_word_stats.user_id"], "bank_id")
+    words_by_key = {(r["bank_id"], r["item_key"]): r for r in parsed["quiz_word_stats.user_id"]}
 
-    # 1. unreleased: score, section, correctness, writing grading, pronunciation scores, answers all hidden.
-    assert items["i-unrel"]["score"] is None and items["i-unrel"]["mastery"] is None
-    assert secs["i-unrel"]["correct"] is None and secs["i-unrel"]["total"] is None
-    assert secs["i-unrel"]["score"] is None and secs["i-unrel"]["answer_key"] is None
-    assert secs["i-unrel"]["content_snapshot"] is None
-    assert secs["i-unrel"]["answers"] == {"q1": "MY_ANS_i-unrel"}
-    assert wrs["i-unrel"]["clean"] is None
-    assert wrs["i-unrel"]["items"][0]["answer"] == "MY_WRITING_i-unrel"
-    assert "ok" not in wrs["i-unrel"]["items"][0] and "corrected" not in wrs["i-unrel"]["items"][0]
-    assert prs["i-unrel"]["pronunciation_score"] is None
-    assert prs["i-unrel"]["results"] == {
-        "exercise_title": "Title i-unrel",
-        "sentences": [{"id": "s1", "order": 1, "text": "Speak i-unrel"}],
-    }
-    assert sess["i-unrel"]["total_correct"] is None
-    assert words["b-1"]["correct_count"] is None  # caught via bank_id even with later-ses
+    # 1. unreleased & unsubmitted teacher_release (even with bogus rank=3 release row):
+    #    score, section, correctness, writing grading/revision, pronunciation scores, answers all hidden.
+    for iid, bid in (("i-unrel", "b-1"), ("i-unsub-tr", "b-8")):
+        assert items[iid]["score"] is None and items[iid]["mastery"] is None
+        assert secs[iid]["correct"] is None and secs[iid]["total"] is None
+        assert secs[iid]["score"] is None and secs[iid]["answer_key"] is None
+        assert secs[iid]["content_snapshot"] is None
+        assert secs[iid]["answers"] == {"q1": f"MY_ANS_{iid}"}
+        assert wrs[iid]["clean"] is None
+        witem = wrs[iid]["items"][0]
+        assert witem["answer"] == f"MY_WRITING_{iid}"
+        assert "ok" not in witem and "corrected" not in witem
+        rev = witem["revision"]
+        assert rev["answer"] == f"MY_REV_{iid}"
+        for key in ("ok", "status", "score", "graded_at", "corrected", "issues", "feedback", "model"):
+            assert key not in rev, (iid, key)
+        assert prs[iid]["pronunciation_score"] is None and "client_id" not in prs[iid]
+        assert prs[iid]["results"] == {
+            "exercise_title": f"Title {iid}",
+            "sentences": [{"id": "s1", "order": 1, "text": f"Speak {iid}"}],
+        }
+        assert sess[iid]["total_correct"] is None
+        assert words_by_key[(bid, f"word-{iid}")]["correct_count"] is None
+    # Same bank_id word practiced in an immediate session stays intact.
+    assert words_by_key[("b-1", "word-other-imm")]["correct_count"] == 4
+    assert "withheld_until_released" not in words_by_key[("b-1", "word-other-imm")]
+
+    # 1b. unsubmitted immediate single_attempt item is corr_sealed.
+    assert items["i-imm-unsub"]["mastery"] is None
+    assert secs["i-imm-unsub"]["correct"] is None and secs["i-imm-unsub"]["score"] is None
+    assert wrs["i-imm-unsub"]["clean"] is None and "ok" not in wrs["i-imm-unsub"]["items"][0]
+    assert prs["i-imm-unsub"]["pronunciation_score"] is None
+    assert sess["i-imm-unsub"]["total_correct"] is None
+    assert words_by_key[("b-9", "word-i-imm-unsub")]["correct_count"] is None
 
     # 2. score only: overall score shown; per-section, correctness, answers, grading still hidden.
     assert items["i-score"]["score"] == 90 and items["i-score"]["mastery"] is None
     assert secs["i-score"]["correct"] is None and secs["i-score"]["score"] is None
     assert secs["i-score"]["answer_key"] is None and secs["i-score"]["content_snapshot"] is None
     assert wrs["i-score"]["clean"] is None and "ok" not in wrs["i-score"]["items"][0]
+    assert "ok" not in wrs["i-score"]["items"][0]["revision"]
     assert prs["i-score"]["pronunciation_score"] is None
     assert "batch_summaries" not in prs["i-score"]["results"]
-    assert sess["i-score"]["total_correct"] is None and words["b-2"]["correct_count"] is None
+    assert sess["i-score"]["total_correct"] is None
+    assert words_by_key[("b-2", "word-i-score")]["correct_count"] is None
     assert parsed["course_result_releases.student_id"][0]["note"] == "Good start"
 
     # 3. score_correctness & full before due_at (not all submitted): answers/corrections still hidden.
@@ -256,6 +308,10 @@ def test_zip_json_redacts_every_release_level_and_strips_internal_course_cols():
         assert wrs[iid]["clean"] == 1 and wrs[iid]["items"][0]["ok"] is True
         for key in ("corrected", "issues", "explain", "feedback", "error"):
             assert key not in wrs[iid]["items"][0], (iid, key)
+        rev = wrs[iid]["items"][0]["revision"]
+        assert rev["ok"] is True and rev["answer"] == f"MY_REV_{iid}"
+        for key in ("corrected", "issues", "feedback", "model"):
+            assert key not in rev, (iid, key)
         assert prs[iid]["pronunciation_score"] == 88.0
         assert "batch_summaries" in prs[iid]["results"]
         assert "provider_payloads" not in prs[iid]["results"]
@@ -265,7 +321,9 @@ def test_zip_json_redacts_every_release_level_and_strips_internal_course_cols():
     for iid in ("i-full-all", "i-full-past", "i-imm"):
         assert secs[iid]["answer_key"] is not None and secs[iid]["content_snapshot"] is not None
         assert wrs[iid]["items"][0]["corrected"] == f"CORRECTED_{iid}"
-        assert prs[iid]["pronunciation_score"] == 88.0
+        assert wrs[iid]["items"][0]["revision"]["corrected"] == f"REV_CORR_{iid}"
+        assert "model" not in wrs[iid]["items"][0]["revision"]
+        assert prs[iid]["pronunciation_score"] == 88.0 and "client_id" not in prs[iid]
         assert "withheld_until_released" not in items[iid]
         assert "withheld_until_released" not in secs[iid]
         assert "withheld_until_released" not in wrs[iid]

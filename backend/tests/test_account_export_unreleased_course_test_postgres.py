@@ -42,9 +42,10 @@ FULL_BEFORE_DUE = "4"
 FULL_ALL_SUBMITTED = "5"
 FULL_AFTER_DUE = "6"
 IMMEDIATE = "7"
+UNSUBMITTED_TEACHER = "8"
 ALL_GIVES = (
     SEALED, SCORE_ONLY, SCORE_CORR, FULL_BEFORE_DUE,
-    FULL_ALL_SUBMITTED, FULL_AFTER_DUE, IMMEDIATE,
+    FULL_ALL_SUBMITTED, FULL_AFTER_DUE, IMMEDIATE, UNSUBMITTED_TEACHER,
 )
 
 
@@ -160,7 +161,9 @@ INSERT INTO public.class_assignments (id, cohort_id, skill, content_config, titl
 INSERT INTO public.class_assignment_items
     (id, assignment_id, student_id, submitted_at, score, mastery, passed_at)
     VALUES (
-        '{_id("51b", n)}', '{_id("51a", n)}', '{STUDENT}', now(), 91,
+        '{_id("51b", n)}', '{_id("51a", n)}', '{STUDENT}',
+        {"NULL" if n == UNSUBMITTED_TEACHER else "now()"},
+        91,
         '{{"attempts": [{{"correct": 18, "total": 20, "pct": 90}}]}}'::jsonb, now()
     );
 INSERT INTO public.class_assignment_items
@@ -273,20 +276,21 @@ def _rows(data: dict[str, list[dict]], n: str) -> dict[str, dict]:
 OVERALL_SCORE = ("score", "passed_at")
 
 
-def test_unreleased_test_hides_scores_sections_correctness_answers_and_kp(pg):
+@pytest.mark.parametrize("give", [SEALED, UNSUBMITTED_TEACHER])
+def test_unreleased_or_unsubmitted_test_hides_scores_sections_correctness_answers_and_kp(pg, give):
     engine, run = pg
     run(RELEASE_SQL)
-    r = _rows(_export(engine), SEALED)
+    r = _rows(_export(engine), give)
 
     assert all(r["item"][c] is None for c in ("score", "mastery", "passed_at"))
     assert r["item"]["withheld_until_released"] is True
 
     assert all(r["section"][c] is None for c in ("score", "correct", "total", "answer_key", "content_snapshot"))
-    assert r["section"]["answers"] == {"q1": f"learner-ans-{SEALED}"}
+    assert r["section"]["answers"] == {"q1": f"learner-ans-{give}"}
 
     assert r["writing"]["clean"] is None and r["writing"]["graded_at"] is None
     witem = r["writing"]["items"][0]
-    assert witem["answer"] == f"my sentence {SEALED}"
+    assert witem["answer"] == f"my sentence {give}"
     for k in ("ok", "status", "score", "corrected", "issues", "explain", "feedback", "key_sha"):
         assert k not in witem
     assert "model" not in r["writing"]
@@ -294,13 +298,14 @@ def test_unreleased_test_hides_scores_sections_correctness_answers_and_kp(pg):
     assert all(r["pron"][c] is None for c in (
         "pronunciation_score", "accuracy_score", "fluency_score", "completeness_score", "graded_at",
     ))
+    assert "client_id" not in r["pron"]
     assert r["pron"]["results"] == {
-        "exercise_title": f"Shadow {SEALED}",
-        "sentences": [{"id": "s1", "order": 1, "text": f"Read aloud {SEALED}"}],
+        "exercise_title": f"Shadow {give}",
+        "sentences": [{"id": "s1", "order": 1, "text": f"Read aloud {give}"}],
     }
 
     assert r["session"]["total_correct"] is None and r["session"]["accuracy"] is None
-    assert r["attempt"]["is_correct"] is None and r["attempt"]["answer_given"] == f"my-choice-{SEALED}"
+    assert r["attempt"]["is_correct"] is None and r["attempt"]["answer_given"] == f"my-choice-{give}"
     assert r["word"]["correct_count"] is None and r["word"]["status"] is None
     assert "signal" not in r["evidence"] and r["evidence"]["withheld_until_released"] is True
 

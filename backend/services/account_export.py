@@ -974,7 +974,6 @@ _EXPORT_COURSE_WRITING_DRAFT_FIELDS = frozenset({
 })
 _EXPORT_COURSE_PRONUNCIATION_FIELDS = frozenset({
     "id",
-    "client_id",
     "set_id",
     "bank_id",
     "user_id",
@@ -1089,7 +1088,9 @@ _EXPORT_COURSE_ALLOWLISTS: dict[str, frozenset[str]] = {
 }
 
 _COURSE_WRITING_ITEM_INTERNAL_KEYS = frozenset({"key_sha"})
+_COURSE_WRITING_REVISION_INTERNAL_KEYS = frozenset({"model", "key_sha"})
 _COURSE_WRITING_ITEM_CORR_KEYS = frozenset({"ok", "status", "score"})
+_COURSE_WRITING_REVISION_CORR_KEYS = _COURSE_WRITING_ITEM_CORR_KEYS | frozenset({"graded_at"})
 _COURSE_WRITING_ITEM_ANSWER_KEYS = frozenset({"corrected", "issues", "explain", "feedback", "error"})
 _COURSE_PRONUNCIATION_SENTENCE_PROMPT_KEYS = ("id", "order", "text")
 _COURSE_PRONUNCIATION_RESULT_INTERNAL_KEYS = frozenset({"provider_payloads"})
@@ -1105,6 +1106,12 @@ def _filter_course_writing_items(value: Any) -> tuple[Any, bool]:
             cleaned = {k: v for k, v in entry.items() if k not in _COURSE_WRITING_ITEM_INTERNAL_KEYS}
             if len(cleaned) < len(entry):
                 changed = True
+            rev = cleaned.get("revision")
+            if isinstance(rev, dict):
+                cleaned_rev = {k: v for k, v in rev.items() if k not in _COURSE_WRITING_REVISION_INTERNAL_KEYS}
+                if len(cleaned_rev) < len(rev):
+                    changed = True
+                cleaned["revision"] = cleaned_rev
             out.append(cleaned)
         else:
             out.append(entry)
@@ -1122,14 +1129,24 @@ def _redact_course_writing_items(value: Any, *, hide_correctness: bool, hide_ans
     if not isinstance(value, list):
         return None
     drop: set[str] = set(_COURSE_WRITING_ITEM_INTERNAL_KEYS)
+    rev_drop: set[str] = set(_COURSE_WRITING_REVISION_INTERNAL_KEYS)
     if hide_correctness:
         drop |= _COURSE_WRITING_ITEM_CORR_KEYS
+        rev_drop |= _COURSE_WRITING_REVISION_CORR_KEYS
     if hide_answers:
         drop |= _COURSE_WRITING_ITEM_ANSWER_KEYS
+        rev_drop |= _COURSE_WRITING_ITEM_ANSWER_KEYS
     out: list[Any] = []
     for entry in value:
         if isinstance(entry, dict):
-            out.append({k: v for k, v in entry.items() if k not in drop})
+            cleaned = {k: v for k, v in entry.items() if k not in drop}
+            if "revision" in cleaned:
+                rev = cleaned["revision"]
+                if isinstance(rev, dict):
+                    cleaned["revision"] = {k: v for k, v in rev.items() if k not in rev_drop}
+                elif rev is not None:
+                    cleaned["revision"] = None
+            out.append(cleaned)
         else:
             out.append(None)
     return out
@@ -1504,34 +1521,66 @@ async def _redact_unreleased_course_tests(
         str(r["attname"]) for r in (await conn.execute(text(
             "SELECT attname FROM pg_attribute "
             "WHERE attrelid = CAST(:tbl AS regclass) "
-            "  AND attname IN ('due_at', 'cohort_id') AND NOT attisdropped"
+            "  AND attname IN ('due_at', 'cohort_id', 'content_config') AND NOT attisdropped"
         ), {"tbl": "public.class_assignments"})).mappings().all()
     }
-    select_cols = ["id"]
+    select_cols = ["id", "result_release_mode"]
     if "due_at" in extra_asg_cols:
         select_cols.append("due_at")
     if "cohort_id" in extra_asg_cols:
         select_cols.append("cohort_id")
-    teacher_rows = (await conn.execute(text(
+    if "content_config" in extra_asg_cols:
+        select_cols.append("content_config")
+    # Keep the SQL text matching existing unit-test fakes that inspect
+    # "result_release_mode = 'teacher_release'" while also reading immediate rows.
+    asg_rows = (await conn.execute(text(
         f"SELECT {', '.join(select_cols)} FROM public.class_assignments "
-        "WHERE id::text = ANY(:ids) AND result_release_mode = 'teacher_release'"
+        "WHERE id::text = ANY(:ids) "
+        "  AND (result_release_mode = 'teacher_release' OR result_release_mode = 'immediate')"
     ), {"ids": asg_ids})).mappings().all()
-    if not teacher_rows:
+    if not asg_rows:
         return
-    teacher_asgs = {str(r["id"]): dict(r) for r in teacher_rows}
+    teacher_asgs: dict[str, dict] = {}
+    immediate_single_attempt_asgs: set[str] = set()
+    for r in asg_rows:
+        row_d = dict(r)
+        aid = str(row_d["id"])
+        mode = row_d.get("result_release_mode")
+        # Legacy fakes omit result_release_mode after filtering for teacher_release.
+        if mode is None or mode == "teacher_release":
+            teacher_asgs[aid] = row_d
+        elif mode == "immediate":
+            cfg = row_d.get("content_config")
+            if isinstance(cfg, str):
+                try:
+                    cfg = json.loads(cfg)
+                except Exception:
+                    cfg = None
+            if isinstance(cfg, dict) and cfg.get("completion_mode") == "single_attempt":
+                immediate_single_attempt_asgs.add(aid)
+
     item_asg: dict[str, str] = {}
+    item_submitted: dict[str, bool] = {}
     gated_item_ids: set[str] = set()
+    immediate_unsubmitted_items: set[str] = set()
     for r in item_rows:
         aid = str(r.get("assignment_id") or "")
         iid = str(r.get("id") or "")
-        if aid in teacher_asgs and iid:
+        if not iid:
+            continue
+        is_submitted = bool(r.get("submitted_at"))
+        item_submitted[iid] = is_submitted
+        if aid in teacher_asgs:
             gated_item_ids.add(iid)
             item_asg[iid] = aid
-    if not gated_item_ids:
+        elif aid in immediate_single_attempt_asgs and not is_submitted:
+            immediate_unsubmitted_items.add(iid)
+
+    if not gated_item_ids and not immediate_unsubmitted_items:
         return
 
     rank_by_item: dict[str, int] = {}
-    if "course_result_releases" in present:
+    if gated_item_ids and "course_result_releases" in present:
         rel_rows = (await conn.execute(text(
             "SELECT item_id, max(level_rank) AS max_rank "
             "FROM public.course_result_releases "
@@ -1561,11 +1610,24 @@ async def _redact_unreleased_course_tests(
             )
         answers_open_by_asg[aid] = is_open
 
-    score_sealed_items = {iid for iid in gated_item_ids if rank_by_item.get(iid, 0) < 1}
-    corr_sealed_items = {iid for iid in gated_item_ids if rank_by_item.get(iid, 0) < 2}
+    # Unsubmitted teacher_release items are always sealed (effective rank 0,
+    # answers_open False) even if a release row were unexpectedly present.
+    effective_rank: dict[str, int] = {
+        iid: (0 if not item_submitted.get(iid) else rank_by_item.get(iid, 0))
+        for iid in gated_item_ids
+    }
+    score_sealed_items = {iid for iid in gated_item_ids if effective_rank[iid] < 1}
+    corr_sealed_items = (
+        {iid for iid in gated_item_ids if effective_rank[iid] < 2}
+        | immediate_unsubmitted_items
+    )
     answers_sealed_items = {
         iid for iid in gated_item_ids
-        if rank_by_item.get(iid, 0) < 3 or not answers_open_by_asg.get(item_asg[iid], False)
+        if (
+            not item_submitted.get(iid)
+            or effective_rank[iid] < 3
+            or not answers_open_by_asg.get(item_asg[iid], False)
+        )
     }
     if not score_sealed_items and not corr_sealed_items and not answers_sealed_items:
         return
@@ -1582,11 +1644,12 @@ async def _redact_unreleased_course_tests(
             row["mastery"] = None
             row["withheld_until_released"] = True
 
-    # Collect session ids and bank ids belonging to gated items.
+    # Collect session ids and per-word (bank_id, item_key) keys belonging to gated items.
     session_rows = data.get("quiz_sessions.user_id") or []
     score_sealed_sessions: set[str] = set()
     corr_sealed_sessions: set[str] = set()
-    corr_sealed_bank_ids: set[str] = set()
+    session_bank_by_id: dict[str, str] = {}
+    course_sealed_bank_ids: set[str] = set()
     for row in session_rows:
         iid = str(row.get("class_assignment_item_id") or "")
         sid = str(row.get("id") or "")
@@ -1594,7 +1657,7 @@ async def _redact_unreleased_course_tests(
             corr_sealed_sessions.add(sid)
             bid = str(row.get("bank_id") or "")
             if bid:
-                corr_sealed_bank_ids.add(bid)
+                session_bank_by_id[sid] = bid
             row["total_correct"] = None
             row["total_wrong"] = None
             row["accuracy"] = None
@@ -1604,10 +1667,28 @@ async def _redact_unreleased_course_tests(
         if iid in score_sealed_items:
             score_sealed_sessions.add(sid)
 
+    corr_sealed_word_keys: set[tuple[str, str]] = set()
+    attempt_covered_banks: set[str] = set()
+    sessions_with_attempt_keys: set[str] = set()
+    corr_sealed_bank_fallback: set[str] = set()
     for row in data.get("quiz_attempts.user_id") or []:
-        if str(row.get("session_id") or "") in corr_sealed_sessions:
+        sid = str(row.get("session_id") or "")
+        if sid in corr_sealed_sessions:
             row["is_correct"] = None
             row["withheld_until_released"] = True
+            bid = str(row.get("bank_id") or session_bank_by_id.get(sid) or "")
+            ikey = str(row.get("item_key") or "")
+            if bid and ikey:
+                corr_sealed_word_keys.add((bid, ikey))
+                attempt_covered_banks.add(bid)
+                sessions_with_attempt_keys.add(sid)
+            elif bid:
+                corr_sealed_bank_fallback.add(bid)
+    for sid in corr_sealed_sessions:
+        if sid not in sessions_with_attempt_keys:
+            bid = session_bank_by_id.get(sid)
+            if bid:
+                corr_sealed_bank_fallback.add(bid)
 
     # course_section_submissions (mig 226):
     # - rank < 2 (unreleased, score): hide per-section scores/counts/results AND answers/snapshot;
@@ -1619,7 +1700,7 @@ async def _redact_unreleased_course_tests(
         if iid in corr_sealed_items:
             bid = str(row.get("bank_id") or "")
             if bid:
-                corr_sealed_bank_ids.add(bid)
+                course_sealed_bank_ids.add(bid)
             for col in ("score", "pct", "passed", "result", "correct", "total", "answer_key", "content_snapshot"):
                 if col in row:
                     row[col] = None
@@ -1640,7 +1721,7 @@ async def _redact_unreleased_course_tests(
         if iid in corr_sealed_items:
             bid = str(row.get("bank_id") or "")
             if bid:
-                corr_sealed_bank_ids.add(bid)
+                course_sealed_bank_ids.add(bid)
             if "clean" in row:
                 row["clean"] = None
             if "graded_at" in row:
@@ -1665,7 +1746,7 @@ async def _redact_unreleased_course_tests(
         if iid in corr_sealed_items:
             bid = str(row.get("bank_id") or "")
             if bid:
-                corr_sealed_bank_ids.add(bid)
+                course_sealed_bank_ids.add(bid)
             for col in (
                 "pronunciation_score", "accuracy_score", "fluency_score",
                 "completeness_score", "graded_at",
@@ -1676,11 +1757,24 @@ async def _redact_unreleased_course_tests(
                 row["results"] = _redact_pronunciation_results(row["results"])
             row["withheld_until_released"] = True
 
-    # N-M3: redact by bank_id as well so a later session overwriting last_session_id
-    # on the same bank cannot leak correctness/mastery stats of a sealed course test.
+    # Only fall back to bank-wide redaction for course banks that have no
+    # sealed attempt item_key coverage (keeps unrelated words in the same bank intact).
+    for bid in course_sealed_bank_ids:
+        if bid not in attempt_covered_banks:
+            corr_sealed_bank_fallback.add(bid)
+
+    # N-M3: redact sealed words even if a later session overwrote last_session_id;
+    # fall back to bank_id only when per-word item_key evidence is missing.
     for row in data.get("quiz_word_stats.user_id") or []:
-        if (str(row.get("last_session_id") or "") in corr_sealed_sessions
-                or str(row.get("bank_id") or "") in corr_sealed_bank_ids):
+        bid = str(row.get("bank_id") or "")
+        ikey = str(row.get("item_key") or "")
+        last_sid = str(row.get("last_session_id") or "")
+        word_sealed = (
+            (bid and ikey and (bid, ikey) in corr_sealed_word_keys)
+            or (bid and bid in corr_sealed_bank_fallback)
+            or (last_sid in corr_sealed_sessions and not (bid and ikey))
+        )
+        if word_sealed:
             for col in (
                 "correct_count", "wrong_count", "first_try_correct",
                 "attempts_to_master", "status", "is_difficult",
