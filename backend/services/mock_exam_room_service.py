@@ -459,11 +459,20 @@ def score_edit(sitting_id: str, skill: str, new_band: Any, reason: str, actor_id
 
 # --- analysis (FR-147) ----------------------------------------------------------
 
+def _read_ops_thresholds() -> dict[str, Optional[int]]:
+    """Read and resolve ``ops_thresholds`` (migration 440) from the DB response."""
+    from services import ops_thresholds
+    res = ops_thresholds._read_stored()
+    rows = getattr(res, "data", None) or []
+    first = rows[0] if rows else None
+    stored = first.get("value") if isinstance(first, dict) else None
+    return ops_thresholds._resolve(stored)
+
+
 def _min_papers() -> Optional[int]:
     """``band_dist_min_papers`` (ops thresholds, migration 440); None hides."""
-    from services import ops_thresholds
     try:
-        values = ops_thresholds._resolve(ops_thresholds._read_stored())
+        values = _read_ops_thresholds()
     except Exception:  # noqa: BLE001 — unknown threshold reads as "do not show"
         logger.exception("[mock-analysis] thresholds unavailable")
         return None
@@ -767,9 +776,8 @@ def analysis(exam_id: str) -> dict:
 
 def idle_threshold_minutes() -> Optional[int]:
     """``exam_idle_minutes`` for the live tab (ops thresholds, default 5)."""
-    from services import ops_thresholds
     try:
-        return ops_thresholds._resolve(ops_thresholds._read_stored()).get("exam_idle_minutes")
+        return _read_ops_thresholds().get("exam_idle_minutes")
     except Exception:  # noqa: BLE001 — the threshold is advisory on the live tab
         logger.exception("[mock-live] thresholds unavailable")
         return None
