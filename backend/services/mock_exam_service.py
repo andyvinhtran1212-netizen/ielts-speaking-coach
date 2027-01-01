@@ -469,6 +469,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
         "active_section": exam.get("active_section") or "not_started",
         "reading_minutes": exam.get("reading_minutes") or 60,
         "writing_minutes": exam.get("writing_minutes") or 60,
+        "review_sla_days": exam.get("review_sla_days"),
     }
     if "reading" in available and exam.get("reading_test_id"):
         r = supabase_admin.table("reading_tests").select("test_id, title").eq(
@@ -7111,9 +7112,10 @@ def _legacy_roster(exam: dict) -> Optional[dict]:
     cohort_id = exam.get("cohort_id")
     if not cohort_id:
         return None                      # unknowable — not "nobody"
-    rows = supabase_admin.table("students").select("id, user_id, full_name").eq(
-        "cohort_id", str(cohort_id),
-    ).execute().data or []
+    from services import class_membership_service
+    rows = class_membership_service.active_students_for_cohort(
+        supabase_admin, str(cohort_id), "id, user_id, full_name",
+    )
     out: dict = {}
     for r in rows:
         uid = r.get("user_id")

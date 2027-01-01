@@ -132,6 +132,15 @@ check('BL-18: review đọc giao trùng trước khi ghi và khoá nút xác nh�
 await dialog.getByRole('checkbox', { name: 'Vẫn giao thêm một lượt cho các học viên này' }).check();
 await confirmGive.click();
 await dialog.getByText(/Chưa nhận được biên nhận hoàn chỉnh/).waitFor();
+// 1187: on a phone the buttons stack; the error above them must not push them out of the dialog.
+await page.setViewportSize({ width: 390, height: 844 });
+const phoneError = await dialog.evaluate((element) => {
+  const panel = element.getBoundingClientRect(); const error = element.querySelector('.acd-dialog__actions [role="alert"]').getBoundingClientRect();
+  const buttons = [...element.querySelectorAll('.acd-dialog__actions button')].map((button) => button.getBoundingClientRect());
+  return { inside: [error, ...buttons].every((box) => box.left >= panel.left && box.right <= panel.right && box.top >= 0 && box.bottom <= innerHeight), above: buttons.every((box) => error.bottom <= box.top) };
+});
+check('1187: ở 390px câu lỗi và nút Retry đều nằm trong hộp, câu lỗi ở trên nút', phoneError.inside && phoneError.above, JSON.stringify(phoneError));
+await page.setViewportSize({ width: 1440, height: 980 });
 check('response mất sau commit giữ request idempotent để retry', requests.filter((item) => item.path === '/admin/writing/assignments' && item.method === 'POST').length === 1 && await page.evaluate((key) => Boolean(sessionStorage.getItem(key)), `awa-pending-request:${adminId}`));
 check('admin payload sends Vietnam offset from a New York browser', requests.find((item) => item.path === '/admin/writing/assignments' && item.method === 'POST').body.deadline === '2026-10-27T23:00:00+07:00');
 const firstRequestId = requests.find((item) => item.path === '/admin/writing/assignments' && item.method === 'POST').body.request_id;

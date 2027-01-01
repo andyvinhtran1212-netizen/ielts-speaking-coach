@@ -11,6 +11,12 @@ body.av-page {
 
 button, input, select, textarea { font: inherit; }
 
+.ins-sticky-top {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+
 .ins-top {
   min-height: 68px;
   display: flex;
@@ -19,9 +25,6 @@ button, input, select, textarea { font: inherit; }
   padding: 12px var(--ins-gutter);
   border-bottom: 1px solid var(--av-border-subtle);
   background: color-mix(in srgb, var(--av-surface-elevated) 94%, transparent);
-  position: sticky;
-  top: 0;
-  z-index: 30;
   backdrop-filter: blur(14px);
 }
 
@@ -262,6 +265,16 @@ button, input, select, textarea { font: inherit; }
 
 .ins-banner.is-success { color: var(--av-success); border-color: color-mix(in srgb, var(--av-success) 28%, transparent); background: var(--av-success-soft); }
 .ins-banner.is-danger { color: var(--av-error); border-color: color-mix(in srgb, var(--av-error) 28%, transparent); background: var(--av-error-soft); }
+.ins-banner.is-sticky-error {
+  margin: 0;
+  border-radius: 0;
+  border-inline: 0;
+  border-top: 0;
+  padding: 10px var(--ins-gutter);
+  background: var(--av-surface-card);
+  box-shadow: var(--av-shadow-sm);
+}
+.ins-banner__actions { display: flex; gap: 8px; flex: 0 0 auto; }
 .ins-banner.is-warning { color: var(--av-warning); border-color: color-mix(in srgb, var(--av-warning) 28%, transparent); background: var(--av-warning-soft); }
 .ins-banner a { color: inherit; font-weight: 700; white-space: nowrap; }
 

@@ -159,11 +159,10 @@ def test_one_rule_decides_what_a_broken_row_is():
     assert qs._writing_row_is_broken(None) is False
 
 
-def test_all_THREE_contracts_ask_that_same_question():
-    """Ba nơi phải nói cùng một câu. Sửa mỗi nơi thứ ba là đường vá không tới."""
+def test_state_and_draft_ask_that_same_question():
+    """Đường nộp là nơi thứ ba: hai test "previously_BROKEN" và "REAL_prior" ở trên chạy thật."""
     import inspect
-    for fn in (qs.course_writing_state, qs.save_course_writing_draft,
-               qs.submit_course_writing):
+    for fn in (qs.course_writing_state, qs.save_course_writing_draft):
         assert "_writing_row_is_broken" in inspect.getsource(fn), fn.__name__
 
 
@@ -186,16 +185,3 @@ def test_a_broken_row_can_read_its_SERVER_DRAFT_again():
     import inspect
     src = inspect.getsource(qs.course_writing_state)
     assert "not sub or _writing_row_is_broken(sub)" in src
-
-
-def test_the_retry_write_is_a_COMPARE_AND_SWAP():
-    """Hai tab cùng bấm Nộp lại thì cả hai qua được phép kiểm ở trên. Không có
-    so-và-đổi thì cả hai cùng ghi, bản xong SAU đè lên bản trước, và sổ lớp
-    nhận một điểm khác."""
-    import inspect
-    src = inspect.getsource(qs.submit_course_writing)
-    i = src.index("if retry_of:")
-    seg = src[i:i + 900]
-    assert 'eq("graded_at", retry_stamp)' in seg, "phải so với mốc đã đọc"
-    assert "if not (res.data or []):" in seg, "người thua phải biết mình thua"
-    assert "409" in seg

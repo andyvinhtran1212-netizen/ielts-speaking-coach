@@ -31,6 +31,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
+from services.speaking_topic_label import topic_label
+
 logger = logging.getLogger(__name__)
 
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -179,7 +181,7 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
 
 _RESUME_SOURCES = (
     # (kind, table, extra columns)
-    ("speaking", "sessions", "part, mode, full_test_attempt_id, class_assignment_item_id"),
+    ("speaking", "sessions", "part, mode, topic, full_test_attempt_id, class_assignment_item_id"),
     ("reading", "reading_test_attempts", "test_id, class_assignment_item_id"),
     ("listening", "listening_test_attempts", "test_id, class_assignment_item_id, scoring_policy"),
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
@@ -406,6 +408,10 @@ def full_test_resume_groups(
     return out
 
 
+# A learner's own topic can be a whole sentence.
+_RESUME_TOPIC_MAX = 80
+
+
 def _group_speaking_resume_rows(
     sb,
     user_id: str,
@@ -439,7 +445,10 @@ def _group_speaking_resume_rows(
             continue
         part = r.get("part")
         title = f"Speaking Part {part}" if part else "Speaking"
-        entries.append((title, r))
+        topic = topic_label(r.get("topic")).strip() if r.get("mode") != "test_full" else ""
+        if len(topic) > _RESUME_TOPIC_MAX:
+            topic = topic[:_RESUME_TOPIC_MAX].rstrip() + "…"
+        entries.append((f"{title} · {topic}" if topic else title, r))
     return entries
 
 

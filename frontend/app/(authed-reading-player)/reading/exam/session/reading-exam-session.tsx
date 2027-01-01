@@ -1845,7 +1845,11 @@ export function ReadingExamSession() {
         }
       }
       setExpiredError(false);
-      setError('Không thể nộp bài. Kiểm tra kết nối và thử lại.');
+      setError(
+        caught?.status === 401
+          ? 'Phiên đăng nhập đã hết hạn, nội dung chưa được lưu. Đăng nhập lại rồi mở tiếp bài.'
+          : 'Không thể nộp bài. Kiểm tra kết nối và thử lại.',
+      );
       setPhase('error');
     } finally {
       submittingRef.current = false;

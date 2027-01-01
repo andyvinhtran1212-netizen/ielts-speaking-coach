@@ -290,6 +290,25 @@ const grammarCount = await page.getByText('Grammar 1', { exact: true }).count();
 const staleCount = await page.getByText(/Danh sách dưới đây là ảnh chụp trước đó/).count();
 check('reload lỗi giữ snapshot cũ và báo stale', grammarCount >= 1 && staleCount === 1, `grammar=${grammarCount}; stale=${staleCount}`);
 
+// Mục 1184 · D-1543: partial/invalid date input must still be blocked by native validation (no noValidate)
+// so no POST leaves with an empty deadline.
+const givePosts = () => writes('POST', `/cohorts/${cohortId}/assignments`).length;
+const postsBeforePartialDate = givePosts();
+await page.getByRole('button', { name: 'Giao bài lớp' }).click();
+const partialDateDialog = page.getByRole('dialog', { name: 'Giao bài mới' });
+await partialDateDialog.getByLabel('Kỹ năng').selectOption('course');
+await partialDateDialog.getByLabel('Bộ bài tập').selectOption('bank-2');
+await partialDateDialog.getByLabel('Tên bài giao').fill('Grammar 2 ngày dở');
+const dateInput = partialDateDialog.getByLabel('Ngày hạn · Việt Nam');
+await dateInput.focus();
+// The box opens with a full default date: clearing one segment leaves it half typed.
+await page.keyboard.press('Backspace');
+const partialDateIsBad = await dateInput.evaluate((input) => input.value === '' && input.validity.badInput);
+await partialDateDialog.getByRole('button', { name: 'Giao cho cả lớp' }).click();
+await page.waitForTimeout(500);
+check('ô ngày gõ dở không gửi POST', partialDateIsBad && givePosts() === postsBeforePartialDate, `bad=${partialDateIsBad}; posts=${givePosts() - postsBeforePartialDate}`);
+await partialDateDialog.getByRole('button', { name: 'Hủy' }).click();
+
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));
 
