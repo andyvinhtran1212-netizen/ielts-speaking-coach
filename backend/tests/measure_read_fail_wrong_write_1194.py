@@ -753,6 +753,8 @@ def run_real_anchors() -> list[ReadFaultResult]:
                 clean_snap=clean_snap,
                 fault_snap=fsnap,
                 replay_snap=replay_snap,
+                # Whole seconds since started_at: a slow machine ticks over between two runs.
+                ignore_keys=IGNORED_DIFF_KEYS | {"time_spent_seconds"},
             )
             out.append(ReadFaultResult(
                 route="POST /api/reading/test/attempts/{attempt_id}/submit (anchor 1191)",
