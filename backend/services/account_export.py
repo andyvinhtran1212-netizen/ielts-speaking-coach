@@ -1522,7 +1522,7 @@ async def _redact_unreleased_course_tests(
         str(r["attname"]) for r in (await conn.execute(text(
             "SELECT attname FROM pg_attribute "
             "WHERE attrelid = CAST(:tbl AS regclass) "
-            "  AND attname IN ('due_at', 'cohort_id', 'content_config') AND NOT attisdropped"
+            "  AND attname IN ('due_at', 'cohort_id', 'content_config', 'content_id') AND NOT attisdropped"
         ), {"tbl": "public.class_assignments"})).mappings().all()
     }
     select_cols = ["id", "result_release_mode"]
@@ -1532,6 +1532,8 @@ async def _redact_unreleased_course_tests(
         select_cols.append("cohort_id")
     if "content_config" in extra_asg_cols:
         select_cols.append("content_config")
+    if "content_id" in extra_asg_cols:
+        select_cols.append("content_id")
     # Keep the SQL text matching existing unit-test fakes that inspect
     # "result_release_mode = 'teacher_release'" while also reading immediate and legacy NULL rows.
     asg_rows = (await conn.execute(text(
@@ -1634,6 +1636,21 @@ async def _redact_unreleased_course_tests(
     if not score_sealed_items and not corr_sealed_items and not answers_sealed_items:
         return
 
+    # A row tied to no give cannot prove it is not the sealed test, so it follows
+    # the most sealed teacher_release give of its bank (the progress page's rule).
+    def _sealing(iid: str) -> int:
+        return sum(iid in sealed for sealed in (score_sealed_items, corr_sealed_items, answers_sealed_items))
+
+    strictest_item_by_bank: dict[str, str] = {}
+    for iid in sorted(gated_item_ids):
+        bid = str(teacher_asgs[item_asg[iid]].get("content_id") or "")
+        if bid and _sealing(iid) > _sealing(strictest_item_by_bank.get(bid, "")):
+            strictest_item_by_bank[bid] = iid
+
+    def _item_of(row: dict) -> str:
+        return (str(row.get("class_assignment_item_id") or "")
+                or strictest_item_by_bank.get(str(row.get("bank_id") or ""), ""))
+
     # Redact class_assignment_items rows (M2/M3: hide mastery for level < 2 too).
     for row in item_rows:
         iid = str(row.get("id") or "")
@@ -1653,7 +1670,7 @@ async def _redact_unreleased_course_tests(
     session_bank_by_id: dict[str, str] = {}
     course_sealed_bank_ids: set[str] = set()
     for row in session_rows:
-        iid = str(row.get("class_assignment_item_id") or "")
+        iid = _item_of(row)
         sid = str(row.get("id") or "")
         if iid in corr_sealed_items:
             corr_sealed_sessions.add(sid)
@@ -1698,7 +1715,7 @@ async def _redact_unreleased_course_tests(
     # - rank == 2 or full before answers_open: show per-section scores/counts/results,
     #   still hide `answer_key` and `content_snapshot` (which embeds answers/translation/solution).
     for row in data.get("course_section_submissions.user_id") or []:
-        iid = str(row.get("class_assignment_item_id") or "")
+        iid = _item_of(row)
         if iid in corr_sealed_items:
             bid = str(row.get("bank_id") or "")
             if bid:
@@ -1719,7 +1736,7 @@ async def _redact_unreleased_course_tests(
     # - rank == 2 or full before answers_open: show `clean` and `ok`/`status`/`score`,
     #   still hide `corrected`/`issues`/`explain`/`feedback`/`error`.
     for row in data.get("course_writing_submissions.user_id") or []:
-        iid = str(row.get("class_assignment_item_id") or "")
+        iid = _item_of(row)
         if iid in corr_sealed_items:
             bid = str(row.get("bank_id") or "")
             if bid:
@@ -1744,7 +1761,7 @@ async def _redact_unreleased_course_tests(
     # - rank < 2: hide continuous pronunciation scores, `graded_at`, and scored `results`
     #   (keep only authored sentence prompts).
     for row in data.get("course_pronunciation_submissions.user_id") or []:
-        iid = str(row.get("class_assignment_item_id") or "")
+        iid = _item_of(row)
         if iid in corr_sealed_items:
             bid = str(row.get("bank_id") or "")
             if bid:

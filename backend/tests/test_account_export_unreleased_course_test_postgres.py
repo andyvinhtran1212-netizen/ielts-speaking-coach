@@ -97,6 +97,7 @@ CREATE TABLE public.class_assignments (
     cohort_id uuid NOT NULL REFERENCES public.cohorts(id),
     skill text NOT NULL DEFAULT 'course',
     content_config jsonb NOT NULL DEFAULT '{{"completion_mode":"single_attempt"}}'::jsonb,
+    content_id uuid,
     title text NOT NULL,
     due_at timestamptz,
     publish_at timestamptz,
@@ -151,10 +152,10 @@ REAL_COURSE_SQL = "\n".join([
 
 SEED_SQL = "".join(f"""
 INSERT INTO public.quiz_banks (id, code) VALUES ('{_bank(n)}', 'BANK-{n}');
-INSERT INTO public.class_assignments (id, cohort_id, skill, content_config, title, due_at)
+INSERT INTO public.class_assignments (id, cohort_id, skill, content_config, content_id, title, due_at)
     VALUES (
         '{_id("51a", n)}', '{COHORT}', 'course',
-        '{{"completion_mode":"single_attempt"}}'::jsonb,
+        '{{"completion_mode":"single_attempt"}}'::jsonb, '{_bank(n)}',
         'Bài thử {n}',
         '{PAST_DUE if n == FULL_AFTER_DUE else FUTURE_DUE}'::timestamptz
     );
@@ -362,6 +363,75 @@ def test_open_full_and_immediate_tests_export_whole_without_internal_metadata(pg
     assert r["pron"]["pronunciation_score"] == pytest.approx(88.5)
     assert "provider_payloads" not in r["pron"]["results"]
     assert not any("withheld_until_released" in row for row in r.values())
+
+
+def _untied_sql(n: str) -> str:
+    """The learner's rows on give ``n``'s bank, no longer tied to the give."""
+    return f"""
+INSERT INTO public.quiz_sessions VALUES
+    ('{_id("53c", n)}', '{LEARNER}', '{_bank(n)}', NULL, 17, 3, 0.85, 6, 0);
+INSERT INTO public.quiz_attempts (user_id, session_id, is_correct, answer_given)
+    VALUES ('{LEARNER}', '{_id("53c", n)}', true, 'untied-choice');
+UPDATE public.course_section_submissions SET class_assignment_item_id = NULL
+ WHERE class_assignment_item_id = '{_id("51b", n)}';
+UPDATE public.course_writing_submissions SET class_assignment_item_id = NULL
+ WHERE class_assignment_item_id = '{_id("51b", n)}';
+UPDATE public.course_pronunciation_submissions SET class_assignment_item_id = NULL
+ WHERE class_assignment_item_id = '{_id("51b", n)}';
+"""
+
+
+def _untied_rows(data: dict[str, list[dict]], n: str) -> dict[str, dict]:
+    sid = _id("53c", n)
+    out = {
+        "session": next(r for r in data["quiz_sessions.user_id"] if str(r["id"]) == sid),
+        "attempt": next(r for r in data["quiz_attempts.user_id"] if str(r["session_id"]) == sid),
+    }
+    for name in ("section", "writing", "pronunciation"):
+        out[name] = next(r for r in data[f"course_{name}_submissions.user_id"]
+                         if r["class_assignment_item_id"] is None and str(r["bank_id"]) == _bank(n))
+    return out
+
+
+@pytest.mark.parametrize("give", [SEALED, SCORE_ONLY])
+def test_rows_tied_to_no_give_follow_the_sealed_test_of_their_bank(pg, give):
+    engine, run = pg
+    run(RELEASE_SQL + _untied_sql(give))
+    r = _untied_rows(_export(engine), give)
+    assert all(row["withheld_until_released"] is True for row in r.values())
+    assert r["session"]["total_correct"] is None and r["session"]["accuracy"] is None
+    assert r["attempt"]["is_correct"] is None and r["attempt"]["answer_given"] == "untied-choice"
+    assert all(r["section"][c] is None for c in ("score", "correct", "answer_key", "content_snapshot"))
+    assert r["section"]["answers"] == {"q1": f"learner-ans-{give}"}
+    assert r["writing"]["clean"] is None and "corrected" not in r["writing"]["items"][0]
+    assert r["pronunciation"]["pronunciation_score"] is None
+
+
+def test_rows_tied_to_no_give_keep_answers_sealed_before_the_due_date(pg):
+    engine, run = pg
+    run(RELEASE_SQL + _untied_sql(FULL_BEFORE_DUE))
+    r = _untied_rows(_export(engine), FULL_BEFORE_DUE)
+    assert r["session"]["total_correct"] == 17 and r["attempt"]["is_correct"] is True
+    assert r["section"]["correct"] == 9 and r["section"]["answer_key"] is None
+    assert r["writing"]["clean"] == 1 and "corrected" not in r["writing"]["items"][0]
+
+
+@pytest.mark.parametrize("give", [FULL_AFTER_DUE, IMMEDIATE])
+def test_rows_tied_to_no_give_stay_whole_on_an_open_bank(pg, give):
+    engine, run = pg
+    run(RELEASE_SQL + _untied_sql(give))
+    r = _untied_rows(_export(engine), give)
+    assert not any("withheld_until_released" in row for row in r.values())
+    assert r["session"]["total_correct"] == 17 and r["section"]["answer_key"] is not None
+    assert r["writing"]["items"][0]["corrected"] == f"CORR-{give}"
+
+
+def test_a_released_give_stays_whole_beside_an_untied_row_elsewhere(pg):
+    """The bank rule reaches only rows without a give."""
+    engine, run = pg
+    run(RELEASE_SQL + _untied_sql(SEALED))
+    r = _rows(_export(engine), FULL_AFTER_DUE)
+    assert r["session"]["total_correct"] == 18 and r["section"]["correct"] == 9
 
 
 def test_the_assignment_rows_and_internal_release_cols_stay_out_of_export(pg):
