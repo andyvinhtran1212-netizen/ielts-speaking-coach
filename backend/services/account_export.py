@@ -904,6 +904,252 @@ _EXPORT_WRITING_SELF_PRACTICE_FIELDS = frozenset({
     "updated_at",
 })
 
+# Spec 0100 FR-011 / Spec 0082 FR-097: explicit learner-export column
+# allowlists for course and quiz tables (internal metadata like model,
+# provider, released_by, request_key, key_sha, client_id, epoch counters,
+# and raw provider_payloads never enter the ZIP).
+_EXPORT_CLASS_ASSIGNMENT_ITEM_FIELDS = frozenset({
+    "id",
+    "assignment_id",
+    "student_id",
+    "state",
+    "artifact_kind",
+    "artifact_id",
+    "opened_at",
+    "submitted_at",
+    "score",
+    "mastery",
+    "passed_at",
+    "timed_limit_minutes",
+    "timed_expires_at",
+    "created_at",
+    "updated_at",
+    "withheld_until_released",
+})
+_EXPORT_COURSE_SECTION_FIELDS = frozenset({
+    "id",
+    "bank_id",
+    "user_id",
+    "class_assignment_item_id",
+    "section",
+    "attempt_no",
+    "answers",
+    "answer_key",
+    "content_snapshot",
+    "total",
+    "correct",
+    "score",
+    "pct",
+    "passed",
+    "result",
+    "duration_sec",
+    "submitted_at",
+    "created_at",
+    "updated_at",
+    "withheld_until_released",
+})
+_EXPORT_COURSE_WRITING_FIELDS = frozenset({
+    "id",
+    "bank_id",
+    "user_id",
+    "class_assignment_item_id",
+    "attempt_no",
+    "items",
+    "total",
+    "clean",
+    "duration_sec",
+    "graded_at",
+    "created_at",
+    "withheld_until_released",
+})
+_EXPORT_COURSE_WRITING_DRAFT_FIELDS = frozenset({
+    "id",
+    "class_assignment_item_id",
+    "user_id",
+    "bank_id",
+    "attempt_no",
+    "answers",
+    "updated_at",
+    "created_at",
+})
+_EXPORT_COURSE_PRONUNCIATION_FIELDS = frozenset({
+    "id",
+    "client_id",
+    "set_id",
+    "bank_id",
+    "user_id",
+    "class_assignment_item_id",
+    "attempt_no",
+    "status",
+    "locale",
+    "voice",
+    "batch_count",
+    "pronunciation_score",
+    "accuracy_score",
+    "fluency_score",
+    "completeness_score",
+    "results",
+    "duration_sec",
+    "error_message",
+    "graded_at",
+    "created_at",
+    "updated_at",
+    "withheld_until_released",
+})
+_EXPORT_COURSE_LESSON_PROGRESS_FIELDS = frozenset({
+    "user_id",
+    "lesson_id",
+    "video_position_seconds",
+    "max_position_seconds",
+    "completed_at",
+    "opened_at",
+    "updated_at",
+})
+_EXPORT_COURSE_RESULT_RELEASE_FIELDS = frozenset({
+    "id",
+    "assignment_id",
+    "item_id",
+    "student_id",
+    "level",
+    "level_rank",
+    "source",
+    "note",
+    "created_at",
+})
+_EXPORT_QUIZ_SESSION_FIELDS = frozenset({
+    "id",
+    "user_id",
+    "bank_id",
+    "code",
+    "class_assignment_item_id",
+    "course_lesson_id",
+    "kind",
+    "started_at",
+    "ended_at",
+    "duration_sec",
+    "total_questions",
+    "total_correct",
+    "total_wrong",
+    "accuracy",
+    "words_mastered",
+    "words_carried_over",
+    "ended_by",
+    "created_at",
+    "withheld_until_released",
+})
+_EXPORT_QUIZ_ATTEMPT_FIELDS = frozenset({
+    "id",
+    "user_id",
+    "session_id",
+    "bank_id",
+    "item_key",
+    "question_id",
+    "qid",
+    "skill",
+    "type",
+    "subtype",
+    "is_correct",
+    "answer_given",
+    "response_time_ms",
+    "attempt_no",
+    "created_at",
+    "withheld_until_released",
+})
+_EXPORT_QUIZ_WORD_STATS_FIELDS = frozenset({
+    "id",
+    "user_id",
+    "bank_id",
+    "last_session_id",
+    "item_key",
+    "correct_count",
+    "wrong_count",
+    "first_try_correct",
+    "attempts_to_master",
+    "status",
+    "is_difficult",
+    "skills_passed",
+    "provisional_skill",
+    "production_done",
+    "credit_count",
+    "created_at",
+    "updated_at",
+    "withheld_until_released",
+})
+_EXPORT_COURSE_ALLOWLISTS: dict[str, frozenset[str]] = {
+    "class_assignment_items": _EXPORT_CLASS_ASSIGNMENT_ITEM_FIELDS,
+    "course_section_submissions": _EXPORT_COURSE_SECTION_FIELDS,
+    "course_writing_submissions": _EXPORT_COURSE_WRITING_FIELDS,
+    "course_writing_drafts": _EXPORT_COURSE_WRITING_DRAFT_FIELDS,
+    "course_pronunciation_submissions": _EXPORT_COURSE_PRONUNCIATION_FIELDS,
+    "course_lesson_progress": _EXPORT_COURSE_LESSON_PROGRESS_FIELDS,
+    "course_result_releases": _EXPORT_COURSE_RESULT_RELEASE_FIELDS,
+    "quiz_sessions": _EXPORT_QUIZ_SESSION_FIELDS,
+    "quiz_attempts": _EXPORT_QUIZ_ATTEMPT_FIELDS,
+    "quiz_word_stats": _EXPORT_QUIZ_WORD_STATS_FIELDS,
+}
+
+_COURSE_WRITING_ITEM_INTERNAL_KEYS = frozenset({"key_sha"})
+_COURSE_WRITING_ITEM_CORR_KEYS = frozenset({"ok", "status", "score"})
+_COURSE_WRITING_ITEM_ANSWER_KEYS = frozenset({"corrected", "issues", "explain", "feedback", "error"})
+_COURSE_PRONUNCIATION_SENTENCE_PROMPT_KEYS = ("id", "order", "text")
+_COURSE_PRONUNCIATION_RESULT_INTERNAL_KEYS = frozenset({"provider_payloads"})
+
+
+def _filter_course_writing_items(value: Any) -> tuple[Any, bool]:
+    if not isinstance(value, list):
+        return value, False
+    changed = False
+    out: list[Any] = []
+    for entry in value:
+        if isinstance(entry, dict):
+            cleaned = {k: v for k, v in entry.items() if k not in _COURSE_WRITING_ITEM_INTERNAL_KEYS}
+            if len(cleaned) < len(entry):
+                changed = True
+            out.append(cleaned)
+        else:
+            out.append(entry)
+    return out, changed
+
+
+def _filter_pronunciation_results(value: Any) -> tuple[Any, bool]:
+    if not isinstance(value, dict):
+        return value, False
+    cleaned = {k: v for k, v in value.items() if k not in _COURSE_PRONUNCIATION_RESULT_INTERNAL_KEYS}
+    return cleaned, len(cleaned) < len(value)
+
+
+def _redact_course_writing_items(value: Any, *, hide_correctness: bool, hide_answers: bool) -> Any:
+    if not isinstance(value, list):
+        return None
+    drop: set[str] = set(_COURSE_WRITING_ITEM_INTERNAL_KEYS)
+    if hide_correctness:
+        drop |= _COURSE_WRITING_ITEM_CORR_KEYS
+    if hide_answers:
+        drop |= _COURSE_WRITING_ITEM_ANSWER_KEYS
+    out: list[Any] = []
+    for entry in value:
+        if isinstance(entry, dict):
+            out.append({k: v for k, v in entry.items() if k not in drop})
+        else:
+            out.append(None)
+    return out
+
+
+def _redact_pronunciation_results(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return None
+    out: dict[str, Any] = {}
+    if "exercise_title" in value:
+        out["exercise_title"] = value.get("exercise_title")
+    raw_sentences = value.get("sentences")
+    if isinstance(raw_sentences, list):
+        out["sentences"] = [
+            {k: s[k] for k in _COURSE_PRONUNCIATION_SENTENCE_PROMPT_KEYS if k in s}
+            for s in raw_sentences
+            if isinstance(s, dict)
+        ]
+    return out
+
 
 def _filter_writing_submission(value: Any) -> tuple[Optional[dict], bool]:
     if value is None:
@@ -934,6 +1180,7 @@ def filter_allowed_columns_for_export(data: dict[str, list[dict]]) -> list[dict]
     removed_profile = False
     removed_mock = False
     removed_writing = False
+    removed_course = False
 
     for key in list(data.keys()):
         table = _table_name(key)
@@ -966,6 +1213,25 @@ def filter_allowed_columns_for_export(data: dict[str, list[dict]]) -> list[dict]
                     removed_writing = True
                 out_rows.append(projected)
             data[key] = out_rows
+        elif table in _EXPORT_COURSE_ALLOWLISTS:
+            allowed = _EXPORT_COURSE_ALLOWLISTS[table]
+            out_rows = []
+            for row in data[key]:
+                projected = {k: v for k, v in row.items() if k in allowed}
+                if len(projected) < len(row):
+                    removed_course = True
+                if table == "course_writing_submissions" and "items" in projected:
+                    filtered_items, items_changed = _filter_course_writing_items(projected["items"])
+                    if items_changed:
+                        removed_course = True
+                    projected["items"] = filtered_items
+                elif table == "course_pronunciation_submissions" and "results" in projected:
+                    filtered_res, res_changed = _filter_pronunciation_results(projected["results"])
+                    if res_changed:
+                        removed_course = True
+                    projected["results"] = filtered_res
+                out_rows.append(projected)
+            data[key] = out_rows
 
     if removed_profile:
         left_out.append({"part": "profile", "reason": "internal_notes"})
@@ -973,6 +1239,8 @@ def filter_allowed_columns_for_export(data: dict[str, list[dict]]) -> list[dict]
         left_out.append({"part": "mock_exam", "reason": "internal_notes"})
     if removed_writing:
         left_out.append({"part": "writing", "reason": "internal_notes"})
+    if removed_course:
+        left_out.append({"part": "course", "reason": "internal_notes"})
     return left_out
 
 
@@ -1100,7 +1368,9 @@ def filter_writing_for_export(data: dict[str, list[dict]]) -> list[dict]:
     return left_out
 
 
-async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]], list[dict]]:
+async def collect_rows(
+    engine: Any, user_id: str, *, now: Optional[datetime] = None,
+) -> tuple[dict[str, list[dict]], list[dict]]:
     """Rows for exported entries, their child tables and the alert summary,
     read in one REPEATABLE READ snapshot.
     Returns ``(data, skipped)``; a table not present here is listed in
@@ -1113,7 +1383,7 @@ async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]]
         # class_assignments is never exported; the redaction below reads its release mode.
         present = await _existing_tables(
             conn, {e.table for e in entries} | set(inventory.CHILD_TABLES)
-            | {"course_open_alerts", "class_assignments"}
+            | {"course_open_alerts", "class_assignments", "student_cohort_memberships", "students"}
         )
         students = await _student_ids(conn, user_id)
         has_sp_committed = False
@@ -1180,14 +1450,42 @@ async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]]
             data["course_open_alerts"] = [dict(r) for r in alerts]
         else:
             skipped.append({"table": "course_open_alerts", "reason": "table_not_present"})
-        await _redact_unreleased_course_tests(conn, data, present)
+        await _redact_unreleased_course_tests(conn, data, present, now=now)
     return data, skipped
+
+
+async def _all_active_cohort_members_submitted(
+    conn: Any, assignment_id: str, cohort_id: str,
+) -> bool:
+    """0046 FR-011: True when every active learner still in the class with an
+    assignment item has submitted (and at least one active learner submitted)."""
+    rows = (await conn.execute(text("""
+        SELECT count(*) FILTER (WHERE i.submitted_at IS NOT NULL) AS submitted_count,
+               count(*) FILTER (WHERE i.submitted_at IS NULL)     AS unsubmitted_count
+          FROM public.class_assignment_items i
+          JOIN public.student_cohort_memberships m
+            ON m.student_id = i.student_id
+           AND m.cohort_id = CAST(:cid AS uuid)
+           AND m.is_active IS TRUE
+          JOIN public.students s
+            ON s.id = i.student_id
+           AND s.archived_at IS NULL
+         WHERE i.assignment_id = CAST(:aid AS uuid)
+    """), {"aid": assignment_id, "cid": cohort_id})).mappings().all()
+    if not rows:
+        return False
+    row = rows[0]
+    return int(row["submitted_count"] or 0) > 0 and int(row["unsubmitted_count"] or 0) == 0
 
 
 async def _redact_unreleased_course_tests(
     conn: Any, data: dict[str, list[dict]], present: set[str],
+    *, now: Optional[datetime] = None,
 ) -> None:
-    """FR-097: withhold scores/correctness/KP evidence of unreleased teacher_release tests."""
+    """FR-097: withhold scores/correctness/answers/KP evidence of teacher_release tests
+    per release level (unreleased, score, score_correctness, full) and 0046 FR-011."""
+    from services.course_result_release import _answers_open_for_assignment, _now_utc
+
     item_rows = data.get("class_assignment_items.student_id") or []
     if not item_rows or "class_assignments" not in present:
         return
@@ -1201,20 +1499,37 @@ async def _redact_unreleased_course_tests(
     ))).first() is not None
     if not has_release_col:
         return
-    teacher_asgs = {
-        str(r["id"]) for r in (await conn.execute(text(
-            "SELECT id FROM public.class_assignments "
-            "WHERE id::text = ANY(:ids) AND result_release_mode = 'teacher_release'"
-        ), {"ids": asg_ids})).mappings().all()
+
+    extra_asg_cols = {
+        str(r["attname"]) for r in (await conn.execute(text(
+            "SELECT attname FROM pg_attribute "
+            "WHERE attrelid = CAST(:tbl AS regclass) "
+            "  AND attname IN ('due_at', 'cohort_id') AND NOT attisdropped"
+        ), {"tbl": "public.class_assignments"})).mappings().all()
     }
-    if not teacher_asgs:
+    select_cols = ["id"]
+    if "due_at" in extra_asg_cols:
+        select_cols.append("due_at")
+    if "cohort_id" in extra_asg_cols:
+        select_cols.append("cohort_id")
+    teacher_rows = (await conn.execute(text(
+        f"SELECT {', '.join(select_cols)} FROM public.class_assignments "
+        "WHERE id::text = ANY(:ids) AND result_release_mode = 'teacher_release'"
+    ), {"ids": asg_ids})).mappings().all()
+    if not teacher_rows:
         return
-    gated_item_ids = {
-        str(r["id"]) for r in item_rows
-        if str(r.get("assignment_id") or "") in teacher_asgs and r.get("id")
-    }
+    teacher_asgs = {str(r["id"]): dict(r) for r in teacher_rows}
+    item_asg: dict[str, str] = {}
+    gated_item_ids: set[str] = set()
+    for r in item_rows:
+        aid = str(r.get("assignment_id") or "")
+        iid = str(r.get("id") or "")
+        if aid in teacher_asgs and iid:
+            gated_item_ids.add(iid)
+            item_asg[iid] = aid
     if not gated_item_ids:
         return
+
     rank_by_item: dict[str, int] = {}
     if "course_result_releases" in present:
         rel_rows = (await conn.execute(text(
@@ -1224,9 +1539,35 @@ async def _redact_unreleased_course_tests(
         ), {"ids": sorted(gated_item_ids)})).mappings().all()
         for r in rel_rows:
             rank_by_item[str(r["item_id"])] = int(r["max_rank"] or 0)
+
+    current = _now_utc(now)
+    can_check_all_submitted = (
+        {"student_cohort_memberships", "students", "class_assignment_items"} <= present
+        and bool((await conn.execute(text(
+            "SELECT 1 FROM pg_attribute "
+            "WHERE attrelid = CAST(:tbl AS regclass) "
+            "  AND attname = 'archived_at' AND NOT attisdropped LIMIT 1"
+        ), {"tbl": "public.students"})).first())
+    )
+    answers_open_by_asg: dict[str, bool] = {}
+    for aid, asg in teacher_asgs.items():
+        if "due_at" not in extra_asg_cols:
+            answers_open_by_asg[aid] = True
+            continue
+        is_open, _ = _answers_open_for_assignment(asg, now=current)
+        if not is_open and asg.get("cohort_id") and can_check_all_submitted:
+            is_open = await _all_active_cohort_members_submitted(
+                conn, aid, str(asg["cohort_id"]),
+            )
+        answers_open_by_asg[aid] = is_open
+
     score_sealed_items = {iid for iid in gated_item_ids if rank_by_item.get(iid, 0) < 1}
     corr_sealed_items = {iid for iid in gated_item_ids if rank_by_item.get(iid, 0) < 2}
-    if not corr_sealed_items:
+    answers_sealed_items = {
+        iid for iid in gated_item_ids
+        if rank_by_item.get(iid, 0) < 3 or not answers_open_by_asg.get(item_asg[iid], False)
+    }
+    if not score_sealed_items and not corr_sealed_items and not answers_sealed_items:
         return
 
     # Redact class_assignment_items rows (M2/M3: hide mastery for level < 2 too).
@@ -1268,6 +1609,73 @@ async def _redact_unreleased_course_tests(
             row["is_correct"] = None
             row["withheld_until_released"] = True
 
+    # course_section_submissions (mig 226):
+    # - rank < 2 (unreleased, score): hide per-section scores/counts/results AND answers/snapshot;
+    #   keep learner's own `answers`.
+    # - rank == 2 or full before answers_open: show per-section scores/counts/results,
+    #   still hide `answer_key` and `content_snapshot` (which embeds answers/translation/solution).
+    for row in data.get("course_section_submissions.user_id") or []:
+        iid = str(row.get("class_assignment_item_id") or "")
+        if iid in corr_sealed_items:
+            bid = str(row.get("bank_id") or "")
+            if bid:
+                corr_sealed_bank_ids.add(bid)
+            for col in ("score", "pct", "passed", "result", "correct", "total", "answer_key", "content_snapshot"):
+                if col in row:
+                    row[col] = None
+            row["withheld_until_released"] = True
+        elif iid in answers_sealed_items:
+            for col in ("answer_key", "content_snapshot"):
+                if col in row:
+                    row[col] = None
+            row["withheld_until_released"] = True
+
+    # course_writing_submissions (mig 190):
+    # - rank < 2: hide `clean`, `graded_at`, correctness (`ok`/`status`/`score`) and
+    #   correction/explanation (`corrected`/`issues`/`explain`/`feedback`/`error`).
+    # - rank == 2 or full before answers_open: show `clean` and `ok`/`status`/`score`,
+    #   still hide `corrected`/`issues`/`explain`/`feedback`/`error`.
+    for row in data.get("course_writing_submissions.user_id") or []:
+        iid = str(row.get("class_assignment_item_id") or "")
+        if iid in corr_sealed_items:
+            bid = str(row.get("bank_id") or "")
+            if bid:
+                corr_sealed_bank_ids.add(bid)
+            if "clean" in row:
+                row["clean"] = None
+            if "graded_at" in row:
+                row["graded_at"] = None
+            if "items" in row:
+                row["items"] = _redact_course_writing_items(
+                    row["items"], hide_correctness=True, hide_answers=True,
+                )
+            row["withheld_until_released"] = True
+        elif iid in answers_sealed_items:
+            if "items" in row:
+                row["items"] = _redact_course_writing_items(
+                    row["items"], hide_correctness=False, hide_answers=True,
+                )
+            row["withheld_until_released"] = True
+
+    # course_pronunciation_submissions (mig 222):
+    # - rank < 2: hide continuous pronunciation scores, `graded_at`, and scored `results`
+    #   (keep only authored sentence prompts).
+    for row in data.get("course_pronunciation_submissions.user_id") or []:
+        iid = str(row.get("class_assignment_item_id") or "")
+        if iid in corr_sealed_items:
+            bid = str(row.get("bank_id") or "")
+            if bid:
+                corr_sealed_bank_ids.add(bid)
+            for col in (
+                "pronunciation_score", "accuracy_score", "fluency_score",
+                "completeness_score", "graded_at",
+            ):
+                if col in row:
+                    row[col] = None
+            if "results" in row:
+                row["results"] = _redact_pronunciation_results(row["results"])
+            row["withheld_until_released"] = True
+
     # N-M3: redact by bank_id as well so a later session overwriting last_session_id
     # on the same bank cannot leak correctness/mastery stats of a sealed course test.
     for row in data.get("quiz_word_stats.user_id") or []:
@@ -1279,14 +1687,6 @@ async def _redact_unreleased_course_tests(
                 "skills_passed", "provisional_skill", "production_done",
                 "credit_count",
             ):
-                if col in row:
-                    row[col] = None
-            row["withheld_until_released"] = True
-
-    for row in data.get("course_section_submissions.user_id") or []:
-        iid = str(row.get("class_assignment_item_id") or "")
-        if iid in score_sealed_items:
-            for col in ("score", "pct", "passed", "result"):
                 if col in row:
                     row[col] = None
             row["withheld_until_released"] = True
