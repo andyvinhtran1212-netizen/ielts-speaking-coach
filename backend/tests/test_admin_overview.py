@@ -622,14 +622,30 @@ class TestListeningFirstAttempt:
 
 
 class TestReadingFirstAttempt:
-    def test_only_reading_query_requests_anonymous_source_column(self):
-        listening_block, reading_block = _ROUTER_SOURCE.split("reading_recent =", 1)
-        listening_block = listening_block.rsplit("listening_recent =", 1)[1]
-        paging_helper = _ROUTER_SOURCE.split("def _safe_reading_attempt_window", 1)[1]
-        paging_helper = paging_helper.split("def _first_attempt_only", 1)[0]
-        assert "anon_src" not in listening_block
-        assert 'select("id, user_id, anon_src, test_id' in paging_helper
-        assert "_safe_reading_attempt_window(iso_30d, snapshot_to, partial_failures)" in reading_block
+    def test_only_reading_query_requests_anonymous_source_column(self, client, fake_db):
+        selected_by_table: dict[str, list[list[str]]] = {}
+        orig_table = fake_db.table
+
+        def _spy_table(name: str):
+            q = orig_table(name)
+            orig_select = q.select
+
+            def _spy_select(*args, **kwargs):
+                res = orig_select(*args, **kwargs)
+                selected_by_table.setdefault(name, []).append(list(getattr(q, "selected", [])))
+                return res
+
+            q.select = _spy_select
+            return q
+
+        fake_db.table = _spy_table
+        resp = client.get("/admin/overview", headers=_ADMIN_AUTH)
+        assert resp.status_code == 200
+        tables_with_anon_src = {
+            table for table, calls in selected_by_table.items()
+            if any("anon_src" in cols for cols in calls)
+        }
+        assert tables_with_anon_src == {"reading_test_attempts"}
 
     def test_avg_accuracy_uses_first_attempt_per_user_test(self, client, fake_db):
         def _att(i, score, days_ago):
@@ -987,8 +1003,8 @@ def test_get_admin_overview_runs_db_reads_off_event_loop(fake_db):
     assert loop_thread_id
     assert read_thread_ids
     assert all(tid != loop_thread_id[0] for tid in read_thread_ids)
-    # Single worker thread: no nested threadpool fan-out.
-    assert len(set(read_thread_ids)) == 1
+    # Bounded shared 4-worker pool (1386 / D-1843): reads run off event loop across <= 4 threads.
+    assert 1 <= len(set(read_thread_ids)) <= 4
     body = json.loads(response.body)
     assert "errors_undismissed" in body["partial_failures"]
 
