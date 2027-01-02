@@ -162,7 +162,12 @@ def _has_options(payload: dict[str, Any], q: dict[str, Any]) -> bool:
     if q.get("options"):
         return True
     meta = payload.get("metadata") or {}
-    return bool(meta.get("letter_options") or meta.get("match_options") or payload.get("options"))
+    return bool(
+        meta.get("letter_options")
+        or meta.get("match_options")
+        or meta.get("options")
+        or payload.get("options")
+    )
 
 
 def _exercise_option_map(q: dict[str, Any], payload: dict[str, Any]) -> dict[str, str]:

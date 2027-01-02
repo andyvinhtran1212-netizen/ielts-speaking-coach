@@ -105,12 +105,16 @@ def _measure_audio_duration(path: Path) -> float | None:
 
 def _is_solution_name(name: str) -> bool:
     low = name.lower()
-    return low.endswith("_solution.md") or low.endswith("-solution.md")
+    return low == "solution.md" or low.endswith("_solution.md") or low.endswith("-solution.md")
 
 
 def _find_matching_solution(paper: Path, all_files: list[Path]) -> Path | None:
     stem = paper.stem
-    base = stem[:-len("_Question_Paper")] if stem.endswith("_Question_Paper") else stem
+    base = stem
+    for suffix in ("_Question_Paper", "_Source"):
+        if base.endswith(suffix):
+            base = base[:-len(suffix)]
+            break
     candidates = {
         f"{base}_Solution.md".lower(),
         f"{base}-Solution.md".lower(),
@@ -120,6 +124,17 @@ def _find_matching_solution(paper: Path, all_files: list[Path]) -> Path | None:
         if f.name.lower() in candidates:
             return f
     return None
+
+
+def _find_drill_solution(paper: Path, unconsumed_files: list[Path]) -> Path | None:
+    matched = _find_matching_solution(paper, unconsumed_files)
+    if matched is not None:
+        return matched
+    plain = next((p for p in unconsumed_files if p.name.lower() == "solution.md"), None)
+    if plain is not None:
+        return plain
+    other_sols = [p for p in unconsumed_files if _is_solution_name(p.name)]
+    return other_sols[0] if len(other_sols) == 1 else None
 
 
 def _find_audio_file(files: list[Path]) -> Path | None:
@@ -334,8 +349,12 @@ def check_folder(paper_dir: Path) -> tuple[list[CheckReport], list[str], int]:
                         consumed.add(timings_file)
                     except Exception:
                         timings_obj = None
+                drill_sol = _find_drill_solution(f, [p for p in files if p not in consumed])
+                if drill_sol is not None:
+                    consumed.add(drill_sol)
                 try:
-                    drill = parse_drill(data, timings_obj)
+                    sol_text = drill_sol.read_text(encoding="utf-8") if drill_sol is not None else None
+                    drill = parse_drill(data, timings_obj, sol_text)
                     if getattr(drill, "errors", None):
                         reports.append(_error_report("listening", f.name))
                     else:

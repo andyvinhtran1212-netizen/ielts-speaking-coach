@@ -578,3 +578,57 @@ def test_speaking_part2_validates_cue_card_bullets_per_entry() -> None:
         location="speaking_multi_top.json",
     )
     assert [f.q_num for f in rep_multi_top.findings if f.rule == "S2"] == [2]
+
+
+def test_cli_pairs_listening_drill_with_solution_md_and_stem_solution(tmp_path: Path) -> None:
+    from services.listening_drill_import import parse_drill
+
+    def _drill_dict(answer: str) -> dict[str, Any]:
+        return {
+            "test_id": "FAKE-LIS-DRILL-SOL",
+            "title": "Fake Drill With Solution",
+            "sections": [
+                {
+                    "section_number": 1,
+                    "audio_script": [{"text": "The speaker mentions the bridge near the station."}],
+                    "question_blocks": [
+                        {
+                            "block_id": "S1_B1",
+                            "question_range": "1-1",
+                            "render": "sentence",
+                            "rubric": "Write ONE WORD ONLY.",
+                            "lines": [{"qnum": "1", "text": "Near the station there is a ___."}],
+                            "answers": [{"qnum": "1", "answer": answer}],
+                        }
+                    ],
+                }
+            ],
+        }
+
+    # Case 1: Source JSON ("bridge") + plain Solution.md ("tunnel") -> PARSE_ERROR, unknown_files == [].
+    mismatch_dir = tmp_path / "drill_mismatch"
+    mismatch_dir.mkdir()
+    src_bad = _drill_dict("bridge")
+    sol_bad = "### Q1\n**Answer:** tunnel\n"
+    assert not parse_drill(src_bad, None, "### Q1\n**Answer:** bridge\n").errors
+    errs_bad = parse_drill(src_bad, None, sol_bad).errors
+    assert any("Solution.md" in e for e in errs_bad), f"expected Solution.md mismatch error, got {errs_bad}"
+    (mismatch_dir / "drill.json").write_text(json.dumps(src_bad), encoding="utf-8")
+    (mismatch_dir / "Solution.md").write_text(sol_bad, encoding="utf-8")
+
+    payload_bad = _report(mismatch_dir, tmp_path / "out_bad")
+    assert payload_bad["unknown_files"] == []
+    assert any(u["rule"] == "PARSE_ERROR" and u["location"] == "drill.json" for u in payload_bad["không kiểm được"])
+
+    # Case 2: <stem>_Source.json ("bridge") + <stem>_Solution.md ("bridge") -> 0 findings, 0 PARSE_ERROR.
+    match_dir = tmp_path / "drill_match"
+    match_dir.mkdir()
+    (match_dir / "SampleDrill_Source.json").write_text(json.dumps(_drill_dict("bridge")), encoding="utf-8")
+    (match_dir / "SampleDrill_Solution.md").write_text("### Q1\n**Answer:** bridge\n", encoding="utf-8")
+
+    payload_ok = _report(match_dir, tmp_path / "out_ok")
+    assert payload_ok["unknown_files"] == []
+    assert payload_ok["phải sửa"] == []
+    assert payload_ok["nên sửa"] == []
+    assert payload_ok["tuỳ anh"] == []
+    assert not [u for u in payload_ok["không kiểm được"] if u["rule"] == "PARSE_ERROR"]
