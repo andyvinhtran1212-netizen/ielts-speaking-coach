@@ -22,6 +22,7 @@ from database import supabase_admin
 from services import activation_gate, credits, essay_service, test_data_visibility
 from services.access_code_permissions import (
     get_user_access_code_permissions,
+    get_user_access_code_permissions_with_status,
     has_writing_permission,
 )
 from services.spam_detector import detect_flags, format_flag_explanation_vi
@@ -240,18 +241,73 @@ def _prompt_is_visible(prompt: dict, viewer_email: Optional[str]) -> bool:
 _EXAM_ONLY_SUBMIT_MESSAGE = (
     "Đề này đã được giữ lại cho kỳ thi nên chưa chấm được. Bài bạn viết vẫn còn nguyên."
 )
+_PROMPT_WITHDRAWN_MSG = "Đề này hiện không còn mở để tự luyện."
+_PROMPT_WITHDRAWN_DRAFT_NOTE = "Chữ bạn đã viết còn ở trang Bài viết của tôi, bạn sao chép ra được."
+
+
+def _has_unfinished_draft_sync(client: Any, student_id: Optional[str], prompt_id: str) -> bool:
+    if not student_id:
+        return False
+    try:
+        rows = (
+            client.table("writing_self_practice_sessions")
+            .select("id, status, draft_text, submit_lease_expires_at")
+            .eq("student_id", str(student_id))
+            .eq("prompt_id", str(prompt_id))
+            .in_("status", ["in_progress", "submitting"])
+            .limit(5)
+            .execute()
+        ).data or []
+    except Exception:  # noqa: BLE001 — never hide the 409 behind a draft lookup error
+        return False
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        if not str(row.get("draft_text") or "").strip():
+            continue
+        if row.get("status") == "submitting" and _lease_still_active(row.get("submit_lease_expires_at"), now):
+            continue
+        return True
+    return False
+
+
+def _parse_utc_ts(value: Any) -> Optional[datetime]:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _lease_still_active(value: Any, now: datetime) -> bool:
+    lease = _parse_utc_ts(value)
+    return lease is not None and lease > now
 
 
 def _check_prompt_status_flags(
     prompt: dict,
     *,
+    db: Any = None,
+    student_id: Optional[str] = None,
     allow_inactive: bool = False,
     allow_exam_only: bool = False,
 ) -> None:
     if not allow_inactive and not prompt.get("is_active"):
-        raise HTTPException(409, {"error_code": "prompt_inactive", "message": "Đề này đã ngừng mở để tự luyện."})
-    if not allow_exam_only and prompt.get("exam_only"):
-        raise HTTPException(409, {"error_code": "prompt_exam_only", "message": "Đề này chỉ dành cho kỳ thi, không mở tự luyện."})
+        code = "prompt_inactive"
+    elif not allow_exam_only and prompt.get("exam_only"):
+        code = "prompt_exam_only"
+    else:
+        return
+    message = _PROMPT_WITHDRAWN_MSG
+    if _has_unfinished_draft_sync(db or supabase_admin, student_id, str(prompt["id"])):
+        message = f"{_PROMPT_WITHDRAWN_MSG} {_PROMPT_WITHDRAWN_DRAFT_NOTE}"
+    raise HTTPException(409, {"error_code": code, "message": message})
 
 
 def _validate_prompt_for_self_practice(
@@ -261,6 +317,7 @@ def _validate_prompt_for_self_practice(
     db: Any = None,
     allow_inactive: bool = False,
     allow_exam_only: bool = False,
+    student_id: Optional[str] = None,
 ) -> dict:
     client = db or supabase_admin
     rows = (
@@ -277,6 +334,8 @@ def _validate_prompt_for_self_practice(
         raise HTTPException(404, {"error_code": "prompt_not_found", "message": "Không tìm thấy đề Writing."})
     _check_prompt_status_flags(
         prompt,
+        db=client,
+        student_id=student_id,
         allow_inactive=allow_inactive,
         allow_exam_only=allow_exam_only,
     )
@@ -411,6 +470,146 @@ def _get_eligibility_sync(auth_user: dict) -> dict:
     }
 
 
+def resolve_student_for_unfinished_drafts_sync(auth_user: dict) -> dict:
+    """Resolve active account and non-archived student profile (mục 1294, D-1701)."""
+    user_id = str(auth_user["id"])
+    activation_gate.ensure_account_active(user_id)
+    account_name = account_display_name(auth_user)
+    student = fetch_linked_student(supabase_admin, user_id, account_name)
+    if not student:
+        archived_rows = (
+            supabase_admin.table("students")
+            .select("archived_at")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        ).data or []
+        if any(r.get("archived_at") for r in archived_rows):
+            raise HTTPException(
+                403,
+                {"error_code": "student_archived", "message": "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giáo viên."},
+            )
+        raise HTTPException(
+            403,
+            {"error_code": "no_student_profile", "message": "Bạn chưa có hồ sơ học viên để sử dụng Writing tự luyện."},
+        )
+    if account_name:
+        student = {**student, "account_name": account_name}
+    return student
+
+
+def _list_unfinished_drafts_for_student_sync(student: dict, auth_user: dict) -> dict:
+    """Read-only list of non-empty unfinished drafts that cannot be resumed (mục 1294, D-1701).
+
+    Filters by prompt state BEFORE slicing the 20 newest rows (sorted by
+    ``updated_at DESC, id DESC``), fails closed with 503 when permission or
+    prompt lookups fail, and never leaks prompt text or non-public titles.
+    """
+    user_id = str(auth_user["id"])
+    student_id = str(student["id"])
+    viewer_email = auth_user.get("email")
+
+    perms, perm_failed = get_user_access_code_permissions_with_status(user_id)
+    if perm_failed:
+        raise HTTPException(
+            503,
+            {"error_code": "permissions_unavailable", "message": "Chưa kiểm tra được quyền Writing. Vui lòng thử lại sau ít phút."},
+        )
+    has_access = has_writing_permission(perms)
+
+    page_size = 500
+    sessions: list[dict] = []
+    offset = 0
+    while True:
+        batch = (
+            supabase_admin.table("writing_self_practice_sessions")
+            .select("id, prompt_id, status, draft_text, word_count, updated_at, submit_lease_expires_at")
+            .eq("student_id", student_id)
+            .in_("status", ["in_progress", "submitting"])
+            .order("updated_at", desc=True)
+            .order("id", desc=True)
+            .range(offset, offset + page_size - 1)
+            .execute()
+        ).data or []
+        sessions.extend(batch)
+        if len(batch) < page_size:
+            break
+        offset += page_size
+
+    now = datetime.now(timezone.utc)
+    candidates: list[dict] = []
+    for sess in sessions:
+        draft_text = str(sess.get("draft_text") or "")
+        if not draft_text.strip():
+            continue
+        if sess.get("status") == "submitting" and _lease_still_active(sess.get("submit_lease_expires_at"), now):
+            continue
+        candidates.append(sess)
+
+    if not candidates:
+        return {"drafts": []}
+
+    prompt_ids = sorted({str(s["prompt_id"]) for s in candidates if s.get("prompt_id")})
+    prompts_by_id: dict[str, dict] = {}
+    try:
+        for start in range(0, len(prompt_ids), 200):
+            chunk = prompt_ids[start:start + 200]
+            rows = (
+                supabase_admin.table("writing_prompts")
+                .select("id, title, task_type, prompt_text, is_active, exam_only")
+                .in_("id", chunk)
+                .execute()
+            ).data or []
+            for row in rows:
+                prompts_by_id[str(row["id"])] = row
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[self-practice] unfinished-drafts prompt lookup failed student=%s: %s", student_id, exc)
+        raise HTTPException(
+            503,
+            {"error_code": "prompts_unavailable", "message": "Chưa kiểm tra được trạng thái đề Writing. Vui lòng thử lại sau ít phút."},
+        ) from None
+
+    drafts: list[dict] = []
+    for sess in candidates:
+        prompt = prompts_by_id.get(str(sess.get("prompt_id") or ""))
+        prompt_open = bool(
+            prompt
+            and _prompt_is_visible(prompt, viewer_email)
+            and prompt.get("is_active")
+            and not prompt.get("exam_only")
+            and prompt.get("task_type") in _ALLOWED_TASK_TYPES
+            and (prompt.get("prompt_text") or "").strip()
+        )
+        if has_access and prompt_open:
+            continue
+        reason = "access_ended" if not has_access else "prompt_withdrawn"
+        title = (prompt.get("title") if (prompt_open and prompt) else None) or None
+        drafts.append({
+            "session_id": str(sess["id"]),
+            "draft_text": str(sess.get("draft_text") or ""),
+            "word_count": int(sess.get("word_count") or 0),
+            "updated_at": sess.get("updated_at"),
+            "reason": reason,
+            "prompt_title": title,
+        })
+
+    _epoch = datetime.min.replace(tzinfo=timezone.utc)
+    drafts.sort(
+        key=lambda d: (_parse_utc_ts(d["updated_at"]) or _epoch, d["session_id"]),
+        reverse=True,
+    )
+    return {"drafts": drafts[:20]}
+
+
+async def list_unfinished_drafts(auth_user: dict, *, content_window_closed) -> dict:
+    if not is_enabled():
+        return {"drafts": []}
+    student = await asyncio.to_thread(resolve_student_for_unfinished_drafts_sync, auth_user)
+    if await content_window_closed(student):
+        return {"drafts": []}
+    return await asyncio.to_thread(_list_unfinished_drafts_for_student_sync, student, auth_user)
+
+
 async def get_eligibility(auth_user: dict) -> dict:
     return await asyncio.to_thread(_get_eligibility_sync, auth_user)
 
@@ -486,7 +685,7 @@ def _create_or_resume_session_sync(auth_user: dict, prompt_id: str) -> dict:
         )
     )
     if not has_started_work:
-        _check_prompt_status_flags(prompt)
+        _check_prompt_status_flags(prompt, student_id=student_id)
 
     quota = _quota_summary_sync(user_id)
     if existing:

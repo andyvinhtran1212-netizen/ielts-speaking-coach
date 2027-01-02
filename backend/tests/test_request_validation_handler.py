@@ -96,6 +96,9 @@ def test_context_url_and_unknown_metadata_are_removed_before_encoding():
 
     assert response.status_code == 422
     assert MARKER.encode() not in response.body
-    assert json.loads(response.body) == {"detail": [{
-        "loc": ["query", "limit"], "msg": "Invalid limit", "type": "value_error",
-    }]}
+    assert json.loads(response.body) == {
+        "detail": [{
+            "loc": ["query", "limit"], "msg": "Invalid limit", "type": "value_error",
+        }],
+        "message": "Có ô chưa đúng, hãy xem lại rồi gửi lại.",
+    }

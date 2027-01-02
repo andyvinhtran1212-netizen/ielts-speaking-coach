@@ -43,6 +43,11 @@ function progressOf(set: VocabSet): string {
   return [familiar ? `${familiar} tự đánh giá nhớ` : null, recalled ? `${recalled} trả lời đúng` : null].filter(Boolean).join(' · ');
 }
 
+/** No class and nothing to open: the class block would only tell a learner without a class about "your class". */
+function hasNoClassBlock({ data, catalog }: Hub): boolean {
+  return Boolean(data && !catalog.error && data.cohorts.length === 0 && data.sets.length === 0);
+}
+
 function Due({ hub }: { hub: Hub }) {
   const { catalog, data, dueSets, dueCount, dueStatus, retryPersonal } = hub;
   const rows: PracticeListRow[] = [
@@ -77,7 +82,7 @@ function Due({ hub }: { hub: Hub }) {
       ) : null}
       {loading ? <p role="status" className={styles.text}>Đang tải lịch ôn…</p> : null}
       {!loading && !failed && !rows.length ? (
-        <p className={styles.text}>Hôm nay không còn từ nào đến hạn ôn. Bạn có thể học từ mới trong bộ từ bên dưới.</p>
+        <p className={styles.text}>Hôm nay không còn từ nào đến hạn ôn. Bạn có thể học từ mới trong {hasNoClassBlock(hub) ? 'Thư viện từ' : 'bộ từ'} bên dưới.</p>
       ) : null}
       {catalog.error ? (
         <p className={styles.text}>Chưa biết từ đến hạn trong bộ từ của lớp vì danh sách bộ từ chưa tải được.</p>
@@ -282,7 +287,7 @@ function HubPage() {
         </VocabSection>
       ) : null}
       <Block id="on-hom-nay"><Due hub={hub} /></Block>
-      <Block id="bo-tu"><Sets hub={hub} /></Block>
+      {hasNoClassBlock(hub) ? null : <Block id="bo-tu"><Sets hub={hub} /></Block>}
       <Personal hub={hub} />
       <Weak hub={hub} />
       <Sessions hub={hub} />

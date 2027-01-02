@@ -6,6 +6,7 @@ import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, u
 
 import { ClassLateNote } from '@/components/learner/class-late-note';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { boundedExamFlush, boundedExamSave, EXAM_PRE_SUBMIT_DEADLINE_MS, EXAM_READ_DEADLINE_MS, EXAM_SUBMIT_DEADLINE_MS } from '@/lib/exam-save-deadline.mjs';
 import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
@@ -44,6 +45,8 @@ import {
   normalizeListeningTest,
   validListeningQNum,
 } from '@/lib/listening-test-controller.mjs';
+import { agreedToClose, answeredRows, otherOpenAttempt, refusedStart, startOverWarning, startPlan, type OtherOpenAttempt } from '@/lib/other-open-attempt.mjs';
+import { reconcileReadingReload } from '@/lib/reading-exam-controller.mjs';
 import { clockOffsetMs } from '@/lib/server-clock.mjs';
 import {
   addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay, sameValue,
@@ -65,6 +68,7 @@ import {
   removeAckedFromCopy, writeLocalCopy,
 } from '@/lib/exam-room/local-copy.mjs';
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
+import { Button } from '@/components/ui/button';
 import { bufferedPercent, bufferWaitCounted, bufferWaitEnded, bufferWaitStarted, createListeningBufferStats, loadListeningBufferStats, sendListeningBufferEvent } from '@/lib/listening-buffer-telemetry';
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import type { ExamRoomSession } from '@/components/exam-room/types';
@@ -110,7 +114,7 @@ type AnswerMap = Map<number, string>;
 /** The A–B points of the practice player, in seconds. */
 type PracticeLoop = { a?: number; b?: number };
 type SaveMap = Map<number, 'pending' | 'retrying' | 'failed'>;
-type Attempt = { attempt_id: string; started_at: string; server_now?: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean };
+type Attempt = { attempt_id: string; started_at: string; server_now?: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean; source?: string };
 type Divergence = { q: number; stored: string | null; pending: string };
 type LeaseState = 'idle' | 'pending' | 'ready' | 'failed';
 type ClosedElsewhereState = { message: string; resultsHref: string | null };
@@ -645,7 +649,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
         return <span className={empty ? 'is-empty' : row.correct ? 'is-correct' : 'is-wrong'} aria-label={`Câu ${row.q_num}: ${empty ? 'chưa làm' : row.correct ? 'đúng' : 'sai'}`} key={row.q_num}>{row.q_num}</span>;
       })}</div></section>
 
-      <section className="exam-result-next-step" aria-labelledby="listening-next-title"><div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="listening-next-title">Làm gì tiếp</h2><p>{selfCheckOnly ? 'Đối chiếu đáp án với transcript và giải thích cho từng câu.' : examResultNextStepSummaryVi(outcomes, 'Nghe lại đoạn liên quan và đối chiếu transcript cùng giải thích chi tiết.')}</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from, { classItem })}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Xem lại đáp án'} <span aria-hidden="true">→</span></a> : null}{onRetry ? <button className="ft-control-btn ghost" type="button" onClick={onRetry}>Làm lại đề này</button> : null}{nextTest ? <a className="ft-control-btn" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Chép chính tả</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Về danh sách đề</a></div></section>
+      <section className="exam-result-next-step" aria-labelledby="listening-next-title"><div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="listening-next-title">Làm gì tiếp</h2><p>{selfCheckOnly ? 'Đối chiếu đáp án với transcript và giải thích cho từng câu.' : examResultNextStepSummaryVi(outcomes, 'Nghe lại đoạn liên quan và đối chiếu transcript cùng giải thích chi tiết.')}</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from, { classItem })}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Xem lại đáp án'} <span aria-hidden="true">→</span></a> : null}{onRetry ? <button className="ft-control-btn ghost" type="button" onClick={onRetry}>Làm lại đề này</button> : null}{nextTest ? <a className="ft-control-btn" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Chép chính tả</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Về danh sách đề</a>{onRetry && classItem ? <p className="exam-result-retry-note">Làm lại chỉ để luyện thêm, không đổi điểm ở lớp.</p> : null}</div></section>
     </section>
   </main>;
 }
@@ -666,6 +670,9 @@ export function ListeningTestSession() {
   // The learner's previous attempt is gone (closed here, or expired): the next press only creates.
   const previousGoneRef = useRef<'discarded' | 'expired' | null>(null);
   const startingRef = useRef<{ owner: string | undefined } | null>(null);
+  const [otherAttempt, setOtherAttempt] = useState<OtherOpenAttempt | null>(null);
+  /** Not 0: the server has just refused a start that would close more than the learner agreed to; ask again. */
+  const [askAgain, setAskAgain] = useState(0);
   const ownerIdRef = useRef(user?.id);
   useLayoutEffect(() => { ownerIdRef.current = user?.id; }, [user?.id]);
   const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
@@ -791,6 +798,7 @@ export function ListeningTestSession() {
   const canWriteRef = useRef(true);
   // The browser's one-writing-tab lock alone; `canWriteRef` also needs the server's write lease.
   const tabRightRef = useRef(true);
+  const savesOnTheWayRef = useRef(new Set<Promise<unknown>>());
   const [tabRight, setTabRight] = useState(true);
   const nonRoomCanEditRef = useRef(true);
   const nonRoomCanPersistRef = useRef<() => boolean>(() => true);
@@ -970,6 +978,7 @@ export function ListeningTestSession() {
       ]);
     const normalizedTest = normalizeListeningTest(testPayload);
     const normalizedAttempt = normalizeListeningResume(resumeSample?.payload);
+    const other = otherOpenAttempt(resumeSample?.payload);
     if (normalizedAttempt && resumeSample) {
       clockOffsetMsRef.current = clockOffsetMs(
         normalizedAttempt.server_now, resumeSample.sentAt, resumeSample.receivedAt, clockOffsetMsRef.current,
@@ -1008,13 +1017,14 @@ export function ListeningTestSession() {
     } else {
       answersRef.current = new Map(); setAnswers(new Map()); setAttempt(null); setResumeAvailable(false);
     }
+    setOtherAttempt(other);
     setAdmissionRequired(false);
     setPhase('prestart');
-    return { test: normalizedTest, inProgress: normalizedAttempt };
+    return { test: normalizedTest, inProgress: normalizedAttempt, other };
   }, [claimNextRenderer, examRoom, params, resumePath, user?.id]);
 
   const bootWithRecovery = useCallback(async () => {
-    setPhase('loading'); setError(''); setErrorLinks(null); setStartNotice(''); previousGoneRef.current = null;
+    setPhase('loading'); setError(''); setErrorLinks(null); setStartNotice(''); setOtherAttempt(null); setAskAgain(0); previousGoneRef.current = null;
     setCambridgeBlocked(false); setRetiredAttempt(false);
     try {
       return await boot();
@@ -1150,11 +1160,16 @@ export function ListeningTestSession() {
     restored.clear(); for (const [q, value] of shown) restored.set(q, value);
   }, [leaseRequest, params, resumePath, setDivergenceList, user?.id]);
 
-  const renewLease = useCallback(async () => {
+  // A renewal that runs out of time is cancelled and its late answer dropped: after the submit
+  // the server answers "closed", which must not read as "another tab took the test".
+  const renewLease = useCallback(async (deadlineMs = EXAM_READ_DEADLINE_MS) => {
     const lease = leaseRef.current;
     if (!attempt || !lease.guarded || !lease.token || lease.lost) return;
     try {
-      const reply: any = await leaseRequest(attempt.attempt_id, '/renew', { lease_token: lease.token });
+      const token = lease.token;
+      const reply: any = await boundedExamSave((signal: AbortSignal) => leaseRequest(
+        attempt.attempt_id, '/renew', { lease_token: token }, { noRedirect: true, signal },
+      ), deadlineMs);
       lease.ttl = Number(reply?.expires_in_seconds) || lease.ttl;
     } catch (caught: any) {
       const kind = classifyLeaseError(caught).kind;
@@ -1256,9 +1271,9 @@ export function ListeningTestSession() {
     const path = `/api/listening/tests/attempts/${encodeURIComponent(attemptId)}`;
     try {
       if (typeof window.api?.getWith === 'function') {
-        return await window.api.getWith<any>(path, {}, { noRedirect: true });
+        return await boundedExamSave((signal: AbortSignal) => window.api.getWith<any>(path, {}, { noRedirect: true, signal }), EXAM_READ_DEADLINE_MS) as any;
       }
-      return await window.api.get<any>(path);
+      return await boundedExamSave(() => window.api.get<any>(path), EXAM_READ_DEADLINE_MS) as any;
     } catch (caught: any) {
       const httpStatus = Number(caught?.status);
       if (httpStatus === 401) {
@@ -1346,9 +1361,16 @@ export function ListeningTestSession() {
     const trackedSave = async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
       if (closedElsewhereRef.current) return null;
       if (!examRoomRef.current && !nonRoomCanPersistRef.current()) return null;
+      // No lock, no save: the answer stays unsent and goes out once this tab may write again.
+      if (examRoomRef.current && !tabRightRef.current) throw new TypeError('tab-not-writer');
       if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
       try {
-        const reply: any = await Promise.resolve(innerSave(qNum, value, options));
+        const request = Promise.resolve(innerSave(qNum, value, options));
+        savesOnTheWayRef.current.add(request);
+        const over = () => { savesOnTheWayRef.current.delete(request); };
+        request.then(over, over);
+        const reply: any = await request;
+        if (!examRoomRef.current) { if (value) ackedRef.current.set(qNum, value); else ackedRef.current.delete(qNum); }
         if (active && !closedElsewhereRef.current) {
           serverHasOneRef.current = true;
           setNothingSavedVisible(false);
@@ -1363,6 +1385,10 @@ export function ListeningTestSession() {
     };
     coordinator = createListeningSaveCoordinator({ save: trackedSave });
     coordinator.seed(answersRef.current);
+    if (!examRoom && ackedForRef.current !== attempt.attempt_id) {
+      ackedForRef.current = attempt.attempt_id;
+      ackedRef.current = new Map(answersRef.current);
+    }
     if (examRoom && ackedForRef.current !== attempt.attempt_id) {
       // FR-014 `baseValue`: what the server holds for this attempt right now.
       ackedForRef.current = attempt.attempt_id;
@@ -1576,32 +1602,49 @@ export function ListeningTestSession() {
   const guardedReplaceable = openGuarded && !params?.classItem && !params?.sittingId && !params?.mockEmbed
     && !['assigned_practice', 'mock_delivery'].includes(String(attempt?.attempt_purpose || ''));
 
+  // D-1245: another open attempt at this test, which a start closes or is refused for.
+  const planStart = useCallback((other: OtherOpenAttempt | null) => startPlan(other, {
+    classItem: params?.classItem, changed: askAgain > 0,
+    attemptHref: (classItem) => withQuery('/listening/test/session', [['id', params?.testId || null], ['class_item', classItem]]),
+  }), [askAgain, params?.classItem, params?.testId]);
+  const plan = useMemo(() => planStart(otherAttempt), [otherAttempt, planStart]);
+  const startWarning = startOverWarning(resumeAvailable ? attempt : null, params?.classItem, plan, askAgain > 0);
+  // What the start screen shows of the attempt it offers to continue.
+  const resumedWork = useMemo(() => (resumeAvailable && attempt
+    ? { attempt_id: attempt.attempt_id, answered: answeredRows(attempt.answers) } : null), [attempt, resumeAvailable]);
+  const showBlocked = useCallback((message: string, link?: { href: string; label: string }) => {
+    const back = { href: params?.classItem ? '/course/assigned' : listeningLibraryHref(params?.from, params?.sittingId), label: '← Back' };
+    setError(message); setErrorLinks(link ? [link, back] : [back]); setPhase('error');
+  }, [params?.classItem, params?.from, params?.sittingId]);
+
   // 409 `attempt_guarded`: some open attempt at this test blocks the start. Offer the one this page can
   // resume, else the way to it, else say so. The connection is fine, so no sentence here mentions it.
   const showBlockingAttempt = useCallback(async (stale: () => boolean) => {
     if (!params) return;
     const openAttempt = async (path: string) => {
-      try { return normalizeListeningResume(await boundedRequest((signal) => window.api.getWith(path, {}, { signal }))); }
-      catch { return null; }
+      try {
+        const payload = await boundedRequest((signal) => window.api.getWith(path, {}, { signal }));
+        return { attempt: normalizeListeningResume(payload), other: otherOpenAttempt(payload) };
+      } catch { return { attempt: null, other: null }; }
     };
-    const own = await openAttempt(resumePath(params));
+    const { attempt: own, other } = await openAttempt(resumePath(params));
     if (stale()) return;
     previousGoneRef.current = null;
+    const named = own?.write_guarded ? null : planStart(other);
+    if (named?.kind === 'blocked') { showBlocked(named.message, named.link); return; }
     if (own) {
       try { await boot(); return; } catch { if (stale()) return; }
     }
-    const elsewhere = !own && params.classItem ? await openAttempt(resumePath({ ...params, classItem: null })) : null;
+    // The reply did not name it (its read failed, or an older server): look without the assignment.
+    const elsewhere = !own && params.classItem ? (await openAttempt(resumePath({ ...params, classItem: null }))).attempt : null;
     if (stale()) return;
-    const back = { href: params.classItem ? '/course/assigned' : listeningLibraryHref(params.from, params.sittingId), label: '← Back' };
-    if (elsewhere) {
-      setError('You already have this test open.');
-      setErrorLinks([{ href: withQuery('/listening/test/session', [['id', params.testId]]), label: 'Open that attempt' }, back]);
-    } else {
-      setError('This test is open in another attempt. Finish it first.');
-      setErrorLinks([back]);
-    }
-    setPhase('error');
-  }, [boot, params, resumePath]);
+    const found = elsewhere ? planStart({
+      source: elsewhere.source === 'class' || elsewhere.attempt_purpose === 'assigned_practice' ? 'class' : 'self',
+      answered: listeningAnswersFromRows(elsewhere.answers).size, closable: false, class_item: null,
+    }) : null;
+    if (found?.kind === 'blocked') showBlocked(found.message, found.link);
+    else showBlocked('This test is open in another attempt. Finish it first.');
+  }, [boot, params, planStart, resumePath, showBlocked]);
 
   const startFresh = useCallback(async (opts?: { forceFresh?: boolean }) => {
     if (!params) return;
@@ -1611,7 +1654,7 @@ export function ListeningTestSession() {
     startingRef.current = run;
     const stale = () => leaseUnmountedRef.current || startingRef.current !== run || ownerIdRef.current !== run.owner;
     stopSampleCheck();
-    setStartNotice(''); setErrorLinks(null);
+    setStartNotice(''); setErrorLinks(null); setAskAgain(0);
     setPhase('loading');
     let created = false;
     try {
@@ -1638,7 +1681,8 @@ export function ListeningTestSession() {
       // After closing the old attempt no step may hang: the learner has nothing to go back to.
       const limited = <T,>(send: (signal?: AbortSignal) => Promise<T>) => (previousGoneRef.current ? boundedRequest(send) : send());
       const path = withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}/attempts`, [['class_item', params.classItem]]);
-      const body = { renderer_affinity_protocol: 'claim-v1', purpose: params.sittingId || admissionRequired ? 'mock_delivery' : params.classItem ? 'assigned_practice' : 'practice', ...(params.sittingId ? { mock_sitting_id: params.sittingId } : {}) };
+      const body = { renderer_affinity_protocol: 'claim-v1', purpose: params.sittingId || admissionRequired ? 'mock_delivery' : params.classItem ? 'assigned_practice' : 'practice', ...(params.sittingId ? { mock_sitting_id: params.sittingId } : {}),
+        ...(params.sittingId || admissionRequired ? {} : { agreed_to_close: agreedToClose(otherAttempt, resumedWork) }) };
       const started: any = await limited((signal) => coreOperationRequest({
         accountId: user?.id, method: 'POST', path, input: body, fresh: opts?.forceFresh === true || resumeAvailable,
         acknowledged: (reply: any) => typeof reply?.attempt_id === 'string' && !!reply.attempt_id,
@@ -1671,6 +1715,17 @@ export function ListeningTestSession() {
     } catch (caught: any) {
       if (stale()) return;
       if (caught?.status === 409 && caught?.detail?.reason === 'attempt_guarded') { await showBlockingAttempt(stale); return; }
+      if (refusedStart(caught, null)) {
+        try {
+          const live = await boot();
+          if (stale()) return;
+          previousGoneRef.current = null;
+          const more = refusedStart(caught, live?.inProgress?.attempt_id)?.other;
+          if (more) setOtherAttempt(more);
+          setAskAgain(1);
+          return;
+        } catch { if (stale()) return; /* the error screen below reads the server again on Retry */ }
+      }
       // Past the deadline of the class item: a plain sentence of the server's. Every other 409 carries an object.
       if (params.classItem && caught?.status === 409 && typeof caught.detail === 'string' && caught.detail.trim()) {
         setError(caught.detail); setErrorLinks([{ href: '/course/assigned', label: '← Về Bài được giao' }]); setPhase('error');
@@ -1682,12 +1737,25 @@ export function ListeningTestSession() {
     } finally {
       if (startingRef.current === run) startingRef.current = null;
     }
-  }, [abandonRequest, admissionRequired, attempt, claimNextRenderer, enterAttempt, guardedReplaceable, leaseRequest, params, resumePath, resumeAvailable, showBlockingAttempt, stopSampleCheck, user?.id]);
+  }, [abandonRequest, admissionRequired, attempt, boot, claimNextRenderer, enterAttempt, guardedReplaceable, leaseRequest, otherAttempt, params, resumePath, resumeAvailable, resumedWork, showBlockingAttempt, stopSampleCheck, user?.id]);
 
   const startFreshIfAllowed = useCallback((opts?: { forceFresh?: boolean }) => {
     if (isFullListeningEntry && !allowNarrowSectionEntry) return Promise.resolve();
+    // Before anything is closed: the server would refuse this start.
+    if (plan?.kind === 'blocked') { stopSampleCheck(); showBlocked(plan.message, plan.link); return Promise.resolve(); }
     return startFresh(opts);
-  }, [allowNarrowSectionEntry, isFullListeningEntry, startFresh]);
+  }, [allowNarrowSectionEntry, isFullListeningEntry, plan, showBlocked, startFresh, stopSampleCheck]);
+
+  // The old page asks with the browser's own box; the room has a box of its own.
+  const askThenStart = (onlyIfAsked = false) => {
+    const question = plan?.kind === 'blocked' ? ''
+      : resumeAvailable ? `Your current attempt will be discarded and replaced. ${startWarning ? `${startWarning} ` : ''}Start a new attempt?`
+        : plan ? `${plan.body} ${plan.title}` : '';
+    if (question ? window.confirm(question) : !onlyIfAsked) void startFreshIfAllowed();
+  };
+  const askThenStartRef = useRef(askThenStart);
+  askThenStartRef.current = askThenStart;
+  useEffect(() => { if (askAgain && !examRoom) askThenStartRef.current(true); }, [askAgain, examRoom]);
 
   const retryFromResult = useCallback(async () => {
     const loaded = await bootWithRecovery();
@@ -1698,8 +1766,9 @@ export function ListeningTestSession() {
       && !isPracticeListeningTest(loaded.test, { sittingId: params?.sittingId })
       && String(loaded.test.test_type || 'full') === 'full',
     );
-    if (loaded && !loaded.inProgress && (!loadedFull || allowNarrowSectionEntry)) await startFresh();
-  }, [allowNarrowSectionEntry, bootWithRecovery, params?.adminPreview, params?.classItem, params?.sittingId, startFresh]);
+    // An attempt opened meanwhile somewhere else: stay on the start screen, which asks.
+    if (loaded && !loaded.inProgress && !planStart(loaded.other) && (!loadedFull || allowNarrowSectionEntry)) await startFresh();
+  }, [allowNarrowSectionEntry, bootWithRecovery, params?.adminPreview, params?.classItem, params?.sittingId, planStart, startFresh]);
 
   useEffect(() => {
     if (phase !== 'prestart' || !params?.mockEmbed || autoEnteredMockRef.current) return;
@@ -1752,7 +1821,9 @@ export function ListeningTestSession() {
       accountId: user?.id, method: 'POST', path,
       input: [...answersRef.current].sort(([a], [b]) => a - b),
       acknowledged,
-    }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers));
+    }, (headers: Record<string, string>) => boundedExamSave(
+      (signal: AbortSignal) => window.api.postWith(path, {}, headers, { signal }), EXAM_SUBMIT_DEADLINE_MS,
+    ));
     const showSubmitted = (response: any) => {
       reportBuffering();
       audioRef.current?.pause();
@@ -1809,7 +1880,7 @@ export function ListeningTestSession() {
       try {
         if (testData?.skill_drill_homework) {
           audioRef.current?.pause();
-          await drillPlayback.current().catch(() => {});
+          await boundedExamFlush([drillPlayback.current()], EXAM_PRE_SUBMIT_DEADLINE_MS);
         }
         showSubmitted(await sendSubmit());
       } catch (caught: any) {
@@ -2139,7 +2210,9 @@ export function ListeningTestSession() {
         accountId: user?.id, method: 'POST', path,
         input: [...answersRef.current].sort(([a], [b]) => a - b),
         acknowledged: (r: any) => listeningSubmitOutcome({ attemptId: attempt.attempt_id, sittingId, reply: r }).next === 'results',
-      }, (headers: Record<string, string>) => window.api.postWith(path, leaseBody(leaseRef.current.token), headers, { noRedirect: true }));
+      }, (headers: Record<string, string>) => boundedExamSave(
+        (signal: AbortSignal) => window.api.postWith(path, leaseBody(leaseRef.current.token), headers, { noRedirect: true, signal }), EXAM_SUBMIT_DEADLINE_MS,
+      ));
       reportBuffering();
     } catch (caught) { error = caught; }
     if (generation !== submitGeneration.current) return;
@@ -2209,7 +2282,7 @@ export function ListeningTestSession() {
     if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
     if (divergencesRef.current.length) { setSubmitBlocked('Choose which answer to keep for each highlighted question before submitting.'); return; }
     // An idle tab may hold an expired token: renew first (a replaced token ends the attempt's write right).
-    if (leaseRef.current.guarded) await renewLease().catch(() => {});
+    if (leaseRef.current.guarded) await renewLease(EXAM_PRE_SUBMIT_DEADLINE_MS).catch(() => {});
     if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
     const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
     if (!clean) {
@@ -2219,7 +2292,7 @@ export function ListeningTestSession() {
     setPhase('submitting');
     if (testData?.skill_drill_homework) {
       audioRef.current?.pause();
-      await drillPlayback.current().catch(() => {});
+      await boundedExamFlush([drillPlayback.current()], EXAM_PRE_SUBMIT_DEADLINE_MS);
     }
     await runRoomSubmit(0);
   }, [attempt, drillPlayback, flagApi.flush, leaseUnsettled, phase, renewLease, runRoomSubmit, testData?.skill_drill_homework]);
@@ -2402,6 +2475,20 @@ export function ListeningTestSession() {
     coordinatorRef.current?.update(q, action.value);
   }, [attempt, setDivergenceList, user?.id]);
 
+  // The answers read from the server replace the ones on this page, except an answer still waiting to
+  // be saved: it stays and is sent again while the server holds what it was typed over. One that
+  // another tab changed meanwhile loses to the server (same rule as Reading).
+  const keepUnsent = useCallback((server: AnswerMap) => {
+    const base = ackedRef.current; const local = answersRef.current;
+    // By value, not from the save queue: a save that was due while this tab could not write left the queue unsent.
+    const pending = [...new Set([...local.keys(), ...base.keys()])].filter((q) => (local.get(q) ?? '') !== (base.get(q) ?? ''));
+    const { answers: next, keep } = reconcileReadingReload({ server, base, pending, local });
+    ackedRef.current = new Map(server);
+    answersRef.current = next; setAnswers(new Map(next));
+    coordinatorRef.current?.seed?.(next);
+    for (const q of keep) coordinatorRef.current?.update(q, next.get(q) ?? '');
+  }, []);
+
   // FR-015: a read-only tab reloads the canonical answers and stays silent.
   const reloadRoomFromServer = useCallback(async () => {
     if (!params || !attempt) return;
@@ -2414,15 +2501,19 @@ export function ListeningTestSession() {
     const restored = listeningAnswersFromRows(canonical.answers);
     const canonicalStored = listeningStoredValuesFromRows(canonical.answers);
     if (restored.size > 0) { serverHasOneRef.current = true; setNothingSavedVisible(false); }
-    ackedRef.current = leaseRef.current.guarded ? new Map(canonicalStored) : new Map(restored);
+    // A guarded attempt compares the device copy again once it has the lease.
+    if (!leaseRef.current.guarded) { keepUnsent(restored); return; }
+    ackedRef.current = new Map(canonicalStored);
     answersRef.current = restored;
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);
-  }, [attempt, params, resumePath]);
+  }, [attempt, keepUnsent, params, resumePath]);
   useEffect(() => {
     leaseUnmountedRef.current = false;
     return () => {
     leaseUnmountedRef.current = true;
+    // A stopped chain leaves the loading screen behind: a page shown again (Back) reads its attempt afresh.
+    if (startingRef.current) { startingRef.current = null; bootKeyRef.current = ''; }
     submitOwnerRef.current = null;
     leaseGenRef.current += 1;
     if (leaseRetryRef.current) clearTimeout(leaseRetryRef.current);
@@ -2530,11 +2621,8 @@ export function ListeningTestSession() {
     clockOffsetMsRef.current = clockOffsetMs(canonical.server_now, sentAt, receivedAt, clockOffsetMsRef.current);
     const restored = listeningAnswersFromRows(canonical.answers);
     if (restored.size > 0) { serverHasOneRef.current = true; setNothingSavedVisible(false); }
-    ackedRef.current = new Map(restored);
-    answersRef.current = restored;
-    setAnswers(new Map(restored));
-    coordinatorRef.current?.seed?.(restored);
     setSaveStates(new Map());
+    keepUnsent(restored);
     if (testData && !isPracticeListeningTest(testData, { sittingId: params?.sittingId })) {
       const nextAttempt: Attempt = { ...attempt, ...canonical };
       const nextOffset = await resolveAudioOffset(nextAttempt, testData);
@@ -2566,7 +2654,7 @@ export function ListeningTestSession() {
         }
       }
     }
-  }, [attempt, duration, params, resolveAudioOffset, resumePath, testData]);
+  }, [attempt, duration, keepUnsent, params, resolveAudioOffset, resumePath, testData]);
 
   const nonRoomGuardEnabled = Boolean(
     !examRoom
@@ -2584,7 +2672,11 @@ export function ListeningTestSession() {
       return flushListeningCoordinatorForHandover(coordinatorRef.current);
     },
     reloadFromServer: reloadNonRoomFromServer,
-    onBeforeStop: () => coordinatorRef.current?.flush?.({ keepalive: true }),
+    // The lock goes back once the last saves have answered (five seconds at most), so entering again reads them.
+    onBeforeStop: async () => {
+      await coordinatorRef.current?.flush?.({ keepalive: true });
+      await boundedExamFlush([...savesOnTheWayRef.current].map((save) => save.catch(() => {})), 5_000);
+    },
     onLoseWriteRight: () => {
       audioRef.current?.pause();
       setPlaying(false);
@@ -2666,13 +2758,13 @@ export function ListeningTestSession() {
       <p>Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.</p>
       <p>The sample is not part of the test.{!resumeAvailable ? (timedByMock ? ' The timer has not started.' : ' The test has not started.') : ''}</p>
       <div className="ft-audio-controls">
-        <button
+        {examRoom ? <Button variant="secondary" onClick={() => void toggleSampleAudio()}>{samplePlaying ? 'Pause sample' : 'Play sample'}</Button> : <button
           className="ft-control-btn ghost"
           type="button"
           onClick={() => void toggleSampleAudio()}
         >
           {samplePlaying ? 'Pause sample' : 'Play sample'}
-        </button>
+        </button>}
         <label>
           Volume{' '}
           <input
@@ -2721,6 +2813,10 @@ export function ListeningTestSession() {
       error={error}
       errorLinks={errorLinks}
       startNotice={startNotice}
+      startQuestion={plan?.kind === 'ask' ? plan : null}
+      startWarning={startWarning}
+      askAgain={askAgain}
+      startBlocked={plan?.kind === 'blocked'}
       title={testData?.title || 'Listening Test'}
       practice={practice}
       isFullTest={fullTest}
@@ -2914,10 +3010,7 @@ export function ListeningTestSession() {
             <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
               {resumeAvailable ? <button className="ft-control-btn" id="ft-resume-btn" type="button" onClick={resume}>Resume test</button> : null}
               {!(isFullListeningEntry && !allowNarrowSectionEntry) ? (
-                <button className="ft-control-btn ghost" id="btn-start" type="button" onClick={() => {
-                  if (!resumeAvailable) { void startFreshIfAllowed(); return; }
-                  if (window.confirm('Your current attempt will be discarded and replaced. Start a new attempt?')) void startFreshIfAllowed();
-                }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
+                <button className="ft-control-btn ghost" id="btn-start" type="button" onClick={() => askThenStart()}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
               ) : null}
             </div>
           </section>
@@ -2930,6 +3023,7 @@ export function ListeningTestSession() {
           <ListeningTabNotice
             state={nonRoomTabGuard.state}
             refused={nonRoomTabGuard.refused}
+            otherTabUnsaved={nonRoomTabGuard.otherTabUnsaved}
             onceAudio={!practice}
             onTakeover={nonRoomTabGuard.takeover}
             onReload={nonRoomTabGuard.reload}

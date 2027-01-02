@@ -33,8 +33,10 @@ from pydantic import BaseModel
 
 from database import supabase_admin
 from routers.admin import require_admin
+from services.content_import_service import decode_utf8_upload
 from services.public_cache_invalidation import invalidate_vocabulary_cache
 from services.vocab_content import vocab_service
+from services.topic_service import run_content_write
 from services.vocab_import import import_vocab_file, reset_stale_audio
 
 logger = logging.getLogger(__name__)
@@ -60,12 +62,24 @@ async def _reload_safe() -> bool:
         return False
 
 
-async def _reload_and_invalidate(background_tasks: BackgroundTasks) -> None:
-    """Expose canonical DB writes locally first, then expire Next in background."""
+_RELOAD_FAILED_WARNING = (
+    "Đã lưu thay đổi nhưng trang chưa nạp lại từ mới. "
+    "Hệ thống đang giữ bản hiện tại tới lần nạp lại tiếp theo."
+)
+
+
+async def _reload_and_invalidate(background_tasks: BackgroundTasks) -> bool:
+    """Expose canonical DB writes locally first, then expire Next in background.
+
+    Returns False when reload failed so admin write endpoints can inform the
+    caller that the save succeeded even though the live index was not refreshed.
+    """
     reload_task = asyncio.create_task(_reload_safe())
     try:
-        if await asyncio.shield(reload_task):
+        reloaded = await asyncio.shield(reload_task)
+        if reloaded:
             background_tasks.add_task(invalidate_vocabulary_cache)
+        return reloaded
     except asyncio.CancelledError:
         # The DB write already committed and the reload thread cannot stop.
         # Finish independently of the cancelled response, including when reload
@@ -147,16 +161,21 @@ async def import_vocab_word(
     when the file holds exactly one word)."""
     await require_admin(authorization)
 
-    text = (await file.read()).decode("utf-8", errors="replace")
+    text = decode_utf8_upload(await file.read())
     # Category-runtime (Slice-A): no whitelist — the importer normalizes the
     # frontmatter category to a slug and accepts any topic; a new category
     # auto-surfaces via DISTINCT-from-DB after the reload() below.
-    result = import_vocab_file(text, dry_run=dry_run)
+    result = await asyncio.to_thread(run_content_write, import_vocab_file, text, dry_run=dry_run)
 
     # G1 — after a real commit, rebuild the in-memory index so the words are live
     # immediately (no restart). reload() re-reads vocab_cards (the source of truth).
     if result["committed_ids"] and not result["dry_run"]:
-        await _reload_and_invalidate(background_tasks)
+        if not await _reload_and_invalidate(background_tasks):
+            result = {
+                **result,
+                "reload_failed": True,
+                "reload_warning": _RELOAD_FAILED_WARNING,
+            }
 
     return result
 
@@ -191,7 +210,7 @@ async def list_vocab(
             query = query.eq("category", category)
         if q:
             query = query.ilike("headword", f"%{q}%")
-        res = query.order("updated_at", desc=True).range(offset, offset + limit - 1).execute()
+        res = query.order("updated_at", desc=True).order("id", desc=True).range(offset, offset + limit - 1).execute()
         return {
             "words":  res.data or [],
             "total":  getattr(res, "count", None),
@@ -230,32 +249,41 @@ async def update_vocab(
     patch = body.model_dump(exclude_unset=True)
     if not patch:
         raise HTTPException(400, "Không có trường nào để cập nhật.")
-    # Mục 931 A1: clear cached TTS audio only when the spoken text truly changes.
-    if "example" in patch or "headword" in patch:
-        prev_res = await asyncio.to_thread(
-            lambda: supabase_admin.table("vocab_cards")
-            .select("id, headword, example")
-            .eq("id", str(vocab_id))
-            .limit(1)
-            .execute()
-        )
-        if not prev_res.data:
+    def _update():
+        # Mục 931 A1: clear cached TTS audio only when the spoken text truly changes.
+        if "example" in patch or "headword" in patch:
+            prev_res = (
+                supabase_admin.table("vocab_cards")
+                .select("id, headword, example")
+                .eq("id", str(vocab_id))
+                .limit(1)
+                .execute()
+            )
+            if not prev_res.data:
+                raise HTTPException(404, "Không tìm thấy từ vựng.")
+            reset_stale_audio(patch, prev_res.data[0])
+        # Keep topic_id in sync when the category changes (the topic spine relies on
+        # topic_id; a category edit must re-point the card to the matching topic).
+        if "category" in patch:
+            from services.topic_service import resolve_topic_id_for_category
+            patch["topic_id"] = resolve_topic_id_for_category(patch["category"])
+        try:
+            res = supabase_admin.table("vocab_cards").update(patch).eq("id", str(vocab_id)).execute()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("update_vocab failed id=%s: %s", vocab_id, exc)
+            raise HTTPException(500, "Không cập nhật được từ vựng.")
+        if not res.data:
             raise HTTPException(404, "Không tìm thấy từ vựng.")
-        reset_stale_audio(patch, prev_res.data[0])
-    # Keep topic_id in sync when the category changes (the topic spine relies on
-    # topic_id; a category edit must re-point the card to the matching topic).
-    if "category" in patch:
-        from services.topic_service import resolve_topic_id_for_category
-        patch["topic_id"] = resolve_topic_id_for_category(patch["category"])
-    try:
-        res = supabase_admin.table("vocab_cards").update(patch).eq("id", str(vocab_id)).execute()
-    except Exception as exc:  # noqa: BLE001
-        logger.error("update_vocab failed id=%s: %s", vocab_id, exc)
-        raise HTTPException(500, "Không cập nhật được từ vựng.")
-    if not res.data:
-        raise HTTPException(404, "Không tìm thấy từ vựng.")
-    await _reload_and_invalidate(background_tasks)
-    return res.data[0]
+        return res.data[0]
+
+    row = await asyncio.to_thread(run_content_write, _update)
+    if not await _reload_and_invalidate(background_tasks):
+        return {
+            **row,
+            "reload_failed": True,
+            "reload_warning": _RELOAD_FAILED_WARNING,
+        }
+    return row
 
 
 @router.delete("/{vocab_id}")
@@ -267,11 +295,17 @@ async def delete_vocab(
     """Hard delete one word. NOTE: a seed word that still exists in content_vocab/**
     will reappear if the migrate-in script is re-run — flagged for the operator."""
     await require_admin(authorization)
-    res = supabase_admin.table("vocab_cards").delete().eq("id", str(vocab_id)).execute()
-    if not res.data:
-        raise HTTPException(404, "Không tìm thấy từ vựng.")
-    await _reload_and_invalidate(background_tasks)
-    return {"message": "Đã xóa từ vựng", "id": str(vocab_id)}
+    def _delete():
+        res = supabase_admin.table("vocab_cards").delete().eq("id", str(vocab_id)).execute()
+        if not res.data:
+            raise HTTPException(404, "Không tìm thấy từ vựng.")
+
+    await asyncio.to_thread(_delete)
+    payload = {"message": "Đã xóa từ vựng", "id": str(vocab_id)}
+    if not await _reload_and_invalidate(background_tasks):
+        payload["reload_failed"] = True
+        payload["reload_warning"] = _RELOAD_FAILED_WARNING
+    return payload
 
 
 @router.post("/bulk-delete")
@@ -288,13 +322,19 @@ async def bulk_delete_vocab(
     ids = [str(i) for i in body.ids]
     if not ids:
         raise HTTPException(400, "Không có từ nào để xóa.")
-    res = supabase_admin.table("vocab_cards").delete().in_("id", ids).execute()
-    deleted = res.data or []
-    deleted_ids = {str(r.get("id")) for r in deleted}
-    not_found = [i for i in ids if i not in deleted_ids]
-    if deleted_ids:
-        await _reload_and_invalidate(background_tasks)
-    return {"deleted_count": len(deleted_ids), "not_found": not_found}
+    def _bulk_delete():
+        res = supabase_admin.table("vocab_cards").delete().in_("id", ids).execute()
+        deleted = res.data or []
+        deleted_ids = {str(r.get("id")) for r in deleted}
+        not_found = [i for i in ids if i not in deleted_ids]
+        return deleted_ids, not_found
+
+    deleted_ids, not_found = await asyncio.to_thread(_bulk_delete)
+    payload = {"deleted_count": len(deleted_ids), "not_found": not_found}
+    if deleted_ids and not await _reload_and_invalidate(background_tasks):
+        payload["reload_failed"] = True
+        payload["reload_warning"] = _RELOAD_FAILED_WARNING
+    return payload
 
 
 @router.post("/generate-audio")

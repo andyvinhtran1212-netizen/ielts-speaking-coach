@@ -71,6 +71,7 @@ describe.each([['old page', false], ['new page', true]])('Reading review "Thử 
     window.history.replaceState(null, '', '/reading/review?attempt_id=attempt-retry');
     Object.defineProperty(window, 'AverFeedback', { configurable: true, value: { attachCardFlag: vi.fn(), mountSurvey: vi.fn() } });
     Element.prototype.scrollIntoView = vi.fn();
+    Object.assign(window, { marked: { parse: (text: string) => text }, DOMPurify: { sanitize: (html: string) => html } });
     (window as any).renderMarkdown = (source: string) => `<p>${source}</p>`;
     install();
   });

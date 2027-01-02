@@ -58,6 +58,26 @@ export function clearSpeakingStartIntents(storage, keepAccountId) {
   } catch { /* Never obstruct logout because browser storage is unavailable. */ }
 }
 
+/**
+ * Drop the resend code of a run the server has already listed. The code is the
+ * id of that session, so sending it again would only open the same run.
+ * A code of any other session stays. Throws when the browser cannot drop it.
+ */
+export function dropSpeakingStartReceipt(storage, accountId, slot, sessionIds) {
+  const key = PREFIX + accountId + ':' + slot;
+  let requestId = null;
+  try { requestId = JSON.parse(storage.getItem(key))?.requestId ?? null; }
+  catch (error) {
+    if (error instanceof SyntaxError) return; // `start` reports a damaged code.
+    throw storageError(error);
+  }
+  if (!sessionIds.includes(requestId)) return;
+  try {
+    storage.removeItem(key);
+    if (storage.getItem(key) !== null) throw storageError();
+  } catch (error) { throw storageError(error); }
+}
+
 export function createSpeakingStartController({ getAccountId, getStorage, post, mintId = speakingStartId, timeoutMs = 15000 }) {
   const pending = new Map();
   const controllers = new Set();

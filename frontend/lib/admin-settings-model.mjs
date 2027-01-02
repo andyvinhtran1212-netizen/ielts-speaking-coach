@@ -130,9 +130,11 @@ export function patchBody(changes, reason) {
   return { changes: changes.map((c) => ({ key: c.key, value: c.to })), reason: String(reason ?? '').trim() };
 }
 
-// The PATCH refuses before writing with one of these (422); anything else
-// (5xx reaches the client as internal_error, or the network) may have
-// committed, so the page says the outcome is unknown and reloads.
+// The PATCH refuses before writing with one of these (422); on 5xx,
+// safe_detail() forwards deliberate {code, message} dicts with error_code=code
+// (and sanitizes everything else to internal_error). Either way, a 5xx or
+// network error may have committed, so the page says the outcome is unknown and
+// reloads.
 const REFUSED = new Set(['out_of_range', 'unknown_key', 'fixed', 'duplicate_key', 'no_changes', 'reason_required']);
 
 /** @returns {{ text: string, key: string | null, refused: boolean }} */
@@ -255,6 +257,13 @@ export function starterChanges(items, drafts, candidatesBySkill = {}) {
     });
   }
   return changes;
+}
+
+/** @param {string | null | undefined} title @param {string | null | undefined} kind */
+export function formatStarterOptionLabel(title, kind) {
+  const base = String(title ?? '').trim();
+  const k = typeof kind === 'string' ? kind.trim() : '';
+  return k ? `${base} · ${k}` : base;
 }
 
 /** @param {Array<{skill:string, value:Record<string,string>|null}>} changes @param {string} reason */

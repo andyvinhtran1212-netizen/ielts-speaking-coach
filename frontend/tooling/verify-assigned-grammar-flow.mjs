@@ -2,7 +2,7 @@
 // intercepted assignment transport. This is UI evidence, not live DB proof.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { marked } from 'marked';
@@ -12,10 +12,10 @@ const BASE = new URL(process.argv[2] || 'http://localhost:3011').origin;
 const API = 'https://assigned-grammar-fixture.invalid';
 const version = process.env.GRAMMAR_LESSON_CONTENT_VERSION || 'v2';
 assert.ok(['v2', 'v3'].includes(version));
-const bytes = version === 'v3' ? Buffer.from(execFileSync(process.env.GRAMMAR_CONTENT_PYTHON || 'python3',
-  ['-c', 'import json; from services.grammar_lesson_content import load_version; print(json.dumps(load_version("v3"),ensure_ascii=False))'],
-  { cwd: new URL('../../backend/', import.meta.url), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }))
-  : readFileSync(new URL('../../backend/content/master30-assigned-practice/v2.json', import.meta.url));
+// The server's own reader finds the package here or under AVER_CONTENT_DIR.
+const bytes = execFileSync(process.env.GRAMMAR_CONTENT_PYTHON || 'python3',
+  ['-c', 'import json, sys; from services.grammar_lesson_content import load_version; print(json.dumps(load_version(sys.argv[1]),ensure_ascii=False))', version],
+  { cwd: new URL('../../backend/', import.meta.url), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
 const packageData = JSON.parse(bytes);
 assert.equal(Object.keys(packageData.lessons).length, 30);
 const learnerLessonIds = process.env.GRAMMAR_LESSON_UI_ONLY

@@ -36,7 +36,9 @@ from services.class_assignment_service import (
     validate_class_item_for_test,
 )
 from services import cambridge_access_gate
+from services import content_read_monitor
 from services import test_data_visibility
+from services.other_open_attempt import AgreedClose
 from services.supabase_paging import fetch_all
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
@@ -139,6 +141,8 @@ class _ListeningAttemptStartRequest(BaseModel):
     purpose: Literal["practice", "assigned_practice", "mock_delivery"] | None = None
     mock_sitting_id: uuid.UUID | None = None
     blackeye_binding: BlackEyeLearnerBinding | None = None
+    # D-1245: the open attempts the learner agreed to close; missing = a page that does not ask.
+    agreed_to_close: list[AgreedClose] | None = Field(default=None, max_length=100)
 
 
 class _ListeningAttemptRendererAffinityRequest(BaseModel):
@@ -578,7 +582,7 @@ def _browse_public_parents(content_rows: list[dict]) -> dict[str, dict]:
     for start in range(0, len(parent_ids), 100):
         rows = (
             supabase_admin.table("listening_public_practice_catalog")
-            .select("id,test_type,test_id,metadata")
+            .select("id,test_type,test_id,title,metadata")
             .in_("id", parent_ids[start:start + 100])
             .eq("status", "published")
             .eq("is_public", True)
@@ -889,7 +893,8 @@ async def _change_listening_package_status(
     )
 
     try:
-        return set_package_status(
+        return await asyncio.to_thread(
+            set_package_status,
             supabase_admin,
             package_id=package_id,
             manifest_sha256=body.manifest_sha256,
@@ -992,6 +997,7 @@ def _list_published_listening_tests_sync(
         .eq("is_public", True)
         .or_(_AUDIO_READY_OR)
         .order("created_at", desc=True)
+        .order("id", desc=True)
         .range(offset, offset + limit - 1)
     )
     if explicit_programme in _PROGRAMME_COPY:
@@ -1426,6 +1432,16 @@ def _assemble_listening_player_payload(test: dict, *, include_audio: bool = True
     }
 
 
+def _admin_listening_player_preview_sync(test_id: str) -> dict:
+    rows = (
+        supabase_admin.table("listening_tests").select("*")
+        .eq("id", test_id).limit(1).execute().data or []
+    )
+    if not rows:
+        raise HTTPException(404, "Test bundle not found")
+    return _assemble_listening_player_payload(rows[0])
+
+
 @admin_router.get("/tests/{test_id}/player-preview")
 async def admin_listening_player_preview(
     test_id: uuid.UUID,
@@ -1433,13 +1449,7 @@ async def admin_listening_player_preview(
 ):
     """Render any lifecycle state with the exact student player contract."""
     await require_admin(authorization)
-    rows = (
-        supabase_admin.table("listening_tests").select("*")
-        .eq("id", str(test_id)).limit(1).execute().data or []
-    )
-    if not rows:
-        raise HTTPException(404, "Test bundle not found")
-    return _assemble_listening_player_payload(rows[0])
+    return await asyncio.to_thread(_admin_listening_player_preview_sync, str(test_id))
 
 
 def _get_published_listening_test_sync(
@@ -1573,7 +1583,7 @@ async def get_published_listening_test(
     returned without another audio URL.
     """
     _user = await _require_auth(authorization)
-    return await asyncio.to_thread(
+    payload = await asyncio.to_thread(
         _get_published_listening_test_sync,
         str(test_id),
         _user,
@@ -1581,3 +1591,5 @@ async def get_published_listening_test(
         attempt_id,
         sitting_id,
     )
+    content_read_monitor.note_open(_user["id"], "listening_test", str(test_id))
+    return payload

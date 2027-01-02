@@ -15,7 +15,7 @@ import re
 import unicodedata
 from uuid import uuid4
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -23,6 +23,7 @@ from pydub import AudioSegment
 
 from database import supabase_admin
 from services import azure_pronunciation, quiz_service
+from services.io_threads import run_cpu_heavy as _run_cpu_heavy
 from services.tts_audio import VOCAB_AUDIO_BUCKET
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,9 @@ MAX_TOTAL_BYTES = 32 * 1024 * 1024
 MAX_CLIP_MS = 28_000
 MAX_BATCH_MS = 28_000
 MAX_SENTENCES_PER_BATCH = 3
+# Azure calls run in parallel with a 90 s timeout; nothing live reaches this age.
+PROCESSING_ABANDONED_AFTER = timedelta(minutes=5)
+ABANDONED_MESSAGE = "Lượt trước chưa chấm xong. Bạn gửi lại nhé, bản thu còn trong máy thì không cần thu lại."
 SENTENCE_GAP_MS = 450
 WEAK_WORD_THRESHOLD = 70.0
 MIN_AUDIBLE_PEAK_DBFS = -60.0
@@ -185,6 +189,8 @@ def get_state(
             or []
         )
         latest = quiz_service._course_rows_for_attempt(all_attempts, attempt_no)[:1]
+        if latest and _is_abandoned(latest[0]):
+            latest = [{**latest[0], "status": "failed", "error_message": ABANDONED_MESSAGE}]
     except Exception as exc:  # noqa: BLE001
         logger.warning("[course-pronunciation] attempt lookup failed: %s", exc)
         raise CoursePronunciationError(500, "Không tải được kết quả phát âm") from exc
@@ -278,14 +284,23 @@ def _align_sentence_results(batch: list[DecodedRecording], provider: dict) -> li
         for token in _tokens(str(item.sentence.get("text") or "")):
             expected.append((str(item.sentence["id"]), int(item.sentence["order"]), token))
 
-    words = provider.get("words") or []
-    observed = [_tokens(str(word.get("word") or "")) for word in words]
-    observed_tokens = [parts[0] if parts else "" for parts in observed]
+    # Azure returns a hyphenated compound ("second-hand") as one word, while the
+    # sentence is tokenised in parts. Every part points at the same Azure word.
+    # Words Azure calls extra never take the place of an expected one.
+    words: list[dict] = []
+    observed_tokens: list[str] = []
+    inserted: list[dict] = []
+    for word in provider.get("words") or []:
+        if word.get("error_type") == "Insertion":
+            inserted.append(word)
+            continue
+        for part in _tokens(str(word.get("word") or "")) or [""]:
+            words.append(word)
+            observed_tokens.append(part)
     aligned: list[dict] = [
         {"word": token, "accuracy_score": 0.0, "error_type": "Omission", "phonemes": []}
         for _sid, _order, token in expected
     ]
-    inserted: list[dict] = []
     matcher = SequenceMatcher(
         a=[token for _sid, _order, token in expected],
         b=observed_tokens,
@@ -298,19 +313,25 @@ def _align_sentence_results(batch: list[DecodedRecording], provider: dict) -> li
         elif tag == "replace":
             for left, right in zip(range(i1, i2), range(j1, j2)):
                 aligned[left] = words[right]
-            for right in range(j1 + min(i2 - i1, j2 - j1), j2):
-                inserted.append(words[right])
-        elif tag == "insert":
-            inserted.extend(words[j1:j2])
+
+    placed = {id(word) for word in aligned}
+    for word in words:
+        if id(word) not in placed:
+            placed.add(id(word))
+            inserted.append(word)
 
     output = []
     for item in batch:
         sid = str(item.sentence["id"])
-        sentence_words = [
-            dict(aligned[index])
-            for index, (word_sid, _order, _token) in enumerate(expected)
-            if word_sid == sid
-        ]
+        sentence_words = []
+        recorded: set[int] = set()
+        for index, (word_sid, _order, _token) in enumerate(expected):
+            if word_sid != sid:
+                continue
+            if id(aligned[index]) in recorded:
+                continue
+            recorded.add(id(aligned[index]))
+            sentence_words.append(dict(aligned[index]))
         scores = [float(word.get("accuracy_score") or 0) for word in sentence_words]
         pronounced = sum(1 for word in sentence_words if word.get("error_type") != "Omission")
         weak = [
@@ -356,7 +377,7 @@ async def _grade_batches(
     async def one(batch_index: int, batch: list[DecodedRecording]) -> dict:
         reference = " ".join(_reference_text(str(item.sentence["text"])) for item in batch)
         return await azure_pronunciation.assess_pronunciation(
-            audio_bytes=await asyncio.to_thread(_batch_wav, batch),
+            audio_bytes=await _run_cpu_heavy(_batch_wav, batch),
             content_type="audio/wav",
             locale=locale,
             reference_text=reference,
@@ -416,13 +437,48 @@ def _existing_by_client(client_id: str, user_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
+class _LostRun(Exception):
+    """A newer run of the same submission took the row over."""
+
+
+def _is_abandoned(row: dict) -> bool:
+    """True when a 'processing' row outlived any live Azure run (deploy, crash, lost failed-write)."""
+    if row.get("status") != "processing" or not row.get("updated_at"):
+        return False
+    try:
+        updated = datetime.fromisoformat(str(row["updated_at"]).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - updated >= PROCESSING_ABANDONED_AFTER
+
+
+async def _finish_completed(
+    row: dict, *, user_id: str, bank_id: str, item: dict
+) -> dict:
+    """Return a saved completed submission and re-run idempotent completion refresh."""
+    public = _public_attempt(row) or {}
+    # Kết quả Azure đã lưu là bất biến. Lỗi cập nhật checklist không được đổi
+    # nó thành một submission `failed` rồi tốn thêm tiền chấm ở lần retry.
+    try:
+        public["course"] = await asyncio.to_thread(lambda: quiz_service.refresh_course_completion(
+            user_id=user_id, bank_id=bank_id, item_id=item["id"],
+        ))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[course-pronunciation] completion refresh failed item=%s: %s",
+                       item.get("id"), exc)
+        public["completion_pending"] = True
+    return public
+
+
 async def submit(
     *, user_id: str, bank_id: str, client_id: str, recordings: list[Recording],
     duration_sec: int = 0, assignment_item_id: str | None = None,
 ) -> dict:
-    item = _assignment_item(bank_id, user_id, assignment_item_id)
+    item = await asyncio.to_thread(lambda: _assignment_item(bank_id, user_id, assignment_item_id))
     attempt_no = quiz_service.course_section_attempt_no(item)
-    exercise = _set_for_bank(bank_id)
+    exercise = await asyncio.to_thread(lambda: _set_for_bank(bank_id))
     sentences = sorted(exercise.get("sentences") or [], key=lambda row: int(row.get("order") or 0))
     if not sentences or len(sentences) > MAX_RECORDINGS:
         raise CoursePronunciationError(500, "Bộ câu phát âm chưa hợp lệ")
@@ -438,19 +494,19 @@ async def submit(
     if sum(len(recording.data) for recording in recordings) > MAX_TOTAL_BYTES:
         raise CoursePronunciationError(413, "Tổng dung lượng ghi âm quá lớn")
 
-    existing = _existing_by_client(client_id, user_id)
+    existing = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
     if existing:
         if existing.get("bank_id") != bank_id:
             raise CoursePronunciationError(409, "Mã lượt nộp đã được dùng cho bài khác")
         if int(existing.get("attempt_no") or 1) != attempt_no:
             raise CoursePronunciationError(409, "Mã lượt nộp thuộc một lượt làm khác")
         if existing.get("status") == "completed":
-            return _public_attempt(existing) or {}
-        if existing.get("status") == "processing":
+            return await _finish_completed(existing, user_id=user_id, bank_id=bank_id, item=item)
+        if existing.get("status") == "processing" and not _is_abandoned(existing):
             raise CoursePronunciationError(409, "Lượt nộp này đang được chấm")
 
     try:
-        decoded = await asyncio.to_thread(_decode_all, recordings, sentences)
+        decoded = await _run_cpu_heavy(_decode_all, recordings, sentences)
         batches = _pack_batches(decoded)
     except CoursePronunciationError:
         raise
@@ -479,38 +535,38 @@ async def submit(
     }
     try:
         if existing:
-            saved = (
+            # Compare-and-set: two retries of the same failed or abandoned
+            # client_id must not both spend four Azure calls.
+            claim = (
                 supabase_admin.table("course_pronunciation_submissions")
                 .update(pending)
                 .eq("id", existing["id"])
                 .eq("user_id", user_id)
-                # Compare-and-set: two retries of the same failed client_id must
-                # not both spend four Azure calls.
-                .eq("status", "failed")
-                .execute()
-                .data
-                or []
+                .eq("status", existing["status"])
             )
+            if existing["status"] == "processing":
+                claim = claim.eq("updated_at", existing["updated_at"])
+            saved = (await asyncio.to_thread(claim.execute)).data or []
             if not saved:
-                raced = _existing_by_client(client_id, user_id)
+                raced = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
                 if raced and raced.get("status") == "completed":
-                    return _public_attempt(raced) or {}
+                    return await _finish_completed(raced, user_id=user_id, bank_id=bank_id, item=item)
                 raise CoursePronunciationError(409, "Lượt nộp này đang được chấm")
             saved = saved[0]
         else:
             saved = (
-                supabase_admin.table("course_pronunciation_submissions")
+                (await asyncio.to_thread(lambda: supabase_admin.table("course_pronunciation_submissions")
                 .insert(pending)
-                .execute()
+                .execute()))
                 .data
                 or []
             )[0]
     except Exception as exc:  # noqa: BLE001
         if isinstance(exc, CoursePronunciationError):
             raise
-        raced = _existing_by_client(client_id, user_id)
+        raced = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
         if raced and raced.get("status") == "completed":
-            return _public_attempt(raced) or {}
+            return await _finish_completed(raced, user_id=user_id, bank_id=bank_id, item=item)
         if raced and raced.get("status") == "processing":
             raise CoursePronunciationError(409, "Lượt nộp này đang được chấm") from exc
         raise CoursePronunciationError(500, "Không khởi tạo được lượt chấm") from exc
@@ -557,17 +613,24 @@ async def submit(
             "updated_at": _now(),
         }
         rows = (
-            supabase_admin.table("course_pronunciation_submissions")
+            (await asyncio.to_thread(lambda: supabase_admin.table("course_pronunciation_submissions")
             .update(finished)
             .eq("id", saved["id"])
             .eq("user_id", user_id)
-            .execute()
+            .eq("status", "processing")
+            .eq("updated_at", saved["updated_at"])
+            .execute()))
             .data
             or []
         )
         if not rows:
-            raise RuntimeError("submission update returned no row")
-        public = _public_attempt(rows[0]) or {}
+            raise _LostRun()
+        saved_row = rows[0]
+    except _LostRun:
+        raced = await asyncio.to_thread(lambda: _existing_by_client(client_id, user_id))
+        if raced and raced.get("status") == "completed":
+            return await _finish_completed(raced, user_id=user_id, bank_id=bank_id, item=item)
+        raise CoursePronunciationError(409, "Lượt nộp này đang được chấm") from None
     except Exception as exc:  # noqa: BLE001
         no_speech = isinstance(exc, CoursePronunciationError)
         if no_speech:
@@ -581,25 +644,15 @@ async def submit(
             else "Chưa chấm được audio. Có thể gửi lại cùng lượt mà không cần thu lại."
         )
         try:
-            supabase_admin.table("course_pronunciation_submissions").update({
+            await asyncio.to_thread(lambda: supabase_admin.table("course_pronunciation_submissions").update({
                 "status": "failed",
                 "error_message": error_message,
                 "updated_at": _now(),
-            }).eq("id", saved["id"]).eq("user_id", user_id).execute()
+            }).eq("id", saved["id"]).eq("user_id", user_id).eq("status", "processing").eq("updated_at", saved["updated_at"]).execute())
         except Exception as persist_exc:  # noqa: BLE001
             logger.warning("[course-pronunciation] failed-state write failed: %s", persist_exc)
         if no_speech:
             raise
-        raise CoursePronunciationError(502, "Dịch vụ chấm phát âm tạm thời chưa phản hồi") from exc
+        raise CoursePronunciationError(502, "Máy chấm phát âm chưa phản hồi. Bạn gửi lại sau ít phút") from exc
 
-    # Kết quả Azure đã lưu là bất biến. Lỗi cập nhật checklist không được đổi
-    # nó thành một submission `failed` rồi tốn thêm tiền chấm ở lần retry.
-    try:
-        public["course"] = quiz_service.refresh_course_completion(
-            user_id=user_id, bank_id=bank_id, item_id=item["id"],
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[course-pronunciation] completion refresh failed item=%s: %s",
-                       item.get("id"), exc)
-        public["completion_pending"] = True
-    return public
+    return await _finish_completed(saved_row, user_id=user_id, bank_id=bank_id, item=item)

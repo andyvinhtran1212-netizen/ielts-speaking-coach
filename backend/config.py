@@ -254,6 +254,12 @@ class Settings(BaseSettings):
     CORE_ATTEMPT_EVIDENCE_ENABLED: bool = False
     # Separate write-path rollout; verify migration 241/schema cache before use.
     SPEAKING_CREATION_RECEIPT_ENABLED: bool = False
+    # SPK-FOLLOWUP-1 (D-085 / D-475): optional single follow-up question after
+    # the last Part 3 question of a self-selected practice session. Default OFF.
+    # Never affects session band scores or deducts credits; still counts toward
+    # MAX_GRADINGS_PER_USER_PER_DAY.
+    SPEAKING_FOLLOWUP_ENABLED: bool = False
+    SPEAKING_FOLLOWUP_MODEL: str = "claude-haiku-5-5"
     # Separate durable admission protocol, local foundation only (migration 247).
     # Does not enroll old routes or enable itself with diagnostic evidence.
     CORE_ADMISSION_LEDGER_ENABLED: bool = False
@@ -307,6 +313,7 @@ class Settings(BaseSettings):
     ANTHROPIC_MODEL_ADVANCED_VOCAB_REWRITE: str = ""
     ANTHROPIC_MODEL_QUESTION_GENERATION: str = ""
     ANTHROPIC_MODEL_LISTENING_AUDIT: str = ""
+    ANTHROPIC_MODEL_SPEAKING_FOLLOWUP: str = ""
     # Bounds one Claude attempt so a slow call still leaves the fallback time.
     ANTHROPIC_TIMEOUT_SECONDS: float = 60.0
     # AIOPS-0024: how often each backend process re-reads the admin overrides
@@ -380,6 +387,11 @@ class Settings(BaseSettings):
     # richest response format supported by each model and probes duration with
     # ffprobe when metadata is unavailable. Keep whisper-1 until A/B verification.
     WHISPER_STT_MODEL: str = "whisper-1"
+
+    # Optional single-shot fallback STT model (AUDIODEPR-0051 T006 / Mục 998).
+    # Empty by default (preserves existing single-model SDK retry behavior).
+    # When set, both primary and fallback use max_retries=0 within a 120 s total budget.
+    STT_FALLBACK_MODEL: str = ""
 
     # audit #8 — request Whisper WORD-level timestamps and feed measured pause/
     # articulation-rate into the FC prompt (services.fluency_signals) instead of
@@ -648,7 +660,7 @@ class Settings(BaseSettings):
     # Answer-bearing lesson content kept out of the public repo
     # (services/private_content.py). The sync thread copies it from the private
     # Storage bucket to local disk. AVER_CONTENT_DIR is for local work only: the
-    # backend/content folder of a private content repo checkout.
+    # root of a private content repo checkout, as in the import scripts.
     PRIVATE_CONTENT_SYNC_ENABLED: bool = True
     AVER_CONTENT_DIR: str = ""
     WRITING_STUCK_JOB_TIMEOUT_SECONDS: int = 360        # standard tier

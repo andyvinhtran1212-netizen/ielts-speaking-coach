@@ -593,6 +593,7 @@ def test_real_reading_start_records_only_after_insert(receipts, monkeypatch):
     monkeypatch.setattr(reading, "_fetch_published_test", lambda *a: {"id": str(uuid4()), "time_limit_minutes": 60})
     monkeypatch.setattr(reading, "_assert_exam_content_allowed", lambda *a, **kw: {"allowed": True, "attempt_purpose": "practice"})
     monkeypatch.setattr(reading, "_require_test_unlocked", lambda *a: None)
+    monkeypatch.setattr(reading, "_refuse_over_live_mock_attempt", lambda *a: [])
     monkeypatch.setattr(reading, "_abandon_open_attempts", lambda *a: None)
     monkeypatch.setattr(reading, "supabase_admin", DB())
     result = asyncio.run(reading.start_reading_test_attempt("READ-1", body=None))

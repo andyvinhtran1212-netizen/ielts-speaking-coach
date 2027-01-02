@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { courseEnrollHref, courseHubHref, coursesHref, publicCommerceEnabled } from '../lib/public-commerce.mjs';
+import { courseEnrollHref, courseHubHref, courseRenewTarget, coursesHref, publicCommerceEnabled } from '../lib/public-commerce.mjs';
 
 test('FR-029: coursesHref follows the build flag, one reader', () => {
   assert.equal(publicCommerceEnabled('1'), true);
@@ -39,4 +39,19 @@ test('D-150: courseEnrollHref and courseHubHref respect commerce flag and encode
   }
   assert.equal(courseHubHref('writing-6'), '/course?product=writing-6');
   assert.equal(courseHubHref('khoa a/1'), '/course?product=khoa%20a%2F1');
+});
+
+test('1195: courseRenewTarget is the enroll page, else the live course list, else null', () => {
+  const before = process.env.AVER_PUBLIC_COMMERCE;
+  process.env.AVER_PUBLIC_COMMERCE = '1';
+  try {
+    const live = (href) => href;
+    assert.equal(courseRenewTarget('writing-65', live), '/courses/writing-65/enroll');
+    assert.equal(courseRenewTarget(null, live), '/courses');
+    assert.equal(courseRenewTarget('writing-65', (href) => (href === '/courses' ? href : null)), '/courses');
+    assert.equal(courseRenewTarget('writing-65', (href) => (href === '/courses' ? null : href)), null);
+  } finally {
+    if (before === undefined) delete process.env.AVER_PUBLIC_COMMERCE;
+    else process.env.AVER_PUBLIC_COMMERCE = before;
+  }
 });
