@@ -165,6 +165,29 @@ def _has_options(payload: dict[str, Any], q: dict[str, Any]) -> bool:
     return bool(meta.get("letter_options") or meta.get("match_options") or payload.get("options"))
 
 
+def _exercise_option_map(q: dict[str, Any], payload: dict[str, Any]) -> dict[str, str]:
+    """Merge option text across question and payload metadata without losing rich text.
+
+    Priority (highest wins): ``q.options`` -> ``metadata.match_options`` ->
+    ``metadata.options`` -> ``metadata.letter_options``. Bare letters in
+    ``letter_options`` therefore never overwrite full text from ``match_options``.
+    """
+    meta = payload.get("metadata") or {}
+    merged: dict[str, str] = {}
+    for source in (
+        meta.get("letter_options"),
+        meta.get("options"),
+        meta.get("match_options"),
+        q.get("options"),
+    ):
+        if not source:
+            continue
+        for key, text in _option_map({"options": source}).items():
+            if key and text:
+                merged[key] = text
+    return merged
+
+
 def _grader_accepts(
     ans_entry: dict[str, Any],
     candidate: str,
@@ -419,7 +442,7 @@ def check_listening_sections(
                     gk = str(q.get("group") or ex.get("order_num") or kind)
                     group_keys = choose_two_keys.get(gk, set()) if is_c2 else set()
                     keys = sorted(group_keys) if len(group_keys) >= 2 else [expected]
-                    opts = _option_map({"options": q.get("options") or (payload.get("metadata") or {}).get("letter_options")})
+                    opts = _exercise_option_map(q, payload)
                     label_key = is_label_key(kind, keys, opts)
                     variants = [] if label_key else expand_key_variants(expected, alts)
                     claims = [

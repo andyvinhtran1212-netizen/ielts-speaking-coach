@@ -379,3 +379,33 @@ def test_l2_matches_full_option_text_before_leading_label_letter():
     assert check_listening_sections(_rows("B", "The answer is A new system.")).by_rule("L2") == []
     l2_bad = check_listening_sections(_rows("A", "The answer is A new system.")).by_rule("L2")
     assert len(l2_bad) == 1 and l2_bad[0].q_num == 1 and l2_bad[0].detail["claimed"] == "A new system"
+
+
+def test_l2_reads_shared_option_text_from_match_options_via_parse_drill():
+    def _run(why_correct: str):
+        parsed = parse_drill({
+            "test_id": "FAKE-MATCH-L2",
+            "sections": [{
+                "section_number": 2,
+                "audio_script": [{"text": "The boat dock opens before the visitor centre."}],
+                "question_blocks": [{
+                    "block_id": "S2_B1",
+                    "question_range": "1-1",
+                    "render": "matching",
+                    "rubric": "Match each item with the correct letter, A-B.",
+                    "options": [
+                        {"letter": "A", "text": "boat dock"},
+                        {"letter": "B", "text": "visitor centre"},
+                    ],
+                    "questions": [{"qnum": "1", "text": "Morning arrival"}],
+                    "answers": [{"qnum": "1", "answer": "A"}],
+                }],
+            }],
+        })
+        assert not parsed.errors
+        parsed.exercise_rows[0]["payload"]["solutions"] = {"1": {"why_correct": why_correct}}
+        return check_listening_drill(parsed).by_rule("L2")
+
+    assert _run("The answer is boat dock.") == []
+    l2_bad = _run("The answer is visitor centre.")
+    assert len(l2_bad) == 1 and l2_bad[0].q_num == 1 and l2_bad[0].detail["claimed"] == "visitor centre"
