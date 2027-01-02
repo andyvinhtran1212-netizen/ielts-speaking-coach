@@ -30,8 +30,11 @@ import re
 from typing import Optional
 
 from services.content_import_service import (
+    READING_WORD_LIMIT_TYPES,
     ParsedReadingTest,
     default_reading_time_limit_minutes,
+    fill_matching_info_paragraph_labels,
+    reading_test_key_warnings,
     slugify,
 )
 
@@ -352,11 +355,7 @@ _WORD_LIMIT_RE = re.compile(
     r"(\s*,?\s*(?:AND/OR|AND|OR)(?:\s+(?:A|ONE))?\s+NUMBERS?\b)?",
     re.IGNORECASE,
 )
-_WORD_LIMIT_TYPES = frozenset({
-    "sentence_completion", "summary_completion", "notes_completion",
-    "table_completion", "form_completion", "flow_chart_completion",
-    "diagram_label_completion", "short_answer",
-})
+_WORD_LIMIT_TYPES = READING_WORD_LIMIT_TYPES
 
 
 def _instruction_word_limit(instruction: str) -> Optional[str]:
@@ -548,6 +547,13 @@ def build_parsed_reading_test_from_prose(
     if not test_id or test_id.upper() == "UNKNOWN":
         raise ValueError("Thiếu mã đề (Test ID) hợp lệ trong file đề Reading.")
     q_to_passage = test["q_to_passage"]
+    missing = sorted(set(q_to_passage) - set(qa))
+    if missing:
+        warnings.insert(
+            0,
+            f"Câu {', '.join(map(str, missing))}: có trong đề nhưng không đọc được "
+            "dòng đáp án (thiếu dòng hoặc thiếu ô), nên câu sẽ không vào đề.",
+        )
 
     # Group questions by passage_order.
     by_passage: dict[int, list] = {}
@@ -615,6 +621,8 @@ def build_parsed_reading_test_from_prose(
             "questions":      by_passage.get(order, []),
         })
 
+    warnings.extend(fill_matching_info_paragraph_labels(passages))
+    warnings.extend(reading_test_key_warnings(passages))
     total = sum(len(p["questions"]) for p in passages)
     return ParsedReadingTest(
         content_type       = "reading_full_test",

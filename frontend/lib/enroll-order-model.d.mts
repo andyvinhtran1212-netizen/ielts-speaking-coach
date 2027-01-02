@@ -46,6 +46,7 @@ export declare function vnd(amount: unknown): string | null;
 export declare function whenText(value: string | null): string | null;
 export declare function dateText(value: string | null): string | null;
 export declare function holdHours(order: EnrollOrder | null): number | null;
+export declare function isPastDue(order: EnrollOrder | null, nowMs?: number): boolean;
 export declare function shortfall(order: EnrollOrder | null): { received: number; tuition: number; missing: number } | null;
 export declare function isEarlyRenewal(order: EnrollOrder | null, nowMs?: number): boolean;
 export declare function carryFor(rawCourses: unknown, slug: string | null, orderExpiresAt?: string | null): { balance: number; until: string | null } | null;

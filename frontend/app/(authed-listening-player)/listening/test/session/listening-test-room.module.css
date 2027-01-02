@@ -148,3 +148,7 @@
 .startNotice:focus { outline: none; }
 /* The pre-start card stays the colour of the test paper in the dark site theme. */
 .screen :global(.ft-prestart) { color: var(--exam-text-primary); }
+.screen :global(.ft-resume-note) { margin-bottom: var(--av2-space-7); }
+.screen :global(.ft-audio-controls) { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: var(--av2-space-6); }
+.screen :global(.ft-audio-controls) label { display: inline-flex; align-items: center; gap: var(--av2-space-4); min-width: 0; }
+.screen :global(.ft-audio-controls) input { min-width: 0; }

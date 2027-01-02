@@ -110,16 +110,21 @@ Khoá online (G04, `course_products.kind = 'online'`) bán được nhưng chưa
   - Bài có video phát được (`video_source = 'youtube'`): tự đánh dấu xong khi `max_position_seconds ≥ COURSE_LESSON_DONE_RATIO × video_seconds` (mặc định 0,9). `completed: true` gửi trước ngưỡng đó bị bỏ qua.
   - Bài không có video, hoặc video không phát được (`video_source = 'private_host'` ở bản này): `completed: true` từ nút "Đánh dấu đã đọc" được nhận. Server tự quyết từ `video_source` trong DB, không dựa vào cấu hình frontend; tải lại trang vẫn thấy bài đã xong.
   - Gọi lặp với cùng giá trị cho cùng kết quả. Ghi dòng của chính người gọi, không dòng nào khác. `opened: true` (frontend gửi sau khi trang bài đã vẽ) đặt mốc "mở gần nhất" dùng cho `current` (FR-045). Các API `GET` bài học chỉ đọc, không ghi gì.
-- **FR-047:** Script `backend/scripts/import_course_lessons.py --course <code> --source <thư mục>` nạp `course_lessons` từ thư mục nội dung của khoá (định dạng ở plan mục 5.6).
-  - Mặc định chạy thử: in số bài thêm, sửa, không đổi, kèm lỗi định dạng từng file, và không ghi gì.
-  - `--execute` mới ghi, theo khoá `(course_id, lesson_code)`. Chạy hai lần cùng thư mục thì không tạo dòng trùng.
-  - Bài mới luôn có `is_published = false`, `is_preview = false`. Script không bao giờ tự bật hai cờ này và không xoá bài không có trong thư mục (chỉ in cảnh báo).
-  - Mỗi lần `--execute` ghi một lô vào `import_batch_log` của G09-T36 khi đã có. Chưa có thì ghi log và báo trong PR.
-- **FR-048:** Admin bật hoặc tắt `is_published` và `is_preview` từng bài:
+- **FR-047:** Script `backend/scripts/import_course_lessons.py --course <code> --source <thư mục>` nạp `course_lessons` từ thư mục nội dung của khoá (định dạng ở plan mục 5.6). Ngoài script, theo sửa đổi `D-1937` (31/12/2026), admin nạp được bài học của khoá bằng tệp nén `.zip` trên trang Khoá học (`POST /admin/courses/{course_id}/lessons/import`):
+  - Mặc định chạy thử: in/trả số bài thêm, sửa, không đổi, kèm lỗi định dạng từng file (và danh sách bài đã xuất bản sẽ đổi cùng mã kế hoạch với đường tệp nén), và không ghi gì.
+  - `--execute` (script) hoặc gửi lại tệp kèm mã kế hoạch (trang web) mới ghi, theo khoá `(course_id, lesson_code)`. Chạy hai lần cùng thư mục thì không tạo dòng trùng. Trên trang web, đường ghi khoá dòng khoá học, tính lại mã kế hoạch (lệch → 409, trùng số bài → 409) trong một giao dịch.
+  - Bài mới luôn có `is_published = false`, `is_preview = false`. Nạp bài không bao giờ tự bật/đổi hai cờ này và không xoá bài không có trong thư mục (chỉ cảnh báo).
+  - Mỗi lần ghi ghi một dòng `governance_audit` (chỉ mã bài và số đếm, không có chữ bài) và ghi một lô vào `import_batch_log` của G09-T36 khi đã có; chưa có thì ghi log và báo trong PR.
+  - Nạp bài thật lên web thật vẫn cần anh Andy duyệt từng lô.
+- **FR-048:** Admin bật hoặc tắt `is_published` và `is_preview` từng bài, và theo sửa đổi `D-1936` (31/12/2026) có thêm xem trước bài, xuất bản nhiều bài một lần, bảng kiểm trước khi mở bán và chặn mở đăng ký khoá online chưa có bài xuất bản:
   - Route `PATCH /admin/course-lessons/{id}` với body `{is_published?, is_preview?}`, chỉ admin.
   - `is_preview = true` chỉ được khi bài `is_published`. Tắt `is_published` thì tự tắt `is_preview`.
-  - Thẻ "Chương trình" của `/admin/courses/[id]` (G09-T13) chỉ đọc danh sách bài và dùng route này.
-  - Mỗi lần đổi ghi một dòng `governance_audit` (mig 107, chỉ thêm) với `action = 'course_lesson_flags'`, `admin_id`, `detail` = id bài và giá trị cũ → mới.
+  - Xem trước bài (`GET /admin/course-lessons/{id}` và trang xem trước admin): hiện trọn bài kể cả bản nháp; nguồn `private_host` chỉ trả `available: false`, không trả đường dẫn.
+  - Xuất bản nhiều bài một lần (`POST /admin/courses/{course_id}/lessons/publish`, tối đa 200 bài, kèm hai cờ đang thấy): khoá dòng theo thứ tự id trong một giao dịch, ghi trọn hoặc không ghi, dùng lại quy tắc `is_published`/`is_preview` của PATCH.
+  - Bảng kiểm trước khi mở bán (`GET /admin/courses/{course_id}/sell-check`): chỉ đọc, hai mức (*chặn mở bán* khi chưa có bài xuất bản; *nên xem* cho bài thiếu nội dung, video `private_host`, bộ câu chưa mở được, khác tên cùng số chương, chưa có bài học thử, còn bài nháp).
+  - Chặn mở đăng ký: tạo hoặc sửa sản phẩm khoá học (`POST`/`PATCH /admin/course-products`) mà trạng thái sau ghi là `online` và `open` (mới chuyển sang trạng thái này hoặc đổi `course_id`) thì khoá phải có ít nhất một bài đã xuất bản; chưa có thì trả 409 `course_has_no_lessons`.
+  - Thẻ "Chương trình" của `/admin/courses/[id]` (G09-T13) đọc danh sách bài, xem trước, bảng kiểm, nạp tệp nén và dùng các route này.
+  - Mỗi bài thật sự đổi cờ ghi một dòng `governance_audit` (mig 107, chỉ thêm) với `action = 'course_lesson_flags'`, `admin_id`, `detail` = id bài và giá trị cũ → mới.
 - **FR-049:** Bài học thử công khai `/courses/[slug]/preview/[lessonCode]` (`preview_href`), theo tờ `BaiHocThu`, nằm trong khung công khai của G03:
   - Không cần tài khoản. Chỉ mở bài `is_preview = true` và `is_published = true` của sản phẩm công khai; mọi trường hợp khác trả HTTP 404.
   - API công khai `GET /api/courses/{slug}/preview/{lesson_code}` trả đúng một bài (cùng hình với FR-040, không có `prev`/`next`, không có `practice`).

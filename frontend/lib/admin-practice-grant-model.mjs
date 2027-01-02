@@ -218,9 +218,6 @@ export function extendErrorText(caught) {
     if (typeof caught.message === 'string' && caught.message.trim() && !/^HTTP \d+$/.test(caught.message)) {
       return caught.message;
     }
-    if (Array.isArray(detail) && typeof detail[0]?.msg === 'string' && detail[0].msg.trim()) {
-      return detail[0].msg;
-    }
   }
   return caught instanceof Error ? caught.message : String(caught || 'lỗi không xác định');
 }

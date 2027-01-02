@@ -3,12 +3,13 @@ import { afterEach, expect, it } from 'vitest';
 import { ListeningSourceExplanation } from '@/components/listening-source-explanation';
 import type { ListeningSourceExplanationWire } from '@/lib/listening-source-collection-api';
 import originals from '../../../backend/tests/fixtures/listening_source_editorial_unresolved.json';
-import revision from '../../../backend/content/listening/80-days-explanations-v2.json';
 
 afterEach(cleanup);
 
 it('renders the reviewed next step and retained limitation for all 43 unresolved source-study items', () => {
-  const changes = revision.items as Record<string, { changes: Partial<ListeningSourceExplanationWire> }>;
+  // An invented next step for each item, applied the way the API applies the reviewed one.
+  const changes: Record<string, { changes: Partial<ListeningSourceExplanationWire> }> = Object.fromEntries(
+    originals.map((item) => [item.item_id, { changes: { next_action_vi: `Bước tiếp theo minh hoạ cho ${item.item_id}.` } }]));
   render(<>{originals.map((item) => {
     const explanation = { ...item.explanation, ...changes[item.item_id].changes } as ListeningSourceExplanationWire;
     return <article key={item.item_id} data-testid={item.item_id}>

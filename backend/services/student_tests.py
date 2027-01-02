@@ -459,6 +459,35 @@ def _not_open_state(exam: Dict[str, Any], aud: Dict[str, Any], self_paced: bool,
             "closes_at": _iso(closes) if closes else None}
 
 
+def _voided_exam_ids(sb, user_id: str, exam_ids: List[str]) -> set[str]:
+    """Exam ids where this learner had a sitting voided by an admin.
+
+    ``list_my_sittings_context`` intentionally excludes ``void`` rows, so
+    without this check a cancelled attempt would fall into ``named_not_open``
+    and read as ``closed_missed`` ("bạn chưa thi"). Errors propagate so a
+    failed lookup never mislabels a cancelled sitting as missed. A seat the
+    system retired unused (``_retire_abandoned_sitting``) is not one of these:
+    that learner did miss the exam.
+    """
+    ids = list(dict.fromkeys(str(eid) for eid in exam_ids if eid))
+    out: set[str] = set()
+    for start in range(0, len(ids), 100):
+        chunk = ids[start:start + 100]
+        rows = (
+            sb.table("mock_exam_sittings")
+            .select("mock_exam_id, integrity")
+            .eq("user_id", str(user_id))
+            .eq("status", "void")
+            .in_("mock_exam_id", chunk)
+            .execute()
+            .data or []
+        )
+        for r in rows:
+            if r.get("mock_exam_id") and (r.get("integrity") or {}).get("voided_by") != "system":
+                out.add(str(r["mock_exam_id"]))
+    return out
+
+
 def build_assigned_exams(sb, user_id: str, *, open_only: bool = False) -> List[Dict[str, Any]]:
     """Before G09-T31: open exams the learner is really assigned to, plus the
     exams of their own submitted or released sittings. An exam with an audience
@@ -486,6 +515,8 @@ def build_assigned_exams(sb, user_id: str, *, open_only: bool = False) -> List[D
         done.setdefault(str(s.get("mock_exam_id")), s)
     sat = {str(s.get("mock_exam_id")) for s in sittings}
     waiting = [] if open_only else [e for e in ctx.get("named_not_open") or () if str(e["id"]) not in sat]
+    # Only silences closed_missed below: a cancelled sitting may be sat again.
+    voided = _voided_exam_ids(sb, user_id, [str(e["id"]) for e in waiting]) if waiting else set()
     exam_ids = sorted(
         {str(e["id"]) for e in open_rows}
         if open_only
@@ -582,7 +613,7 @@ def build_assigned_exams(sb, user_id: str, *, open_only: bool = False) -> List[D
         exam_id = str(e["id"])
         found = _not_open_state({**e, **(meta.get(exam_id) or {})}, audience_by_exam[exam_id],
                                 ms.is_retake(e), now)
-        if found is None:
+        if found is None or (found["state"] == "closed_missed" and exam_id in voided):
             continue
         skills = _open_skills(exam_id, e, True)
         announced[found["state"]].append({

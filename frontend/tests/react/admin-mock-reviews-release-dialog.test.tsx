@@ -68,6 +68,7 @@ describe('mock-reviews release dialog', () => {
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Trả kết quả' }));
     const dialog = await screen.findByRole('dialog');
+    await settle();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận công bố' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain(refusal);
 

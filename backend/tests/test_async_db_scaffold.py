@@ -204,6 +204,9 @@ def test_flag_twins_take_the_facade_only_from_auth_me():
                 callers.add(os.path.relpath(path, backend))
     assert callers == {
         os.path.join("routers", "auth.py"),
+        # 1098: hands in its own executor (shared async client with a 2 s
+        # deadline), never the facade, and does not read USE_ASYNC_DB.
+        os.path.join("services", "ai_budget.py"),
         os.path.join("services", "feature_flags.py"),
         os.path.join("services", "runtime_flags.py"),
     }

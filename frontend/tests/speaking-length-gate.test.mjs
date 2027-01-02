@@ -685,12 +685,16 @@ describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, a
     ['test_full in the exam room', { native: true, mode: 'test_full', examRoom: true }],
     ['test_part in the exam room', { native: true, mode: 'test_part', examRoom: true }],
   ]) {
-    test(`${label}: omits minimum hint and early-stop confirmation dialog`, async () => {
+    // Item 1318: a single-Part test counts down too; the question before an early stop stays in practice only.
+    const counts = opts.mode === 'test_part';
+    test(`${label}: ${counts ? 'counts down to the minimum' : 'omits the minimum hint'} and never asks before an early stop`, async () => {
       const h = createHarness(opts);
       try {
         await h.api.startSpeaking();
-        assert.ok(h.views.every(([s, p]) => s !== 'part2' || !p.speakMinHint));
         h.api.tick(40);
+        const hints = h.views.filter(([s, p]) => s === 'part2' && p.speakMinHint).map(([, p]) => p.speakMinHint);
+        if (counts) assert.equal(hints.at(-1), 'Nói ít nhất 1 phút 20 giây để được chấm. Còn 40 giây nữa là đủ.');
+        else assert.deepEqual(hints, []);
         h.api.stopEarly();
         assert.ok(h.views.every(([s, p]) => s !== 'part2' || !p.earlyStopDialogVisible));
         assert.equal(h.alerts.length, 0);

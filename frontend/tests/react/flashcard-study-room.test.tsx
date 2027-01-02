@@ -227,16 +227,11 @@ describe('flag on: personal stack', () => {
     }
     const down = () => new Response('{}', { status: 500 });
 
-    it('failed: "Chưa lưu được." with one retry button, on the card; the network coming back sends nothing; retry saves', async () => {
+    it('failed: "Chưa lưu được." with one retry button, on the card; retry saves', async () => {
       await rateOnce(down);
       await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
       expect(bar()).toBe('Chưa lưu được.');
       expect(retryButtons()).toHaveLength(1);
-
-      act(() => { window.dispatchEvent(new Event('offline')); });
-      await act(async () => { window.dispatchEvent(new Event('online')); });
-      expect(reviews).toHaveLength(1);
-      expect(bar()).toBe('Chưa lưu được.');
 
       let answer!: (response: Response) => void;
       reviewResponse = () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response;
@@ -359,6 +354,224 @@ describe('flag on: personal stack', () => {
     scope.status = 'signed-out'; scope.user = null;
     render(<FlashcardStudyPlayer />);
     await waitFor(() => expect(location.replace).toHaveBeenCalledWith(`/login?next=${encodeURIComponent('/vocabulary/flashcards/study?stack=auto%3Adue')}`));
+  });
+});
+
+// D-1446 / FLASHCARD-ROOM-RECONNECT-SEND-1 (0066 FR-014)
+describe('flag on: the network comes back', () => {
+  const NETWORK = 'Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.';
+  const SAVED = /Bài của bạn đã được lưu/;
+  const down = () => new Response('{}', { status: 500 });
+  const lost = () => { throw new TypeError('Failed to fetch'); };
+  const accepted = (id: string) => new Response(JSON.stringify(receipt(id)));
+  const offline = () => act(() => { window.dispatchEvent(new Event('offline')); });
+  const online = () => act(async () => { window.dispatchEvent(new Event('online')); });
+  const later = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  const strip = () => document.querySelector('[data-connection-banner]')?.textContent?.replace(/^Cảnh báo/, '') ?? '';
+  const turnAndRate = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
+    fireEvent.click(rate('Khó nhớ'));
+  };
+  /** The next review waits for the returned function to answer it. */
+  const hold = () => {
+    let answer!: (response: Response) => void;
+    reviewResponse = () => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response;
+    return (response: Response) => act(async () => { answer(response); });
+  };
+  const open = async () => { render(<FlashcardStudyPlayer />); await screen.findByText(/Thẻ 1 trên 2/); };
+
+  it('sends the unsaved rating once, with its own id, and goes to the next card', async () => {
+    await open();
+    offline();
+    expect(strip()).toBe('Mất kết nối mạng. Đánh giá sẽ được lưu khi có mạng, rồi bạn học tiếp.');
+    reviewResponse = lost;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    reviewResponse = accepted;
+    await online();
+    await screen.findByText(/Thẻ 2 trên 2/);
+    await later();
+    expect(reviews).toHaveLength(2);
+    expect(reviews[1]).toEqual(reviews[0]);
+    await waitFor(() => expect(strip()).toMatch(SAVED));
+  });
+
+  it('while a rating is on its way: waits for it, and sends nothing more when it is saved', async () => {
+    await open();
+    offline();
+    const answer = hold();
+    turnAndRate();
+    await waitFor(() => expect(reviews).toHaveLength(1));
+    await online();
+    await later();
+    expect(reviews).toHaveLength(1);
+    // Not said before the server has answered.
+    expect(strip()).not.toMatch(SAVED);
+    await answer(accepted(CARD_A));
+    await screen.findByText(/Thẻ 2 trên 2/);
+    await waitFor(() => expect(strip()).toMatch(SAVED));
+    // That event is used up: a failure on the next card is not sent again by itself.
+    reviewResponse = down;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    await later();
+    expect(reviews).toHaveLength(2);
+  });
+
+  it('while a rating is on its way: when that one fails it goes again exactly once', async () => {
+    await open();
+    offline();
+    const answer = hold();
+    turnAndRate();
+    await waitFor(() => expect(reviews).toHaveLength(1));
+    await online();
+    reviewResponse = down;
+    await answer(down());
+    await waitFor(() => expect(reviews).toHaveLength(2));
+    await screen.findByText(NETWORK);
+    await later();
+    expect(reviews).toHaveLength(2);
+    expect(reviews[1]).toEqual(reviews[0]);
+  });
+
+  it('a resend that fails stops there; the strip never says saved; the next reconnect or the button sends again', async () => {
+    await open();
+    offline();
+    reviewResponse = down;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    await online();
+    await later();
+    expect(reviews).toHaveLength(2);
+    expect(strip()).toBe('Đã có mạng lại nhưng chưa lưu được đánh giá. Bấm “Thử lưu lại” trên thẻ.');
+    expect(document.querySelector('[data-tone]')!.textContent).toBe('Chưa lưu được.');
+    offline();
+    expect(strip()).toMatch(/^Mất kết nối mạng\./);
+    await online();
+    await later();
+    expect(reviews).toHaveLength(3);
+    reviewResponse = accepted;
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
+    await screen.findByText(/Thẻ 2 trên 2/);
+    await waitFor(() => expect(strip()).toMatch(SAVED));
+    expect(new Set(reviews.map((review) => review.body.client_review_id)).size).toBe(1);
+  });
+
+  it('with nothing waiting it owes nothing: a later 500 is not sent again by itself', async () => {
+    await open();
+    offline();
+    await online();
+    reviewResponse = down;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    await later();
+    expect(reviews).toHaveLength(1);
+  });
+
+  it.each(['button first', 'network first'])('the button and the network in the same moment send one command (%s)', async (order) => {
+    await open();
+    reviewResponse = down;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    const answer = hold();
+    const steps = [
+      () => screen.getByRole('button', { name: 'Thử lưu lại' }).click(),
+      () => { window.dispatchEvent(new Event('online')); },
+    ];
+    await act(async () => { (order === 'button first' ? steps : steps.reverse()).forEach((step) => step()); });
+    await waitFor(() => expect(reviews).toHaveLength(2));
+    await answer(accepted(CARD_A));
+    await screen.findByText(/Thẻ 2 trên 2/);
+    await later();
+    expect(reviews).toHaveLength(2);
+  });
+
+  it('two number keys in the same moment send one rating', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
+    const answer = hold();
+    await act(async () => {
+      for (const key of ['1', '4']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+    await later();
+    expect(reviews.map((review) => review.body.rating)).toEqual(['again']);
+    await answer(accepted(CARD_A));
+  });
+
+  const answered = (status: number, detail: unknown) => () => new Response(JSON.stringify({ detail }), { status });
+  it.each([
+    ['gone', answered(404, 'x'), 'Từ này không còn trong sổ từ của bạn.'],
+    ['refused', answered(422, 'x'), 'Máy chủ không nhận đánh giá này.'],
+    ['quota', answered(429, { error: 'rate_limit_exceeded', exercise_type: 'FLASHCARD' }), /Bạn đã dùng hết lượt ôn hôm nay/],
+  ])('%s: never sent again by itself, and the strip does not say it was saved', async (_name, fail, copy) => {
+    await open();
+    offline();
+    reviewResponse = lost;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    reviewResponse = fail;
+    await online();
+    await screen.findByText(copy);
+    expect(reviews).toHaveLength(2);
+    await waitFor(() => expect(strip()).toBe('Đã kết nối lại.'));
+    offline();
+    await online();
+    await later();
+    expect(reviews).toHaveLength(2);
+    expect(strip()).not.toMatch(SAVED);
+  });
+
+  it('skipping the refused card does not turn the strip into "saved"', async () => {
+    await open();
+    offline();
+    reviewResponse = lost;
+    turnAndRate();
+    await screen.findByText(NETWORK);
+    reviewResponse = answered(422, 'x');
+    await online();
+    fireEvent.click(await screen.findByRole('button', { name: 'Bỏ qua thẻ này' }));
+    await screen.findByText(/Thẻ 1 trên 1/);
+    await waitFor(() => expect(strip()).toBe('Đã kết nối lại.'));
+    // The next strip starts over: this rating is saved, so it says so.
+    offline();
+    const answer = hold();
+    turnAndRate();
+    await waitFor(() => expect(reviews).toHaveLength(3));
+    await online();
+    await answer(accepted(CARD_B));
+    await waitFor(() => expect(strip()).toMatch(SAVED));
+  });
+
+  it('an expired session keeps its own way back: one send for one event', async () => {
+    await open();
+    reviewResponse = () => new Response('{}', { status: 401 });
+    turnAndRate();
+    await screen.findByText('Phiên đăng nhập đã hết hạn');
+    expect(reviews).toHaveLength(1);
+    await online();
+    await later();
+    expect(reviews).toHaveLength(2);
+    reviewResponse = accepted;
+    await online();
+    await screen.findByText(/Thẻ 2 trên 2/);
+    expect(reviews).toHaveLength(3);
+  });
+
+  it('a public set keeps the shared words', async () => {
+    openStack('wiki:environment');
+    await open();
+    offline();
+    expect(strip()).toBe('Mất kết nối mạng. Bạn vẫn có thể làm tiếp; bài sẽ được lưu khi có mạng.');
+  });
+
+  it('the summary keeps the shared words', async () => {
+    await open();
+    turnAndRate();
+    await screen.findByText(/Thẻ 2 trên 2/);
+    turnAndRate();
+    await screen.findByRole('heading', { name: /^Xong 2 thẻ/ });
+    offline();
+    expect(strip()).toBe('Mất kết nối mạng. Bạn vẫn có thể làm tiếp; bài sẽ được lưu khi có mạng.');
   });
 });
 
@@ -543,7 +756,8 @@ describe('flag off: the page as today', () => {
     reviewResponse = () => new Response(JSON.stringify({ detail: 'Từ này không còn trong sổ từ của bạn.' }), { status: 404 });
     render(<FlashcardStudyPlayer />);
     await screen.findAllByText('resilient');
-    fireEvent.keyDown(document.body, { key: '3' });
+    // The button, not the key: the key listener is attached after the card is drawn, so a key sent at once can be lost.
+    fireEvent.click(rate('Nhớ'));
     await screen.findByText(/Chưa lưu được đánh giá: Từ này không còn trong sổ từ của bạn\./);
     expect(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' })).toBeNull();
   });

@@ -386,8 +386,8 @@ export function buildPatchBody(form, exam, step, listeningSeconds = null) {
   return { ok: true, value: body };
 }
 
-/** Listening buffer and default length, as `_section_duration_seconds` in the service. */
-export const LISTENING_BUFFER_SECONDS = 120;
+/** Listening buffer and default length, as `_section_duration_seconds` in the service (10s inside DB's 120s cap). */
+export const LISTENING_BUFFER_SECONDS = 110;
 const LISTENING_DEFAULT_SECONDS = 30 * 60 + LISTENING_BUFFER_SECONDS;
 
 /**

@@ -611,7 +611,7 @@ def test_practice_class_assignment_keeps_capture_required(monkeypatch):
     assert listed["items"][0].get("user_best_score") is None
 
 
-def test_practice_library_separates_from_open_class_attempt_and_mock_sitting_restarts(monkeypatch):
+def test_practice_library_separates_from_open_class_attempt_and_never_closes_a_mock_attempt(monkeypatch):
     class_att = _attempt_row(status="in_progress", class_assignment_item_id=CLASS_ITEM_ID)
     mock_att = _attempt_row(status="in_progress", sitting_id=SITTING_ID)
     sitting = {"id": SITTING_ID, "mock_exam_id": EXAM_ID, "status": "in_progress", "sealed": True}
@@ -657,8 +657,9 @@ def test_practice_library_separates_from_open_class_attempt_and_mock_sitting_res
     assert rows_by_id[class_att["id"]]["status"] == "in_progress"
     assert rows_by_id[started["attempt_id"]].get("class_assignment_item_id") is None
 
-    # When mock_sitting_id is set on body, start_listening_test_attempt keeps the
-    # broader restart scope instead of narrowing to standalone-only.
+    # D-1245 (item 966): a practice start never closes the attempt of a mock exam, even
+    # when the body names the sitting. (The database answers mock_delivery or refuses
+    # such a request, so a real one is admitted before the start-over scope.)
     req_with_sitting = l_attempts._ListeningAttemptStartRequest(mock_sitting_id=SITTING_ID)
     started_with_sitting = asyncio.run(
         l_attempts.start_listening_test_attempt(
@@ -667,7 +668,7 @@ def test_practice_library_separates_from_open_class_attempt_and_mock_sitting_res
     )
     rows_by_id = {r["id"]: r for r in db.tables["listening_test_attempts"]}
     assert started_with_sitting["attempt_id"] != mock_att["id"]
-    assert rows_by_id[mock_att["id"]]["status"] == "abandoned"
+    assert rows_by_id[mock_att["id"]]["status"] == "in_progress"
 
 
 def test_reread_policy_failure_returns_200_withheld(monkeypatch):

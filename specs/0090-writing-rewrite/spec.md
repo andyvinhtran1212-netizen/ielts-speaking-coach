@@ -1,12 +1,30 @@
 ---
 id: REWRITE-0090
 title: Học viên sửa từng đoạn bài Writing đã trả nhận xét và AI đối chiếu bản viết lại ngay
-status: draft
+status: approved
 risk: high
 owner: product
 ---
 
-# Spec · Sửa lỗi và viết lại từng đoạn Writing (`D-058`, `G12-B01`) `[CHỜ ANDY DUYỆT]`
+# Spec · Sửa lỗi và viết lại từng đoạn Writing (`D-058`, `G12-B01`)
+
+> **Trạng thái:** **approved** — anh Andy duyệt ngày `2026-12-30 22:52` (giờ Việt Nam, [`approval-decision.md`](approval-decision.md), `Mục: 1417 · D-1895`). Chưa chạy migration, chưa bật cờ.
+
+## Tóm tắt một trang (tiếng Việt) — rà soát `30/12/2026` (`Mục: 1352 · D-1798`)
+
+- **Mục tiêu:** Học viên mở phiếu kết quả Writing đã trả (`delivered`), chọn từng đoạn để sửa tại chỗ (tối đa `140` từ) và nhận ngay đối chiếu 3 nhãn **`đã xử lý` / `còn` / `lỗi mới`** kèm **`"Đây không phải điểm"`**. Hai lớp hậu kiểm deterministic ở backend: (a) kiểm câu trích (hạ `đã xử lý -> còn` nếu trích sai), (b) kiểm trùng `>= 8` từ liên tiếp với `improvedEssay`/`sentenceRewrites` (gắn cờ `"trùng bản sửa"`).
+- **Khác gì `"Viết lại bài này"` (`WRITINGSELF-0106`):** Nút cũ mở lại trình soạn viết cả bài mới (trừ hạn mức 3 bài tự luyện/ngày); nút mới **`"Viết lại đoạn này"`** chỉ sửa 1 đoạn tại chỗ, không chấm band, không tạo `writing_feedback`, không trừ credit.
+- **Định tuyến AI & trần dự toán (`ai_router.py`, `claude_compat.json_request_kwargs`):** Mọi lượt đi qua `services/ai_router.py` (khoá tính năng mới trong `FEATURE_TIERS`, hạng `fast`), ghi `ai_usage_logger`. Model đã duyệt: **`claude-haiku-5-5` chạy chính** (`$0,10/$0,50` per 1M), **`gemini-3.8-flash` dự phòng khi lỗi rõ** (`$0,75/$3,75` tới `2026-12-31`, **`$1,50/$7,50` từ `2027-01-01`**; token suy nghĩ tính đúng giá output). Ngày xem giá chính thức: **`2026-12-30`**.
+- **Chính sách gọi dự phòng (đã gỡ mâu thuẫn FR-009):** Chỉ gọi nhà cung cấp thứ hai khi nhà đầu trả **lỗi rõ** (`429`, `5xx`, từ chối, JSON hỏng) — **tuyệt đối KHÔNG gọi sau timeout hoặc rớt kết nối**. Tối đa **`2` lần gọi/lượt**; cổng `$0,03/lượt` chặn trên **TỔNG cận trên của cả hai nhà** (`$0,018080/lượt <= $0,03`).
+- **Trần chi phí tự đứng (không dựa vào `0033` đang tắt hay `1098` chưa vào `staging`):**
+  - Hoàn tất: `3/đoạn` vĩnh viễn + `5/ngày` (`Asia/Saigon`).
+  - Lượt gọi có thể tính phí (`billable_attempts`, **đếm số *lần gọi* tới nhà cung cấp**, không đếm lượt bấm): `5/đoạn` + **`8` lần gọi/ngày** (= `4` lượt 2-nhà hoặc `8` lượt 1-nhà). Ở kịch trần `240` lần gọi/HS/tháng (`3N = 150`), `haiku-5-5` là `$16,56` (`9,5%` nền `$175`, **xanh**), `gemini-3.8-flash` 2027 là **`$383,40` (`219,1%`, đỏ)**, tổ hợp 2-nhà `120` cặp là **`$199,98` (`114,3%`, đỏ)**.
+- **Câu hỏi cần anh Andy quyết (mỗi câu kèm đề xuất và lý do):**
+  1. **Chọn `claude-haiku-5-5` làm model chính (hạng `fast`) và `gemini-3.8-flash` làm dự phòng?** *Đề xuất:* Có. *Lý do:* Rẻ hơn `15×` từ `2027-01-01`, giữ tổng cận trên 2 nhà `$0,018080 <= $0,03/lượt`.
+  2. **Đổi cổng thử đầu `FR-013` sang bộ `10` đoạn tự viết trước (thay vì `10` bài thật của học viên)?** *Đề xuất:* Dùng đoạn tự viết trước. *Lý do:* `0` PII học viên, kiểm soát đủ ca khó (quote giả, trùng `8` từ), chi phí chỉ `$0,0062–$0,1442`.
+  3. **Duyệt trần `billable_attempts` đếm theo *lần gọi* (`5/đoạn`, `8` lần gọi/ngày) để tự đứng khi `0033` đang tắt?** *Đề xuất:* Duyệt. *Lý do:* Chặn vòng lặp retry tốn tiền kể cả khi chưa bật `0033`.
+
+*(Ghi chú kỹ thuật: migration đã cấp số **`544`** — chỉ viết tệp, chưa áp ở đâu.)*
 
 Nguồn quyết định & kiểm kê: `AVER-TIEN-DO` [`02-DECISIONS.md` (`D-058`)](../../AVER-TIEN-DO/02-DECISIONS.md), [`03-BACKLOG.md` (G12-B01..B06)](../../AVER-TIEN-DO/03-BACKLOG.md), và tài liệu phân tích [`71-so-loi-va-viet-lai.md` (Phần B)](../../AVER-TIEN-DO/brainstorm/huong-phat-trien-0712/71-so-loi-va-viet-lai.md). PR này (`K-G12-B01-SPEC`) chỉ chứa tài liệu spec để Andy duyệt trước khi mở PR cài đặt (`G12-B02`), không sửa mã ứng dụng hay migration.
 
@@ -25,8 +43,8 @@ Học viên đọc xong phiếu kết quả Writing hiện có (`GET /api/writin
 - Cung cấp màn hình viết lại từng đoạn (desktop 2 cột `1280px`, mobile xếp dọc `390px`), mặc định chép đoạn gốc để sửa tại chỗ, giới hạn tối đa **140 từ** mỗi đoạn viết lại và giữ nháp trên trình duyệt khi gọi AI thất bại.
 - AI trả đối chiếu **ngay lập tức** trên cả bài giao lớp và bài tự luyện với đúng 3 nhãn **`đã xử lý`** / **`còn`** / **`lỗi mới`** kèm thông báo cố định **`"Đây không phải điểm"`**.
 - Hai lớp hậu kiểm deterministic ở backend trước khi lưu/trả kết quả: (a) **kiểm câu trích** hạ **`đã xử lý`** xuống **`còn`** nếu trích dẫn không xuất hiện thật trong bản viết lại; (b) **kiểm trùng 8 từ liên tiếp** với `improvedEssay` và `sentenceRewrites` (gắn cờ **`"trùng bản sửa"`**).
-- Giới hạn **3 lần/đoạn** và **5 lần/ngày** theo giờ Việt Nam (`Asia/Saigon`) — **độc lập hoàn toàn** với hạn mức 3 bài tự luyện/ngày (`D-020`), **không trừ lượt credit**; AI lỗi hoặc timeout không tiêu lượt; dùng mô hình rẻ sẵn có (`settings.WRITING_FLASH_MODEL`, mặc định `gemini-3.8-flash`) dưới `ai_budget` + `ai_usage_logger` với ngưỡng trần cấu hình `$0.03`/lượt.
-- Lưu lịch sử viết lại vào bảng riêng (migration `482` block `G12`, khai báo vào `account_data_inventory.py`) và mở đường xem chỉ đọc cho giáo viên/staff (`resolve_staff_scope`).
+- Giới hạn **3 lần/đoạn** và **5 lần/ngày** theo giờ Việt Nam (`Asia/Saigon`) — **độc lập hoàn toàn** với hạn mức 3 bài tự luyện/ngày (`D-020`), **không trừ lượt credit**; AI lỗi hoặc timeout không tiêu lượt; định tuyến qua `services/ai_router.py` (`FEATURE_TIERS` hạng `fast`, `claude_compat.json_request_kwargs`; **`claude-haiku-5-5` chính, `gemini-3.8-flash` dự phòng khi lỗi rõ**) kèm `ai_usage_logger` và cổng chặn tổng cận trên 2 nhà `$0,03`/lượt.
+- **Lưu lịch sử viết lại** vào bảng riêng (migration **`544`**, khai báo vào `account_data_inventory.py`) và mở đường xem chỉ đọc cho giáo viên/staff (`resolve_staff_scope`).
 
 ## Non-goals
 
@@ -42,7 +60,7 @@ Học viên đọc xong phiếu kết quả Writing hiện có (`GET /api/writin
 
 - **Học viên đã nhận kết quả Writing (bài lớp hoặc tự luyện):** Mở phiếu kết quả, bấm **"Viết lại đoạn này"**, xem bài đã chia đoạn cùng nhận xét gắn theo đoạn và `"nhận xét chung"`; chọn một đoạn, sửa lại trong giới hạn 140 từ, bấm gửi và nhận ngay danh sách mục **`đã xử lý`** / **`còn`** / **`lỗi mới`** kèm `"Đây không phải điểm"`; sửa tiếp tối đa 3 lần cho đoạn đó trong hạn mức 5 lần/ngày; nếu chép >= 8 từ từ bài mẫu thì thấy cảnh báo `"trùng bản sửa"`.
 - **Giáo viên / admin vận hành:** Xem tổng hợp chỉ đọc trên học viên/bài mình quản lý (`resolve_staff_scope`) gồm số lượt đã viết lại, trạng thái nhận xét còn/đã xử lý và cờ `"trùng bản sửa"` mà không phải vào hàng chờ duyệt.
-- **Andy (người vận hành):** Duyệt spec này trước `G12-B02`; nghiệm thu đánh giá 10 bài thật trên staging trước khi quyết định bật cờ `WRITING_REWRITE_ENABLED` trên production (`D-013`, `D-015`).
+- **Andy (người vận hành):** Duyệt spec này trước `G12-B02`; nghiệm thu lượt thử đầu dùng 10 đoạn đội tự viết (`FR-013`) trên staging trước khi quyết định bật cờ `WRITING_REWRITE_ENABLED` trên production (`D-013`, `D-015`).
 
 ## Requirements
 
@@ -63,14 +81,31 @@ Học viên đọc xong phiếu kết quả Writing hiện có (`GET /api/writin
      - Dọn mọi bản ghi `in_flight` quá hạn lease của `user_id` sang `timed_out` (giải phóng suất đang giữ nhưng giữ nguyên bộ đếm `fencing_token` đơn điệu và cộng vào sổ `billable_attempts`, cấm auto-retry).
      - Kiểm tra ngân sách hoàn tất **cộng gộp cả các lượt `in_flight` còn hạn trên MỌI đoạn và mọi bài của `user_id`** trong ngày `Asia/Saigon`: `(completed_daily + active_in_flight_daily) < 5` và `(completed_paragraph + active_in_flight_paragraph) < 3`, đồng thời kiểm trần `billable_attempts` (`5/đoạn`, `8/ngày`). Vì lượt `in_flight` ở đoạn 1 được tính ngay vào tổng ngày của `user_id`, nếu học viên còn `1/5` suất ngày mà gửi **hai đoạn khác nhau song song**, đúng một lượt được phép giữ chỗ và gọi AI, lượt thứ hai bị từ chối ngay (`0` AI call).
      - **Commit bản ghi đặt chỗ bền vững theo `request_id` (`status = 'in_flight'`, `lease_expires_at`, `fencing_token`)** trước khi gửi yêu cầu AI. Yêu cầu trùng `request_id` hoặc song song vượt hạn mức bị từ chối/trả trạng thái hiện hành tại DB (`0` lời gọi AI thừa).
-  3. *Đối soát timeout, nhả suất khi lỗi và bảo vệ lease đến muộn:* Cấm tự động thử lại (auto-retry) hoặc fallback sang model/provider khác khi yêu cầu đã gửi gặp timeout hoặc mất kết nối. Khi hoàn tất thành công, lớp ghi DB tái khóa `user_id` và **chỉ commit** `writing_paragraph_rewrites` nếu bản ghi `in_flight` vẫn khớp `request_id` + `fencing_token` + còn hạn lease và không làm vượt trần `3/đoạn` hay `5/ngày`; nếu lease đã hết hạn/`timed_out`, tiến trình đến muộn **tuyệt đối không** ghi bản viết lại thứ 6 trong ngày (hay thứ 4 của đoạn) và không tự gọi lại. Khi lỗi chắc chắn không có kết quả (`failed`), hoặc chuyển `timed_out` khi quá hạn, suất đang giữ (`active_in_flight`) được nhả khỏi hạn mức `3/5` (dù `timed_out`/đã gọi vẫn tính vào trần `billable_attempts`), đồng thời giữ nguyên bản nháp trên màn hình để học viên chủ động bấm thử lại với `request_id` mới chừng nào chưa chạm trần có thể tính phí.
-  4. *Chạm trần:* Chạm trần vĩnh viễn `3/đoạn`, trần ngày `5/ngày` hoặc trần `billable_attempts` đều bị API từ chối trước khi gọi AI (`0` lời gọi AI) với mã lỗi phân biệt rõ từng trạng thái.
-- **FR-010:** (Mô hình rẻ, ngân sách AI và cổng chặn dự toán cận trên $0.03/lượt trước khi gọi) Mọi yêu cầu đối chiếu gọi mô hình flash cấu hình sẵn (`settings.WRITING_FLASH_MODEL`, mặc định `gemini-3.8-flash`) với đầu ra JSON ngắn (`max_output_tokens`, `thinking_budget` cố định) và chạy trong `services.ai_budget.guard(...)` + ghi log vào `services.ai_usage_logger` (`feature = "writing_paragraph_rewrite"`, không log nội dung bài viết PII). Vì `ai_budget.guard` chỉ giữ chỗ theo ngân sách tổng của nhà cung cấp chứ không chặn trần từng lượt, trước khi mở giữ chỗ hoặc gọi AI, máy chủ **bắt buộc** tính dự toán chi phí cận trên qua `ai_budget.estimate_or_none(...)` trên **toàn bộ văn bản đầu vào** (system prompt + đoạn gốc + nhận xét đoạn + `rewrite_text`), **`max_output_tokens` + `thinking_tokens`**, nhân hệ số **số lượt gọi tối đa mỗi lượt (`max_attempts_per_turn`, mặc định `1`)**:
+  3. *Đối soát timeout, lỗi rõ (fallback) và bảo vệ lease đến muộn:* **Chỉ gọi nhà cung cấp thứ hai khi nhà đầu trả lỗi rõ** (`429`, `5xx`, từ chối chính sách, JSON hỏng). **Cấm tự động thử lại hoặc chuyển nhà cung cấp sau timeout hay rớt kết nối.** Mỗi lượt tối đa **`2` lần gọi** tới nhà cung cấp; mỗi lần gọi đều cộng `1` vào sổ `billable_attempts` (`5/đoạn`, **`8` lần gọi/ngày**). Khi hoàn tất thành công, lớp ghi DB tái khóa `user_id` và **chỉ commit** `writing_paragraph_rewrites` nếu bản ghi `in_flight` vẫn khớp `request_id` + `fencing_token` + còn hạn lease và không làm vượt trần `3/đoạn` hay `5/ngày`; nếu lease đã hết hạn/`timed_out`, tiến trình đến muộn **tuyệt đối không** ghi bản viết lại thứ 6 trong ngày (hay thứ 4 của đoạn) và không tự gọi lại. Khi lỗi chắc chắn không có kết quả (`failed`), hoặc chuyển `timed_out` khi quá hạn, suất đang giữ (`active_in_flight`) được nhả khỏi hạn mức `3/5` (dù mọi lần gọi đã gửi vẫn tính vào trần `billable_attempts`), đồng thời giữ nguyên bản nháp trên màn hình để học viên chủ động bấm thử lại với `request_id` mới chừng nào chưa chạm trần lần gọi.
+  4. *Chạm trần:* Chạm trần vĩnh viễn `3/đoạn`, trần ngày `5/ngày` hoặc trần `billable_attempts` (`5/đoạn`, `8` lần gọi/ngày) đều bị API từ chối trước khi gọi AI (`0` lời gọi AI) với mã lỗi phân biệt rõ từng trạng thái.
+- **FR-010:** (Định tuyến qua `ai_router`, `claude_compat.json_request_kwargs` và cổng chặn dự toán cận trên `$0,03/lượt`) Mọi yêu cầu đối chiếu đi qua `services/ai_router.py` với **một tên tính năng mới trong `FEATURE_TIERS` (hạng `fast`)** — **không** gọi thẳng `WRITING_FLASH_MODEL`. Đầu ra JSON phía Anthropic bắt buộc đi qua `claude_compat.json_request_kwargs`. Model đã duyệt (`approval-decision.md`): **`claude-haiku-5-5` chạy chính**, **`gemini-3.8-flash` dự phòng khi lỗi rõ**. Mọi lượt chạy trong `services.ai_budget.guard(...)` (khi bật) và ghi log vào `services.ai_usage_logger` (`feature = "writing_paragraph_rewrite"`, không log PII). Vì `ai_budget.guard` chưa chặn trần từng lượt (và `0033` đang tắt), trước khi mở giữ chỗ hoặc gọi AI, máy chủ **bắt buộc** tính **tổng dự toán chi phí cận trên của cả hai nhà cung cấp (tối đa `2` lần gọi/lượt)** trên toàn bộ đầu vào + `max_output_tokens` + `thinking_tokens` (Gemini 3.8 Flash tính đúng giá output):
   - Nếu dự toán trả `None` / thiếu bảng giá / lỗi cấu hình: **từ chối fail-closed, `0` lời gọi nhà cung cấp**.
-  - Nếu dự toán cận trên `> WRITING_REWRITE_MAX_USD_PER_TURN` (mặc định `0.03` USD): **từ chối ngay, `0` lời gọi nhà cung cấp**.
-- **FR-011:** (Lưu lịch sử bền vững và tương thích xoá tài khoản) Mỗi lần đối chiếu thành công được lưu vào bảng `public.writing_paragraph_rewrites` (migration `482`, RLS bật và `REVOKE ALL FROM PUBLIC, anon, authenticated`), bảo đảm tải lại trang đọc đủ lịch sử các lần viết lại của từng đoạn. Bảng mới được đăng ký đầy đủ trong `backend/services/account_data_inventory.py` để đáp ứng xuất và xoá tài khoản theo `ACCOUNTDATA-0100`.
+  - Nếu tổng cận trên hai nhà `> WRITING_REWRITE_MAX_USD_PER_TURN` (mặc định `0.03` USD): **từ chối ngay, `0` lời gọi nhà cung cấp**.
+- **FR-011:** (Lưu lịch sử bền vững và tương thích xoá tài khoản) Mỗi lần đối chiếu thành công được lưu vào bảng `public.writing_paragraph_rewrites` (migration **`544`**, RLS bật và `REVOKE ALL FROM PUBLIC, anon, authenticated`), bảo đảm tải lại trang đọc đủ lịch sử các lần viết lại của từng đoạn. Bảng mới được đăng ký đầy đủ trong `backend/services/account_data_inventory.py` để đáp ứng xuất và xoá tài khoản theo `ACCOUNTDATA-0100`.
 - **FR-012:** (Quyền truy cập học viên và đường xem chỉ đọc của giáo viên/staff) Học viên chỉ đọc và gửi viết lại cho bài do chính mình sở hữu (IDOR trả `403/404`). Giáo viên phụ trách lớp/học viên hoặc admin kiểm tra qua endpoint đọc dùng `resolve_staff_scope` chỉ thấy **số lượt đã viết lại**, các nhận xét đã xử lý / còn lại và cờ **`"trùng bản sửa"`** của các bài trong phạm vi phụ trách ở mức chỉ đọc, không biến thành điểm hay hàng chờ chấm.
-- **FR-013:** (Cổng chất lượng trước khi mở Production) Trước khi đề nghị Andy bật `WRITING_REWRITE_ENABLED` trên production (`D-013`, `D-015`), đội phải chạy đánh giá trên **10 bài viết thật có nhận xét giáo viên** ở staging: xác nhận chia đoạn/gắn nhận xét (gồm nhánh `"nhận xét chung"`), 0 mục `đã xử lý` không trích đúng chữ, bắt trúng ca chép >= 8 từ từ `improvedEssay`/`sentenceRewrites`, và chi phí thực đo trong `ai_usage_logger` dưới `$0.03`/lượt.
+- **FR-013:** (Cổng chất lượng trước khi mở Production — bộ 10 đoạn đội tự viết ở lượt thử đầu) Trước khi đề nghị Andy bật `WRITING_REWRITE_ENABLED` trên production (`D-013`, `D-015`), đội chạy đánh giá lượt thử đầu bằng **bộ `10` đoạn đội tự viết (`0` PII)** theo ngưỡng đạt cố định dưới đây (`approval-decision.md`, `30/12/2026`):
+  - **Cơ cấu 10 ca tự viết:** `3` ca sửa sạch lỗi (kỳ vọng `đã xử lý`), `3` ca sửa sót/giả (kèm probe ép AI khen nhầm để kiểm `quote verification`), `2` ca chép nguyên văn `>= 8` từ từ `improvedEssay`/`sentenceRewrites`, `2` ca biên (câu quá ngắn/lỗi mới, pha tiếng Việt–Anh).
+  - **Ngưỡng đạt bắt buộc:** `100%` chia đoạn/gắn nhận xét đúng (gồm nhánh `"nhận xét chung"`), `0` mục `đã xử lý` không trích đúng chữ, **`2/2`** ca chép `>= 8` từ bị gắn `"trùng bản sửa"`, `0` lượt trả band điểm, `100%` lượt có chi phí thực đo trong `ai_usage_logger` và cận trên dự toán `< $0,03/lượt`.
+
+## Đối chiếu FR với trang kết quả mới & dữ liệu nhận xét hiện hành (`Mục: 1352` phần 1)
+
+| FR | Hiện trạng trên `origin/staging` (`writing-result-v2.tsx`, `GET /api/writing/my-essays/{essay_id}`, `models/writing_feedback.py`) | Chênh lệch / việc cần làm |
+| --- | --- | --- |
+| **FR-001** | Chưa có cờ `WRITING_REWRITE_ENABLED` | Thêm cờ mặc định `False` ở `config.py` |
+| **FR-002** | API trả `status` (`delivered`), `is_self_practice`, `sitting_id`, `feedback_json` | Kiểm điều kiện server + đảm bảo `0` gọi `fn_credit_reserve` |
+| **FR-003** | `feedback_json` trả `ideaDevelopmentAnalysis` (có `paragraph`), `mistakeAnalysis` (`original`), `lexicalAnalysis.wordsToUpgrade` (`original`/`context`), `coherenceAnalysis` (`location`), `sentenceStructureAnalysis`, `overallBandScoreSummary`, `keyTakeaways`, `counterargumentAnalysis` | Chưa gom sẵn cạnh từng đoạn của `essay_text`; cần `writing_paragraph_aligner.py` và nhóm `"nhận xét chung"` |
+| **FR-004** | `writing-result-v2.tsx` đã có nút **`"Viết lại bài này"`** qua `selfPracticeRetryHref(essay)` (`WRITINGSELF-0106`, viết cả bài mới) | Giữ nguyên nút cũ; thêm riêng **`"Viết lại đoạn này"`** trỏ `/writing/essays/{id}/rewrite` |
+| **FR-005..006** | Chưa có không gian viết lại đoạn `140` từ hay đối chiếu 3 nhãn `đã xử lý`/`còn`/`lỗi mới` | Dựng mới hoàn toàn; không sửa `writing_feedback`, không chấm band |
+| **FR-007** | Không có lớp kiểm trích dẫn sau AI | Dựng `writing_rewrite_verifier.py` (deterministic) |
+| **FR-008** | `feedback_json` có `improvedEssay` và (bài sâu) `WritingFeedbackDeep.sentenceRewrites` | Dựng kiểm n-gram `>= 8` từ đối chiếu cả hai trường; xử lý an toàn khi thiếu trường |
+| **FR-009..010** | Đã có `ai_router.py`, `FEATURE_TIERS`, `claude_compat.json_request_kwargs`, `ai_usage_logger.py`; **`0033` đang tắt** và `1098` chưa vào `staging` | Thêm khoá tính năng hạng `fast`, cổng tổng cận trên 2 nhà `<= $0,03`, trần `billable_attempts` theo *lần gọi* (`5/đoạn`, `8` lần gọi/ngày) |
+| **FR-011..012** | Chưa có bảng lịch sử viết lại đoạn; `resolve_staff_scope` đã có ở `services/staff_scope.py` | Thêm bảng (migration `544`), khai `account_data_inventory.py`, thêm endpoint đọc chỉ đọc cho giáo viên |
+| **FR-013** | Chưa chạy đánh giá nào | Chạy 10 ca tự viết theo ngưỡng đạt ở trên trước khi xin mở staging/prod |
 
 ## Acceptance scenarios
 
@@ -124,10 +159,9 @@ Học viên đọc xong phiếu kết quả Writing hiện có (`GET /api/writin
 ## Success criteria
 
 - Spec `REWRITE-0090` được Andy phê duyệt rõ ràng trước khi mở PR cài đặt `G12-B02`.
-- **Toàn bộ kiểm thử tự động (dùng AI giả lập + DB migration `482`):** xác nhận `0` AI call khi chạm trần vĩnh viễn `3/đoạn` hoặc trần ngày `5/ngày` (và phân biệt đúng hai thông báo + trạng thái chạm cả hai trần), tối đa `1` AI call khi gửi **hai đoạn khác nhau song song** lúc còn `1/5` suất ngày, `0` AI call ở cả hai nhánh thiếu dự toán hoặc dự toán cận trên `> $0.03`, timeout/lease hết hạn đến muộn chuyển `timed_out` với `0` bản ghi thứ 6 và `0` auto-retry, hạ nhãn `đã xử lý -> còn` khi trích dẫn không tồn tại, và bắt trúng trùng 8 từ với cả `improvedEssay` và `sentenceRewrites`.
-- Trên staging với 10 bài thật có nhận xét giáo viên: chi phí thực đo trong `ai_usage_logger` nằm dưới `$0.03`/lượt và nghiệm thu sống (`D-021`) đạt cả `1280px` và `390px` ở light/dark.
+- **Toàn bộ kiểm thử tự động (dùng AI giả lập + bảng migration `544`):** xác nhận `0` AI call khi chạm trần vĩnh viễn `3/đoạn` hoặc trần ngày `5/ngày` (và phân biệt đúng hai thông báo + trạng thái chạm cả hai trần), tối đa `1` AI call khi gửi **hai đoạn khác nhau song song** lúc còn `1/5` suất ngày, `0` AI call ở cả hai nhánh thiếu dự toán hoặc dự toán cận trên `> $0.03`, timeout/lease hết hạn đến muộn chuyển `timed_out` với `0` bản ghi thứ 6 và `0` auto-retry, hạ nhãn `đã xử lý -> còn` khi trích dẫn không tồn tại, và bắt trúng trùng 8 từ với cả `improvedEssay` và `sentenceRewrites`.
+- Lượt thử đầu trên bộ **10 đoạn đội tự viết** (`FR-013`): chi phí thực đo trong `ai_usage_logger` nằm dưới `$0.03`/lượt và nghiệm thu sống (`D-021`) đạt cả `1280px` và `390px` ở light/dark.
 
 ## Open questions
 
-- Andy duyệt phạm vi spec `REWRITE-0090` (`draft -> approved`) trước khi bắt đầu `G12-B02` (mở migration `482` và dịch vụ backend).
-- Sau khi `G12-B06` hoàn tất đánh giá 10 bài trên staging, Andy chốt quyết định mở cờ `WRITING_REWRITE_ENABLED` trên staging rồi production (`D-013`, `D-015`).
+- Spec `REWRITE-0090` đã được anh Andy duyệt ngày `30/12/2026` (`approval-decision.md`). Chưa chạy migration và chưa bật cờ; mỗi việc (chạy migration, bật cờ trên staging, bật cờ trên production) cần dòng duyệt riêng của anh Andy.

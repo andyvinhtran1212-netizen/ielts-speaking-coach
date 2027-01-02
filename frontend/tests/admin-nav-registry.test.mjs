@@ -134,10 +134,14 @@ describe('admin navigation registry', () => {
     assert.ok(grading.items.every((i) => !/Thi thử/.test(i.label)));
   });
 
-  it('lists the four hidden import routes (FR-013)', () => {
+  it('lists the six hidden import routes (FR-013)', () => {
     assert.deepEqual([...HIDDEN_IMPORT_ROUTES].sort(), [
-      '/admin/listening/import-drills', '/admin/listening/import-fulltest', '/admin/vocab/content', '/admin/vocab/quiz']);
+      '/admin/listening/import-drills', '/admin/listening/import-fulltest',
+      '/admin/reading/import', '/admin/vocab/content', '/admin/vocab/quiz',
+      '/admin/writing/tips/import']);
     assert.equal(isHiddenImportRoute('/admin/vocab/quiz/'), true);
+    assert.equal(isHiddenImportRoute('/admin/reading/import/'), true);
+    assert.equal(isHiddenImportRoute('/admin/writing/tips/import/'), true);
     assert.equal(isHiddenImportRoute('/admin/vocab'), false);
   });
 

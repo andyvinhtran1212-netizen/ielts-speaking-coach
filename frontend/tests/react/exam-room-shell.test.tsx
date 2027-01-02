@@ -276,7 +276,7 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     const submit = () => screen.getByRole('button', { name: label }) as HTMLButtonElement;
     const shows = ([line, reason]: readonly [string, string]) => {
       expect(screen.getByText(line)).toBeTruthy();
-      expect(submit().disabled).toBe(true);
+      expect(submit().disabled || submit().getAttribute('aria-disabled') === 'true').toBe(true);
       expect(document.getElementById(submit().getAttribute('aria-describedby')!)!.textContent).toBe(reason);
     };
     shows(words[0]);
@@ -290,6 +290,7 @@ describe('top bar (FR-002, FR-013, FR-018)', () => {
     press('ack');
     expect(screen.getByText(savedLine)).toBeTruthy();
     expect(submit().disabled).toBe(false);
+    expect(submit().getAttribute('aria-disabled')).toBeNull();
     expect(submit().getAttribute('aria-describedby')).toBeNull();
   });
 
@@ -402,6 +403,19 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     act(() => { window.dispatchEvent(new Event('online')); });
     expect(screen.getByText(/Connection lost/)).toBeTruthy();
     expect(track).toHaveBeenCalledWith('exam_room_offline', expect.objectContaining({ duration_s: expect.any(Number) }));
+    rerender(<ExamRoomShell {...props} saveStatus={{ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) }} />);
+    expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
+  });
+
+  it('a save still on its way when the network returns is not called saved until it has landed', async () => {
+    const props = base();
+    const { rerender } = render(<ExamRoomShell {...props} saveStatus={{ state: 'saving' }} />);
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(screen.queryByText('Back online. Your work has been saved.')).toBeNull();
+    expect(screen.getByText(/Connection lost/)).toBeTruthy();
+    rerender(<ExamRoomShell {...props} saveStatus={{ state: 'failed', unsaved: 1 }} />);
+    expect(screen.queryByText('Back online. Your work has been saved.')).toBeNull();
     rerender(<ExamRoomShell {...props} saveStatus={{ state: 'saved', lastSavedAt: new Date(2026, 10, 23, 10, 50) }} />);
     expect(await screen.findByText('Back online. Your work has been saved.')).toBeTruthy();
   });
@@ -554,7 +568,11 @@ describe('submit (FR-010, FR-014, FR-034)', () => {
     await screen.findByRole('alertdialog');
     rerender(<ExamRoomShell {...props} saveStatus={{ state: 'saving', lastSavedAt: new Date(2026, 10, 23, 10, 42) }} />);
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect((screen.getByRole('button', { name: 'Submit test' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Submit test' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
+    rerender(<ExamRoomShell {...props} />);
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 

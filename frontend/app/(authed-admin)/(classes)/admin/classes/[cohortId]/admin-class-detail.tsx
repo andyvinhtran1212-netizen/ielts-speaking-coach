@@ -21,6 +21,7 @@ import {
 } from '@/lib/admin-student-search.mjs';
 import {
   buildUnsubmittedReminder,
+  changedLessonBody,
   formatLateJoinerAssignBanner,
   isProgressHomeworkComplete,
   latestSkillActivity,
@@ -37,6 +38,7 @@ import {
   unsubmittedHomeworkCount,
   validateLessonDraft,
 } from '@/lib/admin-class-detail-model.mjs';
+import { changedCohortBody, cohortDraft as buildCohortDraft } from '@/lib/admin-classes-model.mjs';
 import { normalizeStudentWork } from '@/lib/admin-class-student-work-model.mjs';
 
 import type {
@@ -61,12 +63,22 @@ import type { SubmissionAssignment, SubmissionStudent } from './admin-class-subm
 import type { StudentWorkSubject } from './admin-class-student-work-types';
 
 type CohortDraft = {
+  id: string | null;
   name: string;
   codePrefix: string;
   description: string;
   courseId: string;
   error: string;
+  baseline?: {
+    name: string;
+    course_id: string | null;
+    code_prefix: string | null;
+    description: string | null;
+  } | null;
 };
+
+const CONFLICT_COPY = 'Nội dung này vừa được sửa ở nơi khác. Chép phần bạn đang viết rồi mở lại để xem bản mới.';
+const statusOf = (caught: unknown) => typeof caught === 'object' && caught !== null && 'status' in caught ? Number((caught as { status?: unknown }).status) : 0;
 
 type ConfirmState =
   | { kind: 'remove-member'; member: Member }
@@ -153,6 +165,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const [lessonsLoading, setLessonsLoading] = useState(false);
   const [lessonsError, setLessonsError] = useState<string | null>(null);
   const [lessonEditor, setLessonEditor] = useState<LessonDraft | null>(null);
+  const [lessonConflict409, setLessonConflict409] = useState(false);
   const [progress, setProgress] = useState<ProgressPayload | null>(null);
   const [progressLoading, setProgressLoading] = useState(false);
   const [progressError, setProgressError] = useState<string | null>(null);
@@ -528,28 +541,24 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
 
   const openCohortEditor = () => {
     if (!roster) return;
-    setCohortDraft({
-      name: roster.cohort.name,
-      codePrefix: roster.cohort.code_prefix || '',
-      description: roster.cohort.description || '',
-      courseId: roster.cohort.course_id || '',
-      error: '',
-    });
+    setCohortDraft(buildCohortDraft(roster.cohort) as CohortDraft);
   };
 
   const saveCohort = async (event: FormEvent) => {
     event.preventDefault();
     if (!cohortDraft || busy) return;
-    const name = cohortDraft.name.trim();
-    if (!name) { setCohortDraft({ ...cohortDraft, error: 'Nhập tên lớp để tiếp tục.' }); return; }
+    const validation = changedCohortBody(cohortDraft) as { ok: boolean; error?: string; body?: Record<string, unknown>; changed?: boolean };
+    if (!validation.ok || !validation.body) {
+      setCohortDraft({ ...cohortDraft, error: validation.error || 'Dữ liệu lớp không hợp lệ.' });
+      return;
+    }
+    if (validation.changed === false) {
+      setCohortDraft(null);
+      return;
+    }
     setBusy(true);
     try {
-      await window.api.patch(`/admin/cohorts/${encodeURIComponent(cohortId)}`, {
-        name,
-        code_prefix: cohortDraft.codePrefix.trim() || null,
-        description: cohortDraft.description.trim() || null,
-        course_id: cohortDraft.courseId || null,
-      });
+      await window.api.patch(`/admin/cohorts/${encodeURIComponent(cohortId)}`, validation.body);
       const canonical = await loadOverview(true);
       setCohortDraft(null);
       setBanner(canonical
@@ -646,27 +655,72 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
     finally { setBusy(false); }
   };
 
+  const closeLessonEditor = () => {
+    if (busy) return;
+    setLessonEditor(null);
+    setLessonConflict409(false);
+  };
+
+  const reloadLatestLesson = async () => {
+    if (!lessonEditor?.id || busy) return;
+    const targetId = lessonEditor.id;
+    setBusy(true);
+    try {
+      const data = await window.api.get<unknown>(`/admin/cohorts/${encodeURIComponent(cohortId)}/lessons`);
+      const normalized = normalizeLessonsPayload(data) as Lesson[];
+      setLessons(normalized);
+      const fresh = normalized.find((item) => item.id === targetId);
+      if (!fresh) {
+        setLessonEditor({ ...lessonEditor, error: 'Buổi học này không còn tồn tại trong lớp.' });
+        setLessonConflict409(false);
+        return;
+      }
+      setLessonEditor(lessonDraft(fresh) as LessonDraft);
+      setLessonConflict409(false);
+    } catch (caught) {
+      setLessonEditor({ ...lessonEditor, error: messageOf(caught) });
+    } finally { setBusy(false); }
+  };
+
   const saveLesson = async (event: FormEvent) => {
     event.preventDefault();
     if (!lessonEditor || busy) return;
-    const validation = validateLessonDraft(lessonEditor) as { ok: boolean; error?: string; body?: Record<string, unknown> };
+    const validation = (lessonEditor.id ? changedLessonBody(lessonEditor) : validateLessonDraft(lessonEditor)) as { ok: boolean; error?: string; body?: Record<string, unknown>; changed?: boolean };
     if (!validation.ok || !validation.body) {
       setLessonEditor({ ...lessonEditor, error: validation.error || 'Dữ liệu buổi học không hợp lệ.' });
       return;
     }
+    if (lessonEditor.id && validation.changed === false) {
+      setLessonEditor(null);
+      setLessonConflict409(false);
+      return;
+    }
+    const payload: Record<string, unknown> = { ...validation.body };
+    if (lessonEditor.id && lessonEditor.baseline) {
+      if ('body_md' in payload) payload.expected_body_md = lessonEditor.baseline.body_md;
+      if ('attachments' in payload) payload.expected_attachments = lessonEditor.baseline.attachments;
+    }
     setBusy(true);
     try {
       const base = `/admin/cohorts/${encodeURIComponent(cohortId)}/lessons`;
-      if (lessonEditor.id) await window.api.patch(`${base}/${encodeURIComponent(lessonEditor.id)}`, validation.body);
-      else await window.api.post(base, validation.body);
+      if (lessonEditor.id) await window.api.patch(`${base}/${encodeURIComponent(lessonEditor.id)}`, payload);
+      else await window.api.post(base, payload);
       const canonical = await loadLessons(true);
       const wasEdit = Boolean(lessonEditor.id);
       setLessonEditor(null);
+      setLessonConflict409(false);
       setBanner(canonical
         ? { kind: 'success', text: wasEdit ? 'Đã lưu buổi học.' : 'Đã thêm buổi học.' }
         : { kind: 'error', text: 'Đã lưu buổi học nhưng chưa đọc lại được dòng thời gian chuẩn.' });
-    } catch (caught) { setLessonEditor({ ...lessonEditor, error: messageOf(caught) }); }
-    finally { setBusy(false); }
+    } catch (caught) {
+      if (lessonEditor.id && statusOf(caught) === 409) {
+        setLessonConflict409(true);
+        setLessonEditor({ ...lessonEditor, error: CONFLICT_COPY });
+      } else {
+        setLessonConflict409(false);
+        setLessonEditor({ ...lessonEditor, error: messageOf(caught) });
+      }
+    } finally { setBusy(false); }
   };
 
   const deleteLesson = async (lesson: Lesson) => {
@@ -891,7 +945,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
           {lessonsLoading && !lessons ? <EmptyState title="Đang tải buổi học…" text="Đang đọc dòng thời gian nội dung chuẩn." /> : lessons && !lessons.length ? <EmptyState title="Chưa có buổi học" text="Thêm buổi đầu tiên và lưu nháp trước khi đăng cho học viên." /> : lessons ? <div className="acx-lessons">
             {lessons.map((lesson) => <article className="acx-lesson" key={lesson.id}>
               <div className="acx-lesson-marker"><span>{lesson.lesson_no != null ? `Buổi ${lesson.lesson_no}` : 'Chưa số'}</span><i /></div>
-              <div className="acx-lesson-card"><div className="acx-lesson-head"><div><div className="acx-lesson-title"><h3>{lesson.title}</h3><span className={`adm-status-pill ${lesson.is_published ? 'is-active' : 'is-archived'}`}>{lesson.is_published ? 'Đã đăng' : 'Bản nháp'}</span></div><p>{formatDate(lesson.lesson_date)}</p></div><div><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setLessonEditor(lessonDraft(lesson) as LessonDraft)} disabled={busy}>Sửa</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete-lesson', lesson })} disabled={busy}>Xóa</button></div></div>
+              <div className="acx-lesson-card"><div className="acx-lesson-head"><div><div className="acx-lesson-title"><h3>{lesson.title}</h3><span className={`adm-status-pill ${lesson.is_published ? 'is-active' : 'is-archived'}`}>{lesson.is_published ? 'Đã đăng' : 'Bản nháp'}</span></div><p>{formatDate(lesson.lesson_date)}</p></div><div><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { setLessonConflict409(false); setLessonEditor(lessonDraft(lesson) as LessonDraft); }} disabled={busy}>Sửa</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete-lesson', lesson })} disabled={busy}>Xóa</button></div></div>
                 {lesson.body_md && <p className="acx-lesson-body">{lesson.body_md}</p>}
                 {lesson.attachments.length > 0 && <div className="acx-files">{lesson.attachments.map((file, index) => file.is_safe ? <a key={`${file.url}-${index}`} href={file.url} target="_blank" rel="noopener noreferrer">{file.label}</a> : <span className="acx-file-legacy" key={`${file.url}-${index}`}>{file.label || 'Tài liệu chưa đặt tên'} · liên kết cũ không mở được</span>)}</div>}
               </div>
@@ -969,14 +1023,14 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
         </form>
       </Dialog>
 
-      <Dialog open={Boolean(lessonEditor)} title={lessonEditor?.id ? 'Sửa buổi học' : 'Thêm buổi học'} description="Tiêu đề là bắt buộc. Tắt trạng thái đăng để giữ nội dung ở bản nháp." busy={busy} onClose={() => setLessonEditor(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setLessonEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="acx-lesson-form" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu buổi học'}</button></>}>
+      <Dialog open={Boolean(lessonEditor)} title={lessonEditor?.id ? 'Sửa buổi học' : 'Thêm buổi học'} description="Tiêu đề là bắt buộc. Tắt trạng thái đăng để giữ nội dung ở bản nháp." busy={busy} onClose={closeLessonEditor} actions={<><button className="adm-btn-secondary" type="button" onClick={closeLessonEditor} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="acx-lesson-form" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu buổi học'}</button></>}>
         <form id="acx-lesson-form" className="acd-form" onSubmit={saveLesson}>
           <div className="acx-form-row"><Field label="Buổi số"><input type="number" min="1" step="1" value={lessonEditor?.lessonNo || ''} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, lessonNo: event.target.value, error: '' })} /></Field><Field label="Ngày học"><input type="date" value={lessonEditor?.lessonDate || ''} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, lessonDate: event.target.value, error: '' })} /></Field></div>
           <Field label="Tiêu đề"><input autoFocus required maxLength={300} value={lessonEditor?.title || ''} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, title: event.target.value, error: '' })} /></Field>
           <Field label="Nội dung"><textarea rows={6} value={lessonEditor?.body || ''} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, body: event.target.value, error: '' })} placeholder="Mục tiêu, nội dung đã học, việc cần chuẩn bị…" /></Field>
           <div className="acx-attachments"><div className="acx-attachments-head"><strong>Tài liệu</strong><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => lessonEditor && setLessonEditor({ ...lessonEditor, attachments: [...lessonEditor.attachments, { label: '', url: '', is_safe: true }], attachmentsTouched: true, error: '' })}>Thêm tài liệu</button></div>{lessonEditor?.attachments.map((attachment, index) => <div className="acx-attachment-row" key={index}><input aria-label={`Tên tài liệu ${index + 1}`} placeholder="Tên tài liệu" value={attachment.label} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, attachments: lessonEditor.attachments.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value, is_safe: true } : item), attachmentsTouched: true, error: '' })} /><input aria-label={`Đường dẫn tài liệu ${index + 1}`} type="text" inputMode="url" placeholder="https://…" value={attachment.url} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, attachments: lessonEditor.attachments.map((item, itemIndex) => itemIndex === index ? { ...item, url: event.target.value, is_safe: true } : item), attachmentsTouched: true, error: '' })} /><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => lessonEditor && setLessonEditor({ ...lessonEditor, attachments: lessonEditor.attachments.filter((_, itemIndex) => itemIndex !== index), attachmentsTouched: true, error: '' })}>Xóa</button></div>)}</div>
           <label className="acx-publish"><input type="checkbox" checked={Boolean(lessonEditor?.isPublished)} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, isPublished: event.target.checked, error: '' })} /><span><strong>Hiển thị cho học viên</strong><small>Tắt để lưu bản nháp và đăng sau.</small></span></label>
-          {lessonEditor?.error && <div className="acd-inline-error" role="alert">{lessonEditor.error}</div>}
+          {lessonEditor?.error && <div className="acd-inline-error" role="alert"><span>{lessonEditor.error}</span>{lessonConflict409 && lessonEditor.id ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void reloadLatestLesson()} disabled={busy}>Xem bản mới</button> : null}</div>}
         </form>
       </Dialog>
 

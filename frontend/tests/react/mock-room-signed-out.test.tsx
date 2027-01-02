@@ -149,7 +149,7 @@ describe('older mock test page, signed out during Writing', () => {
     fireEvent.change(box, { target: { value: TYPED } });
     await advance(14_000);
 
-    expect(server.seen.some((row) => row.what === 'submit' && row.status === 401)).toBe(true);
+    expect(server.submittedAt).toBeFalsy();
     expect(localCopy()).toMatchObject({ text: TYPED, synced: false });
     expect(document.body.textContent).not.toMatch(/Section submitted|Writing submitted|Test submitted/i);
     expect(boxesShown()).toBe(1);

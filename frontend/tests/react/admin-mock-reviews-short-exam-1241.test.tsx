@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import {
   bandCaption,
+  buildFinalBandsPayload,
   formatWritingText,
   normalizeReviewDetail,
   normalizeReviewRoster,
@@ -87,7 +88,7 @@ describe('AdminMockReviews — mục 1241 short/custom exams', () => {
       ...baseDetail,
       blankable_reasons: { reading: 'short_paper', writing: 'custom_writing' },
     });
-    expect(bandCaption(custom, 'reading')).toBe('Đề ngắn này không có band. Bạn có thể để trống (overall sẽ để trống theo).');
+    expect(bandCaption(custom, 'reading')).toBe('Kỳ này báo điểm thô, không có band. Bạn có thể để trống (overall sẽ để trống theo).');
     expect(bandCaption(custom, 'writing')).toBe('Kỳ này không tự tính band Writing. Bạn nhập, hoặc để trống (overall sẽ để trống theo).');
 
     const full = normalizeReviewDetail({
@@ -100,6 +101,22 @@ describe('AdminMockReviews — mục 1241 short/custom exams', () => {
     const legacy = normalizeReviewDetail(baseDetail);
     expect(bandCaption(legacy, 'reading')).toBe('Điểm thô không có band trong bảng IELTS — có thể để trống (overall sẽ để trống theo).');
     expect(bandCaption(legacy, 'writing')).toBe('Chưa chấm đủ 2 bài nên không tính được band — có thể để trống (overall sẽ để trống theo).');
+  });
+
+  it('signs off a raw-score exam from the Writing band alone', () => {
+    const detail = normalizeReviewDetail({
+      ...baseDetail,
+      required_skills: ['listening', 'reading', 'writing'],
+      blankable_skills: ['listening', 'reading', 'writing'],
+      blankable_reasons: { listening: 'short_paper', reading: 'short_paper', writing: 'custom_writing' },
+    });
+    expect(buildFinalBandsPayload(detail, { listening: '', reading: '', writing: '6.5' }, {}, '')).toMatchObject({
+      ok: true, value: { final_bands: { writing: 6.5 } },
+    });
+    const full = normalizeReviewDetail({ ...baseDetail, required_skills: ['listening', 'reading', 'writing'] });
+    expect(buildFinalBandsPayload(full, { listening: '', reading: '', writing: '6.5' }, {}, '')).toEqual({
+      ok: false, error: 'Còn thiếu band listening.',
+    });
   });
 
   it('renders roster writing_labels once per exam and falls back to T1/T2 when absent', async () => {

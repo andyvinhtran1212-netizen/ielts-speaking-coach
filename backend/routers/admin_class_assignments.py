@@ -66,6 +66,7 @@ from services.class_assignment_service import (
     SubsetNeedsStudentsError,
     backfill_assignment_items,
     change_assignment_due_at,
+    InvalidDueYearError,
     compose_due_at,
     count_missing_assignment_students,
     count_opened_unsubmitted,
@@ -2484,21 +2485,39 @@ def _longest_missing_run(cells: list[dict]) -> int:
 
 
 def _listening_item_score_fields(items):
-    """Read grading flags without changing the frozen class submission ledger."""
+    """Read grading flags without changing the frozen class submission ledger.
+
+    Also reads raw/max scores for Reading attempts (mục 1293 · D-1700), without
+    emitting Listening-only ``score_mode`` / ``self_check_count`` keys.
+    """
     from services.listening_test_grader import score_fields
-    linked = {str(it["artifact_id"]): it["id"] for it in items
-              if it.get("artifact_kind") == "listening_attempt" and it.get("artifact_id")}
+    linked_listening = {str(it["artifact_id"]): it["id"] for it in items
+                        if it.get("artifact_kind") == "listening_attempt" and it.get("artifact_id")}
+    linked_reading = {str(it["artifact_id"]): it["id"] for it in items
+                      if it.get("artifact_kind") == "reading_attempt" and it.get("artifact_id")}
     out = {}
-    ids = list(linked)
+    ids = list(linked_listening)
     for start in range(0, len(ids), _ID_CHUNK):
         for attempt in _paged(supabase_admin, "listening_test_attempts", "id,score,grading_details",
                               lambda q, chunk=ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
             fields = score_fields(attempt.get("score"), attempt.get("grading_details") or [])
-            out[linked[str(attempt["id"])]] = {
+            out[linked_listening[str(attempt["id"])]] = {
                 "raw_score": fields["score"],
                 "max_score": fields["max_score"],
                 "score_mode": fields["score_mode"],
                 "self_check_count": fields["self_check_count"],
+            }
+    reading_ids = list(linked_reading)
+    for start in range(0, len(reading_ids), _ID_CHUNK):
+        for attempt in _paged(supabase_admin, "reading_test_attempts", "id,score,grading_details",
+                              lambda q, chunk=reading_ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
+            score = attempt.get("score")
+            details = attempt.get("grading_details")
+            if score is None or not isinstance(details, list) or not details:
+                continue
+            out[linked_reading[str(attempt["id"])]] = {
+                "raw_score": score,
+                "max_score": len(details),
             }
     return out
 
@@ -3168,12 +3187,27 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
     assigned_dictation = (body.kind == "daily" and body.skill == "listening"
                           and body.delivery_mode == "assigned_practice" and not body.listening_skill_drill)
     if body.dictation_mode != "none" and not assigned_dictation:
-        raise HTTPException(422, "Chế độ chép chính tả chỉ dùng cho đề Listening giao luyện tập có kiểm soát.")
+        raise HTTPException(422, "Chép chính tả chỉ dùng cho đề Listening giao theo cách “Chỉ học viên được giao”.")
     if body.dictation_required and not body.listening_skill_drill:
         raise HTTPException(422, "Chỉ bài luyện kỹ năng Listening hỗ trợ chép chính tả bắt buộc.")
     if body.listening_skill_drill and (body.kind != "daily" or body.skill != "listening"
                                      or body.delivery_mode != "standard"):
         raise HTTPException(422, "Bài luyện kỹ năng phải dùng chế độ thư viện chung.")
+
+    if body.kind != "lesson":
+        try:
+            pre_due_time = parse_due_time(body.due_time)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            compose_due_at(body.due_date, pre_due_time)
+        except InvalidDueYearError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except ValueError:
+            raise HTTPException(
+                422,
+                f"Ngày hạn không hợp lệ: {clip_user_value(body.due_date)!r} (cần dạng YYYY-MM-DD)",
+            )
 
     content_id = None
     due_date = body.due_date
@@ -3261,7 +3295,7 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
             # the class as owing a paper none of them can reach.
             raise HTTPException(
                 400,
-                "Đề này ở kho kỳ thi. Hãy chọn chế độ giao luyện tập có kiểm soát.",
+                "Đề này ở kho kỳ thi. Ở mục “Ai được mở đề?”, chọn “Chỉ học viên được giao”.",
             )
         from services import mock_correction_service
         try:
@@ -3697,6 +3731,8 @@ def _update_assignment_due_sync(
         raise HTTPException(422, str(exc))
     try:
         new_due_at = compose_due_at(body.due_date, due_time)
+    except InvalidDueYearError as exc:
+        raise HTTPException(422, str(exc))
     except ValueError:
         raise HTTPException(422, f"Ngày hạn không hợp lệ: {clip_user_value(body.due_date)!r} "
                                  "(cần dạng YYYY-MM-DD)")

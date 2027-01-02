@@ -13,6 +13,9 @@ from models.listening_source_collection import SOURCE_CONTRACT, SOURCE_PROGRAMME
 from routers import listening as router
 from services.listening_test_grader import grade_report_only_attempt
 from tests import listening_source_samples as samples
+from tests.listening_80_days_samples import _sample_listening_store, sample_listening  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures('sample_listening')
 
 NATIVE_ITEMS = samples.multi_gap_items()
 ATTEMPT = UUID('00000000-0000-0000-0000-000000001234')
