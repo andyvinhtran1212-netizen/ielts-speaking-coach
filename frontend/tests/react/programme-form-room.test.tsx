@@ -72,7 +72,8 @@ afterEach(() => {
 
 /** The tab lock is taken right after the room mounts; answers wait for it. */
 async function ready() {
-  await screen.findByText(questions[0].prompt);
+  // Initial question render can pass RTL's 1s default on a busy machine (1336).
+  await screen.findByText(questions[0].prompt, undefined, { timeout: 5_000 });
   await waitFor(() => expect(screen.getByRole('radio', { name: /Cả hai/ }).matches(':disabled')).toBe(false));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 }
@@ -93,7 +94,7 @@ describe('failed answers go again by themselves (545)', () => {
     onLine = true;
     vi.spyOn(window.navigator, 'onLine', 'get').mockImplementation(() => onLine);
     const view = render(<ProgrammeFormRunner testId="t1" />);
-    if (flag) await ready(); else await screen.findByText(questions[0].prompt);
+    if (flag) await ready(); else await screen.findByText(questions[0].prompt, undefined, { timeout: 5_000 });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     return view;
   }
