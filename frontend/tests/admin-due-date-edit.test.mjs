@@ -53,11 +53,8 @@ describe('gửi lệnh đổi hạn', () => {
     assert.match(SAVE, /const confirmed = dueEditor\.confirmed\?\.date === date && dueEditor\.confirmed\?\.time === time \? dueEditor\.confirmed : null;/);
     assert.match(SAVE, /confirm_rewrites: Boolean\(confirmed\), confirmed_flips: confirmed\?\.flips \|\| null/);
   });
-  test('nêu hạn của SỔ (expected_due_at) và bỏ hạn gửi due_date rỗng', () => {
-    assert.match(SAVE, /\/assignments\/\$\{encodeURIComponent\(dueEditor\.assignment\.id\)\}\/due`/);
-    assert.match(SAVE, /due_date: date, due_time: time, expected_due_at: dueEditor\.assignment\.due_at/);
-    assert.match(SAVE, /const date = dueEditor\.dueDate \|\| null;\s*const time = date \? dueEditor\.dueTime \|\| '19:00' : null;/);
-  });
+  // Đường dẫn và nội dung gửi (ngày, giờ, bỏ hạn, expected_due_at) được chạy thật ở
+  // frontend/tests/react/admin-class-due-payload-1155.test.tsx (TESTPOLICY-0057).
   // Hành vi đóng hộp, đọc lại bảng và hiện cảnh báo sau khi đổi hạn đã chuyển sang
   // frontend/tests/react/admin-class-due-extend-backfill-911.test.tsx (TESTPOLICY-0057).
 });

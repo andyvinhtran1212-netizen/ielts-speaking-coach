@@ -101,7 +101,31 @@ def parse_due_time(raw: Optional[str]) -> time:
         ) from exc
 
 
-def compose_due_at(due_date: Optional[str | date], due_time: time = DEFAULT_DUE_TIME) -> Optional[str]:
+SHORT_YEAR_ERROR = "Năm của ngày này chưa đúng. Hãy nhập đủ bốn chữ số, ví dụ 2026."
+DUE_YEAR_MIN = 2020
+
+
+class InvalidDueYearError(ValueError):
+    """Raised when a user-supplied due date or deadline year is out of range."""
+
+
+def check_due_year(year: int, *, today: date | None = None, max_offset: int = 5) -> None:
+    """Validate a user-supplied year: 2020 <= year <= current Vietnam year + max_offset.
+
+    Checks the raw parsed calendar year without converting timezones so years
+    such as 0001 or 9999 raise InvalidDueYearError instead of OverflowError.
+    """
+    ref = today if today is not None else datetime.now(CLASS_TZ).date()
+    if year < DUE_YEAR_MIN or year > ref.year + max_offset:
+        raise InvalidDueYearError(SHORT_YEAR_ERROR)
+
+
+def compose_due_at(
+    due_date: Optional[str | date],
+    due_time: time = DEFAULT_DUE_TIME,
+    *,
+    today: date | None = None,
+) -> Optional[str]:
     """`due_date` + giờ hạn (giờ Việt Nam) → an aware ISO-8601 string.
 
     Returns None for a missing date: an assignment with no deadline is legal and
@@ -115,6 +139,7 @@ def compose_due_at(due_date: Optional[str | date], due_time: time = DEFAULT_DUE_
     if not due_date:
         return None
     d = date.fromisoformat(due_date) if isinstance(due_date, str) else due_date
+    check_due_year(d.year, today=today)
     return datetime.combine(d, due_time, tzinfo=CLASS_TZ).isoformat()
 
 

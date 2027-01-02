@@ -208,14 +208,14 @@ export function nextHomeworkDraft(previous, members = [], at = new Date()) {
 export const EXPLANATION_NONE_MESSAGE = 'Đề này chưa có bộ lời giải tương tác nào gắn với đúng mã đề (0/40). Chọn “Không dùng lời giải tương tác”, hoặc gắn bộ lời giải cho đề này trước khi giao.';
 
 export function validateHomeworkDraft(draft, catalog = [], questions = [], questionsPerGive = 1) {
-  const title = text(draft?.title).trim();
-  if (!title) return { ok: false, error: 'Nhập tên bài giao để tiếp tục.' };
   const contentId = text(draft?.contentId);
   const selected = (Array.isArray(catalog) ? catalog : []).find((item) => item.id === contentId);
   if (!contentId || !selected) return { ok: false, error: 'Chọn nội dung bài tập để tiếp tục.' };
+  const title = text(draft?.title).trim();
+  if (!title) return { ok: false, error: 'Nhập tên bài giao để tiếp tục.', field: 'title' };
   if (!selected.ready || (selected.already_given && selected.can_regive !== true)) return { ok: false, error: selected.reason || 'Nội dung này chưa giao được.' };
   if (selected.exam_only && draft.deliveryMode !== 'assigned_practice') {
-    return { ok: false, error: 'Đề trong kho admin cần chọn “Giao luyện tập có kiểm soát”.' };
+    return { ok: false, error: 'Đề này chưa mở trong thư viện chung. Ở mục “Ai được mở đề?”, chọn “Chỉ học viên được giao”.' };
   }
   if (draft.recipientScope === 'subset' && !draft.studentIds?.length) return { ok: false, error: 'Chọn ít nhất một học viên nhận bài.' };
   // A paper with zero current explanation objects (e.g. a REVxx copy whose set is

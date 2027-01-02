@@ -1,3 +1,4 @@
+import { agreedToClose, refusedStart } from '../lib/other-open-attempt.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,6 +14,7 @@ import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '../lib/auth/lea
 import { clearUnsentGrammarAnswers } from '../lib/grammar-lesson-unsent.mjs';
 import { clearGrammarDrafts } from '../lib/auth/sign-out-state.mjs';
 import { startErrorMessage } from '../lib/class-start-error.mjs';
+import { boundedExamSave, EXAM_READ_DEADLINE_MS, EXAM_SUBMIT_DEADLINE_MS } from '../lib/exam-save-deadline.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
 const files = {
@@ -119,6 +121,7 @@ test('actual Listening submit changes hint when saved answer snapshot changes, a
   const h = harness(), calls = [], answersRef = { current: new Map([[1, 'A']]) };
   const scope = { user: h.user, attempt: h.attempt, phase: 'inprogress', params: {}, answersRef, testData: null,
     closedElsewhereRef: { current: false },
+    boundedExamSave, EXAM_SUBMIT_DEADLINE_MS,
     coreOperationRequest: h.request, coordinatorRef: { current: { flush: async () => true } },
     setSubmitOpen() {}, setSubmitBlocked() {}, setPhase() {}, setError() {}, setResult() {}, audioRef: { current: null },
     window: { api: { postWith: async (path, body, headers) => { calls.push({ path, body, headers }); throw Error('lost response'); } } },
@@ -185,6 +188,7 @@ test('actual Dictation reconciliation forwards the existing durable request ID a
   try {
     const reconcile = actualHandler('dictation', 'reconcile', {
       sectionRunRef: { current: 1 }, accountRef: { current: h.user.id }, setSaveState() {}, setPendingReceipt() {},
+      boundedExamSave, EXAM_READ_DEADLINE_MS,
       coreOperationHeaders, confirmReceipt: async () => { throw Error('missing'); }, isMissingReceipt: () => true,
       confirmAttemptReport: (_payload, actual) => assert.equal(actual, receipt),
       window: { api: { postWith: async (...args) => { calls.push(args); return { ok: true }; } } },
@@ -231,7 +235,8 @@ for (const file of ['reading']) {
     const h = harness(), calls = [];
     let expiredError = null;
     const scope = { params: { testId: 'test-1', classItem: 'class-1' }, test: { test_id: 'test-1' }, user: h.user,
-      resumeAvailable: false, setPhase() {}, setError() {}, setExpiredError: value => { expiredError = value; }, stopSampleCheck() {}, coreOperationRequest: h.request,
+      resumeAvailable: false, setPhase() {}, setError() {}, setAskAgain() {},
+      otherAttempt: null, resumedWork: null, agreedToClose, refusedStart, setExpiredError: value => { expiredError = value; }, stopSampleCheck() {}, coreOperationRequest: h.request,
       queryWithClassItem: (path, item) => `${path}?class_item=${item}`,
       withQuery: (path, entries) => path + '?' + new URLSearchParams(entries),
       startErrorMessage,
@@ -244,7 +249,7 @@ for (const file of ['reading']) {
     await actualHandler(file, 'startFresh', { ...scope, coreOperationRequest: harnessTransport(h) })();
     assert.deepEqual(calls[0], calls[1]);
     assert.ok(calls[0][0].endsWith('?class_item=class-1'));
-    assert.deepEqual(calls[0][1], { renderer_affinity_protocol: 'claim-v1', purpose: 'assigned_practice' });
+    assert.deepEqual(calls[0][1], { renderer_affinity_protocol: 'claim-v1', purpose: 'assigned_practice', agreed_to_close: [] });
     assert.ok(calls[0][2][HEADER]);
     if (file === 'reading') assert.equal(calls[0][2]['X-Reading-Password'], 'test-only-password');
     assert.ok(!JSON.stringify([...h.rows]).includes('test-only-password'));

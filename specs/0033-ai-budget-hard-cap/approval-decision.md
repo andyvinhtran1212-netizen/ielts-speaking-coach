@@ -125,6 +125,16 @@ authorises.
 Where each decision lands is listed in
 [`spec.md` → Owner decisions](spec.md#owner-decisions).
 
+## Amendment 2 — `ai_budget_guard` default OFF (`2026-12-30 22:52`, UTC+7)
+
+- **Approver:** Andy
+- **Date:** 2026-12-30 22:52 (Asia/Ho_Chi_Minh)
+- **Channel:** chat dự án (`Mục: 1417 · D-1895`)
+
+Verbatim approval:
+
+> đồng ý đưa công tắc trần ngân sách AI (mục 1098) vào staging ở trạng thái tắt, sửa spec 0033 ghi rõ công tắc mặc định tắt, chưa bật, chưa chạy migration nào
+
 ## Rollout preconditions still open
 
 No owner question is open. These preconditions remain:

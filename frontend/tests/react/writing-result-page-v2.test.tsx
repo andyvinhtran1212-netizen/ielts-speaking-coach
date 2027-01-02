@@ -92,7 +92,7 @@ it('draws the whole sheet: source, band, criteria, fixes with a learn link, one 
   expect(within(criteria).getByText('Mới bàn một vế')).toBeTruthy();
   const fixes = screen.getByRole('region', { name: '2 việc nên sửa trước' });
   expect(within(fixes).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/grammar/error-clinic/subject-verb-agreement', '/vocabulary/hub']);
-  expect(document.title).toBe('Phân tích bài viết — Band 6');
+  expect(document.title).toBe('Phân tích bài viết — Band 6.0');
 });
 
 it('numbers only the mistakes found in the essay, keeps the essay text intact and says how many are left', async () => {
@@ -225,7 +225,7 @@ it('a failed mock essay keeps the old words', async () => {
 
 it('does not claim a teacher is reviewing when the grading failed', async () => {
   await mount({ essay: { id: 'essay-1', status: 'failed', task_type: 'task2' }, feedback: null });
-  expect(screen.getByRole('region', { name: 'Chưa mở được phiếu kết quả' })).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Chưa chấm được' })).toBeTruthy();
   expect(screen.queryByText(/Giáo viên đang/)).toBeNull();
 });
 
@@ -402,6 +402,36 @@ it.each([
   await mount(delivered(), query);
   expect(await screen.findByRole('link', { name: 'Luyện tiếp' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Bài giao tiếp theo' })).toBeNull();
+});
+
+// Mục 1178 · D-1537: failed essay waiting copy distinguishes self-practice,
+// teacher-reviewed/null review_mode, and missing review_mode (secondary read failed).
+it.each([
+  [
+    'self-practice failed',
+    { id: 'essay-1', status: 'failed', is_self_practice: true, review_mode: 'ai_instant', prompt_text: 'Prompt' },
+    'Lần chấm này bị lỗi, không phải do bài của bạn. Nếu lượt chấm đã bị tính, hệ thống sẽ hoàn lại. Bạn có thể chọn đề khác trong Kho đề.',
+  ],
+  [
+    'assigned failed with teacher_review',
+    { id: 'essay-1', status: 'failed', is_self_practice: false, review_mode: 'teacher_review', prompt_text: 'Prompt' },
+    'Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.',
+  ],
+  [
+    'assigned failed with null review_mode',
+    { id: 'essay-1', status: 'failed', is_self_practice: false, review_mode: null, prompt_text: 'Prompt' },
+    'Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.',
+  ],
+  [
+    'failed with is_self_practice false and missing review_mode falls back to generic',
+    { id: 'essay-1', status: 'failed', is_self_practice: false, prompt_text: 'Prompt' },
+    'Bài của bạn đã được lưu, nhưng phiếu kết quả chưa sẵn sàng. Bạn thử xem lại sau ít phút; nếu vẫn chưa có, hãy nhắn giáo viên.',
+  ],
+])('Waiting renders "Chưa chấm được" for %s', async (_name, essay, expectedNote) => {
+  await mount({ essay, feedback: null }, 'id=essay-1');
+  expect(await screen.findByRole('heading', { name: 'Chưa chấm được' })).toBeTruthy();
+  expect(screen.getByText(expectedNote)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Xem lại trạng thái' })).toBeTruthy();
 });
 
 it('a returned essay whose feedback could not be read offers a retry, not "not ready" (859)', async () => {

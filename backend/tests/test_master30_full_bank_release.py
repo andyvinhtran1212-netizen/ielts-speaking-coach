@@ -1,18 +1,28 @@
-"""Golden release checks against the real independently reviewed full banks."""
-import json
+"""Release checks on complete v3 banks (invented; the real banks go through
+scripts/private_content_rules.py)."""
+import re
 
-from services.grammar_lesson_content import PRACTICE_ROOT, load_version, public_lesson
+import pytest
+
+from services import private_content
+from services.grammar_lesson_content import load_version, public_lesson
 from services.grammar_lesson_full_content import question_counts, _sha, _review_full_read
+from tests.master30_samples import EXTRAS, ROOT, _sample_banks, sample_banks  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("sample_banks")
 
 
-EXTRAS = {14: 1, 15: 4, 16: 5, 17: 5, 19: 2, 20: 3, 21: 10,
-          22: 1, 23: 9, 24: 10, 25: 10, 26: 20, 27: 10, 29: 10}
+_EXPECTED_TRAP_CODE_RE = re.compile(r"\s*\(N[1-6]\)(\.?)\s*$")
 
 
-def test_actual_all_thirty_release_preserves_original_inventory_and_feedback_secrecy():
+def _expected_without_trap_code(text: str) -> str:
+    return _EXPECTED_TRAP_CODE_RE.sub(r"\1", text)
+
+
+def test_all_thirty_release_preserves_original_inventory_and_feedback_secrecy():
     package = load_version('v3')
-    manifest = json.loads((PRACTICE_ROOT / 'v3.json').read_text())
-    review = json.loads((PRACTICE_ROOT / 'v3-review.json').read_text())
+    manifest = private_content.store.read_json(f'{ROOT}/v3.json')
+    review = private_content.store.read_json(f'{ROOT}/v3-review.json')
     assert review['decision'] == 'approved'
     assert len(package['lessons']) == 30
     total = objective = writing = 0
@@ -54,7 +64,15 @@ def test_actual_all_thirty_release_preserves_original_inventory_and_feedback_sec
                 assert feedback['detailed_rubric'] == original['source_record']['tieu_chi_chi_tiet']
             else:
                 assert public['correct_index'] == original['source_record']['dap_an']
-                assert public['distractor_explanations'] == original['source_record']['bay']
+                expected_bay = [
+                    _expected_without_trap_code(item) if isinstance(item, str) else item
+                    for item in original['source_record']['bay']
+                ]
+                assert public['distractor_explanations'] == expected_bay
+                assert all(
+                    not (isinstance(item, str) and _EXPECTED_TRAP_CODE_RE.search(item))
+                    for item in public['distractor_explanations']
+                )
         total += len(questions)
         objective += counts['objective_count']
         writing += counts['writing_count']

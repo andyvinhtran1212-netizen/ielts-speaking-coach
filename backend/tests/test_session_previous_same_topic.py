@@ -223,20 +223,29 @@ def test_in_progress_mock_and_full_test_skip_extra_query(monkeypatch):
 
 
 def test_selects_latest_earlier_eligible_session_and_excludes_disallowed_rows(monkeypatch):
-    current = _row(id="s-curr", started_at="2026-12-10T10:00:00+00:00", overall_band=6.5)
+    # Anchor all rows relative to runtime clock (Mục 1002 · D-1286) keeping exact
+    # day offsets and ordering from the original 2026-12-10 fixture.
+    anchor = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+
+    def _rel(days_offset: int, *, hour: int = 10, minute: int = 0) -> str:
+        return (anchor + timedelta(days=days_offset)).replace(hour=hour, minute=minute).isoformat()
+
+    prev_new_started = _rel(-6, hour=10, minute=0)
+    prev_new_completed = _rel(-6, hour=10, minute=6)
+    current = _row(id="s-curr", started_at=_rel(0), overall_band=6.5)
     rows = [
         current,
         # Eligible older sessions (including a class-assigned session) -> should pick s-prev-new
         _row(
             id="s-prev-old",
-            started_at="2026-12-01T10:00:00+00:00",
-            completed_at="2026-12-01T10:05:00+00:00",
+            started_at=_rel(-9, hour=10, minute=0),
+            completed_at=_rel(-9, hour=10, minute=5),
             overall_band=5.0,
         ),
         _row(
             id="s-prev-new",
-            started_at="2026-12-04T10:00:00+00:00",
-            completed_at="2026-12-04T10:06:00+00:00",
+            started_at=prev_new_started,
+            completed_at=prev_new_completed,
             overall_band=5.5,
             band_fc=5.5,
             band_lr=5.5,
@@ -245,21 +254,21 @@ def test_selects_latest_earlier_eligible_session_and_excludes_disallowed_rows(mo
             class_assignment_item_id="item-1",
         ),
         # Disqualified candidates even if newer than s-prev-new:
-        _row(id="s-future", started_at="2026-12-11T10:00:00+00:00", overall_band=7.5),
-        _row(id="s-mock-prev", started_at="2026-12-09T10:00:00+00:00", sitting_id="sit-2", overall_band=8.0),
-        _row(id="s-ft-prev", started_at="2026-12-09T09:00:00+00:00", full_test_attempt_id="ft-2", overall_band=8.0),
-        _row(id="s-diff-mode", started_at="2026-12-09T08:00:00+00:00", mode="test_part", overall_band=8.0),
-        _row(id="s-diff-part", started_at="2026-12-09T07:00:00+00:00", part=3, overall_band=8.0),
-        _row(id="s-diff-topic", started_at="2026-12-09T06:00:00+00:00", topic="A park", overall_band=8.0),
+        _row(id="s-future", started_at=_rel(1, hour=10), overall_band=7.5),
+        _row(id="s-mock-prev", started_at=_rel(-1, hour=10), sitting_id="sit-2", overall_band=8.0),
+        _row(id="s-ft-prev", started_at=_rel(-1, hour=9), full_test_attempt_id="ft-2", overall_band=8.0),
+        _row(id="s-diff-mode", started_at=_rel(-1, hour=8), mode="test_part", overall_band=8.0),
+        _row(id="s-diff-part", started_at=_rel(-1, hour=7), part=3, overall_band=8.0),
+        _row(id="s-diff-topic", started_at=_rel(-1, hour=6), topic="A park", overall_band=8.0),
         _row(
             id="s-case-topic",
-            started_at="2026-12-09T05:00:00+00:00",
+            started_at=_rel(-1, hour=5),
             topic="describe a place you like to relax",
             overall_band=8.0,
         ),
-        _row(id="s-incomplete", started_at="2026-12-09T04:00:00+00:00", status="in_progress", overall_band=8.0),
-        _row(id="s-null-band", started_at="2026-12-09T03:00:00+00:00", overall_band=None),
-        _row(id="s-other-user", started_at="2026-12-09T02:00:00+00:00", user_id="u-other", overall_band=8.0),
+        _row(id="s-incomplete", started_at=_rel(-1, hour=4), status="in_progress", overall_band=8.0),
+        _row(id="s-null-band", started_at=_rel(-1, hour=3), overall_band=None),
+        _row(id="s-other-user", started_at=_rel(-1, hour=2), user_id="u-other", overall_band=8.0),
     ]
     client = _patch(monkeypatch, rows)
     used_threadpool = []
@@ -276,8 +285,8 @@ def test_selects_latest_earlier_eligible_session_and_excludes_disallowed_rows(mo
     prev = out["previous_same_topic"]
     assert prev == {
         "session_id": "s-prev-new",
-        "completed_at": "2026-12-04T10:06:00+00:00",
-        "started_at": "2026-12-04T10:00:00+00:00",
+        "completed_at": prev_new_completed,
+        "started_at": prev_new_started,
         "overall_band": 5.5,
         "band_fc": 5.5,
         "band_lr": 5.5,

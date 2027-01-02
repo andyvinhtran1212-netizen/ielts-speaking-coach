@@ -92,6 +92,34 @@ describe('AdminTodo', () => {
     expect(screen.queryByRole('button', { name: /Gửi nhắc/ })).toBeNull();
   });
 
+  it.each([
+    { label: 'mock = 1', count: 4, mock: 1, expected: 'Writing 4 · trong đó 1 bài thi thử · AI lỗi cần chấm tay 1', hasMockText: true },
+    { label: 'mock = 0', count: 3, mock: 0, expected: 'Writing 3 · AI lỗi cần chấm tay 1', hasMockText: false },
+    { label: 'mock = null', count: 3, mock: null, expected: 'Writing 3 · AI lỗi cần chấm tay 1', hasMockText: false },
+  ])('1001: writing_review copy for $label', async ({ count, mock, expected, hasMockText }) => {
+    api.getWith.mockResolvedValue(body({
+      writing_review: ok(count, { ai_failed: 1, mock }),
+    }));
+    render(<AdminTodo />);
+    await screen.findByText(/1 loại việc đang chờ/);
+    const text = row(/^Bài chờ duyệt$/).textContent ?? '';
+    expect(text).toContain(expected);
+    if (hasMockText) {
+      expect(text).toContain('bài thi thử');
+    } else {
+      expect(text).not.toContain('bài thi thử');
+    }
+  });
+
+  it('1001: writing_review says Không có when count is 0 even if mock is present', async () => {
+    api.getWith.mockResolvedValue(body({
+      writing_review: ok(0, { ai_failed: 0, mock: 0 }),
+    }));
+    render(<AdminTodo />);
+    await screen.findByText('Không còn việc nào đang chờ', { selector: 'p' });
+    expect(row(/^Bài chờ duyệt$/).textContent).toContain('Không có');
+  });
+
   it('FR-091: a class with a last assignment links its results', async () => {
     const data = body();
     (data.classes_week[0] as Record<string, unknown>).last_assignment_id = 'a 9';

@@ -174,10 +174,8 @@ def test_authenticated_start_route_is_not_throttled(env, monkeypatch):
                         headers={**headers, "Authorization": "Bearer x"})
     assert r.status_code != 429
 
-    # Structural: the throttle is called from the anonymous share start only.
-    import inspect
-    src = inspect.getsource(rs)
-    assert src.count("_throttle_share_start(request)") == 1
-    share = src[src.index("async def start_shared_reading_test_attempt("):]
-    share = share[:share.index("\n@")]
-    assert share.index("_throttle_share_start(request)") < share.index("_resolve_share(")
+    # Behavioral: the throttled anonymous share start blocks before resolving the share link.
+    resolved = []
+    monkeypatch.setattr(rs, "_resolve_share", lambda *a, **k: resolved.append(a))
+    assert _post(env, headers).status_code == 429
+    assert resolved == []

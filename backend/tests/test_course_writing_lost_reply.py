@@ -21,15 +21,15 @@ def _env(db, grade):
 
 @pytest.mark.asyncio
 async def test_parallel_submit_grades_once_and_state_says_in_flight():
-    calls, go = [], asyncio.Event()
+    calls, go, entered = [], asyncio.Event(), asyncio.Event()
     async def grade(items, **_k):
-        calls.append(1); await go.wait()
+        calls.append(1); entered.set(); await go.wait()
         return [{**i, "corrected": i["answer"], "issues": [], "ok": True} for i in items], "m"
     ps = _env(_db([], quiz_questions=_QS), grade)
     for p in ps: p.start()
     try:
         first = asyncio.create_task(qs.submit_course_writing(user_id="u1", bank_id="b1", answers=ANS))
-        await asyncio.sleep(0)
+        await asyncio.wait_for(entered.wait(), timeout=2.0)
         assert qs.course_writing_state(user_id="u1", bank_id="b1")["in_flight"] is True
         with pytest.raises(HTTPException) as e:
             await qs.submit_course_writing(user_id="u1", bank_id="b1", answers=ANS)

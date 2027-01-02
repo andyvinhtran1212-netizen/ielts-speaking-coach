@@ -23,6 +23,7 @@ beforeEach(() => {
     return {};
   });
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, patchWith: vi.fn(), postWith: vi.fn(), post: vi.fn() } });
+  Object.assign(window, { marked: { parse: (text: string) => text }, DOMPurify: { sanitize: (html: string) => html } });
   Object.defineProperty(window, 'renderMarkdown', { configurable: true, value: (text: string) => `<p>${text}</p>` });
   Object.defineProperty(window, 'AverFeedback', { configurable: true, value: { attachCardFlag: vi.fn(), mountSurvey: vi.fn() } });
   Object.defineProperty(window, 'aver', { configurable: true, value: { reportError: vi.fn() } });

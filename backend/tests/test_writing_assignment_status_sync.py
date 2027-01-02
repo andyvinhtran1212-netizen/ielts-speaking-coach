@@ -223,17 +223,17 @@ def test_essay_without_assignment_is_a_quiet_noop(db, caplog):
     assert caplog.records == []
 
 
-@pytest.mark.parametrize("fn", [
-    sync.mark_assignment_graded,
-    sync.mark_assignment_delivered,
-    sync.revert_assignment_delivery,
+@pytest.mark.parametrize("fn, expected", [
+    (sync.mark_assignment_graded, False),
+    (sync.mark_assignment_delivered, False),
+    (sync.revert_assignment_delivery, None),
 ])
-def test_db_failure_is_logged_and_swallowed(monkeypatch, caplog, fn):
+def test_db_failure_is_logged_and_swallowed(monkeypatch, caplog, fn, expected):
     caplog.set_level(logging.WARNING, logger=sync.logger.name)
     monkeypatch.setattr("services.writing_assignment_status_sync.supabase_admin",
                         _ExplodingDb())
 
-    assert fn(uuid4()) is None
+    assert fn(uuid4()) is expected
 
     assert any("[assignment-sync]" in r.getMessage() for r in caplog.records)
 
@@ -280,14 +280,16 @@ async def test_bg_grade_marks_assignment_graded_after_grade_commits():
             "job_completed": any(c["table"] == "writing_jobs"
                                  and c["payload"].get("status") == "completed" for c in writes),
         })
+        return True
 
     p = _bg_patches(fake, _grader())
     with p[0], p[1], p[2], p[3], p[4], p[5], \
          patch.object(sync, "mark_assignment_graded", side_effect=record):
         await essay_service._bg_grade_essay(_BG_ESSAY_ID, _BG_JOB_ID)
 
+    # 1231 (D-1601): assignment is updated AFTER essay is graded and BEFORE job closes.
     assert seen_at_call == [{
-        "essay_id": _BG_ESSAY_ID, "essay_graded": True, "job_completed": True,
+        "essay_id": _BG_ESSAY_ID, "essay_graded": True, "job_completed": False,
     }]
 
 
@@ -325,9 +327,13 @@ async def test_bg_grade_survives_sync_outage(monkeypatch):
                       if c["table"] == "writing_essays" and c["op"] == "update"]
     assert "graded" in essay_statuses
     assert "failed" not in essay_statuses
-    final_job = [c for c in fake.calls
-                 if c["table"] == "writing_jobs" and c["op"] == "update"][-1]
-    assert final_job["payload"]["status"] == "completed"
+    # 1231 (D-1601): mark_assignment_graded failure leaves the job 'running'
+    # so the reaper retries it, without failing the already-graded essay.
+    job_statuses = [c["payload"].get("status") for c in fake.calls
+                    if c["table"] == "writing_jobs" and c["op"] == "update"]
+    assert "completed" not in job_statuses
+    assert "failed" not in job_statuses
+    assert job_statuses[-1] == "running"
 
 
 # ── wiring: instructor deliver + revoke (instructor_workflow) ────────

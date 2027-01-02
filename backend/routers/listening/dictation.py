@@ -22,6 +22,7 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
 from services.maintenance_guard import ablock_new_work
 from services import listening_blackeye as blackeye
+from services.listening_titles import learner_section_title
 from starlette.concurrency import run_in_threadpool
 from config import settings
 from models.dictation_grading import (
@@ -47,6 +48,7 @@ from services.class_assignment_service import (
     validate_class_item_for_test,
 )
 from services import cambridge_access_gate
+from services.mock_paper_policy import inspect_policy
 from services import content_read_monitor
 from services.name_search import (
     USER_BATCH_SIZE as _DICTATION_USER_FILTER_BATCH_SIZE,
@@ -170,7 +172,9 @@ def _section_cue_start(cue_points: list, section_num) -> float | None:
     return best
 
 
-def _dictation_boot_sections(test_id: str, cue_points: list, only: list | None = None) -> list[dict]:
+def _dictation_boot_sections(
+    test_id: str, cue_points: list, only: list | None = None, *, paper_code: str | None = None,
+) -> list[dict]:
     """The sections a learner can choose from when dictation opens."""
     sec_res = (
         supabase_admin.table("listening_content")
@@ -197,7 +201,7 @@ def _dictation_boot_sections(test_id: str, cue_points: list, only: list | None =
         hints = [proper_noun_hints(txt) or None for txt in sentences]
         sections_out.append({
             "section_num": s.get("section_num"),
-            "title":       s.get("title"),
+            "title":       learner_section_title(s.get("title"), paper_code),
             "cue_start":   _section_cue_start(cue_points, s.get("section_num")),
             "sentences":   sentences,
             "timings":     timings if any(timings) else None,
@@ -260,7 +264,8 @@ async def get_listening_test_dictation(
 
     cue_points = test.get("cue_points") or []
     sections_out = await run_in_threadpool(
-        _dictation_boot_sections, test_id, cue_points, config["sections"] if config is not None else None)
+        _dictation_boot_sections, test_id, cue_points,
+        config["sections"] if config is not None else None, paper_code=test.get("test_id"))
 
     content_read_monitor.note_open(_user["id"], "listening_dictation", str(test_id))
     return {
@@ -342,6 +347,35 @@ async def grade_listening_test_dictation(
 
 
 # ── Dictation completion report (persisted) + content flags ──────────
+
+
+def _dictation_test_for_owned_attempt(
+    attempt: dict,
+    user_id=None,
+    *,
+    allow_completed: bool = False,
+) -> dict:
+    """Paper of a save, completion, or wrong-sentence practice on an owned attempt.
+
+    Mục 996 · D-1279: allows self-practice attempts with a frozen ``units_snapshot``
+    to finish (or re-practice after completion) even when the paper was later archived
+    or hidden (``is_public=False``). Keeps ``exam_only``, Black Eye, draft, class-item,
+    expiry, and active-Cambridge-cohort checks intact; intentionally skips
+    ``reserved_test_ids`` so finished mock exams never strand a learner mid-attempt.
+    """
+    class_item = attempt.get("class_assignment_item_id")
+    owner_ok = bool(user_id) and str(attempt.get("user_id") or "") == str(user_id)
+    state_ok = (attempt.get("status") == "completed") if allow_completed else is_resume_active(attempt)
+    if owner_ok and not class_item and attempt.get("units_snapshot") and state_ok:
+        rows = (
+            supabase_admin.table("listening_tests")
+            .select("id,test_id,title,status,exam_only,is_public,public_practice_enabled,programme_id,metadata")
+            .eq("id", attempt["test_id"]).in_("status", ["archived", "published"]).limit(1).execute()
+        ).data or []
+        if rows and not rows[0].get("exam_only") and not blackeye.is_blackeye(rows[0]):
+            cambridge_access_gate.require_active_cohort_for_cambridge(supabase_admin, rows[0], user_id)
+            return rows[0]
+    return _published_test_for_dictation(attempt["test_id"], user_id, class_item)
 
 
 def _published_test_for_dictation(test_id: str, user_id=None, class_item: str | None = None) -> dict:
@@ -858,20 +892,46 @@ async def claim_dictation_attempt_renderer_affinity(
     return {"attempt_id": str(attempt_id), "renderer_affinity": affinity}
 
 
+def _save_dictation_answer(row: dict) -> bool:
+    """Write one sentence unless a request received later is already saved; False = left alone.
+
+    `row["updated_at"]` is the time the request was received. Two saves of one sentence can
+    reach the database in the other order, so the comparison is part of the write itself.
+    """
+    answers = "dictation_attempt_answers"
+    for last_try in (False, True):
+        updated = (
+            supabase_admin.table(answers).update(row)
+            .eq("attempt_id", row["attempt_id"]).eq("sentence_idx", row["sentence_idx"])
+            .lte("updated_at", row["updated_at"]).execute()
+        )
+        if updated.data:
+            return True
+        if last_try:
+            return False
+        try:
+            supabase_admin.table(answers).insert(row).execute()
+            return True
+        except Exception as exc:
+            # The row is there: saved by a later request, or just inserted by an earlier one.
+            if not _is_unique_violation(exc):
+                raise
+    return False
+
+
 def _grade_and_save_dictation_attempt_sentence_sync(
     attempt: dict,
     user_id: str,
     attempt_id: str,
     sentence_idx: int,
     body: DictationAttemptAnswerRequest,
+    received_at: str,
 ) -> dict:
     if class_item := attempt.get("class_assignment_item_id"):
         _validate_class_dictation_section(
             user_id, class_item, attempt["test_id"], attempt["section_num"],
         )
-    _published_test_for_dictation(
-        attempt["test_id"], user_id, attempt.get("class_assignment_item_id"),
-    )
+    _dictation_test_for_owned_attempt(attempt, user_id)
     units = attempt.get("units_snapshot") or []
     if not units:
         raise HTTPException(409, "Lượt làm bài thiếu snapshot nội dung; vui lòng bắt đầu lại.")
@@ -892,7 +952,7 @@ def _grade_and_save_dictation_attempt_sentence_sync(
         "diff": grade["diff"],
         "listen_count": body.listen_count,
         "time_seconds": body.time_seconds,
-        "updated_at": now,
+        "updated_at": received_at,
     }
     if grade["grading_version"] == LEXICAL_POLICY_VERSION:
         row.update(
@@ -902,12 +962,11 @@ def _grade_and_save_dictation_attempt_sentence_sync(
             grading_evidence=grade,
         )
     try:
-        supabase_admin.table("dictation_attempt_answers").upsert(
-            row, on_conflict="attempt_id,sentence_idx",
-        ).execute()
-        supabase_admin.table("dictation_attempts").update({"updated_at": now}) \
-            .eq("id", attempt_id).eq("user_id", user_id) \
-            .eq("status", "in_progress").execute()
+        saved = _save_dictation_answer(row)
+        if saved:
+            supabase_admin.table("dictation_attempts").update({"updated_at": now}) \
+                .eq("id", attempt_id).eq("user_id", user_id) \
+                .eq("status", "in_progress").execute()
     except Exception as exc:
         logger.error("[dictation-attempt] sentence save failed attempt=%s: %s", attempt_id, exc)
         if is_active_player_expired_error(exc):
@@ -916,6 +975,8 @@ def _grade_and_save_dictation_attempt_sentence_sync(
         if _is_dictation_attempt_conflict(exc):
             raise HTTPException(409, "Lượt làm bài đã thay đổi; hãy tải lại tiến độ.")
         raise HTTPException(500, "Không lưu được tiến độ câu này.")
+    if not saved:
+        raise HTTPException(409, "Câu này đã có câu trả lời mới hơn; hãy tải lại tiến độ.")
     return {**grade, **row}
 
 
@@ -930,6 +991,7 @@ async def grade_and_save_dictation_attempt_sentence(
     authorization: str | None = Header(default=None),
 ):
     """Grade and atomically upsert the latest canonical state of one sentence."""
+    received_at = datetime.now(timezone.utc).isoformat()
     if sentence_idx < 0:
         raise HTTPException(422, "sentence_idx phải từ 0 trở lên.")
     user = await _require_auth(authorization)
@@ -945,6 +1007,7 @@ async def grade_and_save_dictation_attempt_sentence(
         attempt_id_str,
         sentence_idx,
         body,
+        received_at,
     )
 
 
@@ -982,10 +1045,7 @@ async def practice_dictation_attempt_sentence(
             attempt["section_num"],
         )
     await run_in_threadpool(
-        _published_test_for_dictation,
-        attempt["test_id"],
-        user.get("id"),
-        attempt.get("class_assignment_item_id"),
+        lambda: _dictation_test_for_owned_attempt(attempt, user.get("id"), allow_completed=True),
     )
     units = attempt.get("units_snapshot") or []
     if not units:
@@ -1144,8 +1204,10 @@ def _submit_dictation_finalize_sync(
         raise HTTPException(409, {"error_code": "dictation_versioned_attempt_required",
                                  "message": "Chính sách mới cần một lượt Dictation đã lưu; hãy tải lại."})
 
-    test = _published_test_for_dictation(
-        body.test_id, user_id, (attempt or {}).get("class_assignment_item_id"),
+    test = (
+        _dictation_test_for_owned_attempt(attempt, user_id)
+        if attempt
+        else _published_test_for_dictation(body.test_id, user_id)
     )
     sec_res = (
         supabase_admin.table("listening_content")
@@ -1345,7 +1407,12 @@ async def get_listening_dictation_session(
     row = res.data[0]
     await run_in_threadpool(_assert_class_dictation_report_allowed, row, user["id"])
     title = await run_in_threadpool(_stored_dictation_test_title, row)
-    return {**row, **_dictation_policy(session_contract, row), "test_title": title}
+    extra_section = (
+        {"section_title": learner_section_title(row.get("section_title"), row.get("test_id_external"))}
+        if "section_title" in row
+        else {}
+    )
+    return {**row, **_dictation_policy(session_contract, row), "test_title": title, **extra_section}
 
 
 def _dictation_practice_attempt(session: dict, attempt: dict | None) -> dict | None:
@@ -1387,10 +1454,22 @@ def _dictation_practice_context(session_id: str, user_id: str) -> dict:
                                      (attempt or {}).get("class_assignment_item_id")) if item}
     for class_item in class_items:
         _validate_class_dictation_section(user_id, class_item, test_id, section_num)
-    for class_item in class_items or {None}:
-        _published_test_for_dictation(test_id, user_id, class_item)
-
     practice = _dictation_practice_attempt(session, attempt)
+    opens_for_others = True
+    for class_item in class_items or {None}:
+        try:
+            _published_test_for_dictation(test_id, user_id, class_item)
+        except HTTPException as exc:
+            if practice is None or class_items or exc.status_code >= 500:
+                raise
+            # Unlike ``…/practice`` this answer carries the paper's audio, so a paper
+            # that a draft or running exam still uses stays closed here.
+            if inspect_policy(supabase_admin, "listening", test_id).get("protected_references") != []:
+                raise
+            # Same rule as ``…/practice``: a finished own attempt outlives a withdrawn paper.
+            _dictation_test_for_owned_attempt(attempt, user_id, allow_completed=True)
+            opens_for_others = False
+
     audio = (
         supabase_admin.table("listening_tests")
         .select("id,assembled_audio_storage_path,full_audio_storage_path,full_audio_duration_seconds")
@@ -1404,7 +1483,7 @@ def _dictation_practice_context(session_id: str, user_id: str) -> dict:
     section_count = None
     if not class_items:
         section_count = sum(1 for section in _dictation_boot_sections(test_id, [])
-                            if section["sentences"]) if has_audio else 0
+                            if section["sentences"]) if has_audio and opens_for_others else 0
     return {
         "session_id": session["id"],
         "attempt": practice,
@@ -1682,15 +1761,7 @@ def _admin_dictation_reports_aggregate_sync(
     }
 
 
-@admin_router.get("/dictation-reports/{session_id}", response_model=AdminDictationReportDetailResponse,
-                  response_model_exclude_unset=True,
-                  responses={503: {"model": DictationPolicyErrorResponse}})
-async def admin_get_dictation_report(
-    session_id: str,
-    authorization: str | None = Header(default=None),
-):
-    """Admin: one session's full report (per-sentence detail + trends)."""
-    await require_admin(authorization)
+def _admin_get_dictation_report_sync(session_id: str) -> dict:
     res = (supabase_admin.table("dictation_sessions").select("*")
            .eq("id", session_id).limit(1).execute())
     if not res.data:
@@ -1706,3 +1777,15 @@ async def admin_get_dictation_report(
     row["association_lookup_failed"] = bool(lookup_failures)
     row["association_lookup_failures"] = sorted(lookup_failures)
     return row
+
+
+@admin_router.get("/dictation-reports/{session_id}", response_model=AdminDictationReportDetailResponse,
+                  response_model_exclude_unset=True,
+                  responses={503: {"model": DictationPolicyErrorResponse}})
+async def admin_get_dictation_report(
+    session_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Admin: one session's full report (per-sentence detail + trends)."""
+    await require_admin(authorization)
+    return await run_in_threadpool(_admin_get_dictation_report_sync, session_id)

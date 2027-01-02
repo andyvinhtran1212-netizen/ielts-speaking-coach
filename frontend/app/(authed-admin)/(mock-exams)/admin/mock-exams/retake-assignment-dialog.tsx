@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { AdminV2Dialog, Button, Notice, adminV2MessageOf as messageOf, adminV2Styles } from '@/components/admin/v2';
 import { cx } from '@/components/ui/cx';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import {
   formatVietnamDateTime,
   mergeRetestCandidates,
@@ -133,6 +134,8 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
   };
 
   const assign = async () => {
+    const yearError = checkDueDateYear(openUntil) || checkDueDateYear(openFrom);
+    if (yearError) return setError(yearError);
     const until = vietnamLocalToIso(openUntil);
     const from = vietnamLocalToIso(openFrom);
     if (!until) return setError('Phải đặt hạn đóng hợp lệ để bài vắng mặt được thu.');
