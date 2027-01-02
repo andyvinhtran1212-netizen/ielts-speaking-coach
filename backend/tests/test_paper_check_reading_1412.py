@@ -645,3 +645,17 @@ def test_shared_word_bank_summary_propagates_options_without_mutating_and_checks
     assert [f.q_num for f in rep_bad.by_rule("R4")] == [2]
     assert [u for u in rep_bad.unchecked if u.rule == "R1"] == []
     assert rep_bad.by_rule("R2") == []
+
+
+def test_r4_matches_full_option_text_before_leading_label_letter():
+    options = [
+        {"label": "A", "text": "Old system"},
+        {"label": "B", "text": "A new system"},
+    ]
+    base = {"question_type": "mcq_single", "prompt": "Which option?", "answer": "B", "options": options}
+    assert _r4(
+        {**base, "q_num": 1, "solution": {"steps": "The answer is A new system."}},
+        {**base, "q_num": 2, "solution": {"steps": "Answer is A."}},
+        {**base, "q_num": 3, "solution": {"steps": "The answer is Old system."}},
+        {**base, "q_num": 4, "solution": {"steps": "The answer is A because it came first."}},
+    ) == {2: "A", 3: "Old system", 4: "A"}
