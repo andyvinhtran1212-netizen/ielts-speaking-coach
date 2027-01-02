@@ -45,6 +45,17 @@ def legacy_name(mode: Optional[str]) -> Optional[str]:
     return _NEW_TO_LEGACY.get(new) if new else None
 
 
+def with_both_names(row):
+    """A copy of an exam row that answers ``exam_mode`` with the legacy name and
+    ``exam_mode_v2`` with the new one, whichever name is stored. Rows without
+    ``exam_mode`` pass through unchanged."""
+    if not isinstance(row, dict) or "exam_mode" not in row:
+        return row
+    stored = row.get("exam_mode") or "sequential"
+    return {**row, "exam_mode": legacy_name(stored) or stored,
+            "exam_mode_v2": normalize(stored) or stored}
+
+
 def is_live(mode: Optional[str]) -> bool:
     return normalize(mode) == LIVE
 
@@ -99,6 +110,21 @@ def sitting_sections(sitting: Mapping, exam: Mapping) -> list[str]:
     return [s for s in SECTION_ORDER if s in chosen]
 
 
+def extra_section_seconds(sitting: dict, section: str) -> int:
+    """Return validated non-negative extra seconds granted to ``section``.
+
+    Returns 0 when migration 447 is not applied (column absent), when the value
+    is None/non-dict, or when the section has no valid integer entry.
+    """
+    extra = sitting.get("extra_seconds")
+    if not isinstance(extra, dict):
+        return 0
+    try:
+        return max(0, int(extra.get(section) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def self_paced_timeline(
     sitting: Mapping,
     exam: Mapping,
@@ -137,7 +163,6 @@ def self_paced_timeline(
         state = MISSED if closes is not None and now >= closes else NOT_STARTED
         return SelfPacedTimeline(state=state)
 
-    extra = sitting.get("extra_seconds") or {}
     gap = timedelta(seconds=max(0, int(gap_seconds or 0)))
     windows: list[SectionWindow] = []
     due_stamps: list[str] = []
@@ -148,7 +173,7 @@ def self_paced_timeline(
     for index, section in enumerate(sections):
         if index:
             cursor = cursor + gap
-        length = int(durations.get(section) or 0) + max(0, int(extra.get(section) or 0))
+        length = int(durations.get(section) or 0) + extra_section_seconds(sitting, section)
         deadline = cursor + timedelta(seconds=length)
         submitted = _ts(sitting.get(f"{section}_submitted_at"))
         if submitted is not None and submitted < cursor:
