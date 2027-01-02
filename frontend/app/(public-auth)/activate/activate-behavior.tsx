@@ -34,6 +34,7 @@ import {
   clearWritingLocalDrafts,
   rememberSignedOutSession,
 } from '@/lib/auth/sign-out-state.mjs';
+import { getBrowserJson, postBrowserJsonAtWith } from '@/lib/browser-api';
 import { normalizeLoginProfile } from '@/lib/login-model.mjs';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -43,6 +44,10 @@ import styles from './activate-v2.module.css';
 const HASH_CODE_GLOBAL = '__averPendingActivateHashCode';
 const SUPABASE_READY_TIMEOUT_MS = 10_000;
 const SUPABASE_POLL_INTERVAL_MS = 50;
+const ACTIVATE_ME_TIMEOUT_MS = 15_000;
+const ACTIVATE_PREVIEW_TIMEOUT_MS = 15_000;
+const ACTIVATE_CONFIRM_TIMEOUT_MS = 20_000;
+const ACCOUNT_CHANGED_MESSAGE = 'Tài khoản đăng nhập vừa đổi. Vui lòng kiểm tra mã lại trước khi xác nhận.';
 
 type SupabaseClient = {
   auth: {
@@ -60,6 +65,7 @@ type AccountState =
 type PreviewState = {
   code: string;
   grants: ActivatePreviewGrants;
+  userId: string | null;
 };
 
 type FeedbackState =
@@ -121,26 +127,52 @@ async function readAccessToken(client: SupabaseClient | null): Promise<{ token: 
   }
 }
 
-async function resolveApiBase(): Promise<string> {
-  const ready = await whenGlobalReady(() => Boolean(window.api?.base), 'window.api (activate)');
-  if (!ready || !window.api?.base) {
+async function ensureBrowserApiReady(): Promise<void> {
+  const ready = await whenGlobalReady(
+    () => typeof window.api?.getWith === 'function' && typeof window.api?.postWith === 'function',
+    'window.api (activate)',
+  );
+  if (!ready || typeof window.api?.getWith !== 'function' || typeof window.api?.postWith !== 'function') {
     throw new Error('Không thể kết nối tới máy chủ. Vui lòng thử lại sau.');
   }
-  return String(window.api.base).replace(/\/+$/, '');
+}
+
+function toHttpReply(err: unknown): { status: number; payload: unknown } | null {
+  if (!err || typeof err !== 'object') return null;
+  const status = (err as { status?: unknown }).status;
+  if (typeof status !== 'number') return null;
+  const e = err as { detail?: unknown; message?: unknown; code?: unknown; ref?: unknown };
+  if (e.detail !== undefined && e.detail !== null) {
+    return { status, payload: { detail: e.detail } };
+  }
+  if (typeof e.code === 'string' && e.code) {
+    return { status, payload: { detail: { code: e.code, message: e.message, ref: e.ref } } };
+  }
+  if (typeof e.message === 'string' && e.message && !/^HTTP \d+$/.test(e.message)) {
+    return { status, payload: { detail: e.message } };
+  }
+  return { status, payload: null };
 }
 
 async function fetchFreshMe(token: string): Promise<{ status: number; payload: unknown }> {
   // Always bypass the 10 s single-flight cache so post-activation reads see fresh DB truth.
   setAuthMeAccount(null);
-  const base = await resolveApiBase();
-  const res = await fetch(`${base}/auth/me`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` },
-    cache: 'no-store',
-  });
-  let payload: unknown = null;
-  try { payload = await res.json(); } catch { payload = null; }
-  return { status: res.status, payload };
+  await ensureBrowserApiReady();
+  try {
+    const payload = await getBrowserJson('/auth/me', undefined, undefined, {
+      noRedirect: true,
+      timeoutMs: ACTIVATE_ME_TIMEOUT_MS,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Cache-Control': 'no-store',
+      },
+    });
+    return { status: 200, payload };
+  } catch (err) {
+    const reply = toHttpReply(err);
+    if (reply) return reply;
+    throw err;
+  }
 }
 
 async function postAuthJson(
@@ -148,18 +180,27 @@ async function postAuthJson(
   token: string,
   code: string,
 ): Promise<{ status: number; payload: unknown }> {
-  const base = await resolveApiBase();
-  const res = await fetch(`${base}${path}`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ access_code: code }),
-  });
-  let payload: unknown = null;
-  try { payload = await res.json(); } catch { payload = null; }
-  return { status: res.status, payload };
+  await ensureBrowserApiReady();
+  const timeoutMs = path === '/auth/activate' ? ACTIVATE_CONFIRM_TIMEOUT_MS : ACTIVATE_PREVIEW_TIMEOUT_MS;
+  try {
+    let status = 200;
+    const payload = await postBrowserJsonAtWith(
+      path,
+      path,
+      { access_code: code },
+      {
+        noRedirect: true,
+        timeoutMs,
+        headers: { Authorization: `Bearer ${token}` },
+        onStatus: (s) => { status = s; },
+      },
+    );
+    return { status, payload };
+  } catch (err) {
+    const reply = toHttpReply(err);
+    if (reply) return reply;
+    throw err;
+  }
 }
 
 export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
@@ -206,7 +247,7 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
       const client = await waitForSupabaseClient();
       if (!active) return;
       clientRef.current = client;
-      const { token, email } = await readAccessToken(client);
+      const { token, email, userId: sessionUserId } = await readAccessToken(client);
       if (!active) return;
       if (!token) {
         setAccount({ kind: 'signed-out' });
@@ -227,12 +268,12 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
         setAccount({
           kind: 'ready',
           email: typeof raw?.email === 'string' ? raw.email : email,
-          userId: typeof raw?.id === 'string' ? raw.id : null,
+          userId: typeof raw?.id === 'string' ? raw.id : sessionUserId,
         });
       } catch {
         if (!active) return;
         // Let the user still see the form; the server re-checks everything on submit.
-        setAccount({ kind: 'ready', email, userId: null });
+        setAccount({ kind: 'ready', email, userId: sessionUserId });
       }
     })();
     return () => { active = false; };
@@ -241,6 +282,15 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
   const redirectToLogin = useCallback((typedCode: string) => {
     savePendingActivateCode(typedCode);
     window.location.replace('/login?next=/activate');
+  }, []);
+
+  const handleSessionAccountChanged = useCallback((next: { email: string | null; userId: string | null }) => {
+    pendingRefreshRef.current = null;
+    setPreview(null);
+    setRefreshRetry(false);
+    setDone(null);
+    setAccount({ kind: 'ready', email: next.email, userId: next.userId });
+    setFeedback({ kind: 'warning', text: ACCOUNT_CHANGED_MESSAGE });
   }, []);
 
   const completeAfterActivation = useCallback(async (token: string, message: string, seq: number) => {
@@ -377,36 +427,42 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
     }
     if (account.kind !== 'ready') return;
 
-    // Rule 00:15 31/12: reuse the existing preview for this exact code so we
-    // never burn another rate-limit slot unnecessarily.
-    if (preview && preview.code === checked.code) {
-      setFeedback(null);
-      return;
-    }
-
     inFlightRef.current = true;
     const seq = ++reqSeqRef.current;
     setBusy('preview');
     setFeedback(null);
 
     try {
-      const { token } = await readAccessToken(clientRef.current);
+      const session = await readAccessToken(clientRef.current);
       if (disposedRef.current || seq !== reqSeqRef.current) return;
-      if (!token) {
+      if (!session.token) {
         redirectToLogin(checked.code);
         return;
       }
-      const { status, payload } = await postAuthJson('/auth/activate/preview', token, checked.code);
+      if (account.userId !== null && session.userId !== account.userId) {
+        handleSessionAccountChanged(session);
+        return;
+      }
+      // Rule 00:15 31/12: reuse the existing preview for this exact code and
+      // account so we never burn another rate-limit slot unnecessarily.
+      if (preview && preview.code === checked.code && preview.userId === session.userId) {
+        setFeedback(null);
+        return;
+      }
+      const { status, payload } = await postAuthJson('/auth/activate/preview', session.token, checked.code);
       if (disposedRef.current || seq !== reqSeqRef.current) return;
 
       if (status === 200) {
         const grants = (payload as { grants?: ActivatePreviewGrants } | null)?.grants || {};
-        setPreview({ code: checked.code, grants });
+        setPreview({ code: checked.code, grants, userId: session.userId });
+        if (account.userId === null && session.userId !== null) {
+          setAccount({ kind: 'ready', email: session.email ?? account.email, userId: session.userId });
+        }
         return;
       }
       const parsed = parseActivateError(status, payload);
       if (parsed.kind === 'already_used_by_you') {
-        await completeAfterActivation(token, ACTIVATE_MESSAGES.alreadyUsedByYou, seq);
+        await completeAfterActivation(session.token, ACTIVATE_MESSAGES.alreadyUsedByYou, seq);
         return;
       }
       setPreview(null);
@@ -429,19 +485,33 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
     }
   };
 
-  const reconcileAfterUncertainConfirm = useCallback(async (token: string, targetCode: string, seq: number) => {
+  const reconcileAfterUncertainConfirm = useCallback(async (
+    targetCode: string,
+    expectedUserId: string | null,
+    seq: number,
+  ) => {
     try {
-      const { status, payload } = await postAuthJson('/auth/activate/preview', token, targetCode);
+      const session = await readAccessToken(clientRef.current);
+      if (disposedRef.current || seq !== reqSeqRef.current) return;
+      if (!session.token) {
+        redirectToLogin(targetCode);
+        return;
+      }
+      if (expectedUserId !== null && session.userId !== expectedUserId) {
+        handleSessionAccountChanged(session);
+        return;
+      }
+      const { status, payload } = await postAuthJson('/auth/activate/preview', session.token, targetCode);
       if (disposedRef.current || seq !== reqSeqRef.current) return;
       if (status === 200) {
         const grants = (payload as { grants?: ActivatePreviewGrants } | null)?.grants || {};
-        setPreview({ code: targetCode, grants });
+        setPreview({ code: targetCode, grants, userId: session.userId });
         setFeedback({ kind: 'info', text: 'Mã vẫn còn dùng được. Bạn bấm xác nhận lại nhé.' });
         return;
       }
       const parsed = parseActivateError(status, payload);
       if (parsed.kind === 'already_used_by_you') {
-        await completeAfterActivation(token, 'Đã kích hoạt mã thành công!', seq);
+        await completeAfterActivation(session.token, 'Đã kích hoạt mã thành công!', seq);
         return;
       }
       if (parsed.kind === 'unauthorized') {
@@ -478,36 +548,41 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
         action: { label: 'Xem trang Tài khoản', href: '/account' },
       });
     }
-  }, [completeAfterActivation, coursesLink, redirectToLogin]);
+  }, [completeAfterActivation, coursesLink, handleSessionAccountChanged, redirectToLogin]);
 
   const handleConfirm = async () => {
     if (inFlightRef.current || !preview || done) return;
     const targetCode = preview.code;
+    const expectedUserId = preview.userId ?? (account.kind === 'ready' ? account.userId : null);
     inFlightRef.current = true;
     const seq = ++reqSeqRef.current;
     setBusy('confirm');
     setFeedback(null);
 
     try {
-      const { token } = await readAccessToken(clientRef.current);
+      const session = await readAccessToken(clientRef.current);
       if (disposedRef.current || seq !== reqSeqRef.current) return;
-      if (!token) {
+      if (!session.token) {
         redirectToLogin(targetCode);
+        return;
+      }
+      if (expectedUserId !== null && session.userId !== expectedUserId) {
+        handleSessionAccountChanged(session);
         return;
       }
       let reply: { status: number; payload: unknown };
       try {
-        reply = await postAuthJson('/auth/activate', token, targetCode);
+        reply = await postAuthJson('/auth/activate', session.token, targetCode);
       } catch {
         if (disposedRef.current || seq !== reqSeqRef.current) return;
-        // Lost reply: never auto-retry POST /auth/activate; reconcile with one preview call.
-        await reconcileAfterUncertainConfirm(token, targetCode, seq);
+        // Lost reply or timeout: never auto-retry POST /auth/activate; reconcile with one preview call.
+        await reconcileAfterUncertainConfirm(targetCode, expectedUserId, seq);
         return;
       }
       if (disposedRef.current || seq !== reqSeqRef.current) return;
 
       if (reply.status >= 200 && reply.status < 300) {
-        await completeAfterActivation(token, 'Đã kích hoạt mã thành công!', seq);
+        await completeAfterActivation(session.token, 'Đã kích hoạt mã thành công!', seq);
         return;
       }
 
@@ -517,7 +592,7 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
         return;
       }
       if (parsed.kind === 'already_used_by_you') {
-        await completeAfterActivation(token, ACTIVATE_MESSAGES.alreadyUsedByYou, seq);
+        await completeAfterActivation(session.token, ACTIVATE_MESSAGES.alreadyUsedByYou, seq);
         return;
       }
       if (parsed.kind === 'promote_incomplete') {
@@ -534,12 +609,12 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
         return;
       }
       if (reply.status >= 500 || parsed.kind === 'uncertain') {
-        await reconcileAfterUncertainConfirm(token, targetCode, seq);
+        await reconcileAfterUncertainConfirm(targetCode, expectedUserId, seq);
         return;
       }
       if (reply.status === 400 && !parsed.code) {
         // Distinguish `already_used_by_you` vs `code_unusable` by error_code, never text.
-        await reconcileAfterUncertainConfirm(token, targetCode, seq);
+        await reconcileAfterUncertainConfirm(targetCode, expectedUserId, seq);
         return;
       }
       setPreview(null);
