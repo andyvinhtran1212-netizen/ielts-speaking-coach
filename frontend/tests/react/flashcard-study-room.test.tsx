@@ -393,7 +393,7 @@ describe('flag on: the network comes back', () => {
     await later();
     expect(reviews).toHaveLength(2);
     expect(reviews[1]).toEqual(reviews[0]);
-    expect(strip()).toMatch(SAVED);
+    await waitFor(() => expect(strip()).toMatch(SAVED));
   });
 
   it('while a rating is on its way: waits for it, and sends nothing more when it is saved', async () => {
@@ -409,7 +409,7 @@ describe('flag on: the network comes back', () => {
     expect(strip()).not.toMatch(SAVED);
     await answer(accepted(CARD_A));
     await screen.findByText(/Thẻ 2 trên 2/);
-    expect(strip()).toMatch(SAVED);
+    await waitFor(() => expect(strip()).toMatch(SAVED));
     // That event is used up: a failure on the next card is not sent again by itself.
     reviewResponse = down;
     turnAndRate();
@@ -453,7 +453,7 @@ describe('flag on: the network comes back', () => {
     reviewResponse = accepted;
     fireEvent.click(screen.getByRole('button', { name: 'Thử lưu lại' }));
     await screen.findByText(/Thẻ 2 trên 2/);
-    expect(strip()).toMatch(SAVED);
+    await waitFor(() => expect(strip()).toMatch(SAVED));
     expect(new Set(reviews.map((review) => review.body.client_review_id)).size).toBe(1);
   });
 
@@ -513,7 +513,7 @@ describe('flag on: the network comes back', () => {
     await online();
     await screen.findByText(copy);
     expect(reviews).toHaveLength(2);
-    expect(strip()).toBe('Đã kết nối lại.');
+    await waitFor(() => expect(strip()).toBe('Đã kết nối lại.'));
     offline();
     await online();
     await later();
@@ -531,7 +531,7 @@ describe('flag on: the network comes back', () => {
     await online();
     fireEvent.click(await screen.findByRole('button', { name: 'Bỏ qua thẻ này' }));
     await screen.findByText(/Thẻ 1 trên 1/);
-    expect(strip()).toBe('Đã kết nối lại.');
+    await waitFor(() => expect(strip()).toBe('Đã kết nối lại.'));
     // The next strip starts over: this rating is saved, so it says so.
     offline();
     const answer = hold();
@@ -756,7 +756,8 @@ describe('flag off: the page as today', () => {
     reviewResponse = () => new Response(JSON.stringify({ detail: 'Từ này không còn trong sổ từ của bạn.' }), { status: 404 });
     render(<FlashcardStudyPlayer />);
     await screen.findAllByText('resilient');
-    fireEvent.keyDown(document.body, { key: '3' });
+    // The button, not the key: the key listener is attached after the card is drawn, so a key sent at once can be lost.
+    fireEvent.click(rate('Nhớ'));
     await screen.findByText(/Chưa lưu được đánh giá: Từ này không còn trong sổ từ của bạn\./);
     expect(screen.queryByRole('button', { name: 'Bỏ qua thẻ này' })).toBeNull();
   });

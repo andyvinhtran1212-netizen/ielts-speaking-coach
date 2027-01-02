@@ -45,6 +45,45 @@ from .users_stats import (  # noqa: E402
 )
 
 
+CODE_EXPIRY_MAX_YEAR_OFFSET = 10
+REFILL_SHORT_YEAR_ERROR = "Mã cũ có hạn sai năm. Hãy cấp mã mới cho người này ở trang Người dùng."
+
+
+def validate_code_expires_at(
+    raw: str | None,
+    *,
+    today=None,
+    refill: bool = False,
+) -> None:
+    """Validate an access-code expires_at string without converting timezones first.
+
+    Allows None (no expiry). Rejects blank or malformed dates and years outside
+    [2020, current Vietnam year + 10] with HTTP 422 before any DB write.
+    """
+    if raw is None:
+        return
+    if not isinstance(raw, str):
+        raise HTTPException(422, "Ngày hết hạn không hợp lệ.")
+    text = raw.strip()
+    if not re.match(r"\d{4}-\d{2}-\d{2}(?!\d)", text):  # Python also reads forms such as 2030-W52-1; Postgres does not
+        raise HTTPException(422, "Ngày hết hạn phải là ngày/giờ ISO.")
+    from datetime import date as _date, datetime as _datetime
+    from services.class_assignment_service import InvalidDueYearError, check_due_year
+
+    parsed_year: int
+    try:
+        parsed_year = _date.fromisoformat(text).year
+    except ValueError:
+        try:
+            parsed_year = _datetime.fromisoformat(text.replace("Z", "+00:00")).year
+        except ValueError:
+            raise HTTPException(422, "Ngày hết hạn phải là ngày/giờ ISO.") from None
+    try:
+        check_due_year(parsed_year, today=today, max_offset=CODE_EXPIRY_MAX_YEAR_OFFSET)
+    except InvalidDueYearError as exc:
+        raise HTTPException(422, REFILL_SHORT_YEAR_ERROR if refill else str(exc)) from exc
+
+
 # ── POST /admin/access-codes/generate ─────────────────────────────────────────
 
 @router.post("/access-codes/generate", responses=staff_guard.STEP_UP_RESPONSES)
@@ -72,6 +111,7 @@ async def generate_access_codes(
 
     # Sprint 12.2 — validate code_type ↔ cohort_id combo before insert.
     _validate_code_type_combo(body.code_type, body.cohort_id)
+    validate_code_expires_at(body.expires_at)
     await _refuse_archived_cohort(body.cohort_id, context="generate access codes")
 
     # W-2 (Option B) — instructor-promote codes MUST be email-bound (fail-closed
@@ -1168,7 +1208,10 @@ async def dashboard_overview(
     other value). One query per metric; Pattern #29 — a partial outage yields a
     NULL metric, never a 500."""
     await require_admin(authorization)
-    return admin_dashboard.compute_dashboard_overview(visitors_window_days=visitors_window)
+    return await asyncio.to_thread(
+        admin_dashboard.compute_dashboard_overview,
+        visitors_window_days=visitors_window,
+    )
 
 
 # ── admin-dashboard-redesign — GET /admin/dashboard/trends (daily series) ─────
@@ -1183,9 +1226,11 @@ async def dashboard_trends(
     bounded fetch, no migration. Cache-Control: 300s (admin has manual refresh);
     Pattern #29 — a per-series outage yields a zero-filled series, never a 500."""
     await require_admin(authorization)
-    body = DashboardTrendsOut.model_validate(
-        admin_dashboard.compute_dashboard_trends(days=days)
+    raw = await asyncio.to_thread(
+        admin_dashboard.compute_dashboard_trends,
+        days=days,
     )
+    body = DashboardTrendsOut.model_validate(raw)
     return JSONResponse(
         content=body.model_dump(mode="json"),
         headers={"Cache-Control": "max-age=300"},

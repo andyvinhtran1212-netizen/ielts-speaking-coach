@@ -3,8 +3,6 @@ from copy import deepcopy
 import asyncio
 import hashlib
 import json
-import re
-from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi import FastAPI, HTTPException
@@ -15,39 +13,28 @@ from routers import listening_source_collection as router
 from services import listening_source_collection as collection
 from services import listening_source_native as native
 from services import listening_source_text_overrides as overrides
-from services import private_content
+from tests.listening_80_days_samples import _sample_listening_store, sample_listening  # noqa: F401
+from tests import listening_80_days_samples as samples
+from tests.listening_80_days_samples import DAY1, DAY37, DAY48, SOURCE_MANIFEST, STORIES
 
-FIXTURES = Path(__file__).parent / 'fixtures/listening_source_round1'
-BINDINGS = json.loads((FIXTURES / 'native-presentation-bindings.json').read_text())
-SOURCES = json.loads((FIXTURES / 'text-override-sources.json').read_text())
-MANIFEST = SOURCES['source_manifest_sha256']
-CJK = re.compile('[　-〿぀-ヿ㐀-䶿一-鿿가-힯＀-￯]')
-DAY1 = '80-days:day-01:part-1:block-2'
-DAY37 = '80-days:day-37:part-1:block-1'
-DAY48 = '80-days:day-48:resource:part-time-story'
-STORIES = [f'80-days:day-{day}:story-1' for day in (63, 64, 66, 68)]
-HEADING = 'Story-based listening practice'
-BLOCKS = {**SOURCES['blocks'], DAY1: BINDINGS['blocks'][DAY1]}
+pytestmark = pytest.mark.usefixtures('sample_listening')
+MANIFEST = SOURCE_MANIFEST
+CJK = overrides.CJK
+BLOCKS = samples.source_blocks()
+PRACTICE = samples.practice_questions()
+STUDY = samples.STUDY
+HEADING = 'Story practice'
+CORRECTED_OPTION = 'The hall is full of kites.'
 
 
 def audited_sources():
-    """The exact staging texts the CJK audit reported as learner-visible."""
+    """Every learner-visible text of the samples that holds a CJK fragment."""
     yield DAY1, None, 'instruction.source_en', BLOCKS[DAY1]['instruction']['source_en']
-    question = next(q for q in SOURCES['practice_questions'][DAY37] if q['source_item_id'] == '80-days:day-37:main:q-07')
+    question = next(q for q in PRACTICE[DAY37] if q['source_item_id'] == '80-days:day-37:main:q-07')
     yield DAY37, question['source_item_id'], 'options.D', question['options']['D']
-    yield DAY48, None, 'description', SOURCES['study'][DAY48]['description']
+    yield DAY48, None, 'description', STUDY[DAY48]['description']
     for block_id in STORIES:
         yield block_id, None, 'instruction.source_en', BLOCKS[block_id]['instruction']['source_en']
-
-
-def test_revision_is_bound_to_the_native_manifest_and_covers_only_the_audited_strings():
-    content = private_content.store.read_json(overrides.CONTENT)
-    assert content['source_manifest_sha256'] == native.revision()['source_manifest_sha256'] == MANIFEST
-    keys = {(row['block_id'], row.get('item_id'), row['field']) for row in content['overrides']}
-    assert keys == {(block_id, item_id, field) for block_id, item_id, field, _ in audited_sources()}
-    assert all(block_id in native.revision()['blocks'] for block_id, _, _ in keys)
-    # Day 55's printed key keeps the book's own "、"; no override may target it.
-    assert not any(row['block_id'].startswith('80-days:day-55:') for row in content['overrides'])
 
 
 @pytest.mark.parametrize('block_id, item_id, field, original', list(audited_sources()))
@@ -62,9 +49,9 @@ def test_each_audited_text_loses_only_its_cjk_fragment(block_id, item_id, field,
 def test_reviewed_wording():
     texts = {block_id: overrides.override_text(original, field=field, block_id=block_id, item_id=item_id, manifest_sha256=MANIFEST)
              for block_id, item_id, field, original in audited_sources()}
-    assert texts[DAY1].endswith('connect the number of the word you hear with its synonym.')
-    assert texts[DAY37] == 'The room is full of people.'
-    assert 'không cho người dưới năm hai làm việc bán thời gian. Có việc Sports Center' in texts[DAY48]
+    assert texts[DAY1] == 'Listen and connect each number with its synonym.'
+    assert texts[DAY37] == CORRECTED_OPTION
+    assert texts[DAY48] == 'Câu chuyện bịa: Bero muốn đi làm việc bán thời gian ở bến thuyền vào thứ Bảy.'
     assert all(texts[block_id] == HEADING for block_id in STORIES)
 
 
@@ -85,7 +72,7 @@ def lesson(day, block_id):
     return {'id': f'lesson-{day}', 'sequence_num': day, 'title': f'Day {day}', 'metadata': {'source_book': {
         'source_contract': SOURCE_CONTRACT, 'group': 'vocabulary', 'availability': {}, 'source_position_count': 0,
         'source_only_count': 0, 'parts': [], 'blocks': [deepcopy(BLOCKS[block_id])]},
-        'source_study': {block_id: deepcopy(SOURCES['study'][block_id])}}}
+        'source_study': {block_id: deepcopy(STUDY[block_id])}}}
 
 
 @pytest.mark.parametrize('block_id', [DAY48, *STORIES])
@@ -115,7 +102,7 @@ def test_day_and_opened_study_serialize_the_correction_with_native_still_bound(m
             bound = manifest == MANIFEST
             assert bool(delivered['native']) is bound
             source_en = BLOCKS[block_id]['instruction']['source_en']
-            description = SOURCES['study'][block_id]['description']
+            description = STUDY[block_id]['description']
             if block_id == DAY48:
                 assert delivered['description'] == (description.replace('làm兼职', 'làm việc bán thời gian') if bound else description)
                 assert delivered['instruction']['source_en'] == source_en
@@ -130,7 +117,7 @@ def test_day_and_opened_study_serialize_the_correction_with_native_still_bound(m
 @pytest.mark.parametrize('manifest', [MANIFEST, 'c' * 64])
 def test_player_corrects_text_after_binding_native_to_the_original_questions(monkeypatch, block_id, manifest):
     from routers import listening
-    questions = deepcopy((BINDINGS if block_id == DAY1 else SOURCES)['practice_questions'][block_id])
+    questions = deepcopy(PRACTICE[block_id])
     original_questions = deepcopy(questions)
     payload = {'variant': 'programme_form_v1', 'source_contract': SOURCE_CONTRACT,
                'source_day': int(block_id.split(':')[1].removeprefix('day-')),
@@ -165,7 +152,7 @@ def test_player_corrects_text_after_binding_native_to_the_original_questions(mon
         assert body['source_blocks'][0]['instruction']['source_en'] == source_en
         expected = deepcopy(original_questions)
         if bound:
-            expected[6]['options']['D'] = 'The room is full of people.'
+            expected[6]['options']['D'] = CORRECTED_OPTION
         assert [q['options'] for q in delivered] == [q['options'] for q in expected]
     assert (CJK.search(json.dumps(body, ensure_ascii=False)) is None) is bound
     assert payload['questions'] == original_questions

@@ -767,7 +767,7 @@ def test_route_gate_denies_on_flag_lookup_error(monkeypatch, api):
     monkeypatch.setattr(feature_flags, "_per_user_flag", lambda *_a: True)
     # Opted in, but the runtime-flag read fails: is_enabled answers its on_error.
     monkeypatch.setattr(runtime_flags, "is_enabled",
-                        lambda key, default=False, on_error=False: on_error)
+                        lambda key, default=False, on_error=False, **_kw: on_error)
     monkeypatch.setattr(st, "_visible_assignments_for", _never)
     res = api.get("/api/student/assigned", headers={"Authorization": "Bearer x"})
     assert res.status_code == 404, res.text

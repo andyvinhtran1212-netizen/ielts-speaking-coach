@@ -4434,6 +4434,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/dashboard/exam-rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dashboard Exam Rooms */
+        get: operations["dashboard_exam_rooms_admin_dashboard_exam_rooms_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/ai/models": {
         parameters: {
             query?: never;
@@ -6916,6 +6933,23 @@ export interface paths {
          * @description Submit a re-grade request on the student's own delivered essay.
          */
         post: operations["request_regrade_api_writing_essays__essay_id__regrade_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/writing/self-practice/unfinished-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Writing Self Practice Unfinished Drafts */
+        get: operations["list_writing_self_practice_unfinished_drafts_api_writing_self_practice_unfinished_drafts_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -16306,6 +16340,10 @@ export interface components {
             entitlement_starts_at?: string | null;
             /** Entitlement Expires At */
             entitlement_expires_at?: string | null;
+            /** Entitlement Revoked At */
+            entitlement_revoked_at?: string | null;
+            /** Entitlement Revoke Reason */
+            entitlement_revoke_reason?: string | null;
             /** Credits Granted */
             credits_granted?: number | null;
             transfer?: components["schemas"]["AdminOrderTransfer"] | null;
@@ -16323,6 +16361,12 @@ export interface components {
              * @default false
              */
             emails_lookup_failed: boolean;
+            refund_check?: components["schemas"]["AdminOrderRefundCheck"] | null;
+            /**
+             * Refund Check Lookup Failed
+             * @default false
+             */
+            refund_check_lookup_failed: boolean;
         };
         /** AdminEnrollmentOrdersTodaySummary */
         AdminEnrollmentOrdersTodaySummary: {
@@ -16869,6 +16913,96 @@ export interface components {
             title?: string | null;
             /** Short Title */
             short_title?: string | null;
+        };
+        /** AdminOrderRefundCheck */
+        AdminOrderRefundCheck: {
+            /** Anchor At */
+            anchor_at?: string | null;
+            /**
+             * Anchor Source
+             * @default confirmed_at
+             * @enum {string}
+             */
+            anchor_source: "confirmed_at" | "entitlement_starts_at";
+            /** Anchor Vn Date */
+            anchor_vn_date?: string | null;
+            /**
+             * Renewal Starts Later
+             * @default false
+             */
+            renewal_starts_later: boolean;
+            /** Deadline At */
+            deadline_at?: string | null;
+            /** Deadline Vn Date */
+            deadline_vn_date?: string | null;
+            /**
+             * Past Deadline
+             * @default false
+             */
+            past_deadline: boolean;
+            /** Received Vnd */
+            received_vnd?: number | null;
+            /**
+             * Received Vnd Missing
+             * @default false
+             */
+            received_vnd_missing: boolean;
+            entitlement?: components["schemas"]["AdminOrderRefundEntitlement"] | null;
+            /**
+             * Entitlement Lookup Failed
+             * @default false
+             */
+            entitlement_lookup_failed: boolean;
+            /**
+             * First Submission Status
+             * @enum {string}
+             */
+            first_submission_status: "found" | "none" | "needs_manual_review" | "unavailable";
+            /** First Submission At */
+            first_submission_at?: string | null;
+            /** First Submission Source */
+            first_submission_source?: ("writing" | "speaking") | null;
+            writing: components["schemas"]["AdminOrderRefundSourceStatus"];
+            speaking: components["schemas"]["AdminOrderRefundSourceStatus"];
+            ai_usage_logs: components["schemas"]["AdminOrderRefundSourceStatus"];
+            course_writing: components["schemas"]["AdminOrderRefundSourceStatus"];
+            course_pronunciation: components["schemas"]["AdminOrderRefundSourceStatus"];
+            /**
+             * Course Activity Note
+             * @default người bán tự quyết
+             */
+            course_activity_note: string;
+        };
+        /** AdminOrderRefundEntitlement */
+        AdminOrderRefundEntitlement: {
+            /** Id */
+            id: string;
+            /** Status */
+            status?: string | null;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Renews Entitlement Id */
+            renews_entitlement_id?: string | null;
+            /** Revoked At */
+            revoked_at?: string | null;
+            /** Revoke Reason */
+            revoke_reason?: string | null;
+        };
+        /** AdminOrderRefundSourceStatus */
+        AdminOrderRefundSourceStatus: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "error";
+            /** Count */
+            count?: number | null;
+            /** First At */
+            first_at?: string | null;
+            /** Error */
+            error?: string | null;
         };
         /** AdminOrderTransfer */
         AdminOrderTransfer: {
@@ -17608,6 +17742,16 @@ export interface components {
              * @default 0
              */
             duration_sec: number;
+        };
+        /**
+         * AgreedClose
+         * @description An open attempt the learner agreed to close, as the page showed it.
+         */
+        AgreedClose: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Answered */
+            answered: number;
         };
         /** AiChainStepOut */
         AiChainStepOut: {
@@ -21334,6 +21478,151 @@ export interface components {
             /** Href */
             href: string;
         };
+        /** ExamRoomBucketOut */
+        ExamRoomBucketOut: {
+            /** Started */
+            started: number;
+            /** Mature */
+            mature: number;
+            /** Submitted */
+            submitted: number;
+            /** Submitted Mature */
+            submitted_mature: number;
+            /** Unsubmitted After 24H */
+            unsubmitted_after_24h: number;
+            /** Open */
+            open: number;
+            /** Submit Rate */
+            submit_rate?: number | null;
+            /** Median Minutes */
+            median_minutes?: number | null;
+            /**
+             * Low Volume
+             * @default false
+             */
+            low_volume: boolean;
+            /** Restarted */
+            restarted?: number | null;
+            /** No Answer */
+            no_answer?: number | null;
+            /** Answered Incomplete */
+            answered_incomplete?: number | null;
+        };
+        /** ExamRoomDayOut */
+        ExamRoomDayOut: {
+            /** Started */
+            started: number;
+            /** Mature */
+            mature: number;
+            /** Submitted */
+            submitted: number;
+            /** Submitted Mature */
+            submitted_mature: number;
+            /** Unsubmitted After 24H */
+            unsubmitted_after_24h: number;
+            /** Open */
+            open: number;
+            /** Submit Rate */
+            submit_rate?: number | null;
+            /** Median Minutes */
+            median_minutes?: number | null;
+            /**
+             * Low Volume
+             * @default false
+             */
+            low_volume: boolean;
+            /** Restarted */
+            restarted?: number | null;
+            /** No Answer */
+            no_answer?: number | null;
+            /** Answered Incomplete */
+            answered_incomplete?: number | null;
+            /** Date */
+            date: string;
+        };
+        /** ExamRoomOut */
+        ExamRoomOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "listening" | "reading" | "speaking" | "writing" | "mock";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "unavailable" | "not_open";
+            /** Note */
+            note?: string | null;
+            /**
+             * Unsubmitted Label
+             * @default Chưa nộp sau 24 giờ
+             */
+            unsubmitted_label: string;
+            /**
+             * Median Includes Grading
+             * @default false
+             */
+            median_includes_grading: boolean;
+            /**
+             * Has Restarted
+             * @default false
+             */
+            has_restarted: boolean;
+            /**
+             * Has Speaking Split
+             * @default false
+             */
+            has_speaking_split: boolean;
+            last_7?: components["schemas"]["ExamRoomBucketOut"] | null;
+            prev_7?: components["schemas"]["ExamRoomBucketOut"] | null;
+            /** Days */
+            days?: components["schemas"]["ExamRoomDayOut"][];
+        };
+        /** ExamRoomsDailyOut */
+        ExamRoomsDailyOut: {
+            /** Days */
+            days: number;
+            /**
+             * Timezone
+             * @default Asia/Ho_Chi_Minh
+             */
+            timezone: string;
+            /** Generated At */
+            generated_at: string;
+            /** Window Start */
+            window_start: string;
+            /** Window End */
+            window_end: string;
+            /**
+             * Maturity Hours
+             * @default 24
+             */
+            maturity_hours: number;
+            /**
+             * Cache Ttl Seconds
+             * @default 300
+             */
+            cache_ttl_seconds: number;
+            /**
+             * Low Volume Threshold
+             * @default 20
+             */
+            low_volume_threshold: number;
+            /**
+             * Excluded Accounts Failed
+             * @default false
+             */
+            excluded_accounts_failed: boolean;
+            /** Disclaimer */
+            disclaimer: string;
+            /** Rooms */
+            rooms: components["schemas"]["ExamRoomOut"][];
+        };
         /** ExamScheduleResponse */
         ExamScheduleResponse: {
             /**
@@ -22517,6 +22806,8 @@ export interface components {
             conflicts: components["schemas"]["IncidentConflict"][];
             /** Dismiss Failed */
             dismiss_failed: string[];
+            /** Warnings */
+            warnings?: string[] | null;
         };
         /** IncidentConflict */
         IncidentConflict: {
@@ -23363,6 +23654,18 @@ export interface components {
             attachments?: components["schemas"]["Attachment"][] | null;
             /** Is Published */
             is_published?: boolean | null;
+            /**
+             * Expected Body Md
+             * @description Mục 1260: bản body_md lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_body_md?: string | null;
+            /**
+             * Expected Attachments
+             * @description Mục 1260: bản attachments lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_attachments?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /** LessonState */
         LessonState: {
@@ -25827,6 +26130,11 @@ export interface components {
              * @description Dành riêng cho kỳ thi thử — ẩn khỏi ngân hàng đề của học viên (mig 170)
              */
             exam_only?: boolean | null;
+            /**
+             * Expected Prompt Text
+             * @description Mục 1260: bản prompt_text lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_prompt_text?: string | null;
         };
         /** PublicOverlapDecision */
         PublicOverlapDecision: {
@@ -26498,6 +26806,8 @@ export interface components {
             created_at?: string | null;
             /** User Best Score */
             user_best_score?: number | null;
+            /** User Best Total */
+            user_best_total?: number | null;
             /**
              * User Attempt Count
              * @default 0
@@ -27273,6 +27583,29 @@ export interface components {
             replayed: boolean;
             quota: components["schemas"]["SelfPracticeQuotaOut"];
         };
+        /** SelfPracticeUnfinishedDraftOut */
+        SelfPracticeUnfinishedDraftOut: {
+            /** Session Id */
+            session_id: string;
+            /** Draft Text */
+            draft_text: string;
+            /** Word Count */
+            word_count: number;
+            /** Updated At */
+            updated_at?: string | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "prompt_withdrawn" | "access_ended";
+            /** Prompt Title */
+            prompt_title?: string | null;
+        };
+        /** SelfPracticeUnfinishedDraftsOut */
+        SelfPracticeUnfinishedDraftsOut: {
+            /** Drafts */
+            drafts?: components["schemas"]["SelfPracticeUnfinishedDraftOut"][];
+        };
         /** SessionAudioUrl */
         SessionAudioUrl: {
             /** Response Id */
@@ -27320,6 +27653,17 @@ export interface components {
             /** Revoked */
             revoked: number;
         };
+        /** SessionClassExpiredWork */
+        SessionClassExpiredWork: {
+            /** Session Id */
+            session_id: string;
+            /** Started At */
+            started_at?: string | null;
+            /** Saved */
+            saved: number;
+            /** Reviewable */
+            reviewable: boolean;
+        };
         /** SessionClassTask */
         SessionClassTask: {
             /** Item Id */
@@ -27332,6 +27676,7 @@ export interface components {
             submitted_at: string | null;
             /** Accepting */
             accepting: boolean;
+            expired_work?: components["schemas"]["SessionClassExpiredWork"] | null;
         };
         /** SessionCreate */
         SessionCreate: {
@@ -28845,6 +29190,8 @@ export interface components {
             id: string;
             /** Title */
             title: string;
+            /** Kind */
+            kind?: string | null;
         };
         /** StarterCandidateList */
         StarterCandidateList: {
@@ -28875,6 +29222,8 @@ export interface components {
             } | null;
             /** Title */
             title: string | null;
+            /** Kind */
+            kind?: string | null;
             /** Available */
             available: boolean | null;
         };
@@ -29443,6 +29792,11 @@ export interface components {
             published?: boolean | null;
             /** Display Order */
             display_order?: number | null;
+            /**
+             * Expected Body Markdown
+             * @description Mục 1260: bản body_markdown lúc mở hộp; khác bản hiện tại sẽ trả 409.
+             */
+            expected_body_markdown?: string | null;
         };
         /** TodayCompletedCourse */
         TodayCompletedCourse: {
@@ -30273,6 +30627,8 @@ export interface components {
             at_least: boolean;
             /** Ai Failed */
             ai_failed?: number | null;
+            /** Mock */
+            mock?: number | null;
         };
         /** WritingSampleList */
         WritingSampleList: {
@@ -30406,6 +30762,8 @@ export interface components {
             /** Mock Sitting Id */
             mock_sitting_id?: string | null;
             blackeye_binding?: components["schemas"]["BlackEyeLearnerBinding"] | null;
+            /** Agreed To Close */
+            agreed_to_close?: components["schemas"]["AgreedClose"][] | null;
         };
         /** _ReadingAttemptRendererAffinityRequest */
         _ReadingAttemptRendererAffinityRequest: {
@@ -30430,6 +30788,8 @@ export interface components {
             purpose?: ("practice" | "assigned_practice" | "mock_delivery") | null;
             /** Mock Sitting Id */
             mock_sitting_id?: string | null;
+            /** Agreed To Close */
+            agreed_to_close?: components["schemas"]["AgreedClose"][] | null;
         };
         /** _SeenAdminGoal */
         _SeenAdminGoal: {
@@ -38797,6 +39157,39 @@ export interface operations {
             };
         };
     };
+    dashboard_exam_rooms_admin_dashboard_exam_rooms_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamRoomsDailyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_ai_models_admin_ai_models_get: {
         parameters: {
             query?: never;
@@ -43210,6 +43603,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_writing_self_practice_unfinished_drafts_api_writing_self_practice_unfinished_drafts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfPracticeUnfinishedDraftsOut"];
                 };
             };
             /** @description Validation Error */

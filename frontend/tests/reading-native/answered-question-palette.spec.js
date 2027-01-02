@@ -22,6 +22,8 @@ for (const [where, room] of ROOMS) for (const palette of ['default', 'cream', 'd
     await expect(cards).toHaveCount(2);
     // The new room locks its fields for a moment, and a locked field has other colours.
     await expect(cards.locator('input').first()).toBeEnabled();
+    // The page fades from one set of colours to the next: measure when that is over.
+    await page.evaluate(() => Promise.allSettled(document.body.getAnimations().map((animation) => animation.finished)));
     const texts = await cards.evaluateAll((roots) => {
       const parse = (value) => { const n = (value.match(/[\d.]+/g) || []).map(Number); return value.startsWith('color(srgb') ? [...n.slice(0, 3).map((v) => v * 255), n[3] ?? 1] : [...n.slice(0, 3), n[3] ?? 1]; };
       const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));

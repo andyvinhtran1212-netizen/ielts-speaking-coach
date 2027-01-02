@@ -76,6 +76,11 @@ def _env(monkeypatch):
                             raising=False)
     monkeypatch.setattr(ai_budget_config._settings_source(), "AI_BUDGET_MODE", "", raising=False)
 
+    async def _guard_on():
+        return True
+
+    monkeypatch.setattr(ai_budget, "is_guard_enabled", _guard_on)
+
 
 @pytest.fixture
 def rpc(monkeypatch):

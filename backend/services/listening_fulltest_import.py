@@ -110,12 +110,22 @@ _QAK_CELL_RE = re.compile(r"\*\*(\d+)\.\*\*\s*([^|]+?)\s*(?=\||$)")
 
 _NUMERIC_SLASH_RE = re.compile(r"(?<![\d.,:])\d+(?:/\d+)+(?![.,:]?\d)")
 _SPACED_SLASH_RE = re.compile(r"\s+/\s+|\s+/|/\s+")
+_PAREN_ALT_RE = re.compile(
+    r"\s*\*{0,2}\(\s*(?:hoặc|or)\b:?\s*((?:[^()]|\([^()]*\))+?)\s*\)\*{0,2}",
+    re.IGNORECASE,
+)
+_EMPTY_PAREN_ALT_RE = re.compile(r"\(\s*(?:hoặc|or)\b\s*:?\s*\)(?!\w)", re.IGNORECASE)
+_BARE_ALT_WORD_RE = re.compile(r"\bhoặc\b|\s+or\s+", re.IGNORECASE)
+_NON_NUMERIC_COMMA_RE = re.compile(r"(?<!\d),(?!\d)")
 
 
 def split_slash_parts(raw: str, *, include_literal: bool = True) -> tuple[list[str], list[str]]:
     """Shared slash splitter for fulltest and drill importers (LISTENING-KEY-SLASH-LITERAL-1).
 
     Returns ``(parts, warnings)``:
+      0. Inline parenthetical alternatives "(hoặc …)" / "(or …)" (including
+         optional markdown * / **, optional ':', and one level of nested parens)
+         are extracted as separate forms before slash splitting (Mục 1280).
       1. A slash with whitespace on at least one side splits as before.
       2. Digit/digit sequences (even inside a phrase: "1/2 kilometre", "open 24/7")
          stay whole; digits touching '.', ',' or ':' ("2.30/2:30", "1,000/1000") still split.
@@ -123,53 +133,81 @@ def split_slash_parts(raw: str, *, include_literal: bool = True) -> tuple[list[s
          ``include_literal`` is True (fulltest only), the whole chunk is prepended
          as the canonical form unless all pieces are single letters ("A/D") or the
          chunk contains parentheses ("car(s)/van(s)").
-      4. Preview warnings describe every tight-slash chunk.
+      4. Preview warnings describe every tight-slash chunk and malformed
+         "hoặc"/"or" forms checked on the resulting parts after splitting.
     """
     raw = (raw or "").strip()
     if not raw:
         return [], []
-    parts: list[str] = []
     warnings: list[str] = []
-    for chunk in _SPACED_SLASH_RE.split(raw):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        if "/" not in chunk:
-            parts.append(chunk)
-            continue
-        saved: list[str] = []
+    paren_alts: list[str] = []
 
-        def _mask(match: re.Match[str]) -> str:
-            token = f"\x00NUMSLASH{len(saved)}\x00"
-            saved.append(match.group(0))
-            return token
+    def _extract_paren_alt(match: re.Match[str]) -> str:
+        alt = match.group(1).strip()
+        if alt:
+            paren_alts.append(alt)
+        return " "
 
-        masked = _NUMERIC_SLASH_RE.sub(_mask, chunk)
-        if "/" not in masked:
-            parts.append(chunk)
+    cleaned = re.sub(r"\s+", " ", _PAREN_ALT_RE.sub(_extract_paren_alt, raw)).strip()
+    segments = [seg for seg in (cleaned, *paren_alts) if seg]
+    parts: list[str] = []
+    for segment in segments:
+        for chunk in _SPACED_SLASH_RE.split(segment):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            if "/" not in chunk:
+                parts.append(chunk)
+                continue
+            saved: list[str] = []
+
+            def _mask(match: re.Match[str]) -> str:
+                token = f"\x00NUMSLASH{len(saved)}\x00"
+                saved.append(match.group(0))
+                return token
+
+            masked = _NUMERIC_SLASH_RE.sub(_mask, chunk)
+            if "/" not in masked:
+                parts.append(chunk)
+                warnings.append(
+                    f"'{chunk}' có dấu '/' viết liền giữa số — máy đang hiểu là MỘT đáp án '{chunk}'."
+                )
+                continue
+            sub_parts: list[str] = []
+            for piece in masked.split("/"):
+                for idx, lit in enumerate(saved):
+                    piece = piece.replace(f"\x00NUMSLASH{idx}\x00", lit)
+                piece = piece.strip()
+                if piece:
+                    sub_parts.append(piece)
+            if not sub_parts:
+                continue
+            all_single_letters = all(len(p) == 1 and p.isalpha() for p in sub_parts)
+            has_parens = "(" in chunk and ")" in chunk
+            if include_literal and not all_single_letters and not has_parens:
+                parts.append(chunk)
+            parts.extend(sub_parts)
+            if not all_single_letters:
+                shown_list = ", ".join(f"'{p}'" for p in sub_parts)
+                warnings.append(
+                    f"'{chunk}' có dấu '/' viết liền — máy đang hiểu là nhiều đáp án "
+                    f"({shown_list}); nếu là hai đáp án thì viết ' / '."
+                )
+    for alt in paren_alts:
+        if _NON_NUMERIC_COMMA_RE.search(alt):
             warnings.append(
-                f"'{chunk}' có dấu '/' viết liền giữa số — máy đang hiểu là MỘT đáp án '{chunk}'."
+                f"'{alt}' trong ngoặc 'hoặc'/'or' có dấu phẩy — máy đang hiểu là MỘT đáp án "
+                f"'{alt}'; nếu là nhiều đáp án thì tách bằng ' / '."
             )
-            continue
-        sub_parts: list[str] = []
-        for piece in masked.split("/"):
-            for idx, lit in enumerate(saved):
-                piece = piece.replace(f"\x00NUMSLASH{idx}\x00", lit)
-            piece = piece.strip()
-            if piece:
-                sub_parts.append(piece)
-        if not sub_parts:
-            continue
-        all_single_letters = all(len(p) == 1 and p.isalpha() for p in sub_parts)
-        has_parens = "(" in chunk and ")" in chunk
-        if include_literal and not all_single_letters and not has_parens:
-            parts.append(chunk)
-        parts.extend(sub_parts)
-        if not all_single_letters:
-            shown_list = ", ".join(f"'{p}'" for p in sub_parts)
+    for part in parts:
+        if _EMPTY_PAREN_ALT_RE.search(part):
             warnings.append(
-                f"'{chunk}' có dấu '/' viết liền — máy đang hiểu là nhiều đáp án "
-                f"({shown_list}); nếu là hai đáp án thì viết ' / '."
+                f"'{part}' có '(hoặc)'/'(or)' rỗng — kiểm tra lại đáp án thay thế."
+            )
+        elif _BARE_ALT_WORD_RE.search(part):
+            warnings.append(
+                f"'{part}' có từ nối 'hoặc'/'or' không nằm trong ngoặc — máy đang hiểu là "
+                f"MỘT đáp án '{part}'; nếu là đáp án thay thế thì viết ' / ' hoặc '(hoặc ...)'."
             )
     return parts, warnings
 
@@ -399,6 +437,9 @@ def _spoken_tokens(text: str, strip_speaker: bool = False) -> list[str]:
     return [t for t in text.lower().split() if t]
 
 
+_TRANSCRIPT_FENCE_RE = re.compile(r"^[ \t]*```\w*[ \t]*$|```", re.MULTILINE)
+
+
 def parse_display_transcript(solution_text: str) -> dict[int, list[str]]:
     """`# Transcript (bản đọc)` → {section_num: [paragraph, …]} verbatim (label
     + spoken text kept; the frontend renders the **bold** label). {} if absent."""
@@ -409,7 +450,10 @@ def parse_display_transcript(solution_text: str) -> dict[int, list[str]]:
     out: dict[int, list[str]] = {}
     for i in range(1, len(parts), 2):
         sec = int(parts[i])
-        paras = [p.strip() for p in re.split(r"\n[ \t]*\n", parts[i + 1]) if p.strip()]
+        # De-fence before splitting: a fence standing alone would otherwise count as a
+        # paragraph for the anchors and then vanish from the stored transcript.
+        body = _TRANSCRIPT_FENCE_RE.sub("", parts[i + 1])
+        paras = [p.strip() for p in re.split(r"\n[ \t]*\n", body) if p.strip()]
         if paras:
             out[sec] = paras
     return out
@@ -917,6 +961,38 @@ def build_cue_points(section_offsets: dict) -> list[dict]:
     return sorted(out, key=lambda c: c["section_num"])
 
 
+def join_section_transcript(
+    display_transcript: dict[int, list[str]] | None,
+    questions: list[dict],
+    section_num: int,
+    *,
+    placeholder: str = "",
+) -> str:
+    """Assemble and de-fence one section's transcript (shared by persistence and dup-check).
+
+    Strips markdown triple-backtick fences (whole fence lines and stray inline
+    triple-backtick markers) so both stored transcripts and duplicate detection
+    see identical text (Mục 1280).
+    """
+    disp = (display_transcript or {}).get(section_num)
+    if disp:
+        raw = "\n\n".join(disp)
+    else:
+        by_q = {
+            q["q_num"]: q
+            for q in questions
+            if isinstance(q, dict) and q.get("q_num") is not None
+        }
+        script_bits = [
+            (by_q[q].get("solution") or {}).get("script")
+            for q in sorted(by_q)
+            if by_q[q].get("section_num") == section_num
+        ]
+        raw = "\n\n".join(s for s in script_bits if s)
+    cleaned = _TRANSCRIPT_FENCE_RE.sub("", raw).strip()
+    return cleaned or placeholder
+
+
 def build_section_persistence(res: "FullTestParseResult", qp_text: str) -> list[dict]:
     """Per section → {section_num, content_row, exercise_rows}. Exercises are
     BLOCK-SHAPED (one row per Question-Paper block, via the existing
@@ -970,14 +1046,12 @@ def build_section_persistence(res: "FullTestParseResult", qp_text: str) -> list[
         # v1.2: the full DISPLAY transcript (bản đọc) is the source of truth for
         # the pane. v1.1 fallback: synthesise from the per-question script
         # extracts (the review still shows them per question).
-        disp = (res.display_transcript or {}).get(section_num)
-        if disp:
-            transcript = "\n\n".join(disp)
-        else:
-            script_bits = [by_q[q]["solution"].get("script")
-                           for q in sorted(by_q) if by_q[q]["section_num"] == section_num]
-            transcript = "\n\n".join(s for s in script_bits if s) \
-                or TRANSCRIPT_PLACEHOLDER
+        transcript = join_section_transcript(
+            res.display_transcript,
+            res.questions,
+            section_num,
+            placeholder=TRANSCRIPT_PLACEHOLDER,
+        )
         theme = topic.get(sec_id.lower()) or topic.get(f"s{section_num}") or ""
         theme_slug = re.sub(r"[^a-z0-9]+", "-", theme.lower()).strip("-")
 

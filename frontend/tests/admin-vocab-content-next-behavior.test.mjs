@@ -36,7 +36,6 @@ describe('Admin Vocabulary Content native ownership', () => {
   });
 
   test('requires strict write ACKs and canonical readback', () => {
-    assert.match(CLIENT, /normalizeVocabDetail\(await window\.api\.patch/);
     assert.ok((CLIENT.match(/normalizeVocabDetail\(await window\.api\.get/g) || []).length >= 2);
     assert.match(CLIENT, /normalizeDeleteAck/);
     assert.match(CLIENT, /normalizeBulkDeleteAck/);

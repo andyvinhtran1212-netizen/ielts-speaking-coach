@@ -180,16 +180,28 @@ export function AdminVocabD1Curation() {
 
   const saveEdit = async (row: D1Row) => {
     if (!editDraft) return;
-    const body = {
+    const next = {
       context_sentence: editDraft.contextSentence.trim(),
       target_answer: editDraft.targetAnswer.trim(),
       hint: editDraft.hint.trim(),
     };
-    if (!body.context_sentence || !body.target_answer) {
+    if (!next.context_sentence || !next.target_answer) {
       setNotice({ kind: 'error', message: 'Context sentence và target answer không được trống.' });
       return;
     }
-    await patchRow(row, body, ['context_sentence', 'target_answer', 'hint'], 'Đã lưu và tải lại danh sách D1 chuẩn từ backend.');
+    const before = {
+      context_sentence: (row.contextSentence || '').trim(),
+      target_answer: (row.targetAnswer || '').trim(),
+      hint: (row.hint || '').trim(),
+    };
+    // Backend ignores null; clearing hint sends "".
+    const body: Record<string, string> = {};
+    for (const [key, val] of Object.entries(next)) {
+      if (val !== (before as Record<string, string>)[key]) body[key] = val;
+    }
+    const fields = Object.keys(body);
+    if (!fields.length) { setEditingId(null); setEditDraft(null); return; }
+    await patchRow(row, body, fields, 'Đã lưu và tải lại danh sách D1 chuẩn từ backend.');
   };
 
   const archive = async () => {

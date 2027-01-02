@@ -737,6 +737,8 @@ body.exam-chrome:has(.rv2-root) .fb-modal :is(.fb-btn, .fb-chip, .fb-qnum, .fb-m
   .rv2-root :is(.rr-card, .lr-card) { padding-left: var(--av2-space-5); }
   .rv2-root .rr-card__tag { flex-basis: 0; order: 0; }
   .rv2-root .rr-card__prompt { margin-top: 0; }
+  /* The panel no longer scrolls here, so a wide table in the passage scrolls inside the text. */
+  .rv2-root .rr-passage__body { overflow-x: auto; }
   .rv2-root :is(.rr-card__answers, .lr-card__answers) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rv2-root .fb-report-link { margin-left: 0; }
   .rv-result { gap: var(--av2-space-5); padding: var(--av2-space-7) 0; }

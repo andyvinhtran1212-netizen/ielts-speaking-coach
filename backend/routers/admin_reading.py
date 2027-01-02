@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import string
 import weakref
@@ -424,6 +425,16 @@ def _l3_slug_preflight(test_id: str, slugs: list) -> tuple:
     ).data if slugs else []
     return owner_uuid, clashes or []
 
+def _existing_status_from_dup_warnings(slug: str, warnings: list[str]) -> str | None:
+    """Reuse the status reported by check_reading_passage_duplicates (zero extra DB reads)."""
+    pattern = re.compile(rf"^Slug '{re.escape(slug)}' đã có \(status=([^)]+)\), nhập sẽ ghi đè bài này\.$")
+    for warning in warnings:
+        match = pattern.match(warning)
+        if match:
+            return match.group(1)
+    return None
+
+
 def _reading_passage_dup_warnings(parsed) -> list[str]:
     from services.content_duplicate_check import READ_ERROR_WARNING, check_reading_passage_duplicates
 
@@ -527,6 +538,7 @@ async def import_reading_content(
         "action": None,
         "warnings": [],
     }
+    published_raw = (getattr(parsed, "raw_frontmatter", None) or {}).get("published")
     if dry_run or errors:
         # Audit 2026-07-17 — HEAD-check ảnh ngoài (Cloudinary URL dán tay)
         # CHỈ ở dry-run: link chết hiện thành warning trong preview, không
@@ -534,11 +546,17 @@ async def import_reading_content(
         if dry_run:
             if parsed.image_url:
                 result["warnings"].extend(await asyncio.to_thread(lambda: _check_image_url_reachable(parsed.image_url)))
-            result["warnings"].extend(await asyncio.to_thread(_reading_passage_dup_warnings, parsed))
+            dup_warnings = await asyncio.to_thread(_reading_passage_dup_warnings, parsed)
+            result["warnings"].extend(dup_warnings)
+            existing_status = _existing_status_from_dup_warnings(parsed.slug, dup_warnings)
+            if existing_status is not None:
+                if published_raw is None:
+                    result["parsed_data"]["published"] = (existing_status == "published")
+                elif published_raw is False and existing_status == "published":
+                    result["warnings"].append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
         return result
 
     # ── Commit: upsert by slug ──
-    payload = build_reading_passage_payload(parsed, parsed.slug)
     lock = _import_lock(f"slug:{parsed.slug}")
     await lock.acquire()
     try:
@@ -553,24 +571,68 @@ async def import_reading_content(
             _refuse_foreign_passage_slug(existing.data[0], parsed.slug, owner_test_id=None)
             if existing.data[0].get("status") == "archived":
                 raise HTTPException(409, "Mã này là bài đã cất. Hãy dùng mã khác.")
-            upd = (
-                await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").update(payload)
-                .eq("slug", parsed.slug).is_("test_id", "null").execute())
-            )
+            payload = build_reading_passage_payload(parsed, parsed.slug)
+            if published_raw is None:
+                payload.pop("status", None)
+            file_has_metadata = "metadata" in payload
+            expected_updated_at = None
+            has_updated_at_token = False
+            if file_has_metadata:
+                meta_res = (
+                    await asyncio.to_thread(lambda: supabase_admin.table("reading_passages")
+                    .select("id, metadata, updated_at")
+                    .eq("id", existing.data[0]["id"])
+                    .is_("test_id", "null")
+                    .limit(1)
+                    .execute())
+                )
+                if not meta_res.data:
+                    raise HTTPException(409, "Bài này vừa được sửa ở nơi khác. Xem trước lại rồi lưu.")
+                current_row = meta_res.data[0]
+                current_meta = current_row.get("metadata")
+                merged_meta = dict(current_meta) if isinstance(current_meta, dict) else {}
+                merged_meta.update(payload["metadata"])
+                payload["metadata"] = merged_meta
+                expected_updated_at = current_row.get("updated_at")
+                has_updated_at_token = True
+
+            def _run_passage_update():
+                q = (
+                    supabase_admin.table("reading_passages")
+                    .update(payload)
+                    .eq("slug", parsed.slug)
+                    .is_("test_id", "null")
+                )
+                if has_updated_at_token:
+                    q = q.eq("updated_at", expected_updated_at) if expected_updated_at is not None else q.is_("updated_at", "null")
+                return q.execute()
+
+            upd = await asyncio.to_thread(_run_passage_update)
             if not upd.data:
+                if has_updated_at_token:
+                    raise HTTPException(409, "Bài này vừa được sửa ở nơi khác. Xem trước lại rồi lưu.")
                 # HOLD #2702: passage vừa bị gắn vào một đề giữa lúc đọc và ghi.
                 raise HTTPException(
                     409,
                     f"Slug '{clip_user_value(parsed.slug)}' vừa được dùng cho một đề. Đổi slug rồi nhập lại.",
                 )
+            updated_row = upd.data[0]
+            if isinstance(updated_row, dict) and "status" in updated_row:
+                result["parsed_data"]["published"] = (updated_row["status"] == "published")
+            if published_raw is False and existing.data[0].get("status") == "published":
+                result["warnings"].append("Bài này đang mở cho học viên. Lưu tệp này sẽ ẩn bài.")
             passage_id = existing.data[0]["id"]
             result["action"] = "updated"
         else:
+            payload = build_reading_passage_payload(parsed, parsed.slug)
             payload["created_by"] = admin["id"]
             r = await asyncio.to_thread(lambda: supabase_admin.table("reading_passages").insert(payload).execute())
             if not r.data:
                 raise HTTPException(500, "Không lưu được nội dung.")
-            passage_id = r.data[0]["id"]
+            created_row = r.data[0]
+            if "status" in created_row:
+                result["parsed_data"]["published"] = (created_row["status"] == "published")
+            passage_id = created_row["id"]
             result["action"] = "created"
         result["committed_id"] = passage_id
 
@@ -678,10 +740,6 @@ async def import_reading_test_bundle(
             1 for p in parsed.passages for q in (p.get("questions") or [])
             if q.get("solution")),
     }
-    # W-0 — surface non-fatal parse warnings (dropped rows / unmapped labels)
-    # FIRST, then append duplicate-check warnings from _commit_l3_parsed (Mục 722).
-    dup_warnings = list(result.get("warnings") or [])
-    result["warnings"] = list(getattr(parsed, "warnings", []) or []) + dup_warnings
     if not dry_run and audience_defaulted and applied:
         result["warnings"].append(_L3_DEFAULT_AUDIENCE_WARNING)
     return result
@@ -1121,7 +1179,7 @@ async def _commit_l3_parsed(
         "dry_run":           dry_run,
         "committed_id":      None,
         "action":            None,
-        "warnings":          [],
+        "warnings":          list(getattr(parsed, "warnings", []) or []),
     }
     if dry_run or errors:
         if dry_run and not errors:

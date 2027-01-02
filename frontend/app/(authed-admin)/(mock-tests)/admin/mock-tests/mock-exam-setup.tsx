@@ -10,6 +10,7 @@ import {
   AdminV2Dialog, AdminV2Header, AdminV2Page, Button, Notice, PageState, TextField, adminV2MessageOf as messageOf,
 } from '@/components/admin/v2';
 import { EXAM_MINUTES_ERROR, parseExamMinutes, pickerRowDetail, SHORT_PAPER_MINUTES_NOTE } from '@/lib/admin-mock-exams-model.mjs';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { getBrowserJsonAt, patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
   MODE_LABELS,
@@ -138,11 +139,13 @@ async function loadSpeakingTopics(part: 1 | 2 | 3): Promise<SpeakingTopicRow[]> 
 function SpeakingPaperPicker({
   form,
   saved,
+  hasSaved,
   lockReason,
   onChange,
 }: {
   form: Form;
   saved: OrgExam['speakingPaper'];
+  hasSaved: boolean;
   lockReason: 'has-sittings' | 'not-draft' | null;
   onChange: (patch: Partial<Pick<Form, 'speakingPart1Ids' | 'speakingPart2Id' | 'speakingPart3Id'>>) => void;
 }) {
@@ -245,6 +248,11 @@ function SpeakingPaperPicker({
             ? ' Kỳ thi không còn là bản nháp nên không đổi được đề Speaking ở đây.'
             : ''}
       </p>
+      {hasSaved && !lockReason && (
+        <p className={styles.help}>
+          Đề giữ câu hỏi của lần đổi chủ đề gần nhất. Sửa câu trong kho thì đề này chưa đổi. Khi bạn đổi bất kỳ chủ đề nào rồi lưu, cả ba phần sẽ lấy câu mới nhất. Muốn giữ chủ đề cũ, chọn chủ đề khác và lưu, rồi chọn lại và lưu lần nữa.
+        </p>
+      )}
       {error && <span className={styles.help} role="alert">Không tải được kho chủ đề Speaking: {error}</span>}
       {[0, 1, 2].map((idx) => {
         const otherSelected = new Set(p1Ids.filter((id, i) => i !== idx && Boolean(id)));
@@ -383,6 +391,8 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   const saveExam = async (nextStep: StepId): Promise<string | null> => {
     setActionError(null);
     const at = hhmm(new Date());
+    const yearError = checkDueDateYear(form.startsAt) || checkDueDateYear(form.openFrom) || checkDueDateYear(form.openUntil);
+    if (yearError) { setSaveError({ at, message: yearError }); return null; }
     if (!examId.current) {
       const built = buildCreateBody(form, newExamCode(), nextStep, listeningSeconds);
       if (!built.ok) { setSaveError({ at, message: built.error }); return null; }
@@ -605,6 +615,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
             <SpeakingPaperPicker
               form={form}
               saved={exam?.speakingPaper}
+              hasSaved={Boolean(exam?.hasSpeakingPaper)}
               lockReason={exam?.hasSittings ? 'has-sittings' : exam && exam.status !== 'draft' ? 'not-draft' : null}
               onChange={(patch) => setForm({ ...form, ...patch })}
             />

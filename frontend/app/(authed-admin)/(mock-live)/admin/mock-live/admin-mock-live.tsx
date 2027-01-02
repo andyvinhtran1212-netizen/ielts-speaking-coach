@@ -133,6 +133,9 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
       setRefreshError('');
       snapshotRef.current = normalized;
       setSnapshot(normalized);
+      setExams((current) => current.some((exam) => exam.id === wanted && exam.isOpen !== normalized.exam.isOpen)
+        ? current.map((exam) => exam.id === wanted ? { ...exam, isOpen: normalized.exam.isOpen } : exam)
+        : current);
       clockAnchorRef.current = { seconds: normalized.exam.sectionTimeLeftSeconds, at: Date.now() };
       setClockNow(Date.now());
       return normalized;

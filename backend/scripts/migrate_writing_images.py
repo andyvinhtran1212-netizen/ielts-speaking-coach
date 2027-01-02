@@ -86,6 +86,7 @@ def _enumerate(supabase_admin) -> tuple[list[dict], list[dict]]:
             supabase_admin.table("writing_essays")
             .select("id, task_type, prompt_image_url")
             .not_.is_("prompt_image_url", "null")
+            .order("id")
             .range(page * size, page * size + size - 1)
             .execute()
         ).data or []

@@ -475,10 +475,12 @@ async def get_stats(authorization: str | None = Header(default=None)):
     await require_admin(authorization)
 
     def _load():
-        now   = datetime.now(timezone.utc)
-        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        week  = today - timedelta(days=today.weekday())   # Monday of current week
-        month = today.replace(day=1)
+        from services.study_day import parse_utc, vn_now
+
+        now_vn   = vn_now()
+        today_vn = now_vn.replace(hour=0, minute=0, second=0, microsecond=0)
+        week_vn  = today_vn - timedelta(days=today_vn.weekday())   # Monday of current VN week
+        month_vn = today_vn.replace(day=1)
 
         try:
             all_sessions = (
@@ -490,16 +492,18 @@ async def get_stats(authorization: str | None = Header(default=None)):
             logger.error("[admin] load stats failed: %s", exc, exc_info=True)
             raise HTTPException(500, "Lỗi khi tải stats. Vui lòng thử lại.") from None
 
-        today_iso = today.isoformat()
-        week_iso  = week.isoformat()
-        month_iso = month.isoformat()
+        # Compare parsed UTC instants (never strings across +00:00 vs +07:00 offsets).
+        today_utc = today_vn.astimezone(timezone.utc)
+        week_utc  = week_vn.astimezone(timezone.utc)
+        month_utc = month_vn.astimezone(timezone.utc)
 
-        def _started_after(s: dict, cutoff: str) -> bool:
-            return bool(s.get("started_at") and s["started_at"] >= cutoff)
+        def _started_after(s: dict, cutoff_utc: datetime) -> bool:
+            parsed = parse_utc(s.get("started_at"))
+            return parsed is not None and parsed >= cutoff_utc
 
-        sessions_today  = sum(1 for s in all_sessions if _started_after(s, today_iso))
-        sessions_week   = sum(1 for s in all_sessions if _started_after(s, week_iso))
-        sessions_month  = sum(1 for s in all_sessions if _started_after(s, month_iso))
+        sessions_today  = sum(1 for s in all_sessions if _started_after(s, today_utc))
+        sessions_week   = sum(1 for s in all_sessions if _started_after(s, week_utc))
+        sessions_month  = sum(1 for s in all_sessions if _started_after(s, month_utc))
         sessions_total  = len(all_sessions)
         sessions_done   = sum(1 for s in all_sessions if s.get("status") == "completed")
 
