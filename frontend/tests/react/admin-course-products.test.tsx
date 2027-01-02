@@ -93,7 +93,7 @@ async function openEdit() {
   render(<AdminCourseEdit productId={P1} />);
   await screen.findByRole('heading', { name: 'IELTS 6.5 Online' });
 }
-const input = (label: string) => screen.getByLabelText(label, { exact: false }) as HTMLInputElement;
+const input = (label: string) => screen.getByLabelText(label, { exact: false, selector: 'input,textarea,select' }) as HTMLInputElement;
 
 async function save() {
   fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
