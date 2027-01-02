@@ -384,7 +384,8 @@ describe('AdminLearners', () => {
     expect((within(bar).getByRole('button', { name: 'Gửi nhắc đăng ký lại…' }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(bar).getByRole('button', { name: 'Xuất danh sách (CSV)' }) as HTMLButtonElement).disabled).toBe(false);
     expect(api.post).not.toHaveBeenCalled();
-  });
+    // Rendering and querying 501 rows can cross Vitest's 5s default on a busy machine (1336).
+  }, 15_000);
 
   it('refreshes selected row snapshots when revisiting a page or reloading so CSV exports up-to-date data', async () => {
     let page1Visit = 0;

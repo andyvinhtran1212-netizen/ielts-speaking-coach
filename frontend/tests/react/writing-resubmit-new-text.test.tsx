@@ -327,7 +327,8 @@ describe.each([['exam room', ['writing']], ['old editor', []]])('%s', (_name, su
   const patches = () => (window as any).api.patchWith.mock.calls.map((call: any[]) => call[1].draft_text);
   const type = (text: string) => fireEvent.input(box(), { target: { value: text } });
   const saveNow = () => fireEvent.click(document.getElementById('modal-btn-save')!);
-  const question = () => screen.findByRole('button', { name: LATER });
+  // The reopen choice dialog can mount slightly past RTL's 1s default on a busy machine (1336).
+  const question = () => screen.findByRole('button', { name: LATER }, { timeout: 5_000 });
   const pick = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
   const reopen = (view: { unmount: () => void }) => reload(view, `?assignment_id=${A}`);
   async function reopened(text: string) {
@@ -481,7 +482,8 @@ describe.each([['exam room', ['writing']], ['old editor', []]])('%s', (_name, su
       draft = { draft_text: essay('phone'), updated_at: '2030-01-01T00:00:00Z' };
       const again = reopen(view);
       const name = isRoom ? 'Dùng bản trên máy này' : 'Dùng bản viết dở trên máy này';
-      await screen.findByRole('button', { name });
+      // Busy CI runs can take >1s to mount the single-choice dialog after reopen.
+      await screen.findByRole('button', { name }, { timeout: 5_000 });
       expect(document.body.textContent).not.toContain(TITLE);
       pick(name);
       await reopened(NEW);
