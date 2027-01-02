@@ -39,7 +39,7 @@
     "dompurify": "3.5.0",
     "lucide": "1.81.0",
     "marked": "12.0.2",
-    "next": "^16.4.6",
+    "next": "^16.5.3",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "server-only": "^0.0.1"
