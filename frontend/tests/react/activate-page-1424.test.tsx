@@ -33,18 +33,95 @@ function installWindow() {
   }));
 }
 
+type ApiCallOpts = {
+  noRedirect?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  onStatus?: (status: number) => void;
+};
+
+let recordedApiCalls: Array<{ method: string; path: string; headers?: Record<string, string>; opts?: ApiCallOpts }> = [];
+
+function createTestWindowApi() {
+  const send = async (
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    extraHeaders?: Record<string, string>,
+    rawOpts?: unknown,
+  ) => {
+    const opts = (rawOpts || {}) as ApiCallOpts;
+    recordedApiCalls.push({ method, path, headers: extraHeaders, opts });
+    const requestId = `req-${recordedApiCalls.length}`;
+    const controller = new AbortController();
+    const headers: Record<string, string> = { 'X-Request-ID': requestId };
+    if (method === 'POST') headers['Content-Type'] = 'application/json';
+    if (extraHeaders) Object.assign(headers, extraHeaders);
+    const deadlineMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 60_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_res, rej) => {
+      timer = setTimeout(() => {
+        const err = new TypeError('Failed to fetch') as TypeError & { timeout?: boolean; request_id?: string };
+        err.timeout = true;
+        err.request_id = requestId;
+        controller.abort(err);
+        rej(err);
+      }, deadlineMs);
+    });
+    const work = (async () => {
+      const res = await fetch(`https://api.test${path}`, {
+        method,
+        headers,
+        body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        let errBody: { detail?: unknown; code?: string; message?: string; ref?: string } = {};
+        try { errBody = await res.json(); } catch { errBody = {}; }
+        const thrown = new Error(
+          typeof errBody.detail === 'string'
+            ? errBody.detail
+            : (errBody.message || `HTTP ${res.status}`),
+        ) as Error & { status?: number; detail?: unknown; code?: string | null; request_id?: string; ref?: string | null };
+        thrown.status = res.status;
+        thrown.detail = errBody.detail ?? null;
+        thrown.code = typeof errBody.code === 'string' ? errBody.code : null;
+        thrown.request_id = requestId;
+        thrown.ref = errBody.ref ?? null;
+        throw thrown;
+      }
+      if (typeof opts.onStatus === 'function') opts.onStatus(res.status);
+      if (res.status === 204) return null;
+      const txt = await res.text();
+      return txt ? JSON.parse(txt) : null;
+    })();
+    try {
+      return await Promise.race([work, timeoutPromise]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+  return {
+    base: 'https://api.test',
+    clearAuthCache: vi.fn(),
+    getWith: vi.fn((path: string, hdrs?: Record<string, string>, opts?: unknown) => send('GET', path, undefined, hdrs, opts)),
+    postWith: vi.fn((path: string, body?: unknown, hdrs?: Record<string, string>, opts?: unknown) => send('POST', path, body, hdrs, opts)),
+  };
+}
+
 function installSupabase(session: { access_token: string; user?: { email?: string; id?: string } } | null) {
   const signOut = vi.fn(async () => ({ error: null }));
+  const getSession = vi.fn(async () => ({ data: { session }, error: null }));
   Object.defineProperty(window, 'getSupabase', {
     configurable: true,
     value: () => ({
       auth: {
-        getSession: vi.fn(async () => ({ data: { session }, error: null })),
+        getSession,
         signOut,
       },
     }),
   });
-  return { signOut };
+  return { signOut, getSession };
 }
 
 function jsonResponse(status: number, body: unknown) {
@@ -69,11 +146,12 @@ beforeEach(() => {
   loc.hash = '';
   loc.replace = vi.fn();
   historyReplaceState.mockClear();
+  recordedApiCalls = [];
   delete (window as unknown as Record<string, unknown>).__averPendingActivateHashCode;
   Object.defineProperty(window, 'api', {
     configurable: true,
     writable: true,
-    value: { base: 'https://api.test', clearAuthCache: vi.fn() },
+    value: createTestWindowApi(),
   });
   installWindow();
 });
@@ -643,5 +721,145 @@ describe('ActivateBehavior (1424 / D-1902)', () => {
     await waitFor(() => expect(loc.replace).toHaveBeenCalledWith('/login'));
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(window.sessionStorage.getItem(PENDING_ACTIVATE_CODE_KEY)).toBeNull();
+  });
+
+  it('refuses confirm and preview when session userId changed, sends 0 POST /auth/activate, drops preview, and updates displayed account', async () => {
+    let currentSession = { access_token: 'tok-u1', user: { email: 'user1@test.vn', id: 'u-1' } };
+    const { getSession } = installSupabase(currentSession);
+    getSession.mockImplementation(async () => ({ data: { session: currentSession }, error: null }));
+
+    let activateCalls = 0;
+    let previewCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        return jsonResponse(200, { id: 'u-1', email: 'user1@test.vn', is_active: false, onboarding_completed: false });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        previewCalls += 1;
+        return jsonResponse(200, { ok: true, grants: { course_label: 'IELTS Course' } });
+      }
+      if (String(url).includes('/auth/activate')) {
+        activateCalls += 1;
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    expect(await screen.findByText(/user1@test\.vn/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Mã kích hoạt'), { target: { value: 'SWAP-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận mở khoá' });
+    expect(previewCalls).toBe(1);
+
+    // Switch account in another tab before confirming.
+    currentSession = { access_token: 'tok-u2', user: { email: 'user2@test.vn', id: 'u-2' } };
+    fireEvent.click(confirmBtn);
+
+    expect(await screen.findByText(/user2@test\.vn/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Xác nhận mở khoá' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Tài khoản đăng nhập vừa đổi');
+    expect(activateCalls).toBe(0);
+    expect(previewCalls).toBe(1);
+
+    // Switch again to u-3 before previewing -> 0 extra preview call and account updated.
+    currentSession = { access_token: 'tok-u3', user: { email: 'user3@test.vn', id: 'u-3' } };
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    expect(await screen.findByText(/user3@test\.vn/)).toBeTruthy();
+    expect(previewCalls).toBe(1);
+    expect(activateCalls).toBe(0);
+  });
+
+  it('still activates when the same userId receives a refreshed access token between preview and confirm', async () => {
+    let currentSession = { access_token: 'tok-old', user: { email: 'same@test.vn', id: 'u-same' } };
+    const { getSession } = installSupabase(currentSession);
+    getSession.mockImplementation(async () => ({ data: { session: currentSession }, error: null }));
+
+    const authHeadersByPath: Array<{ path: string; auth?: string }> = [];
+    let meCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const hdrs = (init?.headers || {}) as Record<string, string>;
+      authHeadersByPath.push({ path: new URL(String(url)).pathname, auth: hdrs.Authorization });
+      if (String(url).includes('/auth/me')) {
+        meCalls += 1;
+        return jsonResponse(200, {
+          id: 'u-same', email: 'same@test.vn', is_active: meCalls >= 2, onboarding_completed: true,
+        });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        return jsonResponse(200, { ok: true, grants: { course_label: 'Same User Course' } });
+      }
+      if (String(url).includes('/auth/activate')) {
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'SAME-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận mở khoá' });
+
+    // Token rotates for the same userId.
+    currentSession = { access_token: 'tok-refreshed', user: { email: 'same@test.vn', id: 'u-same' } };
+    fireEvent.click(confirmBtn);
+
+    const cta = await screen.findByRole('link', { name: 'Vào khoá học' });
+    expect(cta.getAttribute('href')).toBe('/course');
+    expect(authHeadersByPath).toContainEqual({ path: '/auth/activate', auth: 'Bearer tok-refreshed' });
+    // Every transport call carries noRedirect: true and explicit timeoutMs.
+    expect(recordedApiCalls.length).toBeGreaterThanOrEqual(4);
+    for (const call of recordedApiCalls) {
+      expect(call.opts?.noRedirect).toBe(true);
+      expect(typeof call.opts?.timeoutMs).toBe('number');
+      expect(call.opts?.timeoutMs).toBeGreaterThan(0);
+    }
+  });
+
+  it('reconciles a hanging POST /auth/activate timeout with exactly 1 preview call and 0 second activate call', async () => {
+    installSupabase({ access_token: 'tok-t', user: { email: 'a@test.vn', id: 'u-1' } });
+    let previewCalls = 0;
+    let activateCalls = 0;
+    let meCalls = 0;
+    const hanging = deferred<Response>();
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/auth/me')) {
+        meCalls += 1;
+        return jsonResponse(200, { id: 'u-1', email: 'a@test.vn', is_active: meCalls >= 2, onboarding_completed: true });
+      }
+      if (String(url).includes('/auth/activate/preview')) {
+        previewCalls += 1;
+        if (previewCalls === 1) return jsonResponse(200, { ok: true, grants: { course_label: 'Timeout Course' } });
+        return jsonResponse(400, { detail: { error_code: 'already_used_by_you', message: 'already used' } });
+      }
+      if (String(url).includes('/auth/activate')) {
+        activateCalls += 1;
+        return hanging.promise;
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    render(<ActivateBehavior />);
+    fireEvent.change(await screen.findByLabelText('Mã kích hoạt'), { target: { value: 'TIME-1111-2222' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra mã' }));
+    const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận mở khoá' });
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(confirmBtn);
+      await vi.advanceTimersByTimeAsync(20_500);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const cta = await screen.findByRole('link', { name: 'Vào khoá học' });
+    expect(cta.getAttribute('href')).toBe('/course');
+    expect(activateCalls).toBe(1);
+    expect(previewCalls).toBe(2);
+    const confirmCall = recordedApiCalls.find((c) => c.path === '/auth/activate');
+    expect(confirmCall?.opts?.noRedirect).toBe(true);
+    expect(confirmCall?.opts?.timeoutMs).toBe(20_000);
   });
 });
