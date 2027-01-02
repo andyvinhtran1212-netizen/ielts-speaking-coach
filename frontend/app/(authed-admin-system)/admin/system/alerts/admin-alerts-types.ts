@@ -2,6 +2,7 @@ export type SessionAlert = {
   id: string;
   userId: string | null;
   userEmail: string | null;
+  userLookupFailed: boolean;
   mode: string | null;
   part: string | null;
   topic: string | null;
@@ -17,6 +18,7 @@ export type GradingAlert = {
   sessionId: string;
   questionId: string | null;
   userEmail: string | null;
+  userLookupFailed: boolean;
   gradingStatus: string | null;
   sttStatus: string | null;
 };

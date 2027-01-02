@@ -8,6 +8,8 @@ import {
   alertsForScope,
   formatAlertTime,
   normalizeAlertsPayload,
+  normalizeGradingAlert,
+  normalizeSessionAlert,
   sessionAlertLabel,
   shortId,
 } from '../lib/admin-alerts-model.mjs';
@@ -99,5 +101,25 @@ describe('admin alerts canonical payload model', () => {
     assert.equal(shortId('session-123456789'), 'session-…');
     assert.equal(formatAlertTime('not-a-date'), 'Chưa rõ');
     assert.equal(formatAlertTime(null), 'Chưa rõ');
+  });
+
+  test('normalizes user_lookup_failed strictly to boolean for both alert types', () => {
+    const cases = [
+      [{}, false],
+      [{ user_lookup_failed: false }, false],
+      [{ user_lookup_failed: 'true' }, false],
+      [{ user_lookup_failed: 1 }, false],
+      [{ user_lookup_failed: true }, true],
+    ];
+    for (const [extra, expected] of cases) {
+      assert.equal(
+        normalizeSessionAlert({ id: 's-1', user_id: 'u-1', ...extra })?.userLookupFailed,
+        expected,
+      );
+      assert.equal(
+        normalizeGradingAlert({ id: 'r-1', session_id: 's-1', ...extra })?.userLookupFailed,
+        expected,
+      );
+    }
   });
 });
