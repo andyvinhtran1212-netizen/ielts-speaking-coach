@@ -41,8 +41,8 @@ describe('writing-empty-profile', () => {
     assert.equal(isWritingUnassignedProfileError({ status: 403, message: WRITING_EMPTY_PROFILE_TITLE }), false);
   });
 
-  test('renders accessible empty state with live home and account exits instead of dead /login activation link', () => {
-    assert.equal(writingActivationHref(), null);
+  test('renders accessible empty state with live /activate and /home exits', () => {
+    assert.equal(writingActivationHref(), '/activate');
     const html = renderWritingUnassignedProfileHtml((v) => String(v));
     assert.match(html, /class="wd-empty" role="status"/);
     assert.equal(WRITING_EMPTY_PROFILE_TITLE, 'Bạn chưa có bài Writing nào');
@@ -50,8 +50,7 @@ describe('writing-empty-profile', () => {
     assert.ok(html.includes(`<p class="wd-empty__hint">${WRITING_EMPTY_PROFILE_HINT}</p>`));
     assert.doesNotMatch(html, /chưa được xếp lớp|sẽ mở khi/);
     assert.doesNotMatch(html, /href="\/login"/);
-    assert.doesNotMatch(html, /Nhập mã kích hoạt/);
+    assert.match(html, /href="\/activate".*Nhập mã kích hoạt/);
     assert.match(html, /href="\/home".*Về Hôm nay/);
-    assert.match(html, /href="\/account".*Khoá học và lượt AI/);
   });
 });

@@ -20,6 +20,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { saveAllDrafts } from '@/lib/auth/draft-savers.mjs';
 import { minutesLeftText } from '@/lib/auth/session-claim.mjs';
+import { clearPendingActivateCode } from '@/lib/activate-code-model.mjs';
 import { clearPersistedAuthSession, clearWritingLocalDrafts } from '@/lib/auth/sign-out-state.mjs';
 import { getBrowserJson, postBrowserJsonAtWith } from '@/lib/browser-api';
 import type { ApiPostJson } from '@/lib/openapi-contract';
@@ -72,6 +73,7 @@ async function signInAgain() {
   try { await (window as any).getSupabase?.()?.auth?.signOut?.({ scope: 'local' }); } catch { /* fail closed below */ }
   clearPersistedAuthSession();
   clearWritingLocalDrafts();
+  clearPendingActivateCode();
   try { (window as any).api?.clearAuthCache?.(); } catch { /* optional */ }
   window.location.replace('/login');
 }

@@ -71,13 +71,12 @@ describe('D-023 Writing dashboard unassigned profile empty state', () => {
       expect(host.querySelector('.wd-inline-error')).toBeNull();
       expect(within(host).getByText('Bạn chưa có bài Writing nào')).toBeTruthy();
       expect(within(host).queryByText(/chưa được xếp lớp/)).toBeNull();
-      expect(within(host).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+      const activateLink = within(host).getByRole('link', { name: 'Nhập mã kích hoạt' });
       const homeLink = within(host).getByRole('link', { name: 'Về Hôm nay' });
-      const accountLink = within(host).getByRole('link', { name: 'Khoá học và lượt AI' });
+      expect(activateLink.getAttribute('href')).toBe('/activate');
       expect(homeLink.getAttribute('href')).toBe('/home');
-      expect(accountLink.getAttribute('href')).toBe('/account');
+      expect(fireEvent.click(activateLink)).toBe(true);
       expect(fireEvent.click(homeLink)).toBe(true);
-      expect(fireEvent.click(accountLink)).toBe(true);
     }
     expect(document.getElementById('error')!.classList.contains('hidden')).toBe(true);
   });

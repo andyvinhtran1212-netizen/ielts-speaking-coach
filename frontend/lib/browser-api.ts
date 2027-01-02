@@ -30,20 +30,23 @@ export function getBrowserJson<Path extends ApiGetPath>(
    * /login. Only for reads on public pages, where an expired session must not
    * move the visitor (LIBRARY-0061 FR-001).
    */
-  { noRedirect = false, assertSessionOwner }: {
+  { noRedirect = false, assertSessionOwner, timeoutMs, headers }: {
     noRedirect?: boolean;
     assertSessionOwner?: (sessionOwner: string | null) => void;
+    timeoutMs?: number;
+    headers?: Record<string, string>;
   } = {},
 ): Promise<ApiGetJson<Path>> {
   const suffix = searchParamsSuffix(query);
-  const opts = signal || noRedirect || assertSessionOwner
+  const opts = signal || noRedirect || assertSessionOwner || timeoutMs !== undefined
     ? {
         ...(signal ? { signal } : {}),
         ...(noRedirect ? { noRedirect: true } : {}),
         ...(assertSessionOwner ? { assertSessionOwner } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       }
     : undefined;
-  return window.api.getWith<ApiGetJson<Path>>(`${endpoint}${suffix}`, undefined, opts);
+  return window.api.getWith<ApiGetJson<Path>>(`${endpoint}${suffix}`, headers, opts);
 }
 
 /**
@@ -101,18 +104,23 @@ export function postBrowserJsonAtWith<Path extends ApiPostPath>(
   _contractPath: Path,
   endpoint: string,
   body: unknown = {},
-  { noRedirect = false, signal, onStatus }: {
-    noRedirect?: boolean; signal?: AbortSignal; onStatus?: (status: number) => void;
+  { noRedirect = false, signal, onStatus, timeoutMs, headers }: {
+    noRedirect?: boolean;
+    signal?: AbortSignal;
+    onStatus?: (status: number) => void;
+    timeoutMs?: number;
+    headers?: Record<string, string>;
   } = {},
 ): Promise<ApiPostSuccessJson<Path>> {
-  const opts = signal || noRedirect || onStatus
+  const opts = signal || noRedirect || onStatus || timeoutMs !== undefined
     ? {
         ...(signal ? { signal } : {}),
         ...(noRedirect ? { noRedirect } : {}),
         ...(onStatus ? { onStatus } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       }
     : undefined;
-  return window.api.postWith<ApiPostSuccessJson<Path>>(endpoint, body, undefined, opts);
+  return window.api.postWith<ApiPostSuccessJson<Path>>(endpoint, body, headers, opts);
 }
 
 /** Typed DELETE. `rejectUnauthorized` rejects a 401 after the usual login redirect. */

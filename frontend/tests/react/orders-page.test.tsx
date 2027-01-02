@@ -236,7 +236,7 @@ describe('/account/orders', () => {
     expect(screen.queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Xem các khoá online' })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Nhập mã kích hoạt của lớp' }).getAttribute('href')).toBe('/activate');
     const accountLink = screen.getByRole('link', { name: 'Xem khoá của tôi' });
     const libraryLink = screen.getByRole('link', { name: 'Đọc Thư viện' });
     expect(accountLink.getAttribute('href')).toBe('/account');

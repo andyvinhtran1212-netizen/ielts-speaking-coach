@@ -78,3 +78,18 @@ class AuthProfileUpdateResponse(AuthProfileBase):
 class AuthActivateResponse(BaseModel):
     success: bool
     message: str
+
+
+class AuthActivatePreviewGrants(BaseModel):
+    kind: str | None = None
+    course_label: str | None = None
+    cohort_label: str | None = None
+    days: int | None = None
+    expires_on: str | None = None
+    ai_credits: int | None = None
+    code_expires_on: str | None = None
+
+
+class AuthActivatePreviewResponse(BaseModel):
+    ok: bool
+    grants: AuthActivatePreviewGrants

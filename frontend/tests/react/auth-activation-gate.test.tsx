@@ -214,7 +214,7 @@ it.each(['/listening', '/practice', '/tests', '/homework', '/profile/v2'])(
     await screen.findByText('Cần có khoá');
     expect(screen.queryByText(/^page:/)).toBeNull();
     expect(location.replace).not.toHaveBeenCalled();
-    expect(screen.getByRole('link', { name: 'Nhập mã kích hoạt' }).getAttribute('href')).toBe('/login');
+    expect(screen.getByRole('link', { name: 'Nhập mã kích hoạt' }).getAttribute('href')).toBe('/activate');
     expect(screen.getByRole('link', { name: 'Về Hôm nay' }).getAttribute('href')).toBe('/home');
     // /courses is not live yet: the link is hidden, as with the commerce flag off.
     expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();

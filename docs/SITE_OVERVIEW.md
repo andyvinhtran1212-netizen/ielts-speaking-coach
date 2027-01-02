@@ -71,6 +71,7 @@ to `/`; the historical source file is not a separately served marketing page.
 |---|---|---|
 | `/` | all | Landing / entry; routes to login or app. |
 | `/login` | all | Google OAuth + access-code activation → `POST /auth/activate` (sets `users.is_active`, permissions, marks `access_codes` used). |
+| `/activate` | all | Preview-and-confirm access-code page (`ENROLL-0060` T09 FR-058) → `POST /auth/activate/preview` then `POST /auth/activate`; signed-out redirects to `/login?next=/activate` without putting the code in URL; `noindex`. |
 | `/onboarding` | new user | First-time setup (band target, level, goals) → `/auth/*` profile write. |
 | `/start` | new learner | "Lần đầu vào" (LEARNERCORE-0063 amendment 2, behind `learner_v2`): three skippable steps on plain pages; the optional goal saves `target_band`/`exam_date` via `PATCH /auth/profile`; step 3 is chosen from `/api/class/me` and the learner's courses; every exit writes `onboarding_completed=true`. Shown once; signed out → `/login`; `noindex`. |
 | `/pricing` | public | Pre-launch server redirect to `/`; no pricing controls or payment promise are currently served here. |

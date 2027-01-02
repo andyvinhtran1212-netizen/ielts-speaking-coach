@@ -28,6 +28,7 @@ import {
   type DeletionView,
   type ExportView,
 } from '@/lib/account-data-model.mjs';
+import { clearPendingActivateCode } from '@/lib/activate-code-model.mjs';
 import { clearPersistedAuthSession, clearWritingLocalDrafts } from '@/lib/auth/sign-out-state.mjs';
 import { orderHref } from '@/lib/commerce-model.mjs';
 import { courseLabel } from '@/lib/course-label.mjs';
@@ -41,6 +42,7 @@ async function signInAgain() {
   try { await (window as any).getSupabase?.()?.auth?.signOut?.({ scope: 'local' }); } catch { /* fail closed below */ }
   clearPersistedAuthSession();
   clearWritingLocalDrafts();
+  clearPendingActivateCode();
   try { (window as any).api?.clearAuthCache?.(); } catch { /* optional */ }
   window.location.replace('/login');
 }
