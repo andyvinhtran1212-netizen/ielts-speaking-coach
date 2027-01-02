@@ -37,4 +37,4 @@ Một đề Nghe đủ 4 phần cần tải tổng cộng **9 tệp JSON** (`1` 
 
 ## 3. Ranh giới an toàn dùng chung
 
-Hàm `ensure_outside_git` trong `backend/services/paper_check/paths.py` từ chối mọi đường dẫn nguồn, bản web hoặc thư mục xuất nằm trong bất kỳ kho git nào (kể cả symlink trỏ vào/từ kho git và thư mục con chưa tồn tại). Lệnh thoát khác `0` và không tạo tệp nào.
+Hàm `assert_outside_git_repo` trong `backend/services/paper_check/safety.py` (dùng chung với `check_paper.py` của mục 1414) từ chối mọi đường dẫn nguồn, bản web hoặc thư mục xuất nằm trong bất kỳ kho git nào (kể cả kho bare, symlink trỏ vào/từ kho git, symlink treo và thư mục con chưa tồn tại). Lệnh thoát khác `0` và không tạo tệp nào.

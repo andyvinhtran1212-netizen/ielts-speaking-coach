@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from services import content_duplicate_check
-from services.listening_test_grader import answer_matches, check_answer, normalize_answer
+from services.listening_test_grader import check_answer, normalize_answer
 from services.paper_check.limits import count_words, exceeds_word_limit, parse_word_limit
 from services.paper_check.models import CheckReport, Finding, UncheckedItem
 from services.paper_check.variants import (
@@ -48,20 +48,36 @@ TABLE_NOTE_TYPES = frozenset({
 TFNG_VALUES = frozenset({"TRUE", "FALSE", "NOT GIVEN"})
 YNNG_VALUES = frozenset({"YES", "NO", "NOT GIVEN"})
 
-# R4: require "là", "is", or ":" immediately after the answer keyword phrase.
+# R4: "là", "is" or ":" must follow the answer phrase directly. "Chốt:" is how the
+# house solution template closes every explanation.
 _R4_CONCLUSION_RE = re.compile(
-    r"(?:đáp\s+án(?:\s+đúng)?|correct\s+answer|answer)\s*(?:là\s*:?|is\s*:?|:)\s*"
-    r"[\"“'‘]?"
-    r"(NOT\s+GIVEN|TRUE|FALSE|YES|NO|[A-H]|[ivxIVX]{1,4}(?![a-zA-Z])|[^.,;:\n\"”'’]+)",
+    r"\b(?:đáp\s+án(?:\s+đúng)?|(?:correct\s+)?answer|chốt)\s*(?P<sep>là\s*:?|is\s*:?|:)\s*[\"“'‘]?",
     re.IGNORECASE,
 )
+# Case matters here: "is no longer", "is a boat" and "là carbon" are not labels.
+_R4_LABEL_RE = re.compile(
+    r"(?:NOT GIVEN|Not Given|Not given|TRUE|True|FALSE|False|YES|Yes|NO|No"
+    r"|[A-Z](?:\s*(?:,|/|&|và|and)\s*[A-Z]\b)*"
+    r"|[ivx]{1,5}|[IVX]{1,5})(?!\w)"
+)
+_R4_LABEL_KEY_RE = re.compile(r"NOT GIVEN|TRUE|FALSE|YES|NO|[A-Z]|[ivx]{1,5}", re.IGNORECASE)
+# Words that make "the answer is ..." a remark about the answer, not the answer itself.
+_R4_REMARK_WORDS = frozenset(
+    "in on at from by for of to not no because based found given stated clear clearly obvious correct right wrong "
+    "incorrect different here there above below this that what which it rõ đúng sai không ở trong nằm theo do vì "
+    "được có khác câu đoạn dòng".split()
+)
+# A dot or comma inside "3.5" or "1,000" does not end the claim.
+_R4_CLAIM_END_RE = re.compile(r"[.,;:!?](?=\s|$)|[\n\"“”’]")
 _R4_NEGATION_BEFORE_RE = re.compile(
-    r"(?:không\s+phải|chưa\s+phải|không\s+là|isn['’]t|is\s+not|aren['’]t|are\s+not|was\s+not|wasn['’]t|not\s+the)\s*$",
+    r"(?:không\s+phải|chưa\s+phải|không\s+là|isn['’]t|is\s+not|aren['’]t|are\s+not|was\s+not|wasn['’]t|not\s+the|wrong|incorrect)\s*$",
     re.IGNORECASE,
 )
 _R5_QUOTED_RE = re.compile(r"[\"“]([^\"”]{12,})[\"”]")
 _R6_PARA_REF_RE = re.compile(r"\b(?:Paragraph|Section|Đoạn)\s+([A-Z])\b")
-_R6_PARA_LABEL_RE = re.compile(r"(?:^|\n)\s*(?:\*\*|#{1,4}\s*)?([A-Z])[.\):]\s*(?:\*\*)?\s+", re.MULTILINE)
+# "**A**  Text" is what the prose importer writes; "**A.** Text" and "A. Text" are authored.
+_R6_PARA_LABEL_RE = re.compile(
+    r"^[ \t]*(?:#{1,4}[ \t]*)?(?:\*\*([A-Z])[.):]?\*\*[.):]?|([A-Z])[.):])(?=\s|$)", re.MULTILINE)
 _ROMAN_LABEL_RE = re.compile(r"^[ivx]{1,4}$", re.IGNORECASE)
 _CHOICE_LETTER_RE = re.compile(r"^[A-Z]$")
 _BLANK_RE = re.compile(r"_{2,}|\(\s*\d+\s*\)\s*_{1,}|\[blank\]|\{\s*\d+\s*\}", re.IGNORECASE)
@@ -90,7 +106,71 @@ def _flatten_template_text(template: Any) -> str:
         return ""
     if isinstance(template, str):
         return template
-    return " ".join(text for _p, text in _walk_strings(template))
+    # An image address is not text the learner reads.
+    return " ".join(text for path, text in _walk_strings(template) if not path.endswith("_url"))
+
+
+def _instruction_text(q: dict[str, Any]) -> str:
+    """The importers store ``instruction``; ``instructions`` is kept for other callers."""
+    return str(q.get("instruction") or q.get("instructions") or "")
+
+
+def _answer_keys(q: dict[str, Any]) -> list[str]:
+    """``mcq_multi`` stores its key as a list of labels, every other type as one string."""
+    raw = q.get("answer")
+    return [str(x).strip() for x in (raw if isinstance(raw, list) else [raw]) if str(x or "").strip()]
+
+
+def conclusion_claims(text: str, *, label_key: bool, known_text: str = "") -> list[tuple[str, bool]]:
+    """Answers that ``text`` states as its conclusion, as ``(claim, is_label)``.
+
+    For a label key (letter, numeral, TRUE...) only labels and whole option texts are
+    meaningful, so prose claims are returned for the caller to compare with the options.
+    For a written key, words after "is"/"là" count when ``known_text`` holds them word for
+    word, or when they are one or two words that close the sentence and are no remark
+    ("the answer is clear"). After ":" a short claim always counts.
+    """
+    clean = re.sub(r"[*`]+", "", text)
+    claims: list[tuple[str, bool]] = []
+    for match in _R4_CONCLUSION_RE.finditer(clean):
+        if _R4_NEGATION_BEFORE_RE.search(clean[max(0, match.start() - 24):match.start()]):
+            continue
+        rest = clean[match.end():]
+        label = _R4_LABEL_RE.match(rest) if label_key else None
+        if label:
+            claims.append((_SPACE_RE.sub(" ", label.group(0)), True))
+            continue
+        end = _R4_CLAIM_END_RE.search(rest)
+        claim = _SPACE_RE.sub(" ", rest[:end.start()] if end else rest).strip(" \t'‘")
+        if not claim:
+            continue
+        if not label_key:
+            words = claim.lower().split()
+            if len(words) > 6:
+                continue
+            closes = (len(words) <= 2 and (end is None or end.group(0) in ".!\n")
+                      and not _R4_REMARK_WORDS.intersection(words))
+            if not (":" in match.group("sep") or closes or norm_contains_word_boundary(known_text, claim)):
+                continue
+        claims.append((claim, False))
+    return claims
+
+
+def contradicts_key(claim: str, is_label: bool, keys: list[str], options: dict[str, str]) -> bool:
+    """True when a claim from ``conclusion_claims`` disagrees with a label key."""
+    wanted = {k.upper() for k in keys}
+    if is_label:
+        parts = re.split(r"\s*(?:,|/|&|\bvà\b|\band\b)\s*", claim)
+        return any(part.upper() not in wanted for part in parts if part)
+    norm = normalize_answer(claim)
+    named = {label for label, text in options.items() if normalize_answer(text) == norm}
+    return bool(named) and not named & wanted
+
+
+def is_label_key(kind: str, keys: list[str], options: dict[str, str]) -> bool:
+    if options:
+        return True
+    return kind not in COMPLETION_TYPES and all(_R4_LABEL_KEY_RE.fullmatch(k) for k in keys)
 
 
 def _question_text(q: dict[str, Any]) -> str:
@@ -107,7 +187,7 @@ def _is_choose_two(q: dict[str, Any]) -> bool:
         return True
     if q.get("group"):
         return True
-    return bool(_CHOOSE_TWO_RE.search(str(q.get("instructions") or "")))
+    return bool(_CHOOSE_TWO_RE.search(_instruction_text(q)))
 
 
 def _option_map(q: dict[str, Any]) -> dict[str, str]:
@@ -142,7 +222,10 @@ def _extract_passage_labels(passage: dict[str, Any], passage_text: str) -> set[s
                 if len(val) == 1 and val.isalpha():
                     labels.add(val)
     for m in _R6_PARA_LABEL_RE.finditer(passage_text or ""):
-        labels.add(m.group(1).upper())
+        labels.add(m.group(1) or m.group(2))
+    for q in passage.get("questions") or []:
+        if isinstance(q, dict) and isinstance(q.get("paragraph_labels"), list):
+            labels.update(str(x).strip() for x in q["paragraph_labels"] if re.fullmatch(r"\s*[A-Z]\s*", str(x)))
     return labels
 
 
@@ -284,43 +367,27 @@ def _check_r4(
     q_num: int | None,
     loc: str,
     group_keys: set[str],
+    passage_text: str,
     findings: list[Finding],
 ) -> None:
-    expected = str(q.get("answer") or "").strip()
-    if not expected:
+    keys = _answer_keys(q)
+    if not keys:
         return
-    alts = list(q.get("alternatives") or [])
+    # A Choose TWO pair split over two rows is compared with the keys of the whole group.
+    if _is_choose_two(q) and len(group_keys) >= 2:
+        keys = sorted(group_keys)
+    expected = ", ".join(keys)
     opts = _option_map(q)
-    choose_two = _is_choose_two(q) and len(group_keys) >= 2
-    accepted_texts = {normalize_answer(opts[k]) for k in (group_keys if choose_two else {expected.upper()}) if k in opts}
-    # Only scan solution / explanation strings.
+    label_key = is_label_key(str(q.get("question_type") or "").lower(), keys, opts)
+    variants = [] if label_key else expand_key_variants(expected, list(q.get("alternatives") or []))
     sources = _walk_strings(q.get("solution"), "solution") + _walk_strings(q.get("explanation"), "explanation")
     for sub_path, text in sources:
-        for match in _R4_CONCLUSION_RE.finditer(text):
-            before = text[max(0, match.start() - 24):match.start()]
-            if _R4_NEGATION_BEFORE_RE.search(before):
-                continue
-            claimed = _SPACE_RE.sub(" ", match.group(1)).strip(" \t.,;:\"'“”‘’()[]{}")
-            if not claimed:
-                continue
-            # Trim trailing explanation prose after a bare answer word if regex grabbed too much.
-            if not re.fullmatch(r"NOT\s+GIVEN|TRUE|FALSE|YES|NO|[A-Z]|[ivx]{1,4}", claimed, re.IGNORECASE):
-                claimed_tokens = claimed.split()
-                if len(claimed_tokens) > 6:
+        for claimed, is_label in conclusion_claims(text, label_key=label_key, known_text=passage_text):
+            if label_key:
+                if not contradicts_key(claimed, is_label, keys, opts):
                     continue
-            norm_claimed = normalize_answer(claimed)
-            if not norm_claimed:
+            elif _grader_accepts(q, claimed) or any(norm_contains_word_boundary(claimed, v) for v in variants):
                 continue
-            # Accept matching option text when key is a letter / roman numeral.
-            if norm_claimed in accepted_texts:
-                continue
-            # Choose TWO compares against the whole group's key set.
-            if choose_two:
-                if any(answer_matches(claimed, k, alts) for k in group_keys):
-                    continue
-            else:
-                if answer_matches(claimed, expected, alts, response_policy=q.get("response_policy")):
-                    continue
             findings.append(Finding(
                 rule="R4",
                 severity="nên sửa",
@@ -399,6 +466,7 @@ def _check_r6_question(
     loc: str,
     passage_labels: set[str],
     findings: list[Finding],
+    unchecked: list[UncheckedItem],
 ) -> None:
     qtype = str(q.get("question_type") or "").lower()
     expected = str(q.get("answer") or "").strip()
@@ -427,8 +495,16 @@ def _check_r6_question(
             ))
 
     # 6c. Referenced Paragraph X / Section X / Đoạn X missing from passage.
+    ref_sources = [("question", qtext)] + _walk_strings(q.get("solution"), "solution")
+    if not passage_labels and any(_R6_PARA_REF_RE.search(text) for _src, text in ref_sources):
+        unchecked.append(UncheckedItem(
+            rule="R6",
+            skill="reading",
+            q_num=q_num,
+            reason="Câu hỏi hoặc lời giải dẫn tới một đoạn có nhãn nhưng không đọc được nhãn đoạn nào trong bài.",
+            location=loc,
+        ))
     if passage_labels:
-        ref_sources = [("question", qtext)] + _walk_strings(q.get("solution"), "solution")
         reported: set[str] = set()
         for src_name, text in ref_sources:
             for m in _R6_PARA_REF_RE.finditer(text):
@@ -526,16 +602,16 @@ def check_reading_test(
         for q in qs:
             if _is_choose_two(q):
                 gkey = str(q.get("group") or f"pair:{q.get('question_type')}")
-                ans = str(q.get("answer") or "").strip().upper()
-                if ans:
-                    group_keys_map[gkey].add(ans)
+                # A list key already holds the whole answer; only one-letter rows form a pair.
+                if not isinstance(q.get("answer"), list):
+                    group_keys_map[gkey].update(k.upper() for k in _answer_keys(q))
 
         for q in qs:
             q_num = q.get("q_num")
             loc = f"passage {p_idx} / q {q_num}"
             max_words, allows_number = parse_word_limit(
                 q.get("word_limit"),
-                q.get("instructions"),
+                _instruction_text(q),
                 passage.get("instructions"),
             )
 
@@ -544,9 +620,9 @@ def check_reading_test(
             _check_r3(q, q_num, loc, passage_text, max_words, allows_number, findings)
 
             gkey = str(q.get("group") or f"pair:{q.get('question_type')}") if _is_choose_two(q) else ""
-            _check_r4(q, q_num, loc, group_keys_map.get(gkey, set()), findings)
+            _check_r4(q, q_num, loc, group_keys_map.get(gkey, set()), passage_text, findings)
             _check_r5(q, q_num, loc, passage_text, findings, unchecked)
-            _check_r6_question(q, q_num, loc, passage_labels, findings)
+            _check_r6_question(q, q_num, loc, passage_labels, findings, unchecked)
 
             # Reuse reading_explanation_lint for internal authoring tags.
             sol_issues = lint_solution_fields(q.get("solution")) if isinstance(q.get("solution"), dict) else []

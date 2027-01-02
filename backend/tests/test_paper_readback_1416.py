@@ -21,7 +21,7 @@ if str(BACKEND) not in sys.path:
 from scripts import check_paper_readback as cli
 from services.content_import_service import build_reading_test_payloads, parse_reading_test
 from services.listening_fulltest_import import build_section_persistence, parse_fulltest
-from services.paper_check.paths import GitBoundaryError, ensure_outside_git, find_git_root
+from services.paper_check.safety import OutputPathError, assert_outside_git_repo
 from services.paper_check.readback import (
     compare_listening_readback,
     compare_reading_readback,
@@ -438,8 +438,7 @@ def test_git_boundary_rejects_repo_worktree_symlink_and_missing_child(tmp_path: 
     link_out_of_repo = repo / "link_out"
     os.symlink(outside, link_out_of_repo)
 
-    assert find_git_root(outside / "new_dir") is None
-    assert ensure_outside_git(outside / "new_dir", label="ra") == (outside / "new_dir").resolve(strict=False)
+    assert assert_outside_git_repo(outside / "new_dir") == (outside / "new_dir").resolve(strict=False)
 
     for bad in (
         repo,
@@ -448,8 +447,8 @@ def test_git_boundary_rejects_repo_worktree_symlink_and_missing_child(tmp_path: 
         link_into_repo / "sub",
         link_out_of_repo / "sub",
     ):
-        with pytest.raises(GitBoundaryError):
-            ensure_outside_git(bad, label="đường dẫn")
+        with pytest.raises(OutputPathError):
+            assert_outside_git_repo(bad)
 
 
 def test_cli_rejects_git_paths_without_creating_files(tmp_path: Path, capsys):

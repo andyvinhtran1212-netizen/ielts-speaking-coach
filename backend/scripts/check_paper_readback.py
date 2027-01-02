@@ -25,7 +25,7 @@ if str(_BACKEND_DIR) not in sys.path:
 
 from services.content_import_service import build_reading_test_payloads, parse_reading_test
 from services.listening_fulltest_import import build_section_persistence, parse_fulltest
-from services.paper_check.paths import GitBoundaryError, ensure_outside_git
+from services.paper_check.safety import OutputPathError, assert_outside_git_repo
 from services.paper_check.readback import (
     ReadbackReport,
     ReadbackUnchecked,
@@ -172,11 +172,11 @@ def main(argv: list[str] | None = None) -> int:
 
     # Validate git boundary BEFORE reading any input or creating any directory.
     try:
-        source_dir = ensure_outside_git(args.source, label="thư mục đề nguồn")
-        web_dir = ensure_outside_git(args.web, label="thư mục JSON bản web")
-        out_dir = ensure_outside_git(args.out, label="thư mục xuất báo cáo")
-    except GitBoundaryError as exc:
-        print(f"error=git_boundary_rejected message={exc}", file=sys.stderr)
+        source_dir = assert_outside_git_repo(args.source)
+        web_dir = assert_outside_git_repo(args.web)
+        out_dir = assert_outside_git_repo(args.out)
+    except OutputPathError as exc:
+        print(f"error=git_boundary_rejected code={exc}", file=sys.stderr)
         return 2
 
     if not source_dir.is_dir() or not web_dir.is_dir():
