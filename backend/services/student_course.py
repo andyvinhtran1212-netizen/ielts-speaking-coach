@@ -15,8 +15,10 @@ a missing table or failed progress read hides progress without hiding the course
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from services import student_today
@@ -116,6 +118,7 @@ def _lesson_progress_batch(
                     .select("id, course_id")
                     .in_("course_id", course_ids)
                     .eq("is_published", True)
+                    .order("id")
                     .range(start, start + page - 1)
                     .execute()
                     .data
@@ -207,15 +210,25 @@ def _order_code_or_none(value: Any) -> Optional[str]:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def _latest_expiry_item(rows: List[Dict[str, Any]]) -> Tuple[Optional[datetime], Dict[str, Any]]:
-    """Return ``(max_expires_dt_or_none_if_unlimited, representative_row)``."""
+def _latest_expiry_item(
+    rows: List[Dict[str, Any]],
+    *,
+    prefer_renewable: bool = False,
+) -> Tuple[Optional[datetime], Dict[str, Any]]:
+    """Return ``(max_expires_dt_or_none_if_unlimited, representative_row)``.
+
+    When ``prefer_renewable`` is set (expired courses only, Mục 1279 · D-1675),
+    an expiry timestamp tie favors a row with ``can_renew`` truthy so the
+    learner keeps the renewal link and matching credit balance.
+    """
     far = datetime.max.replace(tzinfo=timezone.utc)
     floor = datetime.min.replace(tzinfo=timezone.utc)
     best_row = rows[0]
-    best_key = (0, floor)
+    best_key = (0, floor, 0)
     for row in rows:
         exp = student_today._parse_ts(row.get("expires_at"))
-        key = (1, far) if exp is None else (0, exp)
+        renew_rank = 1 if (prefer_renewable and bool(row.get("can_renew"))) else 0
+        key = (1, far, 0) if exp is None else (0, exp, renew_rank)
         if key >= best_key:
             best_key = key
             best_row = row
@@ -349,7 +362,7 @@ def build_online(
             }
             future_only.append(((earliest_start, row["title"]), row))
         else:
-            max_exp, latest_row = _latest_expiry_item(exp_rows)
+            max_exp, latest_row = _latest_expiry_item(exp_rows, prefer_renewable=True)
             raw_credits = latest_row.get("credits") if isinstance(latest_row.get("credits"), dict) else {}
             row = {
                 "course_code": code,
@@ -483,8 +496,19 @@ async def get_course_concurrent(user_id: str, *, account_name: str = "",
         "class": lambda: _class_for(user_id, account_name),
         "assigned_open": lambda: _assigned_open_for(user_id, account_name, now),
     }
-    outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
-                                    return_exceptions=True)
+    def _timed_part(part_name: str, fn: Callable[[], Any]) -> Any:
+        from services import server_timing
+        _t0 = perf_counter()
+        try:
+            return fn()
+        finally:
+            server_timing.record_detail(f"course_{part_name}", (perf_counter() - _t0) * 1000)
+
+    outcomes = await asyncio.gather(
+        *(asyncio.to_thread(contextvars.copy_context().run, _timed_part, pname, fn)
+          for pname, fn in parts.items()),
+        return_exceptions=True,
+    )
     for outcome in outcomes:
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome

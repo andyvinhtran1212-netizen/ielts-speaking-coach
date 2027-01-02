@@ -1,5 +1,5 @@
 const MODES = new Set(['practice', 'test_part', 'test_full']);
-const FILTER_STATUSES = new Set(['in_progress', 'completed', 'grading_failed']);
+const FILTER_STATUSES = new Set(['in_progress', 'completed', 'grading_failed', 'analysis_failed']);
 const ERROR_FILTERS = new Set(['has_error', 'stt_failed', 'grading_failed', 'save_failed', 'pdf_failed']);
 
 const record = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -76,6 +76,7 @@ function normalizeSessionRow(raw) {
     status: nullableText(row.status),
     startedAt: nullableText(row.started_at),
     completedAt: nullableText(row.completed_at),
+    contentPurgedAt: nullableText(row.content_purged_at),
     resumeExpiresAt: nullableText(row.resume_expires_at),
     resumeActive: typeof row.resume_active === 'boolean' ? row.resume_active : null,
     overallBand: finite(row.overall_band),

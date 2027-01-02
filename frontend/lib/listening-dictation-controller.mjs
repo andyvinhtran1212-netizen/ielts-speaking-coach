@@ -2,6 +2,7 @@ import { corePlayerUrl } from './core-player-affinity.mjs';
 import { coreInputDigest } from './core-operation-intent.mjs';
 import { isPureFiller } from './dictation-filler-policy.mjs';
 import { spellingVariantOf } from './dictation-variants.mjs';
+import { listeningLibraryHref } from './listening-test-controller.mjs';
 
 const SAFE_AUDIO_PROTOCOLS = new Set(['https:', 'http:']);
 const DICTATION_RENDERERS = new Set(['legacy', 'next']);
@@ -37,6 +38,8 @@ export function dictationErrorMessage(error) {
   if (message === 'empty-dictation-sections') {
     return 'Bài này chưa có lời bài nghe nên chưa chép chính tả được. Bạn vẫn làm bài nghe này như bình thường.';
   }
+  // The request ran out of time (`boundedExamSave`): its message is a code, not a sentence.
+  if (Number(error?.status) === 408) return 'Kiểm tra kết nối và thử lại.';
   return /^invalid-dictation-|^dictation-/.test(message)
     ? 'Không xác minh được dữ liệu chấm đã lưu. Hãy tải lại hoặc mở lại liên kết bài.'
     : message;
@@ -133,6 +136,25 @@ function safeAudioUrl(value) {
   throw new Error('invalid-dictation-audio');
 }
 
+// The lists dictation is opened from. Anything else in `from` counts as absent.
+const DICTATION_ORIGINS = new Set(['full', 'mini', 'drill']);
+
+/** @param {unknown} from @returns {'full' | 'mini' | 'drill' | null} */
+export function dictationOrigin(from) {
+  return DICTATION_ORIGINS.has(from) ? from : null;
+}
+
+/**
+ * Where "back" goes: the class, the list dictation was opened from, or Listening.
+ * @param {{ classItem?: string | null, from?: string | null }} [params]
+ */
+export function dictationBack({ classItem = null, from = null } = {}) {
+  if (classItem) return { href: '/course/assigned', label: 'Về lớp của tôi', short: 'Về lớp của tôi' };
+  const origin = dictationOrigin(from);
+  if (origin) return { href: listeningLibraryHref(origin), label: 'Về danh sách đề', short: 'Về danh sách đề' };
+  return { href: '/listening', label: 'Quay lại Listening', short: 'Về Listening' };
+}
+
 export function dictationParams(search) {
   const params = new URLSearchParams(search || '');
   if (['test_id', 'section', 'session_id', 'class_item'].some((key) => params.getAll(key).length > 1)) throw new Error('invalid-dictation-query');
@@ -147,7 +169,10 @@ export function dictationParams(search) {
   }
   const classItem = text(params.get('class_item'));
   if (classItem && (!testId || !/^[0-9a-f-]{36}$/i.test(classItem))) throw new Error('invalid-class-item');
-  return Object.freeze({ testId, section, ...(sessionId ? { sessionId } : {}), ...(classItem ? { classItem } : {}) });
+  const from = params.getAll('from').length === 1 ? dictationOrigin(params.get('from')) : null;
+  return Object.freeze({
+    testId, section, ...(sessionId ? { sessionId } : {}), ...(classItem ? { classItem } : {}), ...(from ? { from } : {}),
+  });
 }
 
 export function dictationRendererHref(renderer, search) {
@@ -157,7 +182,28 @@ export function dictationRendererHref(renderer, search) {
     test_id: params.testId,
     ...(params.section == null ? {} : { section: params.section }),
     ...(params.classItem ? { class_item: params.classItem } : {}),
+    ...(params.from ? { from: params.from } : {}),
   });
+}
+
+function normalizeDictationUnits(source, policy) {
+  const units = (Array.isArray(source) ? source : []).map((unit) => {
+    const unitText = policy.reference_sha256 !== null ? unit?.text : text(unit?.text);
+    if (typeof unitText !== 'string' || !unitText.trim()) {
+      if (policy.grading_version === LEXICAL_DICTATION_POLICY) throw new Error('invalid-dictation-attempt-units');
+      return null;
+    }
+    const start = Number(unit?.start);
+    const end = Number(unit?.end);
+    const timing = Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start
+      ? Object.freeze({ start, end }) : null;
+    const hints = Array.isArray(unit?.hints)
+      ? unit.hints.map(text).filter(Boolean).slice(0, 12) : [];
+    return Object.freeze({ text: unitText, timing, hints: Object.freeze(hints) });
+  }).filter(Boolean);
+  if (!units.length) throw new Error('invalid-dictation-attempt-units');
+  verifyReferenceHash(units.map((unit) => unit.text), policy);
+  return units;
 }
 
 export function normalizeDictationAttempt(payload) {
@@ -174,22 +220,7 @@ export function normalizeDictationAttempt(payload) {
       || status !== 'in_progress' || (affinity !== null && !DICTATION_RENDERERS.has(affinity))) {
     throw new Error('invalid-dictation-attempt');
   }
-  const units = (Array.isArray(source.units) ? source.units : []).map((unit) => {
-    const unitText = policy.reference_sha256 !== null ? unit?.text : text(unit?.text);
-    if (typeof unitText !== 'string' || !unitText.trim()) {
-      if (policy.grading_version === LEXICAL_DICTATION_POLICY) throw new Error('invalid-dictation-attempt-units');
-      return null;
-    }
-    const start = Number(unit?.start);
-    const end = Number(unit?.end);
-    const timing = Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start
-      ? Object.freeze({ start, end }) : null;
-    const hints = Array.isArray(unit?.hints)
-      ? unit.hints.map(text).filter(Boolean).slice(0, 12) : [];
-    return Object.freeze({ text: unitText, timing, hints: Object.freeze(hints) });
-  }).filter(Boolean);
-  if (!units.length) throw new Error('invalid-dictation-attempt-units');
-  verifyReferenceHash(units.map((unit) => unit.text), policy);
+  const units = normalizeDictationUnits(source.units, policy);
   const answers = (Array.isArray(source.answers) ? source.answers : []).map((answer) => {
     const sentenceIdx = Number(answer?.sentence_idx);
     if (!Number.isInteger(sentenceIdx) || sentenceIdx < 0) return null;
@@ -433,6 +464,42 @@ function normalizedReport(payload, expectedRequestId, expectedPolicy, ownedStore
 
 export function normalizeDictationReport(payload, expectedRequestId = null, expectedPolicy = /** @type {any} */ (null)) {
   return normalizedReport(payload, expectedRequestId, expectedPolicy);
+}
+
+/**
+ * What a reopened report may offer again. The attempt counts only when it is
+ * the one behind this exact report; anything else leaves the report as it is.
+ */
+export function normalizeDictationPracticeContext(payload, report) {
+  const sectionCount = Number.isInteger(payload?.section_count) && payload.section_count >= 0
+    ? payload.section_count : null;
+  if (!payload || !report?.session_id || payload.session_id !== report.session_id) {
+    return Object.freeze({ attempt: null, audio: null, section_count: null });
+  }
+  let attempt = null;
+  let audio = null;
+  try {
+    const source = payload.attempt;
+    if (source && text(source.attempt_id) && source.attempt_id === report.attempt_id
+        && source.test_id === report.test_id && source.section_num === report.section_num) {
+      const policy = normalizeDictationPolicy(source);
+      const units = normalizeDictationUnits(source.units, policy);
+      if (policy.grading_version === report.grading_version
+          && policy.reference_sha256 === report.reference_sha256
+          && units.length === source.units.length
+          && units.length === report.total_sentences && units.length === report.results?.length) {
+        audio = Object.freeze({
+          audio_url: safeAudioUrl(payload.audio_url),
+          audio_duration_seconds: Math.max(0, finite(payload.audio_duration_seconds)),
+        });
+        attempt = Object.freeze({
+          attempt_id: source.attempt_id, test_id: source.test_id, section_num: source.section_num,
+          ...policy, units: Object.freeze(units),
+        });
+      }
+    }
+  } catch { attempt = null; audio = null; }
+  return Object.freeze({ attempt, audio, section_count: sectionCount });
 }
 
 export function normalizeDictationAttemptReport(payload, expectedAttemptId, expectedPolicy = /** @type {any} */ (null)) {

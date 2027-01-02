@@ -1,3 +1,5 @@
+import { withDeadline } from './request-with-timeout.mjs';
+
 const BOOTSTRAP_SOURCE = 'next-native-bootstrap-v1';
 
 export class PracticeBootstrapError extends Error {
@@ -11,6 +13,7 @@ export class PracticeBootstrapError extends Error {
     this.renderer_affinity = typeof options.renderer_affinity === 'string'
       ? options.renderer_affinity
       : null;
+    this.destination = typeof options.destination === 'string' ? options.destination : null;
     if (options.cause !== undefined) this.cause = options.cause;
   }
 }
@@ -67,6 +70,43 @@ function apiFailure(code, error, fallback) {
   });
 }
 
+/** A session in one of these states never takes another answer. */
+const CLOSED_STATUSES = new Set(['completed', 'submitted', 'analysis_failed']);
+const OPEN_FAILED = 'Không mở được bài nói này. Hãy tải lại trang.';
+
+/** Where the answers of a closed session are shown. */
+function closedSessionDestination(session, sessionId) {
+  if (session.sitting_id) return '/mock-exam?sitting=' + encodeURIComponent(session.sitting_id);
+  // The server names Part 1 only when it holds all three Parts.
+  return session.full_test_p1_id
+    ? '/speaking/full-test/result?p1=' + encodeURIComponent(session.full_test_p1_id)
+    : '/result?id=' + encodeURIComponent(sessionId);
+}
+
+/**
+ * The renderer claim takes only a session still in progress, so its 404 says
+ * nothing about a finished one. Read the session once to tell the two apart.
+ */
+async function unclaimableSession(api, sessionId, claimError) {
+  let session;
+  try {
+    session = await withDeadline(api.getWith(
+      '/sessions/' + encodeURIComponent(sessionId), undefined, { noRedirect: true },
+    ));
+  } catch (error) {
+    if (error?.status === 401) return apiFailure('auth_required', error, '');
+    return error?.status === 404
+      ? new PracticeBootstrapError('session_not_found', 'Không tìm thấy bài nói này.', { status: 404, cause: claimError })
+      : new PracticeBootstrapError('session_open_failed', OPEN_FAILED, { status: error?.status, cause: error });
+  }
+  if (!CLOSED_STATUSES.has(session?.status)) {
+    return new PracticeBootstrapError('session_open_failed', OPEN_FAILED, { status: 404, cause: claimError });
+  }
+  return new PracticeBootstrapError('session_closed', '', {
+    destination: closedSessionDestination(session, sessionId),
+  });
+}
+
 export async function loadPracticeBootstrap({ api, sessionId, userId, onPhase }) {
   requireApi(api);
   if (typeof sessionId !== 'string' || !sessionId.trim()) {
@@ -90,6 +130,7 @@ export async function loadPracticeBootstrap({ api, sessionId, userId, onPhase })
       { noRedirect: true },
     );
   } catch (error) {
+    if (error?.status === 404) throw await unclaimableSession(api, canonicalSessionId, error);
     throw apiFailure(
       'renderer_affinity_claim_failed',
       error,

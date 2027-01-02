@@ -24,6 +24,7 @@ import json
 import logging
 import math
 import re
+import time
 
 import anthropic
 
@@ -309,10 +310,18 @@ GENERAL PRONUNCIATION PRACTICE TIPS — up to 3 general suggestions.
   "Người Việt thường nên luyện giữ âm cuối /t/ /d/ rõ hơn khi nói nhanh").
   If the response is short or simple, give 1 general encouragement about pronunciation practice.
 
-CORRECTIONS — Pick the 2–4 most important errors. For each:
+CORRECTIONS — List only real errors: wrong grammar, wrong word form, wrong word, or a
+  phrase that is clearly unnatural in English. Between 0 and 4 items, most important
+  first. If there are more than 4 real errors, choose the 4 that matter most; otherwise
+  include every one.
+  IMPORTANT — No-error guard: return [] when the answer has no real error. Never add an
+  item to fill the list, and never rewrite a correct phrase only to make it richer,
+  longer or more advanced; show that in the sample answer instead. If your explanation
+  would say the original is already correct, leave the item out.
+  For each:
   - original:    exact phrase from the transcript (keep short, ≤ 15 words)
-  - corrected:   improved version
-  - explanation: 1–2 câu giải thích bằng tiếng Việt tại sao cách này tốt hơn
+  - corrected:   the same phrase with only the error fixed
+  - explanation: 1–2 câu tiếng Việt nói rõ chỗ đó sai ở đâu và vì sao
 
 STRENGTHS — 2–3 genuine things the learner did well (tiếng Việt).
 
@@ -362,7 +371,7 @@ STRICT OUTPUT RULES — violations cause grading failure:
   "vocabulary_evidence":  [{"evidence": "exact transcript phrase", "corrected": "corrected phrase", "issue_type": "verb_frame", "confidence": "high"}],
   "pronunciation_issues": ["Gợi ý luyện phát âm chung 1", "Gợi ý luyện phát âm chung 2"],
   "corrections": [
-    {"original": "phrase from transcript", "corrected": "better version", "explanation": "giải thích bằng tiếng Việt"}
+    {"original": "phrase from transcript", "corrected": "phrase with the error fixed", "explanation": "giải thích bằng tiếng Việt"}
   ],
   "strengths":   ["Điểm mạnh 1", "Điểm mạnh 2"],
   "sample_answer": "A complete Band 7 spoken answer here.\\nSecond sentence here.",
@@ -487,18 +496,19 @@ async def _finalize_grading_result(
     orchestrator: GradingOrchestrator | None,
     events_seen: list[FallbackEvent],
     fixture_mode: bool,
+    deadline: float | None = None,
 ) -> dict:
     """Apply post-processing guards and stamp model/prompt metadata in-place."""
     if is_practice:
         await _post_process_practice_result(
             result, transcript, question, client,
-            user_id=user_id, session_id=session_id,
+            user_id=user_id, session_id=session_id, deadline=deadline,
         )
         _attach_grammar_recommendations(result)
     else:
         await _post_process_test_result(
             result, transcript, question, client,
-            user_id=user_id, session_id=session_id,
+            user_id=user_id, session_id=session_id, deadline=deadline,
         )
     result["model_used"] = _resolve_model_used(orchestrator, events_seen, fixture_mode)
     result["prompt_version"] = GRADING_PROMPT_VERSION
@@ -521,6 +531,7 @@ async def grade_response(
     fallback_events:  list[FallbackEvent] | None = None,
     length_context:   str | None = None,
     fluency_signals:  dict | None = None,
+    max_total_timeout_seconds: float | None = None,
 ) -> dict:
     """
     Chấm 1 câu trả lời IELTS Speaking.
@@ -586,6 +597,14 @@ async def grade_response(
     # AIOPS-0024: events of this grade, kept even when the caller passes no
     # sink, to attribute a rejected answer to the slot that produced it.
     events_seen: list[FallbackEvent] = fallback_events if fallback_events is not None else []
+    grade_deadline = (
+        time.monotonic() + max(0.0, float(max_total_timeout_seconds))
+        if max_total_timeout_seconds is not None
+        else None
+    )
+
+    def _remaining_budget() -> float | None:
+        return None if grade_deadline is None else max(0.0, grade_deadline - time.monotonic())
 
     # ── Attempt 1 ─────────────────────────────────────────────────────────────
     if _fixture_mode:
@@ -595,6 +614,7 @@ async def grade_response(
             orchestrator, system_prompt, user_message,
             user_id=user_id, session_id=session_id,
             sink=events_seen,
+            max_total_timeout_seconds=_remaining_budget(),
         )
     result, error = validator(raw)
     if result is None:
@@ -613,6 +633,7 @@ async def grade_response(
             orchestrator=orchestrator,
             events_seen=events_seen,
             fixture_mode=_fixture_mode,
+            deadline=grade_deadline,
         )
 
     # ── Attempt 2 (retry with explicit correction nudge) ──────────────────────
@@ -651,6 +672,7 @@ async def grade_response(
             user_id=user_id, session_id=session_id,
             sink=events_seen,
             order=_retry_order,
+            max_total_timeout_seconds=_remaining_budget(),
         )
     result2, error2 = validator(raw2)
     if result2 is None:
@@ -669,6 +691,7 @@ async def grade_response(
             orchestrator=orchestrator,
             events_seen=events_seen,
             fixture_mode=_fixture_mode,
+            deadline=grade_deadline,
         )
 
     # Log a safe preview (first 300 chars, newlines escaped) — no PII in the snippet
@@ -1024,6 +1047,7 @@ async def _invoke_orchestrator(
     session_id: str | None,
     sink: list[FallbackEvent] | None,
     order: tuple[str, ...] | None = None,
+    max_total_timeout_seconds: float | None = None,
 ) -> str:
     """Sprint 14.3 — replaces direct `_call_claude` calls.
 
@@ -1033,13 +1057,18 @@ async def _invoke_orchestrator(
     entire chain is exhausted — the grading-endpoint catches that and
     falls back to the existing "AI tạm thời không khả dụng" stub UX (L8).
     """
+    invoke_kwargs = {
+        "user_id": user_id,
+        "session_id": session_id,
+        "order": order or grading_provider_order(settings),
+    }
+    if max_total_timeout_seconds is not None:
+        invoke_kwargs["max_total_timeout_seconds"] = max_total_timeout_seconds
     try:
         raw, events = await orchestrator.invoke(
             system_prompt,
             user_message,
-            user_id=user_id,
-            session_id=session_id,
-            order=order or grading_provider_order(settings),
+            **invoke_kwargs,
         )
     except AllProvidersFailedError as exc:
         if sink is not None:
@@ -1710,6 +1739,7 @@ def _filter_style_vocab_issues(vocab_issues: list[str]) -> list[str]:
 
 
 _REGEN_TIMEOUT_SECONDS = 20.0   # Mục 18 (B4): bound the regen so it can't hang grading
+_REGEN_MIN_REMAINING_SECONDS = 5.0  # Mục 973 Bản 1.4: skip regen AI call if < 5s remain
 
 
 async def _regen_grounded_answer(
@@ -1719,6 +1749,7 @@ async def _regen_grounded_answer(
     *,
     user_id: str | None = None,
     session_id: str | None = None,
+    deadline: float | None = None,
 ) -> str | None:
     """
     Regenerate a sample answer that stays grounded in the candidate's own response.
@@ -1731,6 +1762,16 @@ async def _regen_grounded_answer(
     """
     if client is None:
         return None
+    timeout = _REGEN_TIMEOUT_SECONDS
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining < _REGEN_MIN_REMAINING_SECONDS:
+            logger.info(
+                "_regen_grounded_answer skipped: remaining=%.2fs < min=%.2fs",
+                remaining, _REGEN_MIN_REMAINING_SECONDS,
+            )
+            return None
+        timeout = min(_REGEN_TIMEOUT_SECONDS, remaining)
     prompt = (
         f"Question: {question}\n\n"
         f"Candidate's response: {transcript}\n\n"
@@ -1740,9 +1781,8 @@ async def _regen_grounded_answer(
         "Output only the improved answer text, no preamble."
     )
     try:
-        # Mục 18 (B4): bound the regen so a hung Haiku call can't block the whole
-        # grading response. asyncio.TimeoutError is caught below → returns None →
-        # the caller drops the sample gracefully.
+        # Mục 18 (B4) + Mục 973 Bản 1.4: bound the regen by min(20s, remaining)
+        # so a hung Haiku call can't push grading past the shared request budget.
         msg = await asyncio.wait_for(
             client.messages.create(
                 model="claude-haiku-4-5-20251001",
@@ -1750,7 +1790,7 @@ async def _regen_grounded_answer(
                 extra_body={"temperature": 0.2},
                 messages=[{"role": "user", "content": prompt}],
             ),
-            timeout=_REGEN_TIMEOUT_SECONDS,
+            timeout=timeout,
         )
         ai_usage_logger.schedule_usage_log(ai_usage_logger.log_claude_response_async(
             msg,
@@ -1775,6 +1815,7 @@ async def _post_process_practice_result(
     *,
     user_id: str | None = None,
     session_id: str | None = None,
+    deadline: float | None = None,
 ) -> None:
     """
     Apply code-level feedback quality guards to a practice result in-place.
@@ -1805,7 +1846,7 @@ async def _post_process_practice_result(
             )
             new_sample = await _regen_grounded_answer(
                 client, transcript, question,
-                user_id=user_id, session_id=session_id,
+                user_id=user_id, session_id=session_id, deadline=deadline,
             )
             if new_sample:
                 new_overlap = _validate_sample_relevance(transcript, new_sample, question)
@@ -1832,6 +1873,7 @@ async def _post_process_test_result(
     *,
     user_id: str | None = None,
     session_id: str | None = None,
+    deadline: float | None = None,
 ) -> None:
     """Apply code-level guards to a test-mode grading result in-place."""
     improved = result.get("improved_response") or ""
@@ -1844,7 +1886,7 @@ async def _post_process_test_result(
             )
             new_improved = await _regen_grounded_answer(
                 client, transcript, question,
-                user_id=user_id, session_id=session_id,
+                user_id=user_id, session_id=session_id, deadline=deadline,
             )
             if new_improved:
                 new_overlap = _validate_sample_relevance(transcript, new_improved, question)

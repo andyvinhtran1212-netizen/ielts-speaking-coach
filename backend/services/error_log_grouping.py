@@ -195,12 +195,15 @@ def group_grading(
         at: Optional[str],
         *,
         is_recovered: bool = False,
+        kind_override: Optional[str] = None,
+        title_override: Optional[str] = None,
     ) -> None:
-        kind = grading_kind(session)
+        kind = kind_override if kind_override is not None else grading_kind(session)
         fp = fingerprint("speaking", step, kind)
+        title = title_override if title_override is not None else _short(f"Bài Speaking lỗi ở bước {step}")
         group = _collect(groups, fp, lambda: Group(
             source="grading", fingerprint=fp,
-            title=_short(f"Bài Speaking lỗi ở bước {step}"),
+            title=title,
             area=f"Chấm Speaking · {_kind_label(kind)}",
             technical={"skill": "speaking", "step": step, "kind": kind, "error_codes": []}))
         if error_code and error_code not in group.technical["error_codes"]:
@@ -208,9 +211,26 @@ def group_grading(
         group.add(record_id, at, session.get("user_id"), not is_recovered, recovered=is_recovered)
 
     for session in session_errors:
+        sid = session.get("id")
+        is_unfinalized = (
+            not session.get("error_code")
+            and not session.get("failed_step")
+            and session.get("status") == "analysis_failed"
+        )
+        if is_unfinalized:
+            add(
+                "finalize",
+                session,
+                f"session:{sid}",
+                None,
+                session.get("last_error_at") or session.get("started_at"),
+                is_recovered=str(sid) in recovered if sid is not None else False,
+                kind_override="test_full",
+                title_override="Full Test Speaking chưa chốt được điểm",
+            )
+            continue
         code = session.get("error_code") or ("grading_failed" if session.get("status") == "grading_failed" else None)
         step = session.get("failed_step") or code or "unknown"
-        sid = session.get("id")
         add(
             step,
             session,

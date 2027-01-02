@@ -456,3 +456,89 @@ def test_finalize_full_test_persists_all_three_before_scheduling(monkeypatch):
     assert result == {"accepted": True, "session_ids": ["p1", "p2", "p3"]}
     assert db.updated_ids == ["p1", "p2", "p3"]
     assert len(tasks.tasks) == 1
+
+
+@pytest.mark.parametrize(
+    "statuses",
+    [
+        ("completed", "completed", "completed"),
+        ("submitted", "completed", "completed"),
+        ("analysis_failed", "analysis_failed", "analysis_failed"),
+    ],
+)
+def test_finalize_full_test_accepts_already_finished_without_write_or_task(monkeypatch, statuses):
+    """1289 (D-1692): retry after grading finished confirms acceptance without UPDATE or new job."""
+    db = _FinalizeEndpointDb()
+    for row, status in zip(db.sessions, statuses):
+        row["status"] = status
+    monkeypatch.setattr(sessions_module, "supabase_admin", db)
+    _patch_finalize_auth(monkeypatch)
+    tasks = BackgroundTasks()
+
+    result = _run(sessions_module.finalize_full_test(_finalize_body(), tasks))
+
+    assert result == {"accepted": True, "session_ids": ["p1", "p2", "p3"]}
+    assert db.updated_ids == []
+    assert tasks.tasks == []
+
+
+def test_finalize_full_test_all_submitted_keeps_legacy_path(monkeypatch):
+    """1289 (D-1692): three submitted parts still take the legacy UPDATE + single background task path."""
+    db = _FinalizeEndpointDb()
+    for row in db.sessions:
+        row["status"] = "submitted"
+    monkeypatch.setattr(sessions_module, "supabase_admin", db)
+    _patch_finalize_auth(monkeypatch)
+    tasks = BackgroundTasks()
+
+    result = _run(sessions_module.finalize_full_test(_finalize_body(), tasks))
+
+    assert result == {"accepted": True, "session_ids": ["p1", "p2", "p3"]}
+    assert db.updated_ids == ["p1", "p2", "p3"]
+    assert len(tasks.tasks) == 1
+
+
+@pytest.mark.parametrize(
+    "statuses",
+    [
+        ("in_progress", "completed", "completed"),
+        ("in_progress", "analysis_failed", "analysis_failed"),
+        ("abandoned", "completed", "completed"),
+    ],
+)
+def test_finalize_full_test_rejects_mixed_open_or_abandoned_with_409(monkeypatch, statuses):
+    """1289 (D-1692): open or abandoned parts mixed with terminal parts still return 409."""
+    db = _FinalizeEndpointDb()
+    for row, status in zip(db.sessions, statuses):
+        row["status"] = status
+    monkeypatch.setattr(sessions_module, "supabase_admin", db)
+    _patch_finalize_auth(monkeypatch)
+    tasks = BackgroundTasks()
+
+    with pytest.raises(HTTPException) as exc:
+        _run(sessions_module.finalize_full_test(_finalize_body(), tasks))
+
+    assert exc.value.status_code == 409
+    assert db.updated_ids == []
+    assert tasks.tasks == []
+
+
+def test_finalize_full_test_other_user_gets_404(monkeypatch):
+    """1289 (D-1692): ownership check still rejects another user with 404 on finished sessions."""
+    db = _FinalizeEndpointDb()
+    for row in db.sessions:
+        row["status"] = "completed"
+    monkeypatch.setattr(sessions_module, "supabase_admin", db)
+
+    async def _other_user(_authorization):
+        return {"id": "u-other"}
+
+    monkeypatch.setattr(sessions_module, "get_supabase_user", _other_user)
+    tasks = BackgroundTasks()
+
+    with pytest.raises(HTTPException) as exc:
+        _run(sessions_module.finalize_full_test(_finalize_body(), tasks))
+
+    assert exc.value.status_code == 404
+    assert db.updated_ids == []
+    assert tasks.tasks == []

@@ -10,7 +10,12 @@ from services import private_content as pc
 def sample_store(root: Path, files: dict[str, object], *, on_disk: bool = True) -> pc.PrivateContentStore:
     """List ``files`` (path -> JSON value). With ``on_disk=False`` they are only
     in the fake Storage until ``sync_once()`` runs."""
-    data = {path: json.dumps(value).encode() for path, value in files.items()}
+    return sample_store_bytes(root, {path: json.dumps(value).encode() for path, value in files.items()},
+                              on_disk=on_disk)
+
+
+def sample_store_bytes(root: Path, data: dict[str, bytes], *, on_disk: bool = True) -> pc.PrivateContentStore:
+    """The same store for files that are not JSON or must keep exact bytes."""
     objects = {pc.object_path(pc.sha256_hex(blob)): pc.pack(blob) for blob in data.values()}
     root.mkdir(parents=True, exist_ok=True)
     manifest = root / "manifest.json"

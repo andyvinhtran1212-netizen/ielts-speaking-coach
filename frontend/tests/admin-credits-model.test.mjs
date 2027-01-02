@@ -11,6 +11,7 @@ import {
   balanceCards,
   dateVi,
   historyRows,
+  notStartedAdjustNotice,
   userIdFromRef,
   validateAdjust,
 } from '../lib/admin-credits-model.mjs';
@@ -98,6 +99,63 @@ test('adjust validation: course in force, positive integer, reason of 10+ charac
 test('credit destination constants point to learner search and low-credits directory, never /admin/classes', () => {
   assert.equal(FIND_LEARNER_HREF, '#cr-search');
   assert.equal(LOW_CREDITS_HREF, '/admin/learners?attention=low_credits');
+});
+
+test('future starts_at / usable_from follow server rule with explicit clock (1007 · D-1291)', () => {
+  const E_OLD = '33333333-3333-4333-8333-333333333333';
+  const E_FUT = '44444444-4444-4444-8444-444444444444';
+  const E_BAD = '55555555-5555-4555-8555-555555555555';
+  const E_EXP = '66666666-6666-4666-8666-666666666666';
+  const E_REV = '77777777-7777-4777-8777-777777777777';
+  const startsFuture = '2027-02-04T17:00:00Z'; // 05/02/2027 00:00 VN
+  const beforeStart = '2027-02-04T16:59:59Z';
+  const mixed = {
+    items: [
+      { entitlement_id: E_OLD, title: 'Kỳ cũ', kind: 'online', state: 'active',
+        starts_at: '2026-11-01T00:00:00Z', expires_at: '2027-02-04T16:59:59Z',
+        credits: { balance: 0, usable_from: '2026-11-01T00:00:00Z', usable_until: null, carry_balance: 0, carry_expires_at: null } },
+      { entitlement_id: E_FUT, title: 'Kỳ mới', kind: 'online', state: 'active',
+        starts_at: startsFuture, expires_at: '2027-05-05T10:00:00Z',
+        credits: { balance: 40, usable_from: startsFuture, usable_until: null, carry_balance: 0, carry_expires_at: null } },
+      { entitlement_id: E_BAD, title: 'Ngày hỏng', kind: 'online', state: 'active',
+        starts_at: 'not-a-date', expires_at: '2027-05-05T10:00:00Z',
+        credits: { balance: 5, usable_from: 'also-bad', usable_until: null, carry_balance: 0, carry_expires_at: null } },
+      { entitlement_id: E_EXP, title: 'Hết hạn', kind: 'online', state: 'expired',
+        starts_at: startsFuture, expires_at: '2026-10-01T00:00:00Z',
+        credits: { balance: 0, usable_from: startsFuture, usable_until: null, carry_balance: 0, carry_expires_at: null } },
+      { entitlement_id: E_REV, title: 'Thu hồi', kind: 'online', state: 'revoked',
+        starts_at: startsFuture, expires_at: '2026-10-01T00:00:00Z',
+        credits: { balance: 0, usable_from: startsFuture, usable_until: null, carry_balance: 0, carry_expires_at: null } },
+    ],
+    credits: { total: 5, by_kind: { online: 5, class: 0 } },
+  };
+
+  const [oldCard, futCard, badCard, expCard, revCard] = balanceCards(mixed, beforeStart);
+  assert.equal(oldCard.stateText, 'Còn hiệu lực');
+  assert.equal(oldCard.usableFrom, '');
+  assert.equal(futCard.stateText, 'Chưa bắt đầu');
+  assert.equal(futCard.usableFrom, '05/02/2027');
+  assert.equal(futCard.expires, '05/05/2027');
+  assert.equal(badCard.stateText, 'Còn hiệu lực');
+  assert.equal(badCard.usableFrom, '');
+  assert.equal(expCard.stateText, 'Đã hết hạn');
+  assert.equal(revCard.stateText, 'Đã thu hồi');
+
+  // adjustableCourses drops the not-yet-started entitlement while keeping active ones.
+  assert.deepEqual(adjustableCourses(mixed, beforeStart).map((c) => c.entitlementId), [E_OLD, E_BAD]);
+
+  // Exact boundary: starts_at === now is already active.
+  const [, futAtStart] = balanceCards(mixed, startsFuture);
+  assert.equal(futAtStart.stateText, 'Còn hiệu lực');
+  assert.equal(futAtStart.usableFrom, '');
+  assert.ok(adjustableCourses(mixed, startsFuture).some((c) => c.entitlementId === E_FUT));
+
+  // Only not-started pool courses -> disabled + visible Vietnamese notice.
+  const onlyFuture = { items: [mixed.items[1]], credits: { total: 0, by_kind: { online: 0, class: 0 } } };
+  assert.deepEqual(adjustableCourses(onlyFuture, beforeStart), []);
+  assert.equal(notStartedAdjustNotice(onlyFuture, beforeStart), 'Khoá chưa bắt đầu. Điều chỉnh được từ 05/02/2027.');
+  assert.equal(notStartedAdjustNotice(onlyFuture, startsFuture), '');
+  assert.equal(notStartedAdjustNotice({ items: [mixed.items[3]] }, beforeStart), '');
 });
 
 test('the page hardcodes no percentage and no skill picker', () => {

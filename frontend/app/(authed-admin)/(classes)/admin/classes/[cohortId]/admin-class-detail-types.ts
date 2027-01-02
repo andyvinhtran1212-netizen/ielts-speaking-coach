@@ -73,6 +73,15 @@ export type Lesson = {
   updated_at: string | null;
 };
 
+export type LessonBaseline = {
+  title: string;
+  lesson_no: number | null;
+  lesson_date: string | null;
+  body_md: string | null;
+  is_published: boolean;
+  attachments: Array<{ label: string; url: string }>;
+};
+
 export type LessonDraft = {
   id: string | null;
   title: string;
@@ -83,6 +92,7 @@ export type LessonDraft = {
   attachmentsTouched: boolean;
   isPublished: boolean;
   error: string;
+  baseline?: LessonBaseline | null;
 };
 
 export type StudentOption = {
@@ -119,5 +129,7 @@ export type RepeatErrorItem = {
 export type RepeatErrorsPayload = {
   cohort_id: string;
   window_days: number;
+  /** Recent practice could not be read: learners who already corrected an error may still be counted. */
+  practice_events_unavailable?: boolean;
   items: RepeatErrorItem[];
 };

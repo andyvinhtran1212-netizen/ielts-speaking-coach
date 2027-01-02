@@ -279,7 +279,12 @@ def _claimed_writing_exam(fake_db, writing, bands):
             continue
         essay_id = f"e{slot}"
         sitting[f"essay_task{slot}_id"] = essay_id
-        fake_db.seed("writing_essays", {"id": essay_id, "sitting_id": "sit-1", "task_type": task_type})
+        # A band means marked and approved; no band means the examiner skipped it.
+        fake_db.seed("writing_essays", {
+            "id": essay_id, "sitting_id": "sit-1", "task_type": task_type,
+            "status": "reviewed" if band is not None else "pending",
+            "grading_skipped_at": None if band is not None else "2026-12-28T00:00:00+00:00",
+        })
         if band is not None:
             fake_db.seed("writing_feedback_current", {"essay_id": essay_id, "overall_band_score": band})
     fake_db.seed("mock_exam_sittings", sitting)
@@ -304,6 +309,23 @@ def test_bulk_sign_off_does_not_drop_a_graded_writing_band_in_silence(fake_db, w
     assert fake_db.rows("mock_exam_reviews")[0]["status"] == "claimed"
 
 
+def test_bulk_sign_off_sees_a_writing_band_graded_while_it_runs(fake_db, wf, monkeypatch):
+    _claimed_writing_exam(fake_db, (None, "task2"), (None, None))
+    read_review = wf.get_review_for_sitting
+
+    def graded_after_the_preload(*args, **kwargs):
+        fake_db.seed("writing_feedback_current", {"essay_id": "e2", "overall_band_score": 6.0})
+        return read_review(*args, **kwargs)
+
+    monkeypatch.setattr(wf, "get_review_for_sitting", graded_after_the_preload)
+
+    out = wf.bulk_save_final_bands(["sit-1"], "admin-1")
+
+    assert out["saved"] == []
+    assert "Writing" in out["skipped"][0]["reason"]
+    assert fake_db.rows("mock_exam_reviews")[0]["status"] == "claimed"
+
+
 @pytest.mark.parametrize("entered,stored", [
     ({"writing": 6.5}, {"writing": 6.5, "overall": 6.5}),
     ({}, {"overall": None}),   # left blank on purpose
@@ -318,7 +340,7 @@ def test_the_examiners_own_choice_for_writing_stands(fake_db, wf, entered, store
 
 
 @pytest.mark.parametrize("writing,bands", [
-    ((None, "task2"), (None, None)),                 # held back: under the word minimum
+    ((None, "task2"), (None, None)),                 # skipped: under the word minimum
     (("task1_academic", "task2"), (6.0, "absent")),  # two tasks set, one handed in
     (("task1_academic", "task1_general"), (6.0, None)),
 ])

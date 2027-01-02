@@ -25,13 +25,17 @@ import {
 import {
   ORDER_FILTER_TABS,
   ORDER_INFO_KIND_LABELS,
+  BELOW_RECORDED_WARNING,
   RECEIVED_TOTAL_HINT,
   RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
   adminOrderSweepAlerts,
   adminOrdersQuery,
   belowTuitionWarning,
+  isBelowRecordedTotal,
+  recordedTotal,
   buildConfirmedOrdersCsv,
+  buildRefundCheckView,
   buildSevenDayCardView,
   canCancelOrder,
   canConfirmOrder,
@@ -40,6 +44,7 @@ import {
   formatAdminDateTime,
   formatAdminVnd,
   formatTodayReconcileSummary,
+  formatVietnamDateTime,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
   openAlertLines,
@@ -167,6 +172,95 @@ function scrollToElement(element: HTMLElement | null | undefined, block: ScrollL
 function isValidationHttpError(caught: unknown): boolean {
   const status = (caught as { status?: number } | null)?.status;
   return status === 422;
+}
+
+function RefundCheckBlock({ detail }: { detail: AdminOrderDetail }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  useEffect(() => {
+    setCopyState('idle');
+  }, [detail.id, detail.refund_check?.entitlement?.revoked_at]);
+
+  const view = buildRefundCheckView(detail);
+  if (!view) return null;
+
+  async function handleCopyTemplate(text: string) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopyState('copied');
+      } else {
+        setCopyState('failed');
+      }
+    } catch {
+      setCopyState('failed');
+    }
+  }
+
+  return (
+    <section
+      className={cx('eo-refund-check', styles.refundBox)}
+      aria-label={view.heading}
+    >
+      <h3>{view.heading}</h3>
+      {view.kind === 'error' ? (
+        <p className={styles.warn} role="status">
+          {view.errorLine}
+        </p>
+      ) : (
+        <>
+          <p className={styles.line}>{view.deadlineLine}</p>
+          {view.pastDeadlineLine && (
+            <p className={styles.warn} role="status">
+              {view.pastDeadlineLine}
+            </p>
+          )}
+          {view.renewalNoteLine && (
+            <p className={styles.line}>{view.renewalNoteLine}</p>
+          )}
+          <p className={styles.line}>{view.firstSubmissionLine}</p>
+          {view.manualReviewDetail && (
+            <p className={styles.muted}>{view.manualReviewDetail}</p>
+          )}
+          {view.sourceWarnings.map((warning) => (
+            <p key={warning} className={styles.warn} role="status">
+              ⚠ {warning}
+            </p>
+          ))}
+          <p className={styles.line}>{view.receivedLine}</p>
+          <div className={styles.refundCourse}>
+            <p className={styles.muted}>{view.courseWritingLine}</p>
+            <p className={styles.muted}>{view.coursePronLine}</p>
+          </div>
+          {view.revokedLine && (
+            <div className={styles.refundRevoked}>
+              <p className={styles.line}>{view.revokedLine}</p>
+              <p className={styles.muted}>{view.revokeReasonLine}</p>
+            </div>
+          )}
+          <div className={styles.refundTemplate}>
+            <span className={styles.sub}>Mẫu lý do thu hồi quyền (chỉ để chép tay):</span>
+            <div className={styles.refundTemplateRow}>
+              <code className={styles.refundCode}>{view.revokeReasonTemplate}</code>
+              <Button
+                variant="secondary"
+                size="sm"
+                className={styles.compact}
+                onClick={() => void handleCopyTemplate(view.revokeReasonTemplate)}
+              >
+                Sao chép mẫu
+              </Button>
+            </div>
+            {copyState === 'copied' && (
+              <span className={styles.sub} role="status">Đã sao chép mẫu</span>
+            )}
+            {copyState === 'failed' && (
+              <span className={styles.sub} role="status">Không tự sao chép được, hãy bôi đen dòng mẫu.</span>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
 }
 
 export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: string } = {}) {
@@ -1320,6 +1414,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
   const sevenDayCard = buildSevenDayCardView(counts);
   const confirmStanding = receivedAgainstTuition(dialogOrder, confirmDraft.receivedVndRaw);
   const confirmNoteRequired = confirmStanding.state === 'below' || confirmStanding.state === 'above';
+  const recordedReceived = recordedTotal(dialogOrder);
   const dialogTuition = typeof dialogOrder?.tuition_vnd === 'number' ? dialogOrder.tuition_vnd : null;
   // ADMIN-SALES-MOBILE-390-1 (D-301): at < 640 px the three actions become a bar
   // fixed to the bottom, so the detail panel reserves room for it.
@@ -1626,6 +1721,8 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                     <th scope="col">Học viên</th>
                     <th scope="col">Học phí</th>
                     <th scope="col">Trạng thái</th>
+                    <th scope="col">Ngày thu hồi quyền</th>
+                    <th scope="col">Lý do thu hồi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1658,6 +1755,16 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                           {order.status === 'expired' && order.late_transfer_reported_at && (
                             <span className={styles.sub}>Báo chuyển khoản muộn</span>
                           )}
+                        </td>
+                        <td>
+                          {order.entitlement_revoked_at ? (
+                            <span className={styles.sub}>{formatVietnamDateTime(order.entitlement_revoked_at)}</span>
+                          ) : (
+                            <span className={styles.sub}>—</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className={styles.sub}>{order.entitlement_revoke_reason || '—'}</span>
                         </td>
                       </tr>
                     );
@@ -1870,6 +1977,8 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
                 )}
               </div>
 
+              <RefundCheckBlock detail={detail} />
+
               <div>
                 <h3>Thư đã gửi</h3>
                 {detail.emails_lookup_failed ? (
@@ -2079,11 +2188,18 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               type="text"
               inputMode="numeric"
               value={requestInfoDraft.receivedVndRaw}
+              aria-describedby={recordedReceived !== null ? `${dialogId}-recorded` : undefined}
               onChange={(event) =>
                 setRequestInfoDraft((prev) => ({ ...prev, receivedVndRaw: event.target.value }))
               }
             />
           </AdminV2Field>
+          {recordedReceived !== null && (
+            <p id={`${dialogId}-recorded`} className={styles.muted}>Đã ghi trước đó: {formatAdminVnd(recordedReceived)}</p>
+          )}
+          {isBelowRecordedTotal(dialogOrder, requestInfoDraft.receivedVndRaw) && (
+            <Notice kind="warning" live="status">{BELOW_RECORDED_WARNING}</Notice>
+          )}
           <AdminV2Field label="Lời nhắn gửi học viên">
             <textarea
               id="eo-info-message"

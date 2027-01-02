@@ -12,6 +12,9 @@ from routers import admin_class_assignments as assignments
 from routers import class_student
 from services import grammar_lesson_content as content
 from services import grammar_lesson_service as lessons
+from tests.master30_samples import _sample_banks, sample_banks  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("sample_banks")
 
 
 class _Rows:

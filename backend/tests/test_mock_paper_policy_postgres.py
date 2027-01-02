@@ -510,9 +510,9 @@ def test_listening_admitted_duration_cannot_expire_live_work_after_source_edit(p
     ticking_now=query('SELECT clock_timestamp() value')[0]['value']
     with patch.object(clocks,'_listening_audio_duration_seconds',return_value=current['full_audio_duration_seconds']), \
          patch.object(clocks,'_now',return_value=ticking_now):
-        assert clocks.section_duration_seconds(exam,'listening')==1920
-        assert 1700<clocks.section_time_remaining_seconds(exam,'listening')<=1720
-        assert 1700<clocks.retake_time_remaining_seconds(sitting,exam,'listening')<=1720
+        assert clocks.section_duration_seconds(exam,'listening')==1910
+        assert 1690<clocks.section_time_remaining_seconds(exam,'listening')<=1710
+        assert 1690<clocks.retake_time_remaining_seconds(sitting,exam,'listening')<=1710
         assert clocks._retake_section_expired(sitting,exam,'listening',30) is False
     query(f"UPDATE {s}.listening_tests SET title='Revised display title' WHERE id=$1",p)
     assert access(s,'listening',p,owner,'delivery',sid)['allowed'] is True
@@ -530,6 +530,34 @@ def test_listening_admitted_duration_cannot_expire_live_work_after_source_edit(p
     query(f"UPDATE {s}.listening_tests SET full_audio_duration_seconds=60 WHERE id=$1",p)
     assert query(f"SELECT full_audio_duration_seconds FROM {s}.listening_tests WHERE id=$1",p)[0]['full_audio_duration_seconds']==60
     assert json.loads(query(f"SELECT paper_row FROM {s}.mock_paper_attempt_snapshots WHERE skill='listening' AND attempt_id=$1",aid)[0]['paper_row'])['full_audio_duration_seconds']==1800
+
+
+@pytest.mark.parametrize('mode',['sequential','retake'])
+def test_listening_last_second_save_accepted_then_rejected_after_120s(policy_probe,mode):
+    """Mục 1270 (D-1665): real Postgres fn_mock_section_valid accepts the save
+    right as the learner clock hits 0:00 and rejects once past audio + 120s."""
+    s=policy_probe; p=paper(s,'listening'); owner=uuid4()
+    query(f"UPDATE {s}.listening_tests SET full_audio_duration_seconds=1800 WHERE id=$1",p)
+    section=query(f"INSERT INTO {s}.listening_content(test_id,section_num) VALUES($1,1) RETURNING id",p)[0]['id']
+    query(f"INSERT INTO {s}.listening_exercises(content_id,payload) VALUES($1,'{{\"questions\":[{{\"q_num\":1}}]}}')",section)
+    m=room(s,p,'listening',True,mode)
+    from services import mock_exam_service as clocks
+    with patch.object(clocks,'_listening_audio_duration_seconds',return_value=1800):
+        learner_clock_seconds=clocks.section_duration_seconds({'listening_test_id':p},'listening')
+    query(f"UPDATE {s}.mock_exams SET listening_started_at=now()-make_interval(secs=>$2) WHERE id=$1",m,learner_clock_seconds)
+    sid=query(f"INSERT INTO {s}.mock_exam_sittings(mock_exam_id,user_id,assigned_skills,listening_started_at) VALUES($1,$2,ARRAY['listening'],now()-make_interval(secs=>$3)) RETURNING id",m,owner,learner_clock_seconds)[0]['id']
+    admitted=json.loads(query(f"SELECT {s}.fn_admit_mock_paper_attempt('listening',$1,$2,$3,'legacy') receipt",p,owner,sid)[0]['receipt'])
+    exam_at_zero=query(f"SELECT to_jsonb(m) row FROM {s}.mock_exams m WHERE id=$1",m)[0]['row']
+    sit_at_zero=query(f"SELECT to_jsonb(s) row FROM {s}.mock_exam_sittings s WHERE id=$1",sid)[0]['row']
+    assert query(f"SELECT {s}.fn_mock_section_valid('listening',$1::jsonb,$2::jsonb) ok",exam_at_zero,sit_at_zero)[0]['ok'] is True
+    parent=json.loads(query(f"SELECT to_jsonb(a) row FROM {s}.listening_test_attempts a WHERE id=$1",UUID(admitted['attempt_id']))[0]['row'])
+    assert json.loads(query(f"SELECT {s}.fn_guard_owned_mock_attempt('listening',$1::jsonb,'save') receipt",json.dumps(parent))[0]['receipt'])['allowed'] is True
+
+    query(f"UPDATE {s}.mock_exams SET listening_started_at=now()-interval'1925 seconds' WHERE id=$1",m)
+    query(f"UPDATE {s}.mock_exam_sittings SET listening_started_at=now()-interval'1925 seconds' WHERE id=$1",sid)
+    exam_late=query(f"SELECT to_jsonb(m) row FROM {s}.mock_exams m WHERE id=$1",m)[0]['row']
+    sit_late=query(f"SELECT to_jsonb(s) row FROM {s}.mock_exam_sittings s WHERE id=$1",sid)[0]['row']
+    assert query(f"SELECT {s}.fn_mock_section_valid('listening',$1::jsonb,$2::jsonb) ok",exam_late,sit_late)[0]['ok'] is False
 
 
 def test_new_listening_duration_never_falls_back_when_private_snapshot_is_missing(policy_probe):
@@ -641,3 +669,104 @@ def test_programme_v2_explicit_admission_preserves_old_rpc_during_rollout(rollou
     assert query(f"SELECT attempt_purpose,paper_revision FROM {s}.listening_test_attempts WHERE id=$1",fresh)[0]['attempt_purpose']=='practice'
     assert len(query(f"SELECT * FROM {s}.mock_paper_attempt_snapshots WHERE attempt_id=$1",fresh))==1
     assert query(f"SELECT * FROM {s}.mock_paper_attempt_snapshots WHERE attempt_id=ANY($1::uuid[])",[legacy,phased])==[]
+
+
+def test_536_cross_ordered_catalog_reads_do_not_deadlock(rollout_probe):
+    """Mục 1185 · D-1545: catalog reads after 536 do not lock or deadlock."""
+    s = rollout_probe
+    mig_536 = (
+        Path(__file__).resolve().parents[1] / "migrations/536_paper_list_read_no_lock.sql"
+    ).read_text().replace("public.", s + ".").replace("search_path=public,", "search_path=" + s + ",")
+    query(mig_536)
+    p1 = paper(s, "reading", public=True)
+    p2 = paper(s, "reading", public=True)
+
+    async def _run():
+        before = await run("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")
+        start_deadlocks = before[0]["deadlocks"]
+
+        # Each reader keeps its first paper's transaction open while it asks for
+        # the paper the other reader already holds. With the lock from 306 this
+        # crosses every time; planner-chosen scan order cannot hide it.
+        first_reads = asyncio.Barrier(2)
+
+        async def _reader(order):
+            conn = await asyncpg.connect(DB)
+            try:
+                async with conn.transaction():
+                    seen = []
+                    for index, paper_id in enumerate(order):
+                        seen += await conn.fetch(
+                            f"SELECT id FROM {s}.reading_public_practice_catalog WHERE id = $1",
+                            paper_id,
+                        )
+                        if index == 0:
+                            await first_reads.wait()
+                return {row["id"] for row in seen}
+            finally:
+                await conn.close()
+
+        found = await asyncio.wait_for(
+            asyncio.gather(_reader([p1, p2]), _reader([p2, p1])), timeout=15,
+        )
+        assert found == [{p1, p2}, {p1, p2}]
+        after = await run("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")
+        return start_deadlocks, after[0]["deadlocks"]
+
+    start_dl, end_dl = asyncio.run(_run())
+    assert end_dl == start_dl
+
+
+def test_536_admin_paper_lock_does_not_block_catalog_read_but_blocks_attempt_open(rollout_probe):
+    """Mục 1185 · D-1545: list returns immediately under admin lock; attempt open waits and is refused."""
+    s = rollout_probe
+    mig_536 = (
+        Path(__file__).resolve().parents[1] / "migrations/536_paper_list_read_no_lock.sql"
+    ).read_text().replace("public.", s + ".").replace("search_path=public,", "search_path=" + s + ",")
+    query(mig_536)
+    p = paper(s, "reading", public=True)
+    activate(s)
+
+    async def _run():
+        admin_conn = await asyncpg.connect(DB)
+        reader_conn = await asyncpg.connect(DB)
+        attempt_conn = await asyncpg.connect(DB)
+        try:
+            tx = admin_conn.transaction()
+            await tx.start()
+            await admin_conn.execute(f"SELECT {s}.fn_lock_mock_paper('reading', $1)", p)
+            await admin_conn.execute(f"UPDATE {s}.reading_tests SET is_public = FALSE WHERE id = $1", p)
+
+            # Catalog read returns immediately with prior committed visibility.
+            before_commit = await asyncio.wait_for(
+                reader_conn.fetch(f"SELECT id FROM {s}.reading_public_practice_catalog WHERE id = $1", p),
+                timeout=2.0,
+            )
+            assert [r["id"] for r in before_commit] == [p]
+
+            # Opening an attempt waits on the paper lock until admin commits, then is refused.
+            open_task = asyncio.create_task(
+                attempt_conn.fetchrow(
+                    f"SELECT {s}.fn_resolve_mock_paper_access('reading', $1, $2, 'practice') AS res",
+                    p,
+                    uuid4(),
+                )
+            )
+            await asyncio.sleep(0.15)
+            assert not open_task.done()
+            await tx.commit()
+
+            opened = await asyncio.wait_for(open_task, timeout=2.0)
+            payload = json.loads(opened["res"]) if isinstance(opened["res"], str) else opened["res"]
+            assert payload["allowed"] is False
+
+            after_commit = await reader_conn.fetch(
+                f"SELECT id FROM {s}.reading_public_practice_catalog WHERE id = $1", p
+            )
+            assert after_commit == []
+        finally:
+            await attempt_conn.close()
+            await reader_conn.close()
+            await admin_conn.close()
+
+    asyncio.run(_run())

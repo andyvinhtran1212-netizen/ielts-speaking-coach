@@ -7,36 +7,13 @@ import pytest
 from services import grammar_lesson_content as content
 from services import private_content
 from services.grammar_lesson_full_content import directory_reader
+from tests.master30_samples import _sample_banks, sample_banks, v2_package  # noqa: F401
 from tests.private_content_samples import sample_store
 
 
 @pytest.fixture
 def reviewed_package(tmp_path, monkeypatch):
-    lessons = {}
-    approvals = {}
-    for number in range(1, 31):
-        lesson_id = f"M30-B{number:02d}"
-        lesson = {
-            "title": f"Lesson {number}", "focus": "Subject and finite verb",
-            "lesson_notes": "Teaching material. " * 100,
-            "learning_objectives": ["Identify a finite verb"],
-            "coverage_review": "A small formative practice sample.",
-            "source_kind": "master30-authored-practice", "article": None,
-            "questions": [{
-                "id": f"M30P2-B{number:02d}-{q:02d}", "prompt": "Choose the finite verb.",
-                "options": ["travels", "travelling", "to travel", "a traveller"],
-                "correct_index": 0, "explanation": "Travels is a finite verb.",
-                "target": "finite verb", "error_tags": ["finite_verb"],
-                "distractor_mechanisms": [None, "N1", "N2", "N3"],
-                "provenance": {"kind": "newly_authored", "basis": "test fixture"},
-            } for q in range(1, 13)],
-        }
-        lessons[lesson_id] = lesson
-        approvals[lesson_id] = {"decision": "approved",
-                                "content_sha256": content.reviewed_content_sha256(lesson)}
-    package = {"version": "v2", "lessons": lessons}
-    review = {"version": "v2", "decision": "approved",
-              "reviewer_role": "senior_content_gate", "lessons": approvals}
+    package, review = v2_package()
     monkeypatch.setattr(content, "_read", directory_reader(tmp_path))
     content.load_version.cache_clear()
     (tmp_path / "v2.json").write_text(json.dumps(package))
@@ -95,7 +72,7 @@ def test_a_package_that_is_not_downloaded_yet_is_a_503_that_does_not_stick(tmp_p
         content.load_version.cache_clear()
 
 
-def test_v1_remains_immutable_and_reopenable_when_current_revision_changes(monkeypatch):
+def test_v1_remains_immutable_and_reopenable_when_current_revision_changes(monkeypatch, sample_banks):  # noqa: F811
     old = copy.deepcopy(content.load_version("v1"))
     monkeypatch.setattr(content, "CURRENT_VERSION", "v2")
     assert content.load_version("v1") == old

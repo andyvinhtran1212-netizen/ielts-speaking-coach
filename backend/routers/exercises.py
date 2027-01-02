@@ -607,11 +607,13 @@ def _submit_d1_attempt_locked(
             )
         except Exception as e:
             logger.warning(
-                "[exercises] personalized lookup failed for exercise_id=%s "
-                "(falling through to admin pool): %s",
+                "[exercises] personalized lookup failed for exercise_id=%s: %s",
                 exercise_id, e,
             )
-            pers_res = None
+            raise HTTPException(
+                status_code=503,
+                detail="Chưa kiểm tra được câu hỏi cá nhân lúc này. Vui lòng thử lại.",
+            ) from None
 
         if pers_res and pers_res.data:
             prow = pers_res.data[0]
@@ -1446,14 +1448,16 @@ async def admin_list_exercises(
     limit = max(1, min(int(limit or 50), 200))
 
     try:
-        res = (
-            supabase_admin.table("vocabulary_exercises")
-            .select("id, exercise_type, content_payload, status, created_at, reviewed_at")
-            .eq("status", status)
-            .eq("exercise_type", exercise_type)
-            .order("created_at", desc=True)
-            .limit(limit)
-            .execute()
+        res = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("vocabulary_exercises")
+                .select("id, exercise_type, content_payload, status, created_at, reviewed_at")
+                .eq("status", status)
+                .eq("exercise_type", exercise_type)
+                .order("created_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
         )
     except Exception as e:
         logger.error("[admin/exercises] list failed: %s", e)
@@ -1487,15 +1491,23 @@ def _admin_set_status(exercise_id: str, new_status: str, reviewer_id: str) -> di
     return res.data[0]
 
 
+def _admin_set_status_and_event(
+    exercise_id: str, new_status: str, action: str, reviewer_id: str,
+) -> dict:
+    row = _admin_set_status(exercise_id, new_status, reviewer_id)
+    _safe_event("admin_exercise_reviewed", {"action": action, "exercise_id": exercise_id}, reviewer_id)
+    return row
+
+
 @admin_router.patch("/{exercise_id}/publish")
 async def admin_publish_exercise(
     exercise_id: str,
     authorization: str | None = Header(default=None),
 ):
     auth_user = await require_admin(authorization)
-    row = _admin_set_status(exercise_id, "published", auth_user["id"])
-    _safe_event("admin_exercise_reviewed", {"action": "publish", "exercise_id": exercise_id}, auth_user["id"])
-    return row
+    return await asyncio.to_thread(
+        _admin_set_status_and_event, exercise_id, "published", "publish", auth_user["id"],
+    )
 
 
 @admin_router.patch("/{exercise_id}/reject")
@@ -1504,9 +1516,9 @@ async def admin_reject_exercise(
     authorization: str | None = Header(default=None),
 ):
     auth_user = await require_admin(authorization)
-    row = _admin_set_status(exercise_id, "rejected", auth_user["id"])
-    _safe_event("admin_exercise_reviewed", {"action": "reject", "exercise_id": exercise_id}, auth_user["id"])
-    return row
+    return await asyncio.to_thread(
+        _admin_set_status_and_event, exercise_id, "rejected", "reject", auth_user["id"],
+    )
 
 
 @admin_router.patch("/{exercise_id}/unpublish")
@@ -1520,9 +1532,9 @@ async def admin_unpublish_exercise(
     path was to reject (terminal) and re-generate from scratch.
     """
     auth_user = await require_admin(authorization)
-    row = _admin_set_status(exercise_id, "draft", auth_user["id"])
-    _safe_event("admin_exercise_reviewed", {"action": "unpublish", "exercise_id": exercise_id}, auth_user["id"])
-    return row
+    return await asyncio.to_thread(
+        _admin_set_status_and_event, exercise_id, "draft", "unpublish", auth_user["id"],
+    )
 
 
 def _exercise_status_row(exercise_id: str) -> list:
@@ -1546,15 +1558,17 @@ async def admin_edit_exercise(
     if body.content_payload is None:
         raise HTTPException(400, "content_payload is required.")
     try:
-        res = (
-            supabase_admin.table("vocabulary_exercises")
-            .update({"content_payload": body.content_payload})
-            .eq("id", exercise_id)
-            # Báo cáo săn lỗi B2-03: docstring hứa chỉ sửa khi draft/rejected,
-            # nhưng không có chốt ⇒ bài ĐÃ XUẤT BẢN (kể cả đáp án) bị sửa ngay
-            # trên học viên. Muốn sửa thì gỡ xuất bản trước.
-            .in_("status", ["draft", "rejected"])
-            .execute()
+        res = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("vocabulary_exercises")
+                .update({"content_payload": body.content_payload})
+                .eq("id", exercise_id)
+                # Báo cáo săn lỗi B2-03: docstring hứa chỉ sửa khi draft/rejected,
+                # nhưng không có chốt ⇒ bài ĐÃ XUẤT BẢN (kể cả đáp án) bị sửa ngay
+                # trên học viên. Muốn sửa thì gỡ xuất bản trước.
+                .in_("status", ["draft", "rejected"])
+                .execute()
+            )
         )
     except Exception as e:
         logger.error("[admin/exercises] edit failed: %s", e)
@@ -1582,6 +1596,27 @@ class AdminBulkActionRequest(BaseModel):
     action: str  # 'publish' | 'reject'
 
 
+def _admin_bulk_action_sync(ids: list[str], action: str, update: dict, admin_id: str) -> dict:
+    try:
+        res = (
+            supabase_admin.table("vocabulary_exercises")
+            .update(update)
+            .in_("id", ids)
+            .execute()
+        )
+    except Exception as e:
+        logger.error("[admin/exercises] bulk action failed: %s", e)
+        raise HTTPException(500, "Bulk action failed.")
+
+    affected = len(res.data or [])
+    _safe_event(
+        "admin_exercise_reviewed",
+        {"action": action, "bulk": True, "count": affected},
+        admin_id,
+    )
+    return {"action": action, "affected": affected, "ids": [r["id"] for r in (res.data or [])]}
+
+
 @admin_router.post("/bulk")
 async def admin_bulk_action(
     body: AdminBulkActionRequest,
@@ -1598,24 +1633,9 @@ async def admin_bulk_action(
         "reviewed_by": auth_user["id"],
     }
 
-    try:
-        res = (
-            supabase_admin.table("vocabulary_exercises")
-            .update(update)
-            .in_("id", body.ids)
-            .execute()
-        )
-    except Exception as e:
-        logger.error("[admin/exercises] bulk action failed: %s", e)
-        raise HTTPException(500, "Bulk action failed.")
-
-    affected = len(res.data or [])
-    _safe_event(
-        "admin_exercise_reviewed",
-        {"action": body.action, "bulk": True, "count": affected},
-        auth_user["id"],
+    return await asyncio.to_thread(
+        _admin_bulk_action_sync, body.ids, body.action, update, auth_user["id"],
     )
-    return {"action": body.action, "affected": affected, "ids": [r["id"] for r in (res.data or [])]}
 
 
 # ── Admin: generate batch via Gemini ──────────────────────────────────────────
@@ -1724,13 +1744,18 @@ async def admin_generate_d1_batch(
     )
 
     try:
-        stats = _generate_and_insert_batch(body.words, body.count, auth_user["id"])
+        stats = await asyncio.to_thread(
+            _generate_and_insert_batch, body.words, body.count, auth_user["id"],
+        )
     except GeminiBatchError as e:
         logger.error("[admin/exercises] batch job=%s FAILED: %s", job_id, e, exc_info=True)
         raise HTTPException(
             status_code=502,
             detail="Không tạo được bài tập. Vui lòng thử lại.",
         ) from None
+    except HTTPException:
+        # AI_KILL_SWITCH refusal: keep its 503 and "paused" message.
+        raise
     except Exception as e:
         logger.error("[admin/exercises] batch job=%s unexpected error: %s", job_id, e, exc_info=True)
         raise HTTPException(

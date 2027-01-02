@@ -144,10 +144,11 @@ export function goalConfirmText(view, use) {
   return `Ghi band ${row.band}, ngày thi ${row.date} (${row.source.toLowerCase()}) vào cả hồ sơ lớp và trang Tài khoản của học viên? Giá trị cũ ghi vào Nhật ký hệ thống.`;
 }
 
-// Only a 409 refusal says for sure that nothing was written. A 5xx reaches the
-// client as `internal_error` (safe_detail() drops the route's own code), and a
-// network failure says nothing, so the write may have committed: say the
-// outcome is unknown and let the reload show the canonical goal.
+// Only a 409 refusal says for sure that nothing was written. On 5xx,
+// safe_detail() forwards deliberate {code, message} dicts with error_code=code
+// (and sanitizes everything else to internal_error); a network failure says
+// nothing, so the write may have committed: say the outcome is unknown and let
+// the reload show the canonical goal.
 const GOAL_REFUSED = new Set(['goal_changed', 'learner_not_linked', 'no_conflict']);
 /** The API's own sentence for a refused write; outcome-unknown wording otherwise. */
 export function goalErrorText(caught) {
@@ -252,16 +253,22 @@ export function sideView(side) {
  * @param {string} [learnerRef]
  * @param {string | null} [userId]
  */
-export function learnerCreditsSide(access, credits, learnerRef = '', userId = null) {
-  const cards = balanceCards(access);
-  const courses = cards.map((card) => ({
-    key: card.key,
-    title: card.title,
-    text: [card.title, card.stateText, card.expires].filter(Boolean).join(' · '),
-    balance: card.balance,
-    balanceText: card.balance === null ? 'Không có kho lượt' : `${card.balance.toLocaleString('vi-VN')} lượt`,
-    carryText: card.carryText,
-  }));
+export function learnerCreditsSide(access, credits, learnerRef = '', userId = null, now = Date.now()) {
+  const cards = balanceCards(access, now);
+  const courses = cards.map((card) => {
+    const statusText = card.balance === null && card.notStarted && card.startsAt
+      ? `Chưa bắt đầu · từ ${card.startsAt}`
+      : card.stateText;
+    const usableText = card.usableFrom ? `dùng được từ ${card.usableFrom}` : '';
+    return {
+      key: card.key,
+      title: card.title,
+      text: [card.title, statusText, usableText, card.expires].filter(Boolean).join(' · '),
+      balance: card.balance,
+      balanceText: card.balance === null ? 'Không có kho lượt' : `${card.balance.toLocaleString('vi-VN')} lượt`,
+      carryText: card.carryText,
+    };
+  });
   const carried = cards
     .filter((card) => card.carryText)
     .map((card) => (cards.length > 1 ? `${card.title}: ${card.carryText}` : card.carryText));

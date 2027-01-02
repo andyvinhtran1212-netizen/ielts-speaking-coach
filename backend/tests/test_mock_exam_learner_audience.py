@@ -504,7 +504,8 @@ def test_unreadable_audience_list_is_a_503_never_a_500_or_an_open_gate(
         with pytest.raises(HTTPException) as error:
             asyncio.run(call)
         assert error.value.status_code == 503
-        assert "danh sách thí sinh" in error.value.detail
+        assert error.value.detail["error_code"] == "audience_unavailable"
+        assert "danh sách thí sinh" in error.value.detail["message"]
 
 
 def test_state_of_a_sitting_with_unreadable_audience_is_a_503(fake_db, svc, flag_on, monkeypatch):
@@ -641,7 +642,8 @@ def test_speaking_only_self_paced_goes_straight_to_speaking_and_review(fake_db, 
     assert sitting["status"] == "speaking_pending"
     state = mock_router._sitting_state_sync(sitting["id"], str(user))
     assert state["assigned_skills"] == ["speaking"]
-    assert state["exam"]["speaking_topic_set"] == exam["speaking_topic_set"]
+    assert state["exam"]["speaking_topic_set"] == {}
+    assert state["exam"]["has_speaking"] is True
     assert state["exam"]["reading_test_code"] is None
     _set(fake_db, sitting["id"], status="registered")
     assert svc.create_sitting(user, exam["code"])["status"] == "speaking_pending"

@@ -140,6 +140,11 @@ def test_d1_l3_reimport_deletes_passage_removed_from_source():
         data=[{"id": "fake-pid"}],
     )
 
+    # Item 698: the last write sets the final status and must hit the draft row.
+    mock_db.table.return_value.update.return_value.eq.return_value.eq.return_value.execute.return_value = MagicMock(
+        data=[{"id": "test-uuid"}],
+    )
+
     with patch("routers.admin_reading.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
          patch("routers.admin_reading.supabase_admin", mock_db):
         r = _upload(_L3_TWO_PASSAGES, "?dry_run=false", _ADMIN_AUTH)
@@ -181,6 +186,11 @@ def test_d1_l3_reimport_unchanged_passages_no_extra_delete():
         data=[{"id": "fake-pid"}],
     )
 
+    # Item 698: the last write sets the final status and must hit the draft row.
+    mock_db.table.return_value.update.return_value.eq.return_value.eq.return_value.execute.return_value = MagicMock(
+        data=[{"id": "test-uuid"}],
+    )
+
     with patch("routers.admin_reading.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
          patch("routers.admin_reading.supabase_admin", mock_db):
         r = _upload(_L3_TWO_PASSAGES, "?dry_run=false", _ADMIN_AUTH)
@@ -208,6 +218,11 @@ def test_d1_l3_first_import_no_existing_passages_no_delete():
     existing_pass_chain.execute.return_value = MagicMock(data=[])  # no existing passages
     mock_db.table.return_value.insert.return_value.execute.return_value = MagicMock(
         data=[{"id": "fake-pid"}],
+    )
+
+    # Item 698: the last write sets the final status and must hit the draft row.
+    mock_db.table.return_value.update.return_value.eq.return_value.eq.return_value.execute.return_value = MagicMock(
+        data=[{"id": "test-uuid"}],
     )
 
     with patch("routers.admin_reading.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
@@ -266,7 +281,7 @@ def test_d2_start_retries_on_unique_violation_until_insert_succeeds():
         f"expected 2 insert attempts (1 race + 1 success); got {insert_exec.call_count}"
     )
     # And abandon was called twice — once before each insert attempt.
-    assert mock_db.table.return_value.update.return_value.eq.return_value.eq.return_value.eq.return_value.execute.call_count >= 2
+    assert mock_db.table.return_value.update.return_value.eq.return_value.eq.return_value.eq.return_value.is_.return_value.execute.call_count >= 2
 
 
 def test_d2_start_503_when_retry_budget_exhausted():

@@ -169,6 +169,31 @@ textarea.control.control { padding: var(--av2-space-4) var(--av2-space-6); resiz
 .events li { padding: var(--av2-space-5) 0; border-top: var(--av2-rule-w) solid var(--av2-rule); overflow-wrap: anywhere; }
 .eventMeta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--av2-space-2) var(--av2-space-4); font-size: var(--av2-fs-14); }
 
+/* 1266: read-only Điều 4.1 refund check block. */
+.refundBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-tint);
+}
+.refundCourse,
+.refundRevoked,
+.refundTemplate { display: flex; flex-direction: column; gap: var(--av2-space-2); }
+.refundTemplateRow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4); }
+.refundCode {
+  padding: var(--av2-space-2) var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-size: var(--av2-fs-13);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* Dialogs. */
 .dialogBody { display: flex; flex-direction: column; align-items: stretch; gap: var(--av2-space-6); }
 .dialogBody > p { margin: 0; }
@@ -205,6 +230,8 @@ textarea.control.control { padding: var(--av2-space-4) var(--av2-space-6); resiz
   .table.table tbody td:nth-child(4) { grid-area: 1 / 2; text-align: right; }
   .table td:nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
   .table td:nth-child(3) { grid-area: 3 / 1 / 4 / -1; }
+  .table td:nth-child(5) { grid-area: 4 / 1 / 5 / -1; }
+  .table td:nth-child(6) { grid-area: 5 / 1 / 6 / -1; }
   .orderBtn { display: inline-flex; align-items: center; min-height: var(--av2-control-md); }
   .orderBtn::after { content: ""; position: absolute; inset: 0; }
   .table .orderBtn:focus-visible { outline: none; }

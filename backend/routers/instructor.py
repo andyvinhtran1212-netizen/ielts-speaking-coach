@@ -61,6 +61,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from database import supabase_admin
 from models.writing_give_preview import DuplicatesPreviewOut
+from services.class_assignment_service import InvalidDueYearError
 from services.cohort_assignment_service import Deadline, normalize_deadline
 from routers.admin import require_instructor
 from services import class_archive_service, essay_service, instructor_give_service, instructor_workflow, student_service, test_data_visibility
@@ -155,8 +156,11 @@ async def create_prompt(request: Request, body: dict, authorization: str | None 
     payload = _whitelist(body, _PROMPT_FIELDS)
     if not payload.get("title") or not payload.get("task_type") or not payload.get("prompt_text"):
         raise HTTPException(422, "title, task_type, prompt_text là bắt buộc.")
-    r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").insert(payload).execute())  # stamps created_by
-    return (r.data or [{}])[0]
+    from services.access_code_gen import insert_row_idempotent
+    created = await asyncio.to_thread(
+        lambda: insert_row_idempotent(lambda: instructor_db(me).table("writing_prompts"), payload),
+    )  # stamps created_by
+    return created or {}
 
 
 @router.get("/prompts/{prompt_id}")
@@ -176,6 +180,28 @@ async def patch_prompt(request: Request, prompt_id: UUID, body: dict, authorizat
     payload = _whitelist(body, _PROMPT_FIELDS + ("is_active",))
     if not payload:
         raise HTTPException(422, "Không có trường hợp lệ để cập nhật.")
+    # Mục 936 · D-1210: ownership check FIRST (404 without leaking counts).
+    def _read_owned_prompt():
+        return (
+            instructor_db(me)
+            .table("writing_prompts")
+            .select("id, task_type, prompt_text, prompt_image_url, prompt_image_public_id")
+            .eq("id", str(prompt_id))
+            .limit(1)
+            .execute()
+        )
+    existing = await asyncio.to_thread(_read_owned_prompt)
+    if not existing.data:
+        raise HTTPException(404, "Không tìm thấy.")     # 0 rows = not owned / not exist
+    from services.writing_prompt_guard import check_prompt_edit_in_use
+    await asyncio.to_thread(
+        check_prompt_edit_in_use,
+        supabase_admin,
+        str(prompt_id),
+        existing.data[0],
+        payload,
+        confirm_in_progress=body.get("confirm_in_progress") is True,
+    )
     r = await asyncio.to_thread(lambda: instructor_db(me).table("writing_prompts").update(payload).eq("id", str(prompt_id)).execute())
     if not r.data:
         raise HTTPException(404, "Không tìm thấy.")     # 0 rows = not owned / not exist
@@ -255,6 +281,8 @@ async def patch_assignment(request: Request, assignment_id: UUID, body: dict, au
     if "deadline" in payload:
         try:
             deadline = normalize_deadline(payload["deadline"])
+        except InvalidDueYearError as exc:
+            raise HTTPException(422, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, "Hạn nộp không hợp lệ.") from exc
         payload["deadline"] = deadline.isoformat() if deadline else None
@@ -719,8 +747,11 @@ async def create_cohort(request: Request, body: dict, authorization: str | None 
     payload = _whitelist(body, ("name", "code_prefix", "description"))
     if not payload.get("name"):
         raise HTTPException(422, "name là bắt buộc.")
-    r = await asyncio.to_thread(lambda: instructor_db(me).table("cohorts").insert(payload).execute())   # stamps created_by
-    return (r.data or [{}])[0]
+    from services.access_code_gen import insert_row_idempotent
+    created = await asyncio.to_thread(
+        lambda: insert_row_idempotent(lambda: instructor_db(me).table("cohorts"), payload),
+    )  # stamps created_by
+    return created or {}
 
 
 @router.get("/cohorts/{cohort_id}")

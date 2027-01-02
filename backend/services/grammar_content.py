@@ -145,6 +145,8 @@ _ANCHOR_MARKER_RE = re.compile(r"<!--\s*anchor:\s*([\w.\-]+)\s*-->")
 # behaviour for unrelated topics (pronunciation / vocab / fluency).
 _MATCH_THRESHOLD = 0.20
 
+_SINGLE_TOKEN_TIE_LIMIT = 3
+
 # Vietnamese function-word filter: a handful of standalone ASCII
 # Vietnamese words pass `\b[a-z]{3,}\b` but carry no routing signal —
 # they hit mapping haystacks via substring (e.g. "trong" is in "wrong"
@@ -158,7 +160,209 @@ _VN_STOP_TOKENS = frozenset({
     "thay",   # instead/replace
     "khi",    # when
     "kia",    # that one
+    # Common unaccented Vietnamese words with no grammar-routing signal (Mục 761):
+    "cho", "hai", "theo", "sau", "danh", "hay", "chung", "nhau",
+    "qua", "nay", "quan", "trung", "nghe", "khung", "phong", "gian",
+    "ngay", "nhanh", "mang", "kinh", "hoa", "xem", "dai",
+    "tin", "lan", "hon", "xin", "ghi", "tay", "thanh", "ngang",
 })
+
+# Mục 761: strip all quoted spans (straight or curly, single or double)
+# before checking Vietnamese specific-topic phrases so a student's quoted
+# English sentence never triggers an unrelated rule. An apostrophe between two
+# letters ("doesn't") is part of the word, never a quotation mark: read as one,
+# it would remove the Vietnamese words between two quoted examples.
+_ALL_QUOTED_RE = re.compile(
+    r"[\"\u201c\u201d][^\"\u201c\u201d]*[\"\u201c\u201d]"
+    r"|(?<!\w)['\u2018\u2019](?:[^'\u2018\u2019]|(?<=\w)['\u2019](?=\w))*['\u2018\u2019](?!\w)"
+)
+_TENSE_CONTEXT_RE = re.compile(
+    r"ngữ cảnh|bối cảnh|thay vì|thay cho|lẫn|chuyển thì|nhất quán|không đồng nhất|nên là|phải là|→|->"
+)
+# "dùng hiện tại đơn khi kể việc đã qua" names the tense the student used wrongly,
+# not the one to learn. "cần dùng quá khứ đơn" names the right one.
+_WRONG_TENSE_USED_RE = re.compile(
+    r"(?<!cần )(?<!phải )(?<!nên )\b(?:dùng|là)\s+(?:thì\s+)?(?:hiện tại|quá khứ|tương lai)"
+)
+# Ordered longest-first so "hiện tại hoàn thành tiếp diễn" matches before "hiện tại hoàn thành".
+_SPECIFIC_TENSES: tuple[tuple[str, str], ...] = (
+    ("hiện tại hoàn thành tiếp diễn", "present-perfect-continuous"),
+    ("hiện tại hoàn thành", "present-perfect"),
+    ("hiện tại tiếp diễn", "present-continuous"),
+    ("hiện tại đơn", "present-simple"),
+    ("quá khứ hoàn thành", "past-perfect"),
+    ("quá khứ tiếp diễn", "past-continuous"),
+    ("quá khứ đơn", "past-simple"),
+    ("tương lai", "future-forms"),
+)
+_GENERIC_STRUCTURE_ONLY_RE = re.compile(
+    r"(?:(?:sai|lỗi)\s+cấu trúc câu|cấu trúc câu\s+sai)[\s:;.!?]*"
+)
+# First word quoted after "động từ sau": only the remaining words are verb-pattern issues.
+_MODAL_HEADS = frozenset("can could should would will must may might shall cannot".split())
+_SUBJECT_HEADS = frozenset("i you he she it we they".split())
+# These may open a subject ('my mother') or any other phrase ('the importance of'),
+# so they count as a subject only when the comment itself talks about agreement.
+_DETERMINER_HEADS = frozenset("my your his her its our their this that these those the".split())
+_AUXILIARY_HEADS = frozenset(
+    "do does did have has had am is are was were be been there if when because and but or".split()
+)
+_QUOTE_CHAR = r"'\"\u2018\u2019\u201c\u201d"
+# The ending -s / -es, quoted or not.
+_S_ENDING = rf"(?:đuôi )?[{_QUOTE_CHAR}]?-?e?s\b"
+_AGREEMENT_WORDING_RE = re.compile(
+    rf"\bchia\b|số ít|số nhiều|(?:phải|cần|thiếu|quên) (?:thêm )?{_S_ENDING}"
+    rf"|phải là [{_QUOTE_CHAR}]?(?:is|are|was|were|has|have|does|do)\b"
+)
+
+
+def _match_specific_issue(issue_lower: str) -> str | None:
+    """Return a curated target slug for specific Vietnamese grammar issues
+    before generic 'sai thì' fallback or token scoring (Mục 761).
+
+    Returns None when the issue mentions 'mạo từ' outside quotes (preserving
+    article routing and its cap) or when no specific rule matches.
+    """
+    bare = _ALL_QUOTED_RE.sub(" ", issue_lower)
+    if "mạo từ" in bare:
+        return None
+    if re.search(r"(lặp|thừa) (lại )?chủ ngữ", bare) and "nhiều lần" not in bare:
+        return "double-subject-errors"
+    # A comment naming both keeps today's relative-clause article.
+    if "câu điều kiện" in bare and re.search(r"(mệnh đề|đại từ) quan hệ", bare):
+        return "relative-clauses"
+    if (
+        re.search(r"câu điều kiện|mệnh đề (điều kiện|if\b)", bare)
+        # 'if' in quotes names the clause here; it is not a sentence by the student.
+        or re.search(rf"mệnh đề (chính )?(sau |với )?[{_QUOTE_CHAR}]if[{_QUOTE_CHAR}]", issue_lower)
+    ) and not re.search(
+        r"(thiếu|sai) (chủ ngữ|động từ|giới từ|liên từ|đại từ|danh từ|trật tự)", bare
+    ):
+        return "conditionals"
+    if re.search(r"run-on|comma splice|(câu )?nối (câu )?bằng dấu phẩy", bare):
+        return "run-on-sentences"
+    if (
+        re.search(r"tính từ.{0,20}trạng từ|trạng từ.{0,20}tính từ", bare)
+        and re.search(r"thay|nhầm|lẫn|cần|dạng|\bvà\b", bare)
+        and not re.search(r"trật tự|vị trí|đứng|lặp|so sánh", bare)
+    ):
+        return "adjective-vs-adverb"
+    if (
+        "trật tự" in bare
+        and re.search(r"tính từ|trạng từ|danh từ|động từ|vị trí|đứng", bare)
+    ):
+        return "word-order"
+    if (
+        re.search(r"chủ ngữ số ít|chủ ngữ số nhiều", bare)
+        and re.search(r"động từ|chia", bare)
+        and "thì" not in bare
+        and "thiếu động từ" not in bare
+    ):
+        return "subject-verb-agreement"
+    # A dropped third-person -s has its own section in present-simple. The comment
+    # must name the missing ending: 'thiếu "has"' or an extra -s is another issue.
+    if (
+        re.search(r"ngôi thứ (?:ba|3)\b", bare)
+        and re.search(rf"(?:thiếu|quên|bỏ sót|không) (?:thêm )?{_S_ENDING}", issue_lower)
+        and not re.search(
+            r"đại từ|danh từ|sở hữu|chủ ngữ|quá khứ|thừa|không cần|không phải ngôi|khuyết thiếu|modal", bare
+        )
+        and not re.search(rf"sau [{_QUOTE_CHAR}]?(?:do|does|did|can|could|will|would|should|must|may|might)\b", issue_lower)
+    ):
+        return "present-simple"
+    # Prioritize `used to` rules ahead of the generic `missing-be` fallback so
+    # feedback like "Thiếu 'be' trong cấu trúc 'be used to'" stays on its article.
+    if re.search(
+        rf"(?:dùng|nhầm|sai|cấu trúc)[^{_QUOTE_CHAR}]{{0,20}}[{_QUOTE_CHAR}]?(?:(?:get|be) )?used to\b",
+        issue_lower,
+    ):
+        return "used-to-be-used-to-get-used-to"
+    # A missing "be" leaves the clause without a verb. Structures with their own
+    # article keep it, and so does "be" after a quoted modal ('should').
+    if re.search(
+        rf"thiếu (?:động từ |trợ động từ )?(?:to be\b|[{_QUOTE_CHAR}](?:to )?(?:be|is|are|am|was|were)[{_QUOTE_CHAR}])",
+        issue_lower,
+    ) and not re.search(rf"sau [{_QUOTE_CHAR}](?:{'|'.join(sorted(_MODAL_HEADS))})\b", issue_lower):
+        if "hiện tại tiếp diễn" in bare:
+            return "present-continuous"
+        if not re.search(
+            r"bị động|tiếp diễn|câu hỏi|nghi vấn|-ing|quan hệ|so sánh|khuyết thiếu|modal|hoàn thành", bare
+        ):
+            if re.search(rf"[{_QUOTE_CHAR}]there\b", issue_lower):
+                return "there-is-there-are"
+            return "missing-main-verbs"
+    if (
+        re.search(r"danh từ.{0,20}tính từ|tính từ.{0,20}danh từ", bare)
+        and re.search(r"thay|nhầm|lẫn", bare)
+        and not re.search(r"trật tự|vị trí|đứng|lặp|so sánh", bare)
+    ):
+        return "word-form-errors"
+    if re.search(
+        rf"tính từ\s+(?:đuôi\s+)?[{_QUOTE_CHAR}]?-(?:ed|ing)\b"
+        rf"|tính từ\s+đuôi\s+[{_QUOTE_CHAR}]?(?:ed|ing)\b",
+        issue_lower,
+    ):
+        return "participial-adjectives"
+    if re.search(
+        rf"(?:dùng|kèm|sai|thừa)[^{_QUOTE_CHAR}]{{0,12}}[{_QUOTE_CHAR}]?(?:al|even )?though[{_QUOTE_CHAR}]?.{{0,12}}but\b",
+        issue_lower,
+    ):
+        return "although-though-even-though"
+    after_word = re.search(
+        rf"(?<!thiếu )động từ sau\s+[{_QUOTE_CHAR}]([a-z]+)(?:\s+[a-z]+){{0,3}}[{_QUOTE_CHAR}]",
+        issue_lower,
+    )
+    if after_word:
+        head = after_word.group(1)
+        if head in _MODAL_HEADS:
+            return "modal-verbs"
+        if head in _SUBJECT_HEADS:
+            return "subject-verb-agreement"
+        if (
+            head in _DETERMINER_HEADS
+            and _AGREEMENT_WORDING_RE.search(issue_lower)
+            and not re.search(r"thì\b|nguyên mẫu|-ing|to v\b|danh từ|không cần", bare)
+        ):
+            return "subject-verb-agreement"
+        if head not in _AUXILIARY_HEADS:
+            return "gerund-vs-infinitive"
+    if (
+        "sai thì" in bare
+        and not _TENSE_CONTEXT_RE.search(bare)
+        and not _WRONG_TENSE_USED_RE.search(bare)
+    ):
+        left = bare
+        found: list[str] = []
+        for vi, slug in _SPECIFIC_TENSES:
+            if vi in left:
+                found.append(slug)
+                left = left.replace(vi, " ")
+        if len(found) == 1:
+            return found[0]
+    return None
+
+
+def _distinct_token_stems(tokens: set[str]) -> set[str]:
+    """Collapse trivial singular/plural pairs (e.g. 'noun' and 'nouns') when
+    checking the single-fragment tie guard.
+
+    Preserves 'preposition'/'prepositions' and 'article'/'articles' because all
+    tied slugs belong to the same grammar family and existing integration tests
+    pin preposition routing (M040/M044) while article routing stays untouched.
+    """
+    preserve_family_stems = frozenset({"preposition", "article", "plural"})
+    stems: set[str] = set()
+    for tok in tokens:
+        if (
+            len(tok) > 3
+            and tok.endswith("s")
+            and tok[:-1] in tokens
+            and tok[:-1] not in preserve_family_stems
+        ):
+            stems.add(tok[:-1])
+        else:
+            stems.add(tok)
+    return stems
 
 # Sprint 7c.2: AI feedback often quotes student errors verbatim, e.g.:
 #   "Sai cấu trúc động từ — 'can uh success in' không hợp lệ"
@@ -646,8 +850,13 @@ class GrammarContentService:
             ("thiếu mạo từ",       "article-errors"),
             ("sai thì",            "tense-consistency"),
         ]
+        bare_issue = _ALL_QUOTED_RE.sub(" ", issue_lower)
+        specific_slug = _match_specific_issue(issue_lower)
+        if specific_slug is not None:
+            _DIRECT_MAP = [(issue_lower, specific_slug)]
         for phrase, target_slug in _DIRECT_MAP:
-            if phrase in issue_lower:
+            hay = bare_issue if phrase == "sai thì" else issue_lower
+            if phrase in hay:
                 item = next((x for x in self.search_index if x["slug"] == target_slug), None)
                 if item:
                     logger.info(
@@ -761,6 +970,17 @@ class GrammarContentService:
             # Missing determiner
             ("missing determiner",   ["article", "articles", "determiner"]),
         ]
+
+        # Bare generic "sai cấu trúc câu" has no routing signal once quotes are
+        # stripped — avoid picking an arbitrary slug by YAML order (Mục 761).
+        if _GENERIC_STRUCTURE_ONLY_RE.fullmatch(bare_issue.strip()):
+            logger.info(
+                "matcher_match event=skipped reason=too_generic issue=%r matched=False",
+                issue_preview,
+                extra={"event": "matcher_match", "reason": "too_generic",
+                       "issue": issue_preview, "matched": False},
+            )
+            return None
 
         # Sprint 7c.2: AI feedback often embeds the student's broken
         # English in single quotes (e.g. "'can uh success in'"). The
@@ -886,6 +1106,24 @@ class GrammarContentService:
 
         best_slug = max(slug_scores, key=slug_scores.get)
         best_score = slug_scores[best_slug]
+
+        # Mục 761: if only one distinct fragment remains (e.g. 'noun'/'nouns')
+        # and 3+ slugs tie for the highest score, abstain instead of picking
+        # whichever slug happens to appear first in the mapping file.
+        tied_slugs = [slug for slug, score in slug_scores.items() if score == best_score]
+        if (
+            len(_distinct_token_stems(all_tokens)) == 1
+            and len(tied_slugs) >= _SINGLE_TOKEN_TIE_LIMIT
+        ):
+            logger.info(
+                "matcher_match event=skipped reason=ambiguous_single_token "
+                "issue=%r best_score=%.3f tied_count=%d matched=False",
+                issue_preview, best_score, len(tied_slugs),
+                extra={"event": "matcher_match", "reason": "ambiguous_single_token",
+                       "issue": issue_preview, "best_score": round(best_score, 3),
+                       "tied_count": len(tied_slugs), "matched": False},
+            )
+            return None
 
         if best_score < _MATCH_THRESHOLD:
             logger.info(

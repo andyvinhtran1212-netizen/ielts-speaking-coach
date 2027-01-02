@@ -286,6 +286,10 @@
 .rr-passage-toggle__btn { min-height: 44px; padding-inline: var(--av-space-4); }
 .rr-passage-toggle__btn.is-active { border-color: var(--av-primary); background: var(--av-primary); color: var(--av-text-on-primary); }
 .rr-passage__title { margin-top: var(--av-space-6); font-size: var(--av-fs-2xl); line-height: var(--av-lh-tight); }
+/* One long unbroken string (a link, a code) wraps instead of sliding the page. */
+.rr-passage__title,
+.rr-card__prompt,
+.rr-sol__text :is(p, li, blockquote, dt, dd) { overflow-wrap: anywhere; }
 .rr-passage__body { color: var(--av-text-primary); font-family: var(--av-font-serif); font-size: var(--av-fs-base); line-height: 1.8; }
 
 .rr-review-header { align-items: center; padding: var(--av-space-6); border-color: var(--av-border-subtle); background: var(--av-surface-card); }

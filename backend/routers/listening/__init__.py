@@ -33,6 +33,12 @@ import sys as _sys
 import types as _types
 from weakref import WeakKeyDictionary, WeakValueDictionary
 
+from services.listening_titles import (
+    browse_section_title,
+    clean_section_topic_tags,
+    strip_section_title_code,
+)
+
 
 def _reexport(sub):
     g = globals()
@@ -114,6 +120,14 @@ def _fetch_published_listening_content_with_signed_url(
     if viewer_user_id is not None and row.get("test_id"):
         _require_listening_content_cohort(row.get("test_id"), viewer_user_id)
     safe = {field: row.get(field) for field in _STUDENT_LISTENING_CONTENT_FIELDS}
+    raw_tags = safe.get("topic_tags")
+    first_tag = raw_tags[0] if isinstance(raw_tags, list) and raw_tags and isinstance(raw_tags[0], str) else None
+    cleaned_title, stripped = strip_section_title_code(safe.get("title"), first_tag)
+    if stripped:
+        safe["title"] = cleaned_title
+        safe["topic_tags"] = clean_section_topic_tags(
+            raw_tags, first_tag, title_started_with_code=True,
+        )
 
     # Bundle sections may use only the parent test's audio. A missing section
     # path is normal (same contract as the admin route), not a storage outage.
@@ -342,6 +356,56 @@ def _ensure_dictation_exercise(content_id: str) -> str:
     return exercise_id
 
 
+# NOTE: In-process lock only — serializes concurrent first-attempt check+write
+# within a single Python worker process (multi-worker coordination requires DB).
+_ATTEMPT_LOCKS: dict[tuple[str, str, str], asyncio.Lock] = {}
+_ATTEMPT_LOCK_WAITERS: dict[tuple[str, str, str], int] = {}
+
+
+def _attempt_lock_key(
+    user_id: str,
+    body: ListeningAttemptRequest,
+    content_row: dict,
+) -> tuple[str, str, str]:
+    """One learner, one content, one mode.
+
+    Wider than one exercise + segment on purpose: the first dictation attempt
+    creates the exercise row, so a second request can resolve an exercise id the
+    first one did not have, and ``_check_first_attempt`` without a segment looks
+    at every segment.
+    """
+    return (str(user_id), str(body.mode), str(content_row["id"]))
+
+
+async def _run_attempt_serialized(
+    key: tuple[str, str, str],
+    fn,
+    **kwargs,
+):
+    """Run sync check+write off the event loop under a per-key in-process lock.
+
+    Shields the inner task so client disconnects / request cancellations never
+    release the lock before the worker thread finishes its write.
+    """
+    _ATTEMPT_LOCK_WAITERS[key] = _ATTEMPT_LOCK_WAITERS.get(key, 0) + 1
+    lock = _ATTEMPT_LOCKS.setdefault(key, asyncio.Lock())
+
+    async def _inner():
+        try:
+            async with lock:
+                return await asyncio.to_thread(fn, **kwargs)
+        finally:
+            remaining = _ATTEMPT_LOCK_WAITERS.get(key, 1) - 1
+            if remaining <= 0:
+                _ATTEMPT_LOCK_WAITERS.pop(key, None)
+                _ATTEMPT_LOCKS.pop(key, None)
+            else:
+                _ATTEMPT_LOCK_WAITERS[key] = remaining
+
+    task = asyncio.create_task(_inner())
+    return await asyncio.shield(task)
+
+
 @user_router.post("/attempts")
 async def post_listening_attempt(
     body: ListeningAttemptRequest,
@@ -387,8 +451,11 @@ async def post_listening_attempt(
         )
 
     # ── Dispatch by mode ──────────────────────────────────────────────────────
+    attempt_key = _attempt_lock_key(user_id, body, content_row)
     if body.mode == "dictation":
-        return _grade_and_save_dictation(
+        return await _run_attempt_serialized(
+            attempt_key,
+            _grade_and_save_dictation,
             user_id=user_id,
             body=body,
             exercise_row=exercise_row,
@@ -399,12 +466,20 @@ async def post_listening_attempt(
             user_id=user_id, body=body, exercise_row=exercise_row,
         )
     if body.mode == "true_false":
-        return _grade_and_save_true_false(
-            user_id=user_id, body=body, exercise_row=exercise_row,
+        return await _run_attempt_serialized(
+            attempt_key,
+            _grade_and_save_true_false,
+            user_id=user_id,
+            body=body,
+            exercise_row=exercise_row,
         )
     if body.mode == "mcq":
-        return _grade_and_save_mcq(
-            user_id=user_id, body=body, exercise_row=exercise_row,
+        return await _run_attempt_serialized(
+            attempt_key,
+            _grade_and_save_mcq,
+            user_id=user_id,
+            body=body,
+            exercise_row=exercise_row,
         )
     # Unreachable — kept defensive.
     raise HTTPException(500, "Unhandled mode dispatch.")
@@ -1094,6 +1169,7 @@ async def admin_list_listening_content(
         supabase_admin.table("listening_content")
         .select("*", count="exact")
         .order("created_at", desc=True)
+        .order("id", desc=True)
         .range(offset, offset + limit - 1)
     )
     if status != "all":
@@ -1752,6 +1828,20 @@ async def list_listening_content(
     for c in items:
         parent_id = str(c.pop("test_id", "") or "")
         parent = parents.get(parent_id)
+        raw_tags = c.get("topic_tags")
+        first_tag = raw_tags[0] if isinstance(raw_tags, list) and raw_tags and isinstance(raw_tags[0], str) else None
+        code = (parent.get("test_id") if parent else None) or first_tag
+        new_title, stripped = browse_section_title(
+            c.get("title"),
+            parent.get("title") if parent else None,
+            code,
+            c.get("ielts_section"),
+        )
+        if stripped:
+            c["title"] = new_title
+            c["topic_tags"] = clean_section_topic_tags(
+                raw_tags, code, title_started_with_code=True,
+            )
         c["practice_test_id"] = str(parent["id"]) if parent else None
         c["practice_test_type"] = parent["test_type"] if parent else None
         c["available_modes"] = (

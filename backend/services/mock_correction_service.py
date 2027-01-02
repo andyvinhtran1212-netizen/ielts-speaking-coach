@@ -16,6 +16,7 @@ from typing import Any, Iterable
 from uuid import uuid4
 
 from database import supabase_admin
+from services.supabase_paging import fetch_all
 
 logger = logging.getLogger(__name__)
 
@@ -436,17 +437,20 @@ def _effective_policy(skill: str, attempt: dict) -> dict:
             "capture_required": bool(class_policy.get("post_test_capture_required", True)),
             "result_released": True,
         }
-    test = _one(
-        _test_table(skill), attempt.get("test_id"),
+    test_cols = (
         "id,public_practice_enabled,web_explanation_mode,"
-        "web_explanations_released_at,web_explanation_content_version",
-    ) or {}
+        "web_explanations_released_at,web_explanation_content_version"
+    )
+    if skill == "listening":
+        test_cols += ",test_type"
+    test = _one(_test_table(skill), attempt.get("test_id"), test_cols) or {}
+    capture_required = not (skill == "listening" and test.get("test_type") == "practice")
     return {
         "scope": "public_practice",
         "mode": test.get("web_explanation_mode") or "disabled",
         "released_at": test.get("web_explanations_released_at"),
         "content_version": test.get("web_explanation_content_version"),
-        "capture_required": True,
+        "capture_required": capture_required,
         "result_released": bool(test.get("public_practice_enabled")),
     }
 
@@ -592,21 +596,23 @@ def capture_required_detail(envelope: dict) -> dict:
     }
 
 
-def finalize_item_observations(skill: str, attempt: dict, grading: Iterable[dict]) -> bool:
+def _build_observation_rows(
+    skill: str,
+    attempt: dict,
+    grading: Iterable[dict],
+    *,
+    object_ids: dict[int, Any],
+    submitted_at: Any,
+) -> list[dict]:
     learner_id = attempt.get("user_id")
     if not learner_id:
-        return False
+        return []
     fk = _attempt_fk(skill)
-    submitted_at = attempt.get("submitted_at") or _now_iso()
-    rows = []
-    object_ids = {
-        row["question_number"]: row["object_id"]
-        for row in _current_explanation_rows(skill, attempt.get("test_id"))
-    }
+    rows: list[dict] = []
     for grade in grading:
         if grade.get("self_check"):
             continue
-        question_number = int(grade.get("q_num") or 0)
+        question_number = int(grade.get("q_num") or grade.get("question_number") or 0)
         if not 1 <= question_number <= 40:
             continue
         rows.append({
@@ -620,15 +626,131 @@ def finalize_item_observations(skill: str, attempt: dict, grading: Iterable[dict
             "score_awarded": 1 if grade.get("correct") else 0,
             "submitted_at": submitted_at,
         })
-    try:
-        if rows:
+    return rows
+
+
+def finalize_item_observations(skill: str, attempt: dict, grading: Iterable[dict]) -> bool:
+    learner_id = attempt.get("user_id")
+    if not learner_id:
+        return False
+    fk = _attempt_fk(skill)
+    submitted_at = attempt.get("submitted_at") or _now_iso()
+    object_ids = {
+        row["question_number"]: row["object_id"]
+        for row in _current_explanation_rows(skill, attempt.get("test_id"))
+    }
+    rows = _build_observation_rows(
+        skill, attempt, grading, object_ids=object_ids, submitted_at=submitted_at,
+    )
+    if not rows:
+        return True
+    for attempt_idx in range(2):
+        try:
             supabase_admin.table("mock_item_attempts").upsert(
                 rows, on_conflict=f"{fk},question_number",
             ).execute()
-        return True
-    except Exception:  # noqa: BLE001
-        logger.exception("[mock-correction] final observation sync failed attempt=%s", attempt.get("id"))
+            return True
+        except Exception:  # noqa: BLE001
+            if attempt_idx == 0:
+                logger.warning(
+                    "[mock-correction] final observation sync failed; retrying once attempt=%s",
+                    attempt.get("id"),
+                )
+                continue
+            logger.exception("[mock-correction] final observation sync failed attempt=%s", attempt.get("id"))
+            return False
+    return False
+
+
+def repair_item_observations(
+    skill: str,
+    attempt: dict,
+    *,
+    object_ids: dict[int, Any] | None = None,
+) -> bool:
+    """Backfill missing/incomplete ``mock_item_attempts`` rows for one submitted attempt.
+
+    Only upserts items that are missing a row, have ``is_correct IS NULL``, or
+    have ``object_id IS NULL`` while an explanation ``object_id`` now exists.
+    Every row in the upsert batch carries the full uniform column set and
+    preserves any existing ``object_id`` so PostgREST never overwrites it with
+    NULL. Raises on DB read/write failure so callers decide fallback behavior.
+    """
+    learner_id = attempt.get("user_id")
+    attempt_id = attempt.get("id")
+    if not learner_id or not attempt_id:
         return False
+    # The first submit of a programme form keeps no ledger: most of its items have
+    # no right/wrong verdict, so a row here would record them as wrong answers.
+    if attempt.get("scoring_policy") == "report_only":
+        return True
+    grading = attempt.get("grading_details") or []
+    if not grading:
+        return True
+    fk = _attempt_fk(skill)
+    if object_ids is None:
+        from services.mock_paper_policy import load_marking_snapshot
+
+        snapshot = load_marking_snapshot(supabase_admin, skill, attempt)
+        exp_rows = (
+            snapshot["scoring_override_rows"]
+            if snapshot is not None
+            else _current_explanation_rows(skill, attempt.get("test_id"))
+        )
+        object_ids = {
+            int(row["question_number"]): row["object_id"]
+            for row in exp_rows
+            if row.get("question_number") is not None and row.get("object_id") is not None
+        }
+    submitted_at = attempt.get("submitted_at")
+    candidates = _build_observation_rows(
+        skill, attempt, grading, object_ids=object_ids, submitted_at=submitted_at,
+    )
+    if not candidates:
+        return True
+
+    existing_rows = (
+        supabase_admin.table("mock_item_attempts")
+        .select("question_number, is_correct, object_id")
+        .eq(fk, attempt_id)
+        .limit(40)
+        .execute()
+        .data
+        or []
+    )
+    existing_by_q = {
+        int(r["question_number"]): r
+        for r in existing_rows
+        if r.get("question_number") is not None
+    }
+
+    to_upsert: list[dict] = []
+    for row in candidates:
+        q_num = int(row["question_number"])
+        existing = existing_by_q.get(q_num)
+        if existing is None:
+            to_upsert.append(row)
+            continue
+        cur_obj = existing.get("object_id")
+        cur_correct = existing.get("is_correct")
+        want_obj = row.get("object_id")
+        needs_correct = cur_correct is None
+        needs_obj = cur_obj is None and want_obj is not None
+        if not needs_correct and not needs_obj:
+            continue
+        # Keep the exact same column set across the whole upsert batch and
+        # resend the existing object_id verbatim so it is never overwritten with NULL.
+        to_upsert.append({
+            **row,
+            "object_id": cur_obj if cur_obj is not None else want_obj,
+        })
+
+    if not to_upsert:
+        return True
+    supabase_admin.table("mock_item_attempts").upsert(
+        to_upsert, on_conflict=f"{fk},question_number",
+    ).execute()
+    return True
 
 
 def _payload_hash(items: list[dict], skipped_reason: str | None) -> str:
@@ -818,29 +940,49 @@ def record_correction_event(
                 and expected_passage > 0
                 and selection.get("passage_order") != expected_passage):
             raise PolicyError("Bằng chứng Reading không thuộc passage của câu hỏi này.")
-    try:
-        result = supabase_admin.rpc("fn_record_mock_correction_event", {
-            "p_event_id": str(event_id),
-            "p_skill": skill,
-            "p_attempt_id": str(attempt_id),
-            "p_learner_id": str(learner_id),
-            "p_question_number": int(question_number),
-            "p_event_name": event_name,
-            "p_payload": normalized,
-            "p_client_occurred_at": client_occurred_at,
-            "p_client_version": client_version,
-        }).execute().data
-    except Exception as exc:  # noqa: BLE001 — translate stable DB contract errors
-        message = str(exc)
-        if "event_id_conflict" in message or "23505" in message:
-            raise EventConflictError("Event id đã được dùng cho một nội dung khác.") from exc
-        if "transition_requires" in message:
-            raise PolicyError("Thứ tự mở gợi ý không hợp lệ; hãy tiếp tục từ bước đã lưu.") from exc
-        if "item_not_found" in message or "P0002" in message:
-            raise NotFoundError("Không tìm thấy item đã nộp để ghi tiến trình sửa bài.") from exc
-        if "evidence_required" in message or "output_incomplete" in message:
-            raise PolicyError("Nội dung sửa bài chưa đầy đủ hoặc vượt giới hạn.") from exc
-        raise CorrectionError("Không ghi được tiến trình sửa bài.") from exc
+    rpc_payload = {
+        "p_event_id": str(event_id),
+        "p_skill": skill,
+        "p_attempt_id": str(attempt_id),
+        "p_learner_id": str(learner_id),
+        "p_question_number": int(question_number),
+        "p_event_name": event_name,
+        "p_payload": normalized,
+        "p_client_occurred_at": client_occurred_at,
+        "p_client_version": client_version,
+    }
+    repaired = False
+    while True:
+        try:
+            result = supabase_admin.rpc("fn_record_mock_correction_event", rpc_payload).execute().data
+            break
+        except Exception as exc:  # noqa: BLE001 — translate stable DB contract errors
+            message = str(exc)
+            if "event_id_conflict" in message or "23505" in message:
+                raise EventConflictError("Event id đã được dùng cho một nội dung khác.") from exc
+            if "transition_requires" in message:
+                raise PolicyError("Thứ tự mở gợi ý không hợp lệ; hãy tiếp tục từ bước đã lưu.") from exc
+            if "item_not_found" in message or "P0002" in message:
+                if not repaired:
+                    repaired = True
+                    access_object_ids = {
+                        int(q): row.get("object_id")
+                        for q, row in (access.get("items") or {}).items()
+                        if isinstance(row, dict) and row.get("object_id") is not None
+                    }
+                    try:
+                        repair_item_observations(skill, attempt, object_ids=access_object_ids)
+                    except Exception as repair_exc:  # noqa: BLE001
+                        logger.exception(
+                            "[mock-correction] observation repair failed attempt=%s q=%s",
+                            attempt_id, question_number,
+                        )
+                        raise CorrectionError("Không ghi được tiến trình sửa bài.") from repair_exc
+                    continue
+                raise NotFoundError("Không tìm thấy item đã nộp để ghi tiến trình sửa bài.") from exc
+            if "evidence_required" in message or "output_incomplete" in message:
+                raise PolicyError("Nội dung sửa bài chưa đầy đủ hoặc vượt giới hạn.") from exc
+            raise CorrectionError("Không ghi được tiến trình sửa bài.") from exc
     if not isinstance(result, dict) or not result.get("state"):
         raise CorrectionError("Backend không trả lại correction state canonical.")
     return result
@@ -1051,6 +1193,7 @@ def approve_content_version(
         page = (supabase_admin.table("web_explanation_objects")
                 .select("id,rights_status,editorial_status,binding_status")
                 .eq("content_version", content_version)
+                .order("id")
                 .range(start, start + 999).execute().data) or []
         before_rows.extend(page)
         if len(page) < 1000:
@@ -1093,7 +1236,7 @@ def content_health(content_version: str | None = None) -> dict:
         )
         if content_version:
             query = query.eq("content_version", content_version)
-        page = query.range(start, start + 999).execute().data or []
+        page = query.order("id").range(start, start + 999).execute().data or []
         rows.extend(page)
         if len(page) < 1000:
             break
@@ -1208,14 +1351,20 @@ def admin_performance_summary(
     def load_rows(current_skill: str | None, attempt_ids: set[str] | None = None) -> list[dict]:
         if attempt_ids is not None and not attempt_ids:
             return []
-        query = supabase_admin.table("mock_item_attempts").select(columns)
-        if learner_id:
-            query = query.eq("learner_id", learner_id)
-        if current_skill:
-            query = query.eq("skill", current_skill)
-        if attempt_ids is not None and current_skill:
-            query = query.in_(_attempt_fk(current_skill), list(attempt_ids))
-        return (query.order("submitted_at", desc=True).limit(5001).execute().data) or []
+
+        def _build():
+            query = supabase_admin.table("mock_item_attempts").select(columns)
+            if learner_id:
+                query = query.eq("learner_id", learner_id)
+            if current_skill:
+                query = query.eq("skill", current_skill)
+            if attempt_ids is not None and current_skill:
+                query = query.in_(_attempt_fk(current_skill), list(attempt_ids))
+            return query.order("submitted_at", desc=True).order("id", desc=True)
+
+        # Page through PostgREST's 1,000-row response cap so `len(rows) > 5000`
+        # actually detects truncation.
+        return fetch_all(_build, page=1000, max_pages=6, label="mock_item_attempts")[:5001]
 
     if scoped_attempts is None:
         rows = load_rows(skill)

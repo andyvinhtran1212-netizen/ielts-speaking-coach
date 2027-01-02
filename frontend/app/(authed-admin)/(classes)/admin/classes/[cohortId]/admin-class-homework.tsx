@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import { ExerciseBookAdminEntry } from '@/components/exercise-book/exercise-book-entry';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { normalizeCohortsPayload } from '@/lib/admin-classes-model.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
@@ -169,6 +170,7 @@ function actionDetail(row: ActionLogPayload['actions'][number]) {
     const bits = [`${formatDue(typeof details.previous_due_at === 'string' ? details.previous_due_at : null)} → ${formatDue(typeof details.due_at === 'string' ? details.due_at : null)}`];
     if (Number(flips.to_ontime || 0)) bits.push(`${Number(flips.to_ontime)} lượt trễ thành đúng hạn`);
     if (Number(flips.to_late || 0)) bits.push(`${Number(flips.to_late)} lượt đúng hạn thành trễ`);
+    if (Number(details.opened_unsubmitted || 0)) bits.push(`${Number(details.opened_unsubmitted)} em đã mở bài mà chưa nộp`);
     return bits.join(' · ');
   }
   if (row.action === 'return_work') {
@@ -210,7 +212,17 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const [coursePreviewError, setCoursePreviewError] = useState('');
   const [dueEditor, setDueEditor] = useState<DueDraft | null>(null);
   const [backfill, setBackfill] = useState<BackfillState>(null);
+  const [missingBackfill, setMissingBackfill] = useState<ClassAssignment | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [closeConfirm, setCloseConfirm] = useState<{
+    assignment: ClassAssignment;
+    message: string;
+    openedUnsubmitted: number | null;
+    countFailed: boolean;
+    // False when the box opened from a refused delete: the server has not been
+    // asked about closing yet, so there is no count to confirm.
+    counted: boolean;
+  } | null>(null);
   const [actionLog, setActionLog] = useState<ActionLogPayload | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
@@ -229,6 +241,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const lastGive = useRef<{ cohortId: string; body: Record<string, unknown> } | null>(null);
   const lastEditor = useRef<{ cohortId: string; draft: HomeworkDraft } | null>(null);
   const otherClassResultsRef = useRef<Record<string, OtherClassResult>>({});
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const [previewingQuestion, setPreviewingQuestion] = useState<string | null>(null);
 
   const loadAssignments = useCallback(async (silent = false) => {
@@ -255,7 +268,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
 
   useEffect(() => {
     setAssignments(null); setError(null); setReconcileFailed(false); setMembershipDegraded(false); setBanner(null); setLoading(false);
-    setSearch(''); setStatus('all'); setEditor(null); setDueEditor(null); setBackfill(null); setConfirm(null);
+    setSearch(''); setStatus('all'); setEditor(null); setDueEditor(null); setBackfill(null); setMissingBackfill(null); setConfirm(null);
     setActionLog(null); setLogOpen(false); setLogError('');
   }, [cohortId]);
 
@@ -426,6 +439,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   }, [assignments, onOpenSubmissions, onOpenAssignmentMissing, openAssignmentId]);
 
   const canonicalMutation = async (success: string, { preserveOtherClass = false }: { preserveOtherClass?: boolean } = {}) => {
+    setMissingBackfill(null);
     if (!preserveOtherClass) {
       lastGive.current = null;
       otherClassResultsRef.current = {};
@@ -559,8 +573,16 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const submitHomework = async (event: FormEvent) => {
     event.preventDefault();
     if (!editor || busy) return;
-    const validation = validateHomeworkDraft(editor, catalog, questions, questionsPerGive) as { ok: boolean; error?: string; body?: Record<string, unknown> };
-    if (!validation.ok || !validation.body) { setEditor({ ...editor, error: validation.error || 'Bài giao không hợp lệ.' }); return; }
+    if (editor.kind !== 'lesson') {
+      const yearError = checkDueDateYear(editor.dueDate);
+      if (yearError) { setEditor({ ...editor, error: yearError }); return; }
+    }
+    const validation = validateHomeworkDraft(editor, catalog, questions, questionsPerGive) as { ok: boolean; error?: string; field?: string; body?: Record<string, unknown> };
+    if (!validation.ok || !validation.body) {
+      setEditor({ ...editor, error: validation.error || 'Bài giao không hợp lệ.' });
+      if (validation.field === 'title') titleInputRef.current?.focus();
+      return;
+    }
     // Same request id for a retry of the SAME (cohort, content) give (lost reply / 5xx);
     // keep Grammar Diagnostic unchanged (no give_request_id).
     const intentKey = tracksGiveRequestId(editor.skill) ? giveIntentKey(cohortId, validation.body) : '';
@@ -624,13 +646,76 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     finally { setBusy(false); }
   };
 
-  const setAssignmentStatus = async (assignment: ClassAssignment, next: 'published' | 'archived') => {
-    if (busy) return;
-    setBusy(true); setBanner(null);
+  const applyWriteBanner = async (
+    baseMsg: string,
+    assignment: ClassAssignment,
+    result: { audit_logged?: boolean; missing_students?: number | null; missing_students_error?: boolean } | null | undefined,
+    { auditFailureText }: { auditFailureText?: string } = {},
+  ) => {
+    const canonical = await canonicalMutation(baseMsg);
+    const notes: string[] = [];
+    let kind: 'success' | 'error' = canonical ? 'success' : 'error';
+    let lead = baseMsg;
+    if (result?.audit_logged === false && auditFailureText) {
+      lead = auditFailureText;
+      kind = 'error';
+    }
+    if (result?.missing_students_error) {
+      notes.push('Chưa đếm được học viên thiếu bài.');
+      kind = 'error';
+      setMissingBackfill(null);
+    } else if (typeof result?.missing_students === 'number' && result.missing_students > 0) {
+      notes.push(`${result.missing_students} học viên trong lớp chưa có bài này.`);
+      setMissingBackfill(assignment);
+    } else {
+      setMissingBackfill(null);
+    }
+    if (result?.audit_logged === false || notes.length) {
+      const reloadSuffix = canonical ? '' : ' Chưa đọc lại được danh sách chuẩn.';
+      setBanner({ kind, text: `${lead}${notes.length ? ` ${notes.join(' ')}` : ''}${reloadSuffix}` });
+    }
+  };
+
+  const setAssignmentStatus = async (
+    assignment: ClassAssignment,
+    next: 'published' | 'archived',
+    confirmOpts?: { openedUnsubmitted: number | null; countFailed: boolean },
+  ) => {
+    if (busy && !confirmOpts) return;
+    setBusy(true); setBanner(null); setMissingBackfill(null);
     try {
-      await window.api.patch(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`, { status: next });
-      await canonicalMutation(next === 'archived' ? 'Đã đóng bài. Học viên không còn thấy bài này.' : 'Đã mở lại bài giao.');
-    } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
+      const result = await window.api.patch<{ missing_students?: number | null; missing_students_error?: boolean }>(
+        `/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`,
+        {
+          status: next,
+          ...(confirmOpts ? {
+            confirm_close: true,
+            confirmed_opened_unsubmitted: confirmOpts.openedUnsubmitted,
+            confirmed_count_failed: confirmOpts.countFailed,
+          } : {}),
+        },
+      );
+      setCloseConfirm(null);
+      if (next === 'archived') {
+        await canonicalMutation('Đã đóng bài. Học viên không còn thấy bài này.');
+      } else {
+        await applyWriteBanner('Đã mở lại bài giao.', assignment, result);
+      }
+    } catch (caught) {
+      const detail = errorDetail(caught) as { needs_confirm?: boolean; opened_unsubmitted?: number | null; count_failed?: boolean; message?: string } | null;
+      if (next === 'archived' && detail?.needs_confirm) {
+        setCloseConfirm({
+          assignment,
+          message: typeof detail.message === 'string' && detail.message ? detail.message : 'Đóng bài này?',
+          openedUnsubmitted: typeof detail.opened_unsubmitted === 'number' ? detail.opened_unsubmitted : null,
+          countFailed: Boolean(detail.count_failed),
+          counted: true,
+        });
+      } else {
+        setCloseConfirm(null);
+        setBanner({ kind: 'error', text: detail?.message || messageOf(caught) });
+      }
+    }
     finally { setBusy(false); }
   };
 
@@ -638,7 +723,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     if (!confirm || confirm.kind !== 'release-explanations' || busy) return;
     const assignment = confirm.assignment;
     setConfirm(null);
-    setBusy(true); setBanner(null);
+    setBusy(true); setBanner(null); setMissingBackfill(null);
     try {
       await window.api.patch(`/admin/mock-corrections/class-assignments/${encodeURIComponent(assignment.id)}`, { release_now: true });
       await canonicalMutation('Đã duyệt web explanation cho bài giao.');
@@ -649,11 +734,20 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const deleteAssignment = async () => {
     if (!confirm || busy) return;
     const assignment = confirm.assignment;
-    setConfirm(null); setBusy(true); setBanner(null);
+    setConfirm(null); setBusy(true); setBanner(null); setMissingBackfill(null);
     try {
       await window.api.delete(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(assignment.id)}`);
       await canonicalMutation('Đã xóa bài giao chưa có bài nộp.');
-    } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
+    } catch (caught) {
+      const statusCode = caught && typeof caught === 'object' ? Number((caught as { status?: unknown }).status) : 0;
+      if (statusCode === 409 && assignment.status !== 'archived') {
+        // Offer to close, never close on a click that said "Xóa".
+        setCloseConfirm({ assignment, message: messageOf(caught), openedUnsubmitted: null, countFailed: false, counted: false });
+        void loadAssignments(true);
+      } else {
+        setBanner({ kind: 'error', text: messageOf(caught) });
+      }
+    }
     finally { setBusy(false); }
   };
 
@@ -665,23 +759,44 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const saveDue = async () => {
     if (!dueEditor || busy) return;
     const date = dueEditor.dueDate || null;
+    const yearError = checkDueDateYear(date);
+    if (yearError) { setDueEditor({ ...dueEditor, error: yearError }); return; }
     const time = date ? dueEditor.dueTime || '19:00' : null;
     const confirmed = dueEditor.confirmed?.date === date && dueEditor.confirmed?.time === time ? dueEditor.confirmed : null;
     setBusy(true);
     try {
-      const result = await window.api.patch<{ due_at?: string | null; audit_logged?: boolean }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(dueEditor.assignment.id)}/due`, {
+      const result = await window.api.patch<{ due_at?: string | null; audit_logged?: boolean; missing_students?: number | null; missing_students_error?: boolean }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(dueEditor.assignment.id)}/due`, {
         due_date: date, due_time: time, expected_due_at: dueEditor.assignment.due_at,
         confirm_rewrites: Boolean(confirmed), confirmed_flips: confirmed?.flips || null,
+        confirmed_opened_unsubmitted: confirmed ? confirmed.openedUnsubmitted : null,
       });
+      const editedAssignment = dueEditor.assignment;
       setDueEditor(null);
-      await canonicalMutation(result?.due_at ? 'Đã đổi hạn theo giờ Việt Nam.' : 'Đã bỏ hạn nộp.');
-      if (result?.audit_logged === false) setBanner({ kind: 'error', text: 'Đã đổi hạn nhưng không ghi được nhật ký thao tác.' });
+      await applyWriteBanner(
+        result?.due_at ? 'Đã đổi hạn theo giờ Việt Nam.' : 'Đã bỏ hạn nộp.',
+        editedAssignment,
+        result,
+        { auditFailureText: 'Đã đổi hạn nhưng không ghi được nhật ký thao tác.' },
+      );
       if (logOpen) void loadLog();
     } catch (caught) {
-      const detail = errorDetail(caught) as { needs_confirm?: boolean; stale_confirmation?: boolean; flips?: { to_ontime?: number; to_late?: number }; conflict?: boolean; current_due_at?: string | null; message?: string } | null;
+      const detail = errorDetail(caught) as { needs_confirm?: boolean; stale_confirmation?: boolean; flips?: { to_ontime?: number; to_late?: number }; opened_unsubmitted?: number; conflict?: boolean; current_due_at?: string | null; message?: string } | null;
       if (detail?.needs_confirm && detail.flips) {
         const flips = { to_ontime: Number(detail.flips.to_ontime || 0), to_late: Number(detail.flips.to_late || 0) };
-        setDueEditor({ ...dueEditor, confirmed: { date, time, flips }, warning: `${detail.stale_confirmation ? 'Số lượt vừa thay đổi. ' : ''}${flips.to_ontime} lượt trễ sẽ thành đúng hạn; ${flips.to_late} lượt đúng hạn sẽ thành trễ. Bấm “Vẫn đổi hạn” nếu chấp nhận viết lại hồ sơ này.`, error: '' });
+        const openedUnsubmitted = Number(detail.opened_unsubmitted || 0);
+        const clauses: string[] = [];
+        if (flips.to_ontime || flips.to_late) {
+          clauses.push(`${flips.to_ontime} lượt trễ sẽ thành đúng hạn; ${flips.to_late} lượt đúng hạn sẽ thành trễ.`);
+        }
+        if (openedUnsubmitted > 0) {
+          clauses.push(`${openedUnsubmitted} em đã mở bài mà chưa nộp. Bài nộp sau hạn mới sẽ không được tính.`);
+        }
+        setDueEditor({
+          ...dueEditor,
+          confirmed: { date, time, flips, openedUnsubmitted },
+          warning: `${detail.stale_confirmation ? 'Số lượt vừa thay đổi. ' : ''}${clauses.join(' ')} Bấm “Vẫn đổi hạn” nếu chấp nhận.`,
+          error: '',
+        });
       } else if (detail?.conflict && Object.prototype.hasOwnProperty.call(detail, 'current_due_at')) {
         const current = typeof detail.current_due_at === 'string' ? detail.current_due_at : null;
         setDueEditor({
@@ -711,6 +826,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     try {
       const result = await window.api.post<{ added?: number; student_count?: number }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments/${encodeURIComponent(backfill.assignment.id)}/backfill`, subset ? { student_ids: backfill.studentIds } : {});
       setBackfill(null);
+      setMissingBackfill(null);
       await canonicalMutation(result?.added ? `Đã thêm ${result.added} học viên vào bài này.` : 'Mọi học viên phù hợp đều đã có bài này.');
     } catch (caught) { setBackfill({ ...backfill, error: messageOf(caught) }); }
     finally { setBusy(false); }
@@ -782,11 +898,12 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
 
   return (
     <section id="acx-panel-homework" className="acd-workspace ach-workspace" role="tabpanel" aria-labelledby="acx-tab-homework">
-      <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
-      <StatusBanner banner={banner} action={canGiveNext && lastEditor.current?.cohortId === cohortId
+      <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({ view: 'so-giao', cohort: cohortId })}>Bài Writing đã giao: đổi hạn, xoá</a><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
+      <StatusBanner banner={banner} action={(missingBackfill || (canGiveNext && lastEditor.current?.cohortId === cohortId))
         ? <div className="ach-banner-action">
-          <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={openNextHomework} disabled={busy}>Giao thêm bài cho lớp này</button>
-          {canGiveOtherClass && Boolean(courseId) && lastGive.current?.cohortId === cohortId
+          {missingBackfill && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment: missingBackfill, studentIds: [], error: '' })} disabled={busy}>Bù học viên vào bài đã giao</button>}
+          {canGiveNext && lastEditor.current?.cohortId === cohortId && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={openNextHomework} disabled={busy}>Giao thêm bài cho lớp này</button>}
+          {canGiveNext && lastEditor.current?.cohortId === cohortId && canGiveOtherClass && Boolean(courseId) && lastGive.current?.cohortId === cohortId
             && <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={openOtherClassModal} disabled={busy}>Giao bài này cho lớp khác</button>}
         </div>
         : null}
@@ -873,7 +990,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
                 ? `${editor.postTestCaptureRequired ? 'Nộp bài → chọn confidence → ' : 'Nộp bài → '}xem kết quả và tự mở lời giải tương tác.`
                 : `${editor.postTestCaptureRequired ? 'Nộp bài → chọn confidence → ' : 'Nộp bài → '}xem kết quả thường; web explanation mở khi giáo viên duyệt.`}</div>
           </div>}
-          <Field label="Tên bài giao"><input required maxLength={300} value={editor?.title || ''} onChange={(event) => editor && setEditor({ ...editor, title: event.target.value, error: '' })} /></Field>
+          <Field label="Tên bài giao"><input ref={titleInputRef} aria-required="true" maxLength={300} value={editor?.title || ''} onChange={(event) => editor && setEditor({ ...editor, title: event.target.value, error: '' })} /></Field>
           {(editor?.kind === 'lesson' || editor?.skill === 'speaking') && <div className="ach-kind" role="radiogroup" aria-label="Cách chọn câu"><label><input type="radio" name="ach-question-mode" checked={editor.questionMode === 'random'} onChange={() => setEditor({ ...editor, questionMode: 'random', questionIds: [], error: '' })} />{editor.kind === 'lesson' ? 'Giao cả bộ' : 'Web bốc ngẫu nhiên'}</label><label><input type="radio" name="ach-question-mode" checked={editor.questionMode === 'manual'} onChange={() => setEditor({ ...editor, questionMode: 'manual', questionIds: [], error: '' })} />Tôi tự chọn</label></div>}
           {editor?.questionMode === 'manual' && (editor.kind === 'lesson' || editor.skill === 'speaking') && editor.contentId && <div className="ach-question-list" aria-label="Chọn câu hỏi">{questionsLoading ? <p>Đang tải câu hỏi…</p> : questions.map((question) => {
             const selectedOrder = editor.questionIds.indexOf(question.id);
@@ -1014,6 +1131,28 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
         busy={busy}
         onClose={() => setConfirm(null)}
         actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)} disabled={busy}>Hủy</button>{confirm?.kind === 'release-explanations' ? <button className="adm-btn-primary" type="button" onClick={() => void releaseClassExplanations()} disabled={busy}>Duyệt explanation</button> : <button className="adm-btn-primary" type="button" onClick={() => void deleteAssignment()} disabled={busy}>Xóa bài giao</button>}</>}
+      />
+
+      <Dialog
+        open={Boolean(closeConfirm)}
+        title="Đóng bài giao?"
+        description={closeConfirm?.message || ''}
+        busy={busy}
+        onClose={() => setCloseConfirm(null)}
+        actions={<>
+          <button className="adm-btn-secondary" type="button" onClick={() => setCloseConfirm(null)} disabled={busy}>Để sau</button>
+          <button
+            className="adm-btn-primary"
+            type="button"
+            onClick={() => closeConfirm && void setAssignmentStatus(
+              closeConfirm.assignment, 'archived',
+              closeConfirm.counted ? { openedUnsubmitted: closeConfirm.openedUnsubmitted, countFailed: closeConfirm.countFailed } : undefined,
+            )}
+            disabled={busy}
+          >
+            {closeConfirm?.counted === false ? 'Đóng bài' : 'Vẫn đóng bài'}
+          </button>
+        </>}
       />
     </section>
   );

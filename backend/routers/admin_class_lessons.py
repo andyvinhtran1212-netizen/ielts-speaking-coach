@@ -75,6 +75,9 @@ class LessonCreate(BaseModel):
         return v or None
 
 
+_CONFLICT_MSG = "Nội dung này vừa được sửa ở nơi khác. Chép phần bạn đang viết rồi mở lại để xem bản mới."
+
+
 class LessonPatch(BaseModel):
     title:        str | None = Field(default=None, min_length=1, max_length=300)
     lesson_no:    int | None = Field(default=None, gt=0)
@@ -82,11 +85,36 @@ class LessonPatch(BaseModel):
     body_md:      str | None = None
     attachments:  list[Attachment] | None = Field(default=None, max_length=50)
     is_published: bool | None = None
+    # The expected_* copies are only compared, never stored, so they carry no
+    # limits: older rows may hold links or lengths today's rules refuse, and the
+    # editor must still be able to fix them.
+    expected_body_md: str | None = Field(
+        default=None,
+        description="Mục 1260: bản body_md lúc mở hộp; khác bản hiện tại sẽ trả 409.",
+    )
+    expected_attachments: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Mục 1260: bản attachments lúc mở hộp; khác bản hiện tại sẽ trả 409.",
+    )
 
     @field_validator("lesson_date")
     @classmethod
     def _blank_date_is_none(cls, v):
         return v or None
+
+
+def _norm_attachments(items: Any) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    out: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        url = str(item.get("url") or "").strip()
+        if label and url:
+            out.append({"label": label, "url": url})
+    return out
 
 
 def _sort_key(row: dict) -> tuple:
@@ -121,18 +149,20 @@ def _refuse_if_archived(cohort) -> None:
 @router.get("/{cohort_id}/lessons")
 async def list_lessons(cohort_id: str, authorization: str | None = Header(default=None)):
     await require_admin(authorization)
-    _require_cohort(cohort_id)
 
-    try:
-        rows = (
-            supabase_admin.table("class_lessons").select("*")
-            .eq("cohort_id", cohort_id).execute().data
-        ) or []
-    except Exception as exc:
-        logger.error("[class-lessons] list lessons failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tải buổi học. Vui lòng thử lại.") from None
+    def _load():
+        _require_cohort(cohort_id)
+        try:
+            rows = (
+                supabase_admin.table("class_lessons").select("*")
+                .eq("cohort_id", cohort_id).execute().data
+            ) or []
+        except Exception as exc:
+            logger.error("[class-lessons] list lessons failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tải buổi học. Vui lòng thử lại.") from None
+        return {"lessons": sorted(rows, key=_sort_key)}
 
-    return {"lessons": sorted(rows, key=_sort_key)}
+    return await asyncio.to_thread(_load)
 
 
 @router.post("/{cohort_id}/lessons", status_code=status.HTTP_201_CREATED)
@@ -142,8 +172,6 @@ async def create_lesson(
     authorization: str | None = Header(default=None),
 ):
     admin = await require_admin(authorization)
-    _refuse_if_archived(_require_cohort(cohort_id))
-
     payload: dict[str, Any] = {
         "cohort_id":    cohort_id,
         "title":        body.title,
@@ -154,14 +182,19 @@ async def create_lesson(
         "is_published": body.is_published,
         "created_by":   admin["id"],
     }
-    try:
-        r = supabase_admin.table("class_lessons").insert(payload).execute()
-    except Exception as exc:
-        logger.error("[class-lessons] create lesson failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi tạo buổi học. Vui lòng thử lại.") from None
-    if not r.data:
-        raise HTTPException(500, "Không tạo được buổi học")
-    return r.data[0]
+
+    def _create():
+        _refuse_if_archived(_require_cohort(cohort_id))
+        try:
+            r = supabase_admin.table("class_lessons").insert(payload).execute()
+        except Exception as exc:
+            logger.error("[class-lessons] create lesson failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi tạo buổi học. Vui lòng thử lại.") from None
+        if not r.data:
+            raise HTTPException(500, "Không tạo được buổi học")
+        return r.data[0]
+
+    return await asyncio.to_thread(_create)
 
 
 @router.patch("/{cohort_id}/lessons/{lesson_id}")
@@ -176,23 +209,72 @@ async def update_lesson(
     await require_admin(authorization)
 
     updates = body.model_dump(exclude_unset=True)
+    has_expected_body = "expected_body_md" in updates
+    expected_body = updates.pop("expected_body_md", None)
+    has_expected_attachments = "expected_attachments" in updates
+    expected_attachments = updates.pop("expected_attachments", None)
     if updates:
         _refuse_if_archived(await asyncio.to_thread(_require_cohort, cohort_id))
     if "attachments" in updates and updates["attachments"] is not None:
         updates["attachments"] = [dict(a) for a in updates["attachments"]]
     if not updates:
         raise HTTPException(400, "Không có trường nào để cập nhật")
-    updates["updated_at"] = datetime.now(timezone.utc).isoformat()
 
+    check_body = has_expected_body and "body_md" in updates
+    check_attachments = has_expected_attachments and "attachments" in updates
+    checking = check_body or check_attachments
+    max_attempts = 2 if checking else 1
+
+    r = None
     try:
-        r = (
-            supabase_admin.table("class_lessons").update(updates)
-            .eq("id", lesson_id).eq("cohort_id", cohort_id).execute()
-        )
+        for attempt in range(max_attempts):
+            server_updated_at = None
+            if checking:
+                cur = (
+                    await asyncio.to_thread(
+                        lambda: supabase_admin.table("class_lessons")
+                        .select("id, body_md, attachments, updated_at")
+                        .eq("id", lesson_id)
+                        .eq("cohort_id", cohort_id)
+                        .limit(1)
+                        .execute()
+                    )
+                )
+                if not cur.data:
+                    raise HTTPException(404, "Không tìm thấy buổi học trong lớp này")
+                row = cur.data[0]
+                if check_body and (row.get("body_md") or "").strip() != (expected_body or "").strip():
+                    raise HTTPException(409, _CONFLICT_MSG)
+                if check_attachments and _norm_attachments(row.get("attachments")) != _norm_attachments(expected_attachments):
+                    raise HTTPException(409, _CONFLICT_MSG)
+                server_updated_at = row.get("updated_at")
+
+            updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+            def _do_update(ts=server_updated_at):
+                q = (
+                    supabase_admin.table("class_lessons")
+                    .update(updates)
+                    .eq("id", lesson_id)
+                    .eq("cohort_id", cohort_id)
+                )
+                if checking and ts is not None:
+                    q = q.eq("updated_at", ts)
+                return q.execute()
+
+            r = await asyncio.to_thread(_do_update)
+            if r.data:
+                break
+            if attempt + 1 < max_attempts:
+                continue
+            if checking:
+                raise HTTPException(409, _CONFLICT_MSG)
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("[class-lessons] update lesson failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi cập nhật buổi học. Vui lòng thử lại.") from None
-    if not r.data:
+    if not r or not r.data:
         raise HTTPException(404, "Không tìm thấy buổi học trong lớp này")
     return r.data[0]
 
@@ -207,13 +289,16 @@ async def delete_lesson(
     cleared — the composite FK from mig 178 nulls only that column."""
     await require_admin(authorization)
 
-    try:
-        r = (
-            supabase_admin.table("class_lessons").delete()
-            .eq("id", lesson_id).eq("cohort_id", cohort_id).execute()
-        )
-    except Exception as exc:
-        logger.error("[class-lessons] delete lesson failed: %s", exc, exc_info=True)
-        raise HTTPException(500, "Lỗi khi xoá buổi học. Vui lòng thử lại.") from None
-    if not r.data:
-        raise HTTPException(404, "Không tìm thấy buổi học trong lớp này")
+    def _delete():
+        try:
+            r = (
+                supabase_admin.table("class_lessons").delete()
+                .eq("id", lesson_id).eq("cohort_id", cohort_id).execute()
+            )
+        except Exception as exc:
+            logger.error("[class-lessons] delete lesson failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi khi xoá buổi học. Vui lòng thử lại.") from None
+        if not r.data:
+            raise HTTPException(404, "Không tìm thấy buổi học trong lớp này")
+
+    await asyncio.to_thread(_delete)

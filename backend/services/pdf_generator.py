@@ -8,9 +8,12 @@ Usage:
 Requires: reportlab==5.1.2  (already in requirements.txt)
 """
 
+import asyncio
 import json
 import logging
+import math
 import os
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from xml.sax.saxutils import escape as _esc
 
@@ -213,21 +216,13 @@ _T = {
 
 # ── Public entry point ─────────────────────────────────────────────────────────
 
-async def generate_session_pdf(session_id: str, db=None) -> bytes:
-    """
-    Build a full PDF report for a completed (or in-progress) session.
+# ReportLab shares process-global font/style registries, so one thread renders
+# one PDF at a time per process. Its own pool, not a lock inside to_thread:
+# exports waiting for a lock would hold the shared threads every DB read needs.
+_PDF_RENDER_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pdf-render")
 
-    Args:
-        session_id: UUID of the session.
-        db: unused — project uses supabase_admin directly throughout.
 
-    Returns:
-        Raw PDF bytes ready to stream.
-
-    Raises:
-        ValueError: if session_id does not exist.
-        RuntimeError: if ReportLab fails to render.
-    """
+def _load_session_pdf_inputs_sync(session_id: str) -> dict:
     # ── 1. Load session ────────────────────────────────────────────────────────
     s_res = (
         supabase_admin.table("sessions")
@@ -285,11 +280,28 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
         .eq("session_id", session_id)
         .execute()
     )
+    # Deterministic response order: question order_num, then persisted_at, then id.
+    # Iterating in ascending order ensures responses_by_qid keeps the latest row
+    # when a single question has multiple responses (D-1081).
+    q_order_by_qid = {
+        q.get("id"): (q.get("order_num") if q.get("order_num") is not None else float("inf"))
+        for q in (q_res.data or [])
+        if q.get("id") is not None
+    }
+    sorted_responses = sorted(
+        (r_res.data or []),
+        key=lambda r: (
+            q_order_by_qid.get(r.get("question_id"), float("inf")),
+            str(r.get("persisted_at") or ""),
+            str(r.get("id") or ""),
+        ),
+    )
+
     responses_by_qid: dict = {}
     all_strengths:    list = []
     all_improvements: list = []
 
-    for r in (r_res.data or []):
+    for r in sorted_responses:
         responses_by_qid[r["question_id"]] = r
         fb = _parse_feedback(r.get("feedback"))
         if fb:
@@ -311,7 +323,7 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
     }
 
     if not all(band_vals.values()):
-        parsed = [_parse_feedback(r.get("feedback")) for r in (r_res.data or [])]
+        parsed = [_parse_feedback(r.get("feedback")) for r in sorted_responses]
         parsed = [f for f in parsed if f]
         if parsed:
             for key in band_vals:
@@ -319,40 +331,66 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
                     vals = [f[key] for f in parsed if f.get(key) is not None]
                     band_vals[key] = round(sum(vals) / len(vals), 1) if vals else None
 
-    if not all(fb_texts.values()):
-        for r in reversed(r_res.data or []):
-            fb = _parse_feedback(r.get("feedback"))
-            if fb:
-                for key in fb_texts:
-                    if not fb_texts[key]:
-                        fb_texts[key] = fb.get(key, "")
-            if all(fb_texts.values()):
-                break
+    if not session.get("content_purged_at") and not all(fb_texts.values()):
+        # Use each question's latest response in deterministic question order.
+        # If >= 2 questions have a comment for a criterion, point to the per-question
+        # cards instead of showing one question's note beside the session average (D-1081).
+        latest_feedbacks = [
+            fb for r in responses_by_qid.values()
+            if (fb := _parse_feedback(r.get("feedback")))
+        ]
+        for key in fb_texts:
+            if fb_texts[key]:
+                continue
+            comments = [str(fb.get(key) or "").strip() for fb in latest_feedbacks if str(fb.get(key) or "").strip()]
+            if len(comments) >= 2:
+                fb_texts[key] = "Nhận xét nằm ở từng câu bên dưới."
+            elif len(comments) == 1:
+                fb_texts[key] = comments[0]
 
     # ── 6. Assemble render inputs ──────────────────────────────────────────────
-    overall_band = session.get("overall_band")
-    part_label   = {1: "Part 1", 2: "Part 2", 3: "Part 3"}.get(session.get("part"), "—")
-    date_str     = _fmt_date(session.get("started_at") or session.get("completed_at"))
-    gen_date     = vn_today().strftime("%d/%m/%Y")
+    return {
+        "user_display":     user_display,
+        "date_str":         _fmt_date(session.get("started_at") or session.get("completed_at")),
+        "topic":            topic_label(session.get("topic")) or "—",
+        "part_label":       {1: "Part 1", 2: "Part 2", 3: "Part 3"}.get(session.get("part"), "—"),
+        "overall_band":     session.get("overall_band"),
+        "band_vals":        band_vals,
+        "fb_texts":         fb_texts,
+        "questions":        questions,
+        "responses_by_qid": responses_by_qid,
+        "strengths":        list(dict.fromkeys(s for s in all_strengths    if s))[:3],
+        "improvements":     list(dict.fromkeys(s for s in all_improvements if s))[:3],
+        "gen_date":         vn_today().strftime("%d/%m/%Y"),
+        "content_purged_at": session.get("content_purged_at"),
+    }
 
-    top_strengths    = list(dict.fromkeys(s for s in all_strengths    if s))[:3]
-    top_improvements = list(dict.fromkeys(s for s in all_improvements if s))[:3]
 
-    # ── 7. Render PDF ──────────────────────────────────────────────────────────
+async def generate_session_pdf(session_id: str, db=None) -> bytes:
+    """
+    Build a full PDF report for a completed (or in-progress) session.
+
+    All DB reads and ReportLab rendering execute off the event loop, and
+    rendering is serialized on its own thread so concurrent exports cannot
+    corrupt ReportLab's shared font/style state.
+
+    Args:
+        session_id: UUID of the session.
+        db: unused — project uses supabase_admin directly throughout.
+
+    Returns:
+        Raw PDF bytes ready to stream.
+
+    Raises:
+        ValueError: if session_id does not exist.
+        RuntimeError: if ReportLab fails to render.
+    """
+    render_inputs = await asyncio.to_thread(_load_session_pdf_inputs_sync, session_id)
+
+    # ── 7. Render PDF (off event loop, serialized) ─────────────────────────────
     try:
-        pdf_bytes = _render_pdf(
-            user_display  = user_display,
-            date_str      = date_str,
-            topic         = topic_label(session.get("topic")) or "—",
-            part_label    = part_label,
-            overall_band  = overall_band,
-            band_vals     = band_vals,
-            fb_texts      = fb_texts,
-            questions     = questions,
-            responses_by_qid = responses_by_qid,
-            strengths     = top_strengths,
-            improvements  = top_improvements,
-            gen_date      = gen_date,
+        pdf_bytes = await asyncio.get_running_loop().run_in_executor(
+            _PDF_RENDER_POOL, lambda: _render_pdf(**render_inputs)
         )
     except Exception as exc:
         logger.error("[pdf] ReportLab render failed: %s", exc)
@@ -377,6 +415,7 @@ def _render_pdf(
     strengths: list,
     improvements: list,
     gen_date: str,
+    content_purged_at: str | None = None,
 ) -> bytes:
     buf = BytesIO()
     doc = SimpleDocTemplate(
@@ -437,7 +476,7 @@ def _render_pdf(
     # ── Chi tiết từng câu hỏi (Question Details) ─────────────────────────────────────────────────────
     story.append(_section_title("Chi tiết từng câu hỏi"))
     story.append(Spacer(1, 10))
-    for block in _build_question_blocks(questions, responses_by_qid):
+    for block in _build_question_blocks(questions, responses_by_qid, content_purged_at=content_purged_at):
         story.append(block)
         story.append(Spacer(1, 10))
 
@@ -669,12 +708,105 @@ def _build_grammar_section(fb: dict | None) -> list:
     return out
 
 
+# ── Per-question status & warning helpers (keep in sync with
+#    frontend/lib/speaking-session-result-model.mjs warnings() and responseCards();
+#    no cross-file source-regex test per TESTPOLICY-0057) ────────────────────────
+
+def _finite_number(value) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(value) else None
+    if isinstance(value, str) and value.strip() != "":
+        try:
+            num = float(value)
+            return num if math.isfinite(num) else None
+        except ValueError:
+            return None
+    return None
+
+
+def _is_scored_graded_response(response: dict | None, fb: dict | None, is_content_purged: bool) -> bool:
+    """Mirror of isScoredGradedResponse() in speaking-session-result-model.mjs."""
+    if not response or response.get("grading_status") != "completed":
+        return False
+    if is_content_purged:
+        if fb and fb.get("_failed") is True:
+            return False
+    elif not fb or fb.get("_failed") is True:
+        return False
+    return (
+        _finite_number(response.get("overall_band")) is not None
+        or _finite_number(response.get("final_overall_band")) is not None
+    )
+
+
+def _question_status_message(
+    response: dict | None,
+    fb: dict | None,
+    *,
+    is_content_purged: bool,
+) -> tuple[bool, bool, str]:
+    """Return (grading_failed, purged_scored, status_message) mirroring responseCards()."""
+    purged_scored = _is_scored_graded_response(response, fb, is_content_purged) and not fb
+    grading_failed = bool(response) and not purged_scored and (
+        response.get("grading_status") == "failed"
+        or not fb
+        or fb.get("_failed") is True
+    )
+    if grading_failed:
+        if response and response.get("grading_status") == "failed":
+            return True, False, "Hệ thống chấm điểm gặp lỗi với câu trả lời này."
+        if response and response.get("stt_status") == "failed":
+            return True, False, "Không nhận dạng được giọng nói (STT thất bại)."
+        return True, False, "Chấm điểm chưa hoàn thành. Vui lòng thử lại sau."
+    if purged_scored:
+        return (
+            False,
+            True,
+            "Nội dung câu trả lời và nhận xét chi tiết đã được xoá theo chính sách lưu trữ; điểm số vẫn được giữ lại.",
+        )
+    return False, False, ""
+
+
+def _build_question_warnings(fb: dict | None) -> list[str]:
+    """Mirror of warnings() in speaking-session-result-model.mjs (no emoji icons)."""
+    if not isinstance(fb, dict) or fb.get("_failed") is True:
+        return []
+    out: list[str] = []
+    verdict = fb.get("off_topic_verdict")
+    if isinstance(verdict, dict) and verdict.get("is_on_topic") is False:
+        reason = str(verdict.get("reasoning") or "").strip()
+        msg = (
+            "Cảnh báo: Câu trả lời có thể chưa bám sát đề, nên band cho câu này "
+            "đã bị giới hạn (không phản ánh năng lực thật của bạn)."
+        )
+        if reason:
+            msg += f" Lý do: {reason}"
+        out.append(msg)
+    if fb.get("length_warning") is True:
+        duration = _finite_number(fb.get("audio_duration_seconds"))
+        threshold = _finite_number(fb.get("length_soft_threshold"))
+        dur_txt = "?" if duration is None else f"{duration:.1f}"
+        thr_txt = "?" if threshold is None else str(math.floor(threshold + 0.5))
+        out.append(
+            f"Cảnh báo: Câu trả lời chỉ {dur_txt}s, ngắn hơn ngưỡng tham khảo {thr_txt}s. "
+            "Có thể giới hạn band tối đa."
+        )
+    return out
+
+
 # ── Per-question blocks ────────────────────────────────────────────────────────
 
-def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
+def _build_question_blocks(
+    questions: list,
+    responses_by_qid: dict,
+    content_purged_at: str | None = None,
+) -> list:
     if not questions:
         return [Paragraph("Chưa có câu hỏi nào.", _T["no_rsp"])]
 
+    is_content_purged = bool(content_purged_at)
     blocks = []
     for i, q in enumerate(questions, start=1):
         qid        = q.get("id")
@@ -691,8 +823,16 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
 
         if response:
             transcript = response.get("transcript") or ""
-            q_band     = response.get("overall_band")
+            # Match speaking-session-result-model.mjs: prefer pronunciation-adjusted
+            # final_overall_band over raw overall_band when present.
+            final_ob   = response.get("final_overall_band")
+            q_band     = final_ob if final_ob is not None else response.get("overall_band")
             fb         = _parse_feedback(response.get("feedback"))
+
+        cue_bullets, cue_reflection = _parse_cue_card(q)
+        grading_failed, purged_scored, status_message = _question_status_message(
+            response, fb, is_content_purged=is_content_purged,
+        )
 
         # Detect practice vs test mode from the feedback schema
         is_practice_fb = fb is not None and "grammar_issues" in fb
@@ -705,15 +845,29 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
         block.append(Paragraph(f"CÂU {i}", _T["q_num"]))
         block.append(Paragraph(_esc(q_text), _T["q_txt"]))
 
-        if q_band is not None:
+        if cue_bullets or cue_reflection:
+            block.append(Paragraph("You should say:", _T["lbl"]))
+            for bullet in cue_bullets:
+                block.append(Paragraph(f"• {_esc(bullet)}", _T["ft_li"]))
+            if cue_reflection:
+                block.append(Paragraph(_esc(cue_reflection), _T["meta"]))
+            block.append(Spacer(1, 6))
+
+        if q_band is not None and not grading_failed:
             block.append(Paragraph(f"Band {_round_half(q_band):.1f}", _T["q_bnd"]))
+
+        for warning_msg in _build_question_warnings(fb):
+            block.append(Paragraph(_esc(warning_msg), _T["note_vn"]))
+
+        if status_message:
+            block.append(Paragraph(_esc(status_message), _T["note_vn"]))
 
         # Transcript block
         if transcript:
             block.append(Paragraph("BẢN GHI LỜI NÓI", _T["lbl"]))
             block.append(Paragraph(_esc(transcript), _T["trans"]))
             block.append(Spacer(1, 8))
-        else:
+        elif not response:
             block.append(Paragraph("Chưa có câu trả lời.", _T["no_rsp"]))
 
         # Structured grammar errors (LanguageTool) — mode-independent, sits below
@@ -825,6 +979,25 @@ def _build_question_blocks(questions: list, responses_by_qid: dict) -> list:
 
 
 # ── Utilities ──────────────────────────────────────────────────────────────────
+
+def _parse_cue_card(q: dict) -> tuple[list[str], str]:
+    """Extract deduplicated Part 2 cue-card bullets and reflection string.
+
+    Legacy rows missing these fields return ([], ""). Handles JSON-encoded
+    lists defensively so PDF export matches the web result card."""
+    raw_bullets = q.get("cue_card_bullets")
+    if isinstance(raw_bullets, str):
+        try:
+            raw_bullets = json.loads(raw_bullets)
+        except (json.JSONDecodeError, TypeError):
+            raw_bullets = None
+    bullets: list[str] = []
+    if isinstance(raw_bullets, list):
+        cleaned = (str(item).strip() for item in raw_bullets if item is not None)
+        bullets = list(dict.fromkeys(b for b in cleaned if b))
+    reflection = str(q.get("cue_card_reflection") or "").strip()
+    return bullets, reflection
+
 
 def _parse_feedback(raw) -> dict | None:
     """Parse the `feedback` column which may be a JSON string or already a dict."""
