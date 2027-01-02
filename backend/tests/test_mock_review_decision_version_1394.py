@@ -322,6 +322,7 @@ def test_release_retry_recomputes_writing_pending_tasks(monkeypatch):
         return [] if calls["n"] == 1 else ["Task 2"]
 
     monkeypatch.setattr(wf, "_writing_pending_tasks", pending_check)
+    monkeypatch.setattr(wf, "_clear_raw_exam_attempt_bands", lambda _sitting: False)
 
     bumped = {"done": False}
 

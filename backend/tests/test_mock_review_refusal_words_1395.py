@@ -70,10 +70,11 @@ class _Q:
         return True
 
     def execute(self):
-        rows = self.db.tables.setdefault(self.table, [])
         if self.op == "select":
+            rows = self.db.tables.get(self.table, [])
             out = [deepcopy(r) for r in rows if self._matches(r)]
             return SimpleNamespace(data=out[: self.limit_n] if self.limit_n else out)
+        rows = self.db.tables.setdefault(self.table, [])
         if self.op == "update":
             changed = []
             for r in rows:
