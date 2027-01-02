@@ -644,6 +644,8 @@ describe('AdminLearnerProfile', () => {
       const tab = await screen.findByLabelText('Ghi chú chăm sóc');
       const editLi = (await within(tab).findByText('Học viên cần nhắc lịch nộp')).closest('li')!;
       fireEvent.click(within(editLi).getByRole('button', { name: 'Sửa' }));
+      // An unchanged note is not sent (1260), so the refusal needs a real edit.
+      fireEvent.change(within(editLi).getByDisplayValue('Học viên cần nhắc lịch nộp'), { target: { value: 'Đã nhắc lịch nộp' } });
       fireEvent.click(within(editLi).getByRole('button', { name: 'Lưu thay đổi' }));
       const alert = await within(tab).findByRole('alert');
       expect(alert.textContent).toBe(lockedMsg);

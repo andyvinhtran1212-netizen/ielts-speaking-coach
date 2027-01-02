@@ -42,6 +42,14 @@ SETTINGS_KEY = "learner_starters"
 SKILLS = ("speaking", "writing", "listening", "reading")
 ID_FIELD = {"speaking": "topic_id", "writing": "prompt_id", "listening": "test_uuid", "reading": "test_uuid"}
 LABELS = {"speaking": "Speaking", "writing": "Writing", "listening": "Listening", "reading": "Reading"}
+# Shared single source of truth for paper type labels (imported by student_skill_hub;
+# learner_starters never imports back from student_skill_hub).
+TEST_TYPE_LABELS = {"full": "Full test", "mini": "Mini test"}
+_STARTER_KIND_LABELS = {
+    **TEST_TYPE_LABELS,
+    "drill": "Bài luyện",
+    "practice": "Bài luyện",
+}
 _TTL_SECONDS = 60.0
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
@@ -54,11 +62,27 @@ CANDIDATE_LIMIT = 200
 _CANDIDATE_PAGE_SIZE = 500
 _CANDIDATE_MAX_PAGES = 50
 _CANDIDATE_COLUMNS = {
-    "listening": ("id, title, test_id, status, exam_only, is_public, public_practice_enabled, "
+    "listening": ("id, title, test_id, test_type, status, exam_only, is_public, public_practice_enabled, "
                   "full_audio_storage_path, assembled_audio_storage_path, metadata, created_at"),
-    "reading": "id, title, test_id, status, exam_only, is_public, public_practice_enabled, metadata, created_at",
+    "reading": "id, title, test_id, test_type, status, exam_only, is_public, public_practice_enabled, metadata, created_at",
     "speaking": "id, title, part, is_active, created_at",
 }
+
+
+def paper_kind_label(skill: str, row: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Human label for a starter paper's type; None when missing or unrecognized."""
+    if not isinstance(row, dict):
+        return None
+    if skill == "speaking":
+        part = row.get("part")
+        return f"Part {part}" if part in (1, 2, 3) else None
+    if skill in ("listening", "reading"):
+        raw = row.get("test_type")
+        test_type = raw.strip().lower() if isinstance(raw, str) else ""
+        if not test_type:
+            return None
+        return _STARTER_KIND_LABELS.get(test_type)
+    return None
 
 UNAVAILABLE = ("starter_paper_unavailable", "Đề này hiện không mở cho tự luyện công khai, nên không đặt làm đề khởi đầu được.")
 UNSUPPORTED = ("starter_unsupported", "Writing chưa có ngân hàng đề tự luyện, nên chưa đặt đề khởi đầu được.")
@@ -192,17 +216,20 @@ def open_paper(db, skill: str, entry: Optional[Dict[str, str]]) -> Optional[Dict
     paper = open_papers(db, {skill: {ident}})[skill].get(ident)
     if paper is None or skill == "speaking":
         return paper
-    # Read title + Cambridge provenance fields from the same catalog view plus
-    # child passages/sections matching cambridge_access_gate.is_cambridge_paper.
-    rows = (db.table(_CATALOG[skill]).select("id, title, test_id, metadata").eq("id", ident)
+    # Read title + test_type + Cambridge provenance fields from the same catalog view
+    # plus child passages/sections matching cambridge_access_gate.is_cambridge_paper.
+    rows = (db.table(_CATALOG[skill]).select("id, title, test_id, test_type, metadata").eq("id", ident)
             .limit(1).execute().data) or []
     meta_row = rows[0] if rows else {}
     children = _fetch_child_rows(db, skill, [ident]).get(ident, [])
     if _paper_is_cambridge(skill, {**paper, **meta_row}, children):
         return None
-    if "title" in paper:
-        return paper
-    return {**paper, "title": meta_row.get("title")}
+    result = dict(paper)
+    if "title" not in result:
+        result["title"] = meta_row.get("title")
+    if "test_type" not in result and "test_type" in meta_row:
+        result["test_type"] = meta_row.get("test_type")
+    return result
 
 
 def list_candidates(db, skill: str, q: Optional[str] = None) -> Dict[str, Any]:
@@ -281,7 +308,10 @@ def list_candidates(db, skill: str, q: Optional[str] = None) -> Dict[str, Any]:
         matched = matched[:CANDIDATE_LIMIT]
 
     return {
-        "items": [{"id": m["id"], "title": m["title"]} for m in matched],
+        "items": [
+            {"id": m["id"], "title": m["title"], "kind": paper_kind_label(skill, m["row"])}
+            for m in matched
+        ],
         "truncated": truncated,
     }
 
@@ -348,11 +378,12 @@ def items(db, values: Dict[str, Optional[Dict[str, str]]]) -> list[Dict[str, Any
                 paper = open_paper(db, skill, entry)
             except Exception:
                 logger.warning("learner_starters: paper read failed for %s", skill)
-                out.append({"skill": skill, "value": entry, "title": None, "available": None})
+                out.append({"skill": skill, "value": entry, "title": None, "kind": None, "available": None})
                 continue
         out.append({
             "skill": skill, "value": entry,
             "title": (paper or {}).get("title") if paper else None,
+            "kind": paper_kind_label(skill, paper) if paper else None,
             "available": None if entry is None else paper is not None,
         })
     return out
@@ -372,12 +403,16 @@ def starter_for(db, skill: str, values: Dict[str, Optional[Dict[str, str]]]) -> 
     if paper is None:
         return None
     if skill == "listening":
+        kind = paper_kind_label(skill, paper)
+        meta = f"Listening · {kind}" if kind else "Listening"
         href = "/core-player/launch?" + urlencode({"surface": "listening_test", "id": str(paper["id"])})
-        return {"title": paper.get("title") or "Đề Listening khởi đầu", "meta": "Listening · đề đầy đủ",
+        return {"title": paper.get("title") or "Đề Listening khởi đầu", "meta": meta,
                 "uses_credit": False, "href": href}
     if skill == "reading":
+        kind = paper_kind_label(skill, paper)
+        meta = f"Reading · {kind}" if kind else "Reading"
         href = "/core-player/launch?" + urlencode({"surface": "reading_exam", "test_id": str(paper["test_id"])})
-        return {"title": paper.get("title") or "Đề Reading khởi đầu", "meta": "Reading · đề đầy đủ",
+        return {"title": paper.get("title") or "Đề Reading khởi đầu", "meta": meta,
                 "uses_credit": False, "href": href}
     part = paper.get("part") if paper.get("part") in (1, 2, 3) else 1
     title = (paper.get("title") or "").strip()

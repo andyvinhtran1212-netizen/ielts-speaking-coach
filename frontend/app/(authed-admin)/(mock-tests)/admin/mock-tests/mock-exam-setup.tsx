@@ -9,7 +9,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AdminV2Dialog, AdminV2Header, AdminV2Page, Button, Notice, PageState, TextField, adminV2MessageOf as messageOf,
 } from '@/components/admin/v2';
-import { pickerRowDetail } from '@/lib/admin-mock-exams-model.mjs';
+import { EXAM_MINUTES_ERROR, parseExamMinutes, pickerRowDetail, SHORT_PAPER_MINUTES_NOTE } from '@/lib/admin-mock-exams-model.mjs';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { getBrowserJsonAt, patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import {
   MODE_LABELS,
@@ -76,7 +77,7 @@ function hhmm(date: Date) {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-function PaperPicker({ kind, label, value, onChange }: { kind: PickerKind; label: string; value: string; onChange: (value: string, row: PickerRow | null) => void }) {
+function PaperPicker({ kind, label, value, onChange, onResolved }: { kind: PickerKind; label: string; value: string; onChange: (value: string, row: PickerRow | null) => void; onResolved?: (row: PickerRow | null) => void }) {
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<PickerRow[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +89,8 @@ function PaperPicker({ kind, label, value, onChange }: { kind: PickerKind; label
         const page = await window.api.get<{ items?: PickerRow[] }>(`/admin/mock-exams/picker?${params}`);
         if (dead) return;
         if (!page || !Array.isArray(page.items)) throw new Error('Kho đề trả về dữ liệu sai định dạng.');
-        setRows(page.items.filter((row) => row && typeof row.id === 'string'));
+        const loaded = page.items.filter((row) => row && typeof row.id === 'string');
+        setRows(loaded);
         setError(null);
       } catch (caught) {
         if (!dead) setError(messageOf(caught));
@@ -96,6 +98,11 @@ function PaperPicker({ kind, label, value, onChange }: { kind: PickerKind; label
     }, query ? 250 : 0);
     return () => { dead = true; window.clearTimeout(timer); };
   }, [kind, query]);
+  useEffect(() => {
+    if (!onResolved) return;
+    const hit = value ? rows.find((row) => row.id === value) || null : null;
+    if (!value || hit) onResolved(hit);
+  }, [onResolved, rows, value]);
   const known = rows.some((row) => row.id === value);
   return (
     <div className={cx(styles.row, styles.picker)}>
@@ -132,11 +139,13 @@ async function loadSpeakingTopics(part: 1 | 2 | 3): Promise<SpeakingTopicRow[]> 
 function SpeakingPaperPicker({
   form,
   saved,
+  hasSaved,
   lockReason,
   onChange,
 }: {
   form: Form;
   saved: OrgExam['speakingPaper'];
+  hasSaved: boolean;
   lockReason: 'has-sittings' | 'not-draft' | null;
   onChange: (patch: Partial<Pick<Form, 'speakingPart1Ids' | 'speakingPart2Id' | 'speakingPart3Id'>>) => void;
 }) {
@@ -239,6 +248,11 @@ function SpeakingPaperPicker({
             ? ' Kỳ thi không còn là bản nháp nên không đổi được đề Speaking ở đây.'
             : ''}
       </p>
+      {hasSaved && !lockReason && (
+        <p className={styles.help}>
+          Đề giữ câu hỏi của lần đổi chủ đề gần nhất. Sửa câu trong kho thì đề này chưa đổi. Khi bạn đổi bất kỳ chủ đề nào rồi lưu, cả ba phần sẽ lấy câu mới nhất. Muốn giữ chủ đề cũ, chọn chủ đề khác và lưu, rồi chọn lại và lưu lần nữa.
+        </p>
+      )}
       {error && <span className={styles.help} role="alert">Không tải được kho chủ đề Speaking: {error}</span>}
       {[0, 1, 2].map((idx) => {
         const otherSelected = new Set(p1Ids.filter((id, i) => i !== idx && Boolean(id)));
@@ -299,6 +313,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   const [audience, setAudience] = useState<Audience | null>(null);
   // Audio length of a Listening paper picked but not saved yet (FR-143 N).
   const [pickedAudio, setPickedAudio] = useState<{ id: string; seconds: number } | null>(null);
+  const [pickedReading, setPickedReading] = useState<PickerRow | null>(null);
   const [step, setStep] = useState<StepId>(() => (typeof window === 'undefined' ? 'papers' : setupStep(new URL(window.location.href).searchParams.get('step')) as StepId));
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'missing' | 'not-draft' | 'error'>(initialId ? 'loading' : 'ready');
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -368,12 +383,18 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
     window.history.replaceState(window.history.state, '', stepHref(targetId, next));
   };
 
+  const listeningSeconds = form.listeningTestId && form.listeningTestId === exam?.listeningTestId
+    ? exam.listeningSeconds
+    : pickedAudio && pickedAudio.id === form.listeningTestId ? pickedAudio.seconds + LISTENING_BUFFER_SECONDS : null;
+
   /** Return the stored exam ID, including when nothing needs to be written. */
   const saveExam = async (nextStep: StepId): Promise<string | null> => {
     setActionError(null);
     const at = hhmm(new Date());
+    const yearError = checkDueDateYear(form.startsAt) || checkDueDateYear(form.openFrom) || checkDueDateYear(form.openUntil);
+    if (yearError) { setSaveError({ at, message: yearError }); return null; }
     if (!examId.current) {
-      const built = buildCreateBody(form, newExamCode(), nextStep);
+      const built = buildCreateBody(form, newExamCode(), nextStep, listeningSeconds);
       if (!built.ok) { setSaveError({ at, message: built.error }); return null; }
       try {
         let created: ApiPostJson<typeof EXAMS_PATH>;
@@ -397,7 +418,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
       }
     }
     if (!exam) return null;
-    const built = buildPatchBody(form, exam, nextStep);
+    const built = buildPatchBody(form, exam, nextStep, listeningSeconds);
     if (!built.ok) { setSaveError({ at, message: built.error }); return null; }
     const windowChanged = form.mode === 'self_paced' && ('open_from' in built.value || 'open_until' in built.value);
     if (!Object.keys(built.value).length) { setSaveError(null); return exam.id; }
@@ -502,8 +523,15 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
 
   const missing = useMemo(() => serverMissing || scheduleMissing(exam, audience), [audience, exam, serverMissing]);
   const summary = useMemo(() => audienceSummary(audience?.items || []), [audience]);
-  const dirty = !exam || (() => { const built = buildPatchBody(form, exam, null); return !built.ok || Object.keys(built.value).length > 0; })();
+  const dirty = !exam || (() => { const built = buildPatchBody(form, exam, null, listeningSeconds); return !built.ok || Object.keys(built.value).length > 0; })();
   const visibleSavedAt = saveError ? null : savedAt;
+  const readingMinutesParsed = parseExamMinutes(form.readingMinutes);
+  const writingMinutesParsed = parseExamMinutes(form.writingMinutes);
+  const readingMinutesInvalid = form.skills.includes('reading') && readingMinutesParsed === null;
+  const writingMinutesInvalid = form.skills.includes('writing') && writingMinutesParsed === null;
+  const showShortReadingNote = form.skills.includes('reading') && pickedReading?.id === form.readingTestId && pickedReading?.test_type === 'mini' && readingMinutesParsed === 60;
+  const showShortWritingNote = form.skills.includes('writing') && Boolean(form.writingTask1PromptId) !== Boolean(form.writingTask2PromptId) && writingMinutesParsed === 60;
+  const onReadingResolved = useCallback((row: PickerRow | null) => setPickedReading(row), []);
 
   if (loadState === 'loading') return <AdminV2Page className={styles.v2}><PageState kind="loading" title="Đang mở kỳ thi…" /></AdminV2Page>;
   if (loadState === 'error') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="error" title="Chưa mở được kỳ thi" body={loadError} action={<Button variant="secondary" onClick={() => examId.current && void reload(examId.current, true)}>Thử lại</Button>} /></AdminV2Page>;
@@ -511,11 +539,6 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
   if (loadState === 'not-draft') return <AdminV2Page className={styles.v2}><PageState headingLevel={1} kind="locked" label="Không còn ở Nháp" title="Kỳ thi đã lên lịch" body="Trang này chỉ soạn kỳ thi ở Nháp. Kỳ thi đã lên lịch được theo dõi ở trang kỳ thi." action={<Button href={`/admin/mock-tests/${encodeURIComponent(exam?.id || '')}`}>Mở kỳ thi</Button>} /></AdminV2Page>;
 
   const skillsOn = form.skills;
-  // The Listening seat clock: the saved paper's from the server, a newly picked
-  // one's audio + 2 minutes, else the server's default (30 + 2).
-  const listeningSeconds = form.listeningTestId && form.listeningTestId === exam?.listeningTestId
-    ? exam.listeningSeconds
-    : pickedAudio && pickedAudio.id === form.listeningTestId ? pickedAudio.seconds + LISTENING_BUFFER_SECONDS : null;
   const line = modeLine(form, exam, listeningSeconds);
   const examSkills = exam?.skills || skillsOn;
 
@@ -567,13 +590,32 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           </div>
           {!skillsOn.length && <Notice kind="warning">Chưa chọn kỹ năng nào. Chọn ít nhất một kỹ năng để chọn đề.</Notice>}
           {skillsOn.includes('listening') && <PaperPicker kind="listening" label="Listening" value={form.listeningTestId} onChange={(value, row) => { setForm({ ...form, listeningTestId: value }); setPickedAudio(row?.full_audio_duration_seconds ? { id: value, seconds: row.full_audio_duration_seconds } : null); }} />}
-          {skillsOn.includes('reading') && <PaperPicker kind="reading" label="Reading" value={form.readingTestId} onChange={(value) => setForm({ ...form, readingTestId: value })} />}
+          {skillsOn.includes('reading') && (
+            <>
+              <PaperPicker kind="reading" label="Reading" value={form.readingTestId} onChange={(value, row) => { setForm({ ...form, readingTestId: value }); setPickedReading(row); }} onResolved={onReadingResolved} />
+              <label className={styles.field}>
+                <span>Thời gian Đọc (phút)</span>
+                <input type="number" inputMode="numeric" value={form.readingMinutes} aria-invalid={readingMinutesInvalid} onChange={(event) => setForm({ ...form, readingMinutes: event.target.value })} />
+                {readingMinutesInvalid && <span className={styles.help} role="alert">{EXAM_MINUTES_ERROR}</span>}
+                {!readingMinutesInvalid && showShortReadingNote && <span className={styles.help} role="status">{SHORT_PAPER_MINUTES_NOTE}</span>}
+              </label>
+            </>
+          )}
           {skillsOn.includes('writing') && <PaperPicker kind="writing" label="Writing 1" value={form.writingTask1PromptId} onChange={(value) => setForm({ ...form, writingTask1PromptId: value })} />}
           {skillsOn.includes('writing') && <PaperPicker kind="writing" label="Writing 2" value={form.writingTask2PromptId} onChange={(value) => setForm({ ...form, writingTask2PromptId: value })} />}
+          {skillsOn.includes('writing') && (
+            <label className={styles.field}>
+              <span>Thời gian Viết (phút)</span>
+              <input type="number" inputMode="numeric" value={form.writingMinutes} aria-invalid={writingMinutesInvalid} onChange={(event) => setForm({ ...form, writingMinutes: event.target.value })} />
+              {writingMinutesInvalid && <span className={styles.help} role="alert">{EXAM_MINUTES_ERROR}</span>}
+              {!writingMinutesInvalid && showShortWritingNote && <span className={styles.help} role="status">{SHORT_PAPER_MINUTES_NOTE}</span>}
+            </label>
+          )}
           {skillsOn.includes('speaking') && (
             <SpeakingPaperPicker
               form={form}
               saved={exam?.speakingPaper}
+              hasSaved={Boolean(exam?.hasSpeakingPaper)}
               lockReason={exam?.hasSittings ? 'has-sittings' : exam && exam.status !== 'draft' ? 'not-draft' : null}
               onChange={(patch) => setForm({ ...form, ...patch })}
             />
@@ -676,7 +718,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           <h2 id="mts-review">Xem lại</h2>
           <dl className={styles.summary}>
             <div><dt>Kỳ thi</dt><dd>{form.title.trim() || 'Chưa có tên'}</dd><Button size="sm" variant="text" disabled={saving} onClick={() => void changeStep('papers')}>Sửa</Button></div>
-            <div><dt>Kỹ năng và đề</dt><dd>{skillsOn.map((s) => SKILL_NAMES[s]).join(', ') || 'Chưa chọn'}</dd><Button size="sm" variant="text" disabled={saving} onClick={() => void changeStep('papers')}>Sửa</Button></div>
+            <div><dt>Kỹ năng và đề</dt><dd>{skillsOn.map((s) => SKILL_NAMES[s]).join(', ') || 'Chưa chọn'}{(skillsOn.includes('reading') || skillsOn.includes('writing')) ? ` · ${[skillsOn.includes('reading') && `Reading ${readingMinutesParsed ?? form.readingMinutes} phút`, skillsOn.includes('writing') && `Writing ${writingMinutesParsed ?? form.writingMinutes} phút`].filter(Boolean).join(', ')}` : ''}</dd><Button size="sm" variant="text" disabled={saving} onClick={() => void changeStep('papers')}>Sửa</Button></div>
             <div><dt>Người thi</dt><dd>{audienceError ? 'Chưa đọc được danh sách' : audience ? `${summary.selected} người${summary.unselected ? ` · ${summary.unselected} người không chọn` : ''}` : 'Chưa có'}</dd><Button size="sm" variant="text" disabled={saving} onClick={() => void changeStep('audience')}>Sửa</Button></div>
             <div><dt>Cách thi</dt><dd>{MODE_LABELS[form.mode as keyof typeof MODE_LABELS]} · {form.mode === 'live' ? (vnDateTime(vnLocalToIso(form.startsAt)) || 'chưa có ngày giờ') : `${vnDateTime(vnLocalToIso(form.openFrom)) || 'chưa có giờ mở'} – ${vnDateTime(vnLocalToIso(form.openUntil)) || 'chưa có giờ đóng'}`}</dd><Button size="sm" variant="text" disabled={saving} onClick={() => void changeStep('mode')}>Sửa</Button></div>
             <div><dt>Trả kết quả</dt><dd>Giáo viên công bố</dd><span /></div>

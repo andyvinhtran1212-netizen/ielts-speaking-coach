@@ -388,6 +388,11 @@ class Settings(BaseSettings):
     # ffprobe when metadata is unavailable. Keep whisper-1 until A/B verification.
     WHISPER_STT_MODEL: str = "whisper-1"
 
+    # Optional single-shot fallback STT model (AUDIODEPR-0051 T006 / Mục 998).
+    # Empty by default (preserves existing single-model SDK retry behavior).
+    # When set, both primary and fallback use max_retries=0 within a 120 s total budget.
+    STT_FALLBACK_MODEL: str = ""
+
     # audit #8 — request Whisper WORD-level timestamps and feed measured pause/
     # articulation-rate into the FC prompt (services.fluency_signals) instead of
     # the coarse total-words/total-duration heuristic. Default OFF: turning it on
@@ -655,7 +660,7 @@ class Settings(BaseSettings):
     # Answer-bearing lesson content kept out of the public repo
     # (services/private_content.py). The sync thread copies it from the private
     # Storage bucket to local disk. AVER_CONTENT_DIR is for local work only: the
-    # backend/content folder of a private content repo checkout.
+    # root of a private content repo checkout, as in the import scripts.
     PRIVATE_CONTENT_SYNC_ENABLED: bool = True
     AVER_CONTENT_DIR: str = ""
     WRITING_STUCK_JOB_TIMEOUT_SECONDS: int = 360        # standard tier

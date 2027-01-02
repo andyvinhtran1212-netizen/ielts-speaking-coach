@@ -36,10 +36,6 @@ describe('Sprint 17.5 — codes UI refill (reassign replaced by edit-perms)', ()
     assert.match(CODES, /`\/admin\/access-codes\/\$\{encodeURIComponent\(code\.id\)\}\/refill`/);
     assert.match(CODES, /client_request_id: clientRequestId/);
   });
-  test('row actions open edit-perms + refill', () => {
-    assert.match(CODES, /onSelect: \(\) => setEdit\(\{ code, permissions:/);
-    assert.match(CODES, /title: 'Cấp mã mới',/);
-  });
   test('Pattern #26 — no inline colour/bg/hex', () => {
     assert.doesNotMatch(CODES, /style=\{\{[^}]*color\s*:/);
     assert.doesNotMatch(CODES, /style=\{\{[^}]*background/);

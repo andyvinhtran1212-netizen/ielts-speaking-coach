@@ -66,6 +66,7 @@ from services.class_assignment_service import (
     SubsetNeedsStudentsError,
     backfill_assignment_items,
     change_assignment_due_at,
+    InvalidDueYearError,
     compose_due_at,
     count_missing_assignment_students,
     count_opened_unsubmitted,
@@ -84,6 +85,7 @@ from services.class_assignment_service import (
     reconcile_test_attempts,
 )
 from services.class_membership_service import (
+    active_memberships_for_student,
     left_before_due,
     left_memberships_for_cohort,
     student_is_active_in_cohort,
@@ -2262,7 +2264,7 @@ def _return_student_work_sync(
     student_id: str,
     actor: dict[str, Any],
 ) -> dict[str, Any]:
-    _require_cohort(cohort_id)
+    cohort = _require_cohort(cohort_id)
 
     rows = (supabase_admin.table("class_assignments")
             .select("id, cohort_id, title, skill, content_id, content_config, "
@@ -2274,10 +2276,52 @@ def _return_student_work_sync(
         raise HTTPException(404, "Không tìm thấy bài giao của lớp này")
     asg = rows[0]
 
+    # Bước 4: lớp đã lưu trữ → 409 cohort_archived (không đọc thêm lần nào).
+    # Lớp tắt kiểu cũ (archived_at IS NULL) vẫn trả bài được như hôm nay.
+    _require_active_cohort(cohort)
+
     if not is_accepting_submissions(asg):
         raise HTTPException(
             409, "Bài giao đã quá hạn nhận bài. Dời hạn nộp trước, rồi mới trả "
                  "bài được — trả bây giờ thì em ấy viết xong vẫn không nộp được.")
+
+    # Bước 6 (Mục 1285 · D-1685): không mở lại bài cho học viên đã rời lớp.
+    # Dùng active_memberships_for_student (không dùng student_is_active_in_cohort
+    # vì hàm đó nuốt lỗi đọc thành "đã rời lớp"). Lỗi đọc trả 500, không ghi gì.
+    try:
+        memberships = active_memberships_for_student(supabase_admin, student_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[class] return membership read failed: %s", exc, exc_info=True)
+        raise HTTPException(500, "Không kiểm tra được thành viên lớp. Vui lòng thử lại.") from None
+    active_ids = {
+        str(m["cohort_id"])
+        for m in memberships
+        if isinstance(m, dict) and m.get("cohort_id")
+    }
+    if str(cohort_id) in active_ids:
+        still_member = True
+    elif not active_ids:
+        try:
+            st_rows = (
+                supabase_admin.table("students").select("cohort_id")
+                .eq("id", student_id).limit(1).execute().data
+            ) or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[class] return student cohort read failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Không kiểm tra được thành viên lớp. Vui lòng thử lại.") from None
+        legacy_cid = (
+            st_rows[0].get("cohort_id")
+            if st_rows and isinstance(st_rows[0], dict)
+            else None
+        )
+        still_member = bool(legacy_cid and str(legacy_cid) == str(cohort_id))
+    else:
+        still_member = False
+    if not still_member:
+        raise HTTPException(
+            409,
+            "Học viên đã rời lớp này nên không mở lại bài được. Thêm em vào lại lớp rồi trả bài.",
+        )
 
     items = (supabase_admin.table("class_assignment_items")
              .select("id, artifact_kind, artifact_id, submitted_at")
@@ -2386,21 +2430,39 @@ def _longest_missing_run(cells: list[dict]) -> int:
 
 
 def _listening_item_score_fields(items):
-    """Read grading flags without changing the frozen class submission ledger."""
+    """Read grading flags without changing the frozen class submission ledger.
+
+    Also reads raw/max scores for Reading attempts (mục 1293 · D-1700), without
+    emitting Listening-only ``score_mode`` / ``self_check_count`` keys.
+    """
     from services.listening_test_grader import score_fields
-    linked = {str(it["artifact_id"]): it["id"] for it in items
-              if it.get("artifact_kind") == "listening_attempt" and it.get("artifact_id")}
+    linked_listening = {str(it["artifact_id"]): it["id"] for it in items
+                        if it.get("artifact_kind") == "listening_attempt" and it.get("artifact_id")}
+    linked_reading = {str(it["artifact_id"]): it["id"] for it in items
+                      if it.get("artifact_kind") == "reading_attempt" and it.get("artifact_id")}
     out = {}
-    ids = list(linked)
+    ids = list(linked_listening)
     for start in range(0, len(ids), _ID_CHUNK):
         for attempt in _paged(supabase_admin, "listening_test_attempts", "id,score,grading_details",
                               lambda q, chunk=ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
             fields = score_fields(attempt.get("score"), attempt.get("grading_details") or [])
-            out[linked[str(attempt["id"])]] = {
+            out[linked_listening[str(attempt["id"])]] = {
                 "raw_score": fields["score"],
                 "max_score": fields["max_score"],
                 "score_mode": fields["score_mode"],
                 "self_check_count": fields["self_check_count"],
+            }
+    reading_ids = list(linked_reading)
+    for start in range(0, len(reading_ids), _ID_CHUNK):
+        for attempt in _paged(supabase_admin, "reading_test_attempts", "id,score,grading_details",
+                              lambda q, chunk=reading_ids[start:start + _ID_CHUNK]: q.in_("id", chunk)):
+            score = attempt.get("score")
+            details = attempt.get("grading_details")
+            if score is None or not isinstance(details, list) or not details:
+                continue
+            out[linked_reading[str(attempt["id"])]] = {
+                "raw_score": score,
+                "max_score": len(details),
             }
     return out
 
@@ -3070,12 +3132,27 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
     assigned_dictation = (body.kind == "daily" and body.skill == "listening"
                           and body.delivery_mode == "assigned_practice" and not body.listening_skill_drill)
     if body.dictation_mode != "none" and not assigned_dictation:
-        raise HTTPException(422, "Chế độ chép chính tả chỉ dùng cho đề Listening giao luyện tập có kiểm soát.")
+        raise HTTPException(422, "Chép chính tả chỉ dùng cho đề Listening giao theo cách “Chỉ học viên được giao”.")
     if body.dictation_required and not body.listening_skill_drill:
         raise HTTPException(422, "Chỉ bài luyện kỹ năng Listening hỗ trợ chép chính tả bắt buộc.")
     if body.listening_skill_drill and (body.kind != "daily" or body.skill != "listening"
                                      or body.delivery_mode != "standard"):
         raise HTTPException(422, "Bài luyện kỹ năng phải dùng chế độ thư viện chung.")
+
+    if body.kind != "lesson":
+        try:
+            pre_due_time = parse_due_time(body.due_time)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            compose_due_at(body.due_date, pre_due_time)
+        except InvalidDueYearError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except ValueError:
+            raise HTTPException(
+                422,
+                f"Ngày hạn không hợp lệ: {clip_user_value(body.due_date)!r} (cần dạng YYYY-MM-DD)",
+            )
 
     content_id = None
     due_date = body.due_date
@@ -3163,7 +3240,7 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
             # the class as owing a paper none of them can reach.
             raise HTTPException(
                 400,
-                "Đề này ở kho kỳ thi. Hãy chọn chế độ giao luyện tập có kiểm soát.",
+                "Đề này ở kho kỳ thi. Ở mục “Ai được mở đề?”, chọn “Chỉ học viên được giao”.",
             )
         from services import mock_correction_service
         try:
@@ -3599,6 +3676,8 @@ def _update_assignment_due_sync(
         raise HTTPException(422, str(exc))
     try:
         new_due_at = compose_due_at(body.due_date, due_time)
+    except InvalidDueYearError as exc:
+        raise HTTPException(422, str(exc))
     except ValueError:
         raise HTTPException(422, f"Ngày hạn không hợp lệ: {clip_user_value(body.due_date)!r} "
                                  "(cần dạng YYYY-MM-DD)")

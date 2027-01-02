@@ -448,6 +448,18 @@ describe('AdminCourseEdit', () => {
     expect(api.patch).not.toHaveBeenCalled();
   });
 
+  it('shows server 409 feature_in_use message verbatim when unused activation codes block removal (1283)', async () => {
+    server[0] = { ...server[0], open_orders: 0, active_learners: 0 };
+    const msg = 'Khoá đang có 0 học viên, 0 đơn đang mở và 3 mã kích hoạt chưa dùng: chưa bỏ được kỹ năng, vì người đã mua, đã đặt hoặc đang cầm mã sẽ mất kỹ năng đó. Thêm kỹ năng thì được.';
+    api.patch.mockRejectedValueOnce(Object.assign(new Error(msg), { status: 409, code: 'feature_in_use' }));
+    await openEdit();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Writing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+    expect(await within(dialog).findByText(msg)).toBeTruthy();
+  });
+
   it('an untouched form does not call the server', async () => {
     await openEdit();
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));

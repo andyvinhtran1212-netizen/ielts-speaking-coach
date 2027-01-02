@@ -47,6 +47,8 @@ def reading_snapshot_bundle(snapshot, *, sign_images):
         question["passage_order"] = orders.get(row.get("passage_id"))
         questions.append(question)
     sign_images(questions)
+    from services.mock_review_context import widen_matching_info_paragraph_labels_for_delivery
+    widen_matching_info_paragraph_labels_for_delivery(passages, questions)
     return {**test, "passages": passages, "questions": questions,
             "paper_revision": snapshot["paper_revision"], "policy_revision": snapshot.get("policy_revision")}
 

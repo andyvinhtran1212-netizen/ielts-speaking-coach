@@ -346,11 +346,19 @@ def _coerce_to_text(v, cap: int) -> Optional[str]:
     return s[:cap]
 
 
+MAX_KEY_FEATURES = 24  # a map lists one change per line
+MAX_NOTABLE_DATA = 40
+MAX_FEATURE_CHARS = 500
+MAX_DATA_LABEL_CHARS = 200
+MAX_DATA_VALUE_CHARS = 80
+MAX_DATA_UNIT_CHARS = 40
+
+
 class PromptImageDataPoint(BaseModel):
     """One salient figure from a Task 1 chart, for accuracy checking."""
-    label: str = Field(..., max_length=200)
-    value: str = Field(..., max_length=80)
-    unit:  Optional[str] = Field(None, max_length=40)
+    label: str = Field(..., max_length=MAX_DATA_LABEL_CHARS)
+    value: str = Field(..., max_length=MAX_DATA_VALUE_CHARS)
+    unit:  Optional[str] = Field(None, max_length=MAX_DATA_UNIT_CHARS)
 
     @field_validator("label", "value", "unit", mode="before")
     @classmethod
@@ -376,8 +384,8 @@ class PromptImageAnalysis(BaseModel):
         'line', 'bar', 'pie', 'table', 'map', 'process', 'mixed'
     ] = 'mixed'
     overview: str = Field(..., max_length=2000)
-    key_features: List[str] = Field(default_factory=list, max_length=12)
-    notable_data: List[PromptImageDataPoint] = Field(default_factory=list, max_length=40)
+    key_features: List[str] = Field(default_factory=list, max_length=MAX_KEY_FEATURES)
+    notable_data: List[PromptImageDataPoint] = Field(default_factory=list, max_length=MAX_NOTABLE_DATA)
     axes_or_categories: Optional[str] = Field(None, max_length=1500)
     grading_note: Optional[str] = Field(None, max_length=1000)
 
@@ -406,8 +414,45 @@ class PromptImageAnalysis(BaseModel):
     def _feature_texts(cls, v):
         if not isinstance(v, (list, tuple)):
             return v
-        out = [_coerce_to_text(item, 500) for item in v]
+        out = [_coerce_to_text(item, MAX_FEATURE_CHARS) for item in v]
         return [s for s in out if s]
+
+
+class ExtractedPromptImageAnalysis(PromptImageAnalysis):
+    """What the vision model returned, trimmed to the answer-key limits.
+
+    One change too many on a map, one blank cell, or a 41-char unit used to
+    reject the whole extraction after every paid retry. The admin still reviews
+    the result (with explicit warnings stored in prompt_image_analysis_error),
+    and an admin edit over a limit is still refused with 422."""
+
+    @field_validator("key_features", mode="before")
+    @classmethod
+    def _trim_features(cls, v):
+        if not isinstance(v, list):
+            return v
+        return [
+            t.strip()
+            for t in (_coerce_to_text(i, MAX_FEATURE_CHARS) for i in v)
+            if t and t.strip()
+        ][:MAX_KEY_FEATURES]
+
+    @field_validator("notable_data", mode="before")
+    @classmethod
+    def _trim_data(cls, v):
+        if not isinstance(v, list):
+            return v
+        rows = []
+        for row in v:
+            if not isinstance(row, dict):
+                continue
+            label = (_coerce_to_text(row.get("label"), MAX_DATA_LABEL_CHARS) or "").strip()
+            value = (_coerce_to_text(row.get("value"), MAX_DATA_VALUE_CHARS) or "").strip()
+            if not label or not value:
+                continue
+            unit = (_coerce_to_text(row.get("unit"), MAX_DATA_UNIT_CHARS) or "").strip() or None
+            rows.append({"label": label, "value": value, "unit": unit})
+        return rows[:MAX_NOTABLE_DATA]
 
 
 class GraderConfig(BaseModel):

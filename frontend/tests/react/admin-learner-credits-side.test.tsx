@@ -201,4 +201,41 @@ describe('AdminLearnerProfile right column credits side (mục 136)', () => {
     expect(screen.getByText('3 lượt')).toBeTruthy();
     expect(screen.queryByText(/Khoá A|99 lượt/)).toBeNull();
   });
+
+  it('renders not-yet-started course label and usable date while keeping server total 0 (1007 · D-1291)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-02-04T16:59:59Z'));
+    try {
+      api.getWith.mockImplementation((path: string) => {
+        if (path === `/admin/learners/${U1}`) {
+          return Promise.resolve({ ref: U1, canonical_ref: U1, summary: baseSummary(), sources_failed: [], account: { user_id: UID1, role: 'student', is_active: true } });
+        }
+        if (path === `/admin/learners/${U1}/overview`) return Promise.resolve(overview());
+        if (path === `/admin/users/${UID1}/access`) {
+          return Promise.resolve({
+            items: [{
+              entitlement_id: 'e-fut',
+              kind: 'online',
+              title: 'Kỳ mới',
+              short_title: 'Kỳ mới',
+              state: 'active',
+              starts_at: '2027-02-04T17:00:00Z',
+              expires_at: '2027-05-05T10:00:00Z',
+              credits: { balance: 40, usable_from: '2027-02-04T17:00:00Z', carry_balance: 0, carry_expires_at: null },
+            }],
+            credits: { total: 0, by_kind: { online: 0, class: 0 } },
+          });
+        }
+        if (path.startsWith(`/admin/users/${UID1}/credits`)) {
+          return Promise.resolve({ balance: 0, items: [], next_cursor: null });
+        }
+        return Promise.reject(new Error(`unexpected path: ${path}`));
+      });
+      render(<AdminLearnerProfile learnerRef={U1} />);
+      await screen.findByText('Kỳ mới · Chưa bắt đầu · dùng được từ 05/02/2027 · 05/05/2027');
+      expect(screen.getByText('0 lượt')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

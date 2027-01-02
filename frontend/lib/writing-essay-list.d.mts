@@ -30,6 +30,8 @@ export interface EssayRow {
 }
 
 export const ESSAY_FILTERS: readonly EssayFilter[];
+export const FAILED_SELF_PRACTICE: string;
+export const FAILED_ASSIGNED: string;
 export function essayFilter(search: string | null | undefined): EssayFilter;
 export function withEssayFilter(search: string | null | undefined, filter: EssayFilter): string;
 export function filterEssays(essays: readonly WritingEssay[], filter: EssayFilter): WritingEssay[];

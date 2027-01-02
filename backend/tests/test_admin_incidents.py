@@ -573,7 +573,11 @@ def test_feedback_rows_are_written_200_at_a_time(client, db):
     assert db.updates == [("user_feedback", 200), ("user_feedback", 200), ("user_feedback", 50)]
     db.updates.clear()
     _act(client, "reopen")
-    assert db.updates == [("user_feedback", 200), ("user_feedback", 200), ("user_feedback", 50)]
+    # Mục 1275 (D-1671): reopen runs both before and after transition() in 200-row chunks.
+    assert db.updates == [
+        ("user_feedback", 200), ("user_feedback", 200), ("user_feedback", 50),
+        ("user_feedback", 0), ("user_feedback", 0), ("user_feedback", 0),
+    ]
 
 
 def test_ignoring_an_errors_group_still_dismisses_no_row(client, db):

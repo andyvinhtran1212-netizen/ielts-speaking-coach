@@ -171,7 +171,7 @@ def _wire_common(monkeypatch, db: _FakeDB, *, band: float = 6.5, incomplete: lis
             "band_p": band,
         },
     )
-    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid: list(incomplete or []))
+    monkeypatch.setattr(admin, "_regrade_incomplete_response_ids", lambda _sid, **_k: list(incomplete or []))
 
     async def _regrade_ok(*_args, **_kwargs):
         return {"overall_band": band, "re_transcribed": False}

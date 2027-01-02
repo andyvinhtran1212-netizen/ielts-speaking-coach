@@ -29,6 +29,7 @@ import {
   adjustableCourses,
   balanceCards,
   historyRows,
+  notStartedAdjustNotice,
   userIdFromRef,
   validateAdjust,
 } from '@/lib/admin-credits-model.mjs';
@@ -110,6 +111,7 @@ export function AdminCredits() {
 
   const cards = useMemo(() => balanceCards(access), [access]);
   const courses = useMemo(() => adjustableCourses(access), [access]);
+  const notStartedNotice = useMemo(() => notStartedAdjustNotice(access), [access]);
   const rows = useMemo(() => historyRows(ledger, access), [ledger, access]);
 
   const find = async (event: FormEvent) => {
@@ -244,9 +246,12 @@ export function AdminCredits() {
               <h2 id="cr-balance-title">Số dư theo khoá</h2>
               <span>Còn dùng được: <strong>{ledger.balance.toLocaleString('vi-VN')} lượt</strong></span>
               <button className="adm-btn-primary adm-btn-sm" type="button" disabled={!courses.length}
-                title={courses.length ? undefined : 'Không có khoá nào còn hiệu lực để điều chỉnh.'}
+                title={courses.length ? undefined : (notStartedNotice || 'Không có khoá nào còn hiệu lực để điều chỉnh.')}
                 onClick={() => { setDraft(adjustDraft(courses) as Draft); setConfirm(null); }}>Điều chỉnh lượt</button>
             </div>
+            {!courses.length && notStartedNotice ? (
+              <p className="cr-card__carry" role="status">{notStartedNotice}</p>
+            ) : null}
             {cards.length ? (
               <ul className="cr-cards">
                 {cards.map((card) => (

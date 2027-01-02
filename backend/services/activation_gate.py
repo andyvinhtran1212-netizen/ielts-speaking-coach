@@ -199,6 +199,10 @@ def begin_request_memo() -> object:
     return _memo.set({"token": None, "user": None, "active": set()})
 
 
+def current_memo() -> Optional[dict]:
+    return _memo.get()
+
+
 def reset_request_memo(token: object) -> None:
     _memo.reset(token)
 

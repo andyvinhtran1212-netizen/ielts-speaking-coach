@@ -355,10 +355,15 @@ it('D-325: class source sends the learner to the teacher, whatever the course sa
   expect(calls.includes('/api/public/site-info')).toBe(false);
 });
 
-it('D-325: online source, one course that can renew: "Đăng ký lại khoá" goes where /account sends it', async () => {
+it('D-325: online source, one course that can renew: "Đăng ký lại khoá" opens its enroll page, as on /account (1195)', async () => {
   vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
-  const view = mountEmpty('online', { items: [onlineCourse()] });
+  // Without a slug there is no enroll page to name: the course list.
+  const noSlug = mountEmpty('online', { items: [onlineCourse()] });
   expect((await screen.findByRole('link', { name: 'Đăng ký lại khoá' })).getAttribute('href')).toBe('/courses');
+  noSlug.unmount();
+
+  const view = mountEmpty('online', { items: [onlineCourse({ product_slug: 'writing-65' })] });
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại khoá' })).getAttribute('href')).toBe('/courses/writing-65/enroll');
   expect(screen.queryByRole('link', ACCOUNT_LINK)).toBeNull();
   expect(screen.queryByText(/Liên hệ Aver/)).toBeNull();
   expect(calls.includes('/api/me/courses')).toBe(true);
@@ -408,6 +413,32 @@ it('D-436 HOLD: the one Writing course has just expired with an open order: "Xem
   expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   expect(screen.queryByRole('link', { name: 'Xem đơn' })).toBeNull();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại/ })).toBeNull();
+});
+
+it('1246: nothing running and one expired Writing course: "Đăng ký lại khoá" to its enroll page', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  const ended = { course_code: 'W65', product_slug: 'writing-65', state: 'expired', expires_at: '2020-01-01T00:00:00Z' };
+  const view = mountEmpty('online', { items: [onlineCourse(ended)] });
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại khoá' })).getAttribute('href')).toBe('/courses/writing-65/enroll');
+  expect(screen.queryByRole('link', ACCOUNT_LINK)).toBeNull();
+  view.unmount();
+
+  // Also in a class that is running: the generic line and the Account link.
+  const inClass = mountEmpty('online', { items: [onlineCourse(ended), onlineCourse({ kind: 'class', course_code: 'C1', can_renew: false })] });
+  expect(await screen.findByRole('link', ACCOUNT_LINK)).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại/ })).toBeNull();
+  inClass.unmount();
+
+  // Another online Writing course is running: that one decides.
+  const running = mountEmpty('online', { items: [onlineCourse(ended), onlineCourse({ course_code: 'W70', product_slug: 'writing-70' })] });
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại khoá' })).getAttribute('href')).toBe('/courses/writing-70/enroll');
+  running.unmount();
+
+  // Commerce off: no dead button.
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '');
+  mountEmpty('online', { items: [onlineCourse(ended)] });
+  expect(await screen.findByRole('link', ACCOUNT_LINK)).toBeTruthy();
   expect(screen.queryByRole('link', { name: /Đăng ký lại/ })).toBeNull();
 });
 

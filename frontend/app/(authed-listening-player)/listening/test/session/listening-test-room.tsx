@@ -94,6 +94,14 @@ export type ListeningTestRoomProps = {
   errorLinks?: Array<{ href: string; label: string }> | null;
   /** Why the last "Start a new attempt" stopped. */
   startNotice?: string;
+  /** Another open attempt that a start closes (D-1245): asked first when this page has nothing to resume. */
+  startQuestion?: { title: string; body: string; confirm: string; cancel: string } | null;
+  /** Added to the question of "Start a new attempt". */
+  startWarning?: string;
+  /** Not 0: the server refused a start that would close more than the learner agreed to; the box opens by itself. */
+  askAgain?: number;
+  /** The start is refused: no question first, the press shows why. */
+  startBlocked?: boolean;
   title: string;
   practice: boolean;
   isFullTest: boolean;
@@ -219,7 +227,7 @@ export function ListeningRoomScreen({ children }: { children: ReactNode }) {
 
 export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const {
-    phase, error, errorLinks = null, startNotice = '', title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
+    phase, error, errorLinks = null, startNotice = '', startQuestion = null, startWarning = '', askAgain = 0, startBlocked = false, title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
     sectionNums, activeSection, questionsBySection, answers, saveStates, lastSavedAt, currentQuestion,
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, mayBeOpenElsewhere = false, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
@@ -227,6 +235,8 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize, closedElsewhere = null, tabGuardEnabled = true,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
+  const asksBeforeStart = !startBlocked && (resumeAvailable || Boolean(startQuestion));
+  useEffect(() => { if (askAgain) setConfirmNewOpen(asksBeforeStart); }, [askAgain, asksBeforeStart]);
   // The button that was pressed is gone by the time the notice comes, so the notice takes the focus.
   const startNoticeRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (phase === 'prestart' && startNotice) startNoticeRef.current?.focus(); }, [phase, startNotice]);
@@ -286,29 +296,32 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   if (phase === 'prestart') {
     // FR-005: English pre-start screen; "Start a new attempt" asks in the page.
     return <main className={SCREEN} data-exam-room-prestart>
-      {admissionRequired ? <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>
+      {admissionRequired ? <section className="ft-prestart av2-always-light"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>
         {soundCheck}
-        <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={onStartFresh}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div>
-      </section> : <section className="ft-prestart">
+        <div className="listening-next-actions"><Button onClick={onStartFresh}>Start test</Button><Button variant="secondary" href={backHref}>← Back</Button></div>
+      </section> : <section className="ft-prestart av2-always-light">
         <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>
         <h1>{title}</h1><p>{sectionNums.length} parts · {total} questions</p>
         <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? RULES_PRACTICE : RULES_FULL}</li></ul></div>
         {soundCheck}
         {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {savedAnswerCount} saved answers. Resume to keep your answers and audio position.</p> : null}
         {startNotice ? <p ref={startNoticeRef} tabIndex={-1} className={`ft-audio-error ${styles.startNotice}`} role="alert">{startNotice}</p> : null}
-        <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
-          {resumeAvailable ? <button className="ft-control-btn" type="button" onClick={onResume}>Resume test</button> : null}
-          {allowNewAttempt ? <button className="ft-control-btn ghost" type="button" onClick={() => { if (resumeAvailable) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button> : null}
+        <div className="listening-next-actions"><Button variant="secondary" href={backHref}>← Back</Button>
+          {resumeAvailable ? <Button onClick={onResume}>Resume test</Button> : null}
+          {allowNewAttempt ? <Button variant={resumeAvailable ? 'secondary' : 'primary'} onClick={() => { if (asksBeforeStart) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</Button> : null}
         </div>
       </section>}
       <ConfirmDialog
         open={confirmNewOpen}
         lang="en"
         tone="warning"
-        title="Start a new attempt?"
-        body={`Your current attempt will be discarded.${mayBeOpenElsewhere ? ' It may be open in another tab.' : ''}`}
-        confirmLabel="Start new attempt"
-        cancelLabel="Keep current attempt"
+        {...(startQuestion && !resumeAvailable ? {
+          title: startQuestion.title, body: startQuestion.body, confirmLabel: startQuestion.confirm, cancelLabel: startQuestion.cancel,
+        } : {
+          title: 'Start a new attempt?',
+          body: `Your current attempt will be discarded.${mayBeOpenElsewhere ? ' It may be open in another tab.' : ''}${startWarning ? ` ${startWarning}` : ''}`,
+          confirmLabel: 'Start new attempt', cancelLabel: 'Keep current attempt',
+        })}
         onCancel={() => setConfirmNewOpen(false)}
         onConfirm={() => { setConfirmNewOpen(false); onStartFresh(); }}
       />
@@ -414,12 +427,12 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         <p>{closedElsewhere.message}</p>
         {(closedElsewhere.resultsHref || !embedded) ? (
           <div className="listening-next-actions">
-            {closedElsewhere.resultsHref ? <a className="ft-control-btn" href={closedElsewhere.resultsHref}>View results</a> : null}
-            {!embedded ? <a className={`ft-control-btn${closedElsewhere.resultsHref ? ' ghost' : ''}`} href={backHref}>Back</a> : null}
+            {closedElsewhere.resultsHref ? <Button href={closedElsewhere.resultsHref}>View results</Button> : null}
+            {!embedded ? <Button variant={closedElsewhere.resultsHref ? 'secondary' : 'primary'} href={backHref}>Back</Button> : null}
           </div>
         ) : null}
       </section>
-    ) : terminal ? <section className="error-banner" role="alert"><p>{submit.message}</p><div className="listening-next-actions"><a className="ft-control-btn" href={backHref}>Back</a></div></section> : null}
+    ) : terminal ? <section className="error-banner" role="alert"><p>{submit.message}</p><div className="listening-next-actions"><Button href={backHref}>Back</Button></div></section> : null}
     {audio.needsGesture ? <p className={styles.hint}>When you press Play, the recording starts immediately. You cannot pause, rewind or play it again.</p> : null}
     {textSizeInPaper ? textSizeControl : null}
     {divergences.length ? <section className="error-banner" role="alert" data-lease-chooser ref={chooserRef}>
@@ -428,8 +441,8 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         <strong>Question {d.q}</strong>
         <div>This tab: <q>{d.pending || '(blank)'}</q> · Saved: <q>{d.stored || '(blank)'}</q></div>
         <div className="listening-next-actions">
-          <button className="ft-control-btn" type="button" disabled={lease!.lost} onClick={() => lease!.onResolve(d.q, 'mine')}>Keep mine</button>
-          <button className="ft-control-btn ghost" type="button" disabled={lease!.lost} onClick={() => lease!.onResolve(d.q, 'stored')}>Use saved answer</button>
+          <Button variant="secondary" disabled={lease!.lost} onClick={() => lease!.onResolve(d.q, 'mine')}>Keep mine</Button>
+          <Button variant="secondary" disabled={lease!.lost} onClick={() => lease!.onResolve(d.q, 'stored')}>Use saved answer</Button>
         </div>
       </li>)}</ul>
     </section> : null}

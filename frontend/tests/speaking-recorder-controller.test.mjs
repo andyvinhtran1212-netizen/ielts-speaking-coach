@@ -21,8 +21,8 @@ const BOOT = readFrontend(
 );
 
 class FakeTrack {
-  constructor() { this.stopCount = 0; }
-  stop() { this.stopCount += 1; }
+  constructor() { this.stopCount = 0; this.readyState = 'live'; }
+  stop() { this.stopCount += 1; this.readyState = 'ended'; }
 }
 
 class FakeStream {
@@ -189,6 +189,62 @@ describe('SpeakingRecorderController', () => {
     h.controller.stop();
     await h.controller.start();
     assert.equal(h.gumCalls(), 1);
+  });
+
+  // Item 1287: a microphone that reports itself open but delivers nothing.
+  function silentFirst() {
+    const streams = [];
+    const h = harness({
+      getUserMedia: () => { const stream = new FakeStream(); streams.push(stream); return stream; },
+    });
+    const muteTake = () => { FakeMediaRecorder.instances.at(-1).ondataavailable = null; };
+    return { ...h, streams, muteTake };
+  }
+
+  test('an empty take asks for the microphone again, and the next take has bytes', async () => {
+    const h = silentFirst();
+    const sizes = [];
+    const onRecorded = (blob) => sizes.push(blob.size);
+    await h.controller.start({ onRecorded });
+    h.muteTake();
+    h.controller.stop();
+    assert.equal(h.streams[0].track.stopCount, 1);
+    assert.equal(h.controller.getBlob().size, 0);
+
+    await h.controller.start({ onRecorded });
+    h.controller.stop();
+    assert.equal(h.gumCalls(), 2);
+    assert.equal(FakeMediaRecorder.instances[1].stream, h.streams[1]);
+    assert.equal(sizes[0], 0);
+    assert.ok(sizes[1] > 0);
+
+    // A take with sound keeps its microphone.
+    await h.controller.start({ onRecorded });
+    assert.equal(h.gumCalls(), 2);
+    assert.equal(h.streams[1].track.stopCount, 0);
+  });
+
+  test('the microphone is still live while the callback of an empty take runs', async () => {
+    const h = silentFirst();
+    let seen = null;
+    await h.controller.start({
+      onRecorded: () => { seen = h.controller.stream?.getTracks()[0].readyState; },
+    });
+    h.muteTake();
+    h.controller.stop();
+    assert.equal(seen, 'live');
+    assert.equal(h.streams[0].track.readyState, 'ended');
+  });
+
+  test('a new take started inside the callback of an empty take keeps its microphone', async () => {
+    const h = silentFirst();
+    let next = null;
+    await h.controller.start({ onRecorded: () => { next = h.controller.start(); } });
+    h.muteTake();
+    h.controller.stop();
+    assert.equal(await next, true);
+    assert.equal(h.controller.isRecording(), true);
+    assert.equal(h.streams[0].track.stopCount, 0);
   });
 
   test('a new take clears the previous blob and buffered chunks immediately', async () => {

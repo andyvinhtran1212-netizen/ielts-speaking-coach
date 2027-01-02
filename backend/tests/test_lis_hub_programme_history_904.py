@@ -147,7 +147,9 @@ def test_history_and_returning_reading_select_no_new_columns():
     attempt_cols = dict(db.reads)["reading_test_attempts"]
     test_cols = dict(db.reads)["reading_tests"]
     assert "scoring_policy" not in attempt_cols
-    assert "class_assignment_item_id" not in attempt_cols
+    # Mục 1023 reads class_assignment_item_id for both Reading and Listening
+    # to gate score visibility via select_reviewable_attempt_ids.
+    assert "class_assignment_item_id" in attempt_cols
     assert "programme_id" not in test_cols
 
     ret_cols = st._returning_select_cols("reading_test_attempts", "submitted_at")
