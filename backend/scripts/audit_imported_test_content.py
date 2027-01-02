@@ -42,6 +42,7 @@ load_env()
 
 from database import supabase_admin                           # noqa: E402
 from services.listening_audit import plan_label_map_findings  # noqa: E402
+from services.paper_check.limits import LIMIT_RE, canon_limit as _canon_limit  # noqa: E402
 from services.listening_fulltest_import import (              # noqa: E402
     answer_outside_options,
     option_letters_for_question,
@@ -50,27 +51,6 @@ from services.listening_fulltest_import import (              # noqa: E402
 # Mặc định trỏ vào bộ Cambridge; đổi bằng --test-prefix cho bộ khác.
 LIS_PREFIX = "ILR-LIS-CAM-B"
 RDG_PREFIX = "ILR-RDG-CAM-B"
-
-# "AND/OR A NUMBER" và "OR A NUMBER" đều có thật (mẫu chuẩn trong
-# test_listening_convert.py dùng "ONE WORD OR A NUMBER"), và OCR hay đọc dấu
-# gạch chéo thành chữ I → "ANDIOR".
-_NUM = r"(?:AND\s*[/I|]\s*OR|OR)\s+A\s+NUMBER"
-# THỨ TỰ QUAN TRỌNG: dạng DÀI đứng trước. Và tuyệt đối KHÔNG cho "ONE WORD"
-# đứng một mình thành đáp án — nếu cho, "ONE WORD ANDIOR A NUMBER" (OCR hỏng)
-# sẽ khớp mẩu "ONE WORD" và báo lệch giả.
-LIMIT_RE = re.compile(
-    r"(ONE WORD ONLY"
-    r"|ONE WORD\s+" + _NUM +
-    r"|NO MORE THAN THREE WORDS\s+" + _NUM +
-    r"|NO MORE THAN THREE WORDS"
-    r"|NO MORE THAN TWO WORDS\s+" + _NUM +
-    r"|NO MORE THAN TWO WORDS"
-    # "Write ONE WORD for each answer." (không ONLY) là cách viết THẬT — kiểm
-    # 700dpi ở Cambridge 17 Test 4 Part 1, và 10/10 đáp án đều một từ không số.
-    # Đặt CUỐI + lookahead phủ định để nó không bao giờ cắn mẩu đầu của hai
-    # dạng dài phía trên.
-    r"|ONE WORD(?!\s+(?:ONLY|(?:AND\s*[/I|]\s*OR|OR)\s+A\s+NUMBER))"
-    r")", re.I)
 # Đầu mục khối câu hỏi. Bộ Cambridge KHÔNG đồng nhất — phải nuốt cả bốn dạng:
 #   "### Questions 1-5"            (quyển 15-19)
 #   "### Questions 19 and 20"      (quyển 20-21)
@@ -157,12 +137,6 @@ KNOWN_SOURCE_GAPS: set[tuple[str, str]] = {
     ('ILR-RDG-CAM-B20-T3', '25'),
     ('ILR-RDG-CAM-B20-T3', '26'),
 }
-
-
-def _canon_limit(s: str) -> str:
-    """Chuẩn hoá cụm giới hạn (gộp biến thể OCR 'ANDIOR' → 'AND/OR')."""
-    s = re.sub(r"AND\s*[/I|]\s*OR", "AND/OR", s.upper())
-    return re.sub(r"\s+", " ", s).strip()
 
 # Dạng bắt học viên CHỌN CHỮ CÁI ⇒ phải có NGUỒN LỰA CHỌN. Mỗi dạng cất lựa
 # chọn ở CHỖ KHÁC NHAU — tra thẳng trong listening-test-player.js chứ đừng đoán:
