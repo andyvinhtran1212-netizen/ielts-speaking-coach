@@ -309,6 +309,134 @@ describe('AdminCourseCurriculum (mục 1449)', () => {
     expect(screen.queryByText(/chưa thấy vấn đề/)).toBeNull();
     expect(screen.getByText('Khoá chưa có bài học nào.')).toBeTruthy();
   });
+
+  it('shows loadError above table and locks all write controls (incl. preview toggle) when reload after 409 fails', async () => {
+    let failLessons = false;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.endsWith('/lessons')) {
+        if (failLessons) return Promise.reject(new Error('read down'));
+        return Promise.resolve({
+          lessons: [
+            makeLesson({ id: L1, lesson_no: 1, title: 'Bài đã xuất bản', is_published: true, is_preview: false }),
+            makeLesson({ id: L2, lesson_no: 2, title: 'Bài nháp', is_published: false, is_preview: false }),
+          ],
+        });
+      }
+      if (path.endsWith('/sell-check')) return Promise.resolve({ can_sell: true, blockers: [], warnings: [] });
+      return Promise.reject(new Error(`unexpected GET ${path}`));
+    });
+    api.post.mockImplementation(() => {
+      failLessons = true;
+      return Promise.reject(httpError(409, {
+        code: 'lesson_changed',
+        message: 'Trạng thái đã thay đổi.',
+        lesson_ids: [L2],
+      }));
+    });
+
+    render(<AdminCourseCurriculum product={makeProduct()} />);
+    await screen.findByText('Bài đã xuất bản');
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất bản' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+
+    expect(await screen.findByText(/Chưa tải lại được danh sách bài học:/)).toBeTruthy();
+    expect((screen.getByLabelText('Bài học thử: Bài đã xuất bản') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Xuất bản' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Gỡ xuất bản' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Xuất bản cả chương' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('locks controls when manual reload fails and unlocks once reload succeeds again', async () => {
+    let failLessons = false;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.endsWith('/lessons')) {
+        if (failLessons) return Promise.reject(new Error('read down'));
+        return Promise.resolve({
+          lessons: [makeLesson({ id: L1, lesson_no: 1, title: 'Bài 1', is_published: true, is_preview: false })],
+        });
+      }
+      if (path.endsWith('/sell-check')) return Promise.resolve({ can_sell: true, blockers: [], warnings: [] });
+      return Promise.reject(new Error(`unexpected GET ${path}`));
+    });
+
+    render(<AdminCourseCurriculum product={makeProduct()} />);
+    await screen.findByText('Bài 1');
+    expect((screen.getByLabelText('Bài học thử: Bài 1') as HTMLInputElement).disabled).toBe(false);
+
+    failLessons = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }));
+    expect(await screen.findByText(/Chưa tải lại được danh sách bài học:/)).toBeTruthy();
+    expect((screen.getByLabelText('Bài học thử: Bài 1') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Gỡ xuất bản' }) as HTMLButtonElement).disabled).toBe(true);
+
+    failLessons = false;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Tải lại' })[0]);
+    await waitFor(() => expect(screen.queryByText(/Chưa tải lại được danh sách bài học:/)).toBeNull());
+    expect((screen.getByLabelText('Bài học thử: Bài 1') as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: 'Gỡ xuất bản' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('shows "Đã lưu, nhưng chưa tải lại được." (never "Chưa rõ đã lưu chưa") when write succeeds but reload fails', async () => {
+    let failLessons = false;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.endsWith('/lessons')) {
+        if (failLessons) return Promise.reject(new Error('read down'));
+        return Promise.resolve({
+          lessons: [makeLesson({ id: L1, lesson_no: 1, title: 'Bài 1', is_published: false, is_preview: false })],
+        });
+      }
+      if (path.endsWith('/sell-check')) return Promise.resolve({ can_sell: false, blockers: [], warnings: [] });
+      return Promise.reject(new Error(`unexpected GET ${path}`));
+    });
+    api.post.mockImplementation(() => {
+      failLessons = true;
+      return Promise.resolve({ lessons: [], changed_count: 1, unchanged_count: 0 });
+    });
+
+    render(<AdminCourseCurriculum product={makeProduct()} />);
+    await screen.findByText('Bài 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất bản' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Xác nhận' }));
+
+    expect(await screen.findByText('Đã lưu, nhưng chưa tải lại được.')).toBeTruthy();
+    expect(screen.queryByText(/Chưa rõ đã lưu chưa/)).toBeNull();
+    expect((screen.getByRole('button', { name: 'Xuất bản' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('caps stage bulk publish to 200 drafts per request and says "200 trên 201 bài" in dialog', async () => {
+    const manyDrafts: AdminCourseLesson[] = Array.from({ length: 201 }, (_, idx) => makeLesson({
+      id: `22222222-2222-4222-8222-${String(idx + 1).padStart(12, '0')}`,
+      stage_no: 1,
+      stage_title: 'Chương lớn',
+      lesson_no: idx + 1,
+      lesson_code: `B${String(idx + 1).padStart(3, '0')}`,
+      title: `Bài ${idx + 1}`,
+      is_published: false,
+      is_preview: false,
+    }));
+    api.getWith.mockImplementation((path: string) => {
+      if (path.endsWith('/lessons')) return Promise.resolve({ lessons: manyDrafts });
+      if (path.endsWith('/sell-check')) return Promise.resolve({ can_sell: false, blockers: [], warnings: [] });
+      return Promise.reject(new Error(`unexpected GET ${path}`));
+    });
+    api.post.mockResolvedValue({ lessons: [], changed_count: 200, unchanged_count: 0 });
+
+    render(<AdminCourseCurriculum product={makeProduct()} />);
+    await screen.findByText('1 chương · 201 bài · 0 bài đã xuất bản · 0 bài học thử');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất bản cả chương' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Xuất bản 200 trên 201 bài trong chương?' })).toBeTruthy();
+    expect(within(dialog).getByText('200 trên 201 bài')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    const payload = api.post.mock.calls[0][1] as { is_published: boolean; items: Array<{ lesson_id: string }> };
+    expect(payload.is_published).toBe(true);
+    expect(payload.items).toHaveLength(200);
+    expect(payload.items[0].lesson_id).toBe(manyDrafts[0].id);
+    expect(payload.items[199].lesson_id).toBe(manyDrafts[199].id);
+  });
 });
 
 describe('AdminCourseEdit tab switching guard', () => {

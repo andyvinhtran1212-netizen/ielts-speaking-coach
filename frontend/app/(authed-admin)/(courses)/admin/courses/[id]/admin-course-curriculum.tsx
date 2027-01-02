@@ -38,7 +38,7 @@ import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import styles from './admin-course-curriculum.module.css';
 
 type PendingAction =
-  | { kind: 'publish_stage'; stage: LessonStageGroup; targets: AdminCourseLesson[] }
+  | { kind: 'publish_stage'; stage: LessonStageGroup; targets: AdminCourseLesson[]; totalDrafts: number }
   | { kind: 'publish_one'; lesson: AdminCourseLesson }
   | { kind: 'unpublish_one'; lesson: AdminCourseLesson; isLastOpenOnline: boolean }
   | { kind: 'toggle_preview'; lesson: AdminCourseLesson; nextPreview: boolean };
@@ -47,6 +47,8 @@ function messageOf(caught: unknown, fallback: string) {
   return learnerErrorMessage(caught, fallback) ?? fallback;
 }
 
+const STAGE_PUBLISH_BATCH_LIMIT = 200;
+const SAVED_RELOAD_FAILED_TEXT = 'Đã lưu, nhưng chưa tải lại được.';
 const UNKNOWN_WRITE_TEXT = 'Chưa rõ đã lưu chưa. Đang đọc lại trạng thái từ máy chủ trước khi cho thao tác tiếp.';
 const UNKNOWN_WRITE_RETRY_TEXT = 'Chưa rõ đã lưu chưa. Bấm Tải lại để kiểm tra trạng thái trên máy chủ trước khi thao tác tiếp.';
 const SELL_CHECK_FAILED_TEXT = 'Chưa kiểm được điều kiện mở bán. Vui lòng thử lại.';
@@ -141,7 +143,7 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
     [lessons],
   );
   const summaryLine = useMemo(() => formatCurriculumSummary(lessons ?? []), [lessons]);
-  const controlsLocked = busy || loading || unknownWrite;
+  const controlsLocked = busy || loading || unknownWrite || Boolean(loadError);
 
   const jumpToLesson = (lessonId: string) => {
     setHighlightedId(lessonId);
@@ -156,10 +158,11 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
   };
 
   const openPublishStage = (stage: LessonStageGroup) => {
-    const targets = stage.lessons.filter((l) => !l.is_published);
-    if (!targets.length) return;
+    const allDrafts = stage.lessons.filter((l) => !l.is_published);
+    if (!allDrafts.length) return;
+    const targets = allDrafts.slice(0, STAGE_PUBLISH_BATCH_LIMIT);
     setConfirmError(null);
-    setPending({ kind: 'publish_stage', stage, targets });
+    setPending({ kind: 'publish_stage', stage, targets, totalDrafts: allDrafts.length });
   };
 
   const openTogglePublish = (lesson: AdminCourseLesson) => {
@@ -182,7 +185,7 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
   };
 
   const executePending = async () => {
-    if (!pending || busy || unknownWrite) return;
+    if (!pending || busy || unknownWrite || loadError) return;
     setBusy(true);
     setConfirmError(null);
     setBanner(null);
@@ -198,7 +201,9 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
             expected_is_preview: l.is_preview,
           })),
         });
-        successText = `Đã xuất bản ${pending.targets.length} bài trong chương ${pending.stage.stage_no}.`;
+        successText = pending.totalDrafts > pending.targets.length
+          ? `Đã xuất bản ${pending.targets.length} trên ${pending.totalDrafts} bài trong chương ${pending.stage.stage_no}.`
+          : `Đã xuất bản ${pending.targets.length} bài trong chương ${pending.stage.stage_no}.`;
       } else if (pending.kind === 'publish_one') {
         await bulkPublishAdminCourseLessons(courseId, {
           is_published: true,
@@ -229,8 +234,7 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
       setPending(null);
       const { lessonsOk } = await reloadAll();
       if (!lessonsOk) {
-        setUnknownWrite(true);
-        setBanner({ kind: 'warning', text: UNKNOWN_WRITE_RETRY_TEXT });
+        setBanner({ kind: 'warning', text: SAVED_RELOAD_FAILED_TEXT });
       } else {
         setBanner({ kind: 'success', text: successText });
       }
@@ -242,7 +246,10 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
         if (status === 409 || code === 'lesson_changed' || code === 'lesson_not_in_course' || code === 'preview_requires_published') {
           setPending(null);
           setBanner({ kind: 'error', text: msg });
-          await reloadAll();
+          const { lessonsOk } = await reloadAll();
+          if (!lessonsOk) {
+            setBanner({ kind: 'error', text: `${msg} Chưa tải lại được danh sách mới nhất.` });
+          }
         } else {
           setConfirmError(msg);
         }
@@ -358,6 +365,15 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
         <p className={styles.summaryText}>{summaryLine}</p>
       </div>
 
+      {loadError ? (
+        <Notice
+          kind="error"
+          action={<Button variant="secondary" disabled={busy || loading} onClick={() => void handleManualReload()}>Tải lại</Button>}
+        >
+          Chưa tải lại được danh sách bài học: {loadError}
+        </Notice>
+      ) : null}
+
       {allLessons.length === 0 ? (
         <Notice kind="info" live="none">Khoá chưa có bài học nào.</Notice>
       ) : (
@@ -451,7 +467,9 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
         busy={busy}
         title={
           pending?.kind === 'publish_stage'
-            ? `Xuất bản ${pending.targets.length} bài trong chương?`
+            ? (pending.totalDrafts > pending.targets.length
+              ? `Xuất bản ${pending.targets.length} trên ${pending.totalDrafts} bài trong chương?`
+              : `Xuất bản ${pending.targets.length} bài trong chương?`)
             : pending?.kind === 'publish_one'
               ? 'Xuất bản 1 bài học?'
               : pending?.kind === 'unpublish_one'
@@ -465,7 +483,7 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
         actions={(
           <>
             <Button variant="secondary" disabled={busy} onClick={() => setPending(null)}>Quay lại</Button>
-            <Button disabled={busy || unknownWrite} onClick={() => void executePending()}>
+            <Button disabled={busy || unknownWrite || Boolean(loadError)} onClick={() => void executePending()}>
               {busy ? 'Đang lưu…' : pending?.kind === 'unpublish_one' ? 'Gỡ xuất bản' : 'Xác nhận'}
             </Button>
           </>
@@ -474,7 +492,15 @@ export function AdminCourseCurriculum({ product }: { product: AdminCourseProduct
         <div id={`${dialogId}-body`}>
           {pending?.kind === 'publish_stage' ? (
             <p>
-              Xuất bản <strong>{pending.targets.length} bài</strong> trong &ldquo;{pending.stage.stage_title}&rdquo;. Học viên đang có khoá sẽ thấy ngay.
+              Xuất bản{' '}
+              <strong>
+                {pending.totalDrafts > pending.targets.length
+                  ? `${pending.targets.length} trên ${pending.totalDrafts} bài`
+                  : `${pending.targets.length} bài`}
+              </strong>{' '}
+              trong &ldquo;{pending.stage.stage_title}&rdquo;
+              {pending.totalDrafts > pending.targets.length ? ` (mỗi lượt tối đa ${STAGE_PUBLISH_BATCH_LIMIT} bài)` : ''}.
+              {' '}Học viên đang có khoá sẽ thấy ngay.
             </p>
           ) : null}
           {pending?.kind === 'publish_one' ? (
