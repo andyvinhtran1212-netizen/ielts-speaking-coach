@@ -30,6 +30,7 @@ from services import mock_correction_service
 from test_class_archive_listening_submit_snapshot import (
     GRADED_ROWS, _DB as _BaseDB, _Query as _BaseQuery, _wire,
 )
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 ATT = "att-1"
 TOKEN = str(uuid.UUID(int=1))

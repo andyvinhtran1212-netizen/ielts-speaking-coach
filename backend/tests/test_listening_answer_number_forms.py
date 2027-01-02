@@ -20,6 +20,7 @@ from routers import listening as L
 from routers import reading_student
 from services import listening_test_grader as grader
 from services.listening_number_forms import canonical_numbers
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 
 def _new(user, expected, alternatives=()):

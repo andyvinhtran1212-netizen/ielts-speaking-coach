@@ -2173,9 +2173,9 @@ async def submit_listening_test_attempt(
                 .execute()
             ).data or []
         source_required = _source_required_for_test(test_id) if is_report_only else False
-        return ex_rows, source_required
+        return ex_rows, source_required, marking_snapshot is not None
 
-    ex_rows, source_required = await asyncio.to_thread(_prepare_submit_inputs)
+    ex_rows, source_required, has_snapshot = await asyncio.to_thread(_prepare_submit_inputs)
     if is_report_only:
         def _finalize_report_only():
             report = grader.grade_report_only_attempt(
@@ -2230,7 +2230,44 @@ async def submit_listening_test_attempt(
         return await asyncio.to_thread(_finalize_report_only)
 
     from services import mock_correction_service
-    answer_key = await run_in_threadpool(_listening_answer_key_for_attempt, attempt, ex_rows)
+
+    def _load_key_with_one_explanation_read():
+        try:
+            explanation_rows = mock_correction_service.load_explanation_rows_with_retry(
+                "listening", test_id,
+            )
+        except mock_correction_service.CorrectionError:
+            if not has_snapshot:
+                logger.warning(
+                    "submit: explanation lookup failed after retries test=%s (no snapshot) — returning 503",
+                    test_id,
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail=mock_correction_service.SUBMIT_READ_UNAVAILABLE_DETAIL,
+                )
+            logger.warning(
+                "submit: explanation lookup failed after retries test=%s (has snapshot) — continuing without explanation rows",
+                test_id,
+            )
+            explanation_rows = []
+        key = _listening_answer_key_for_attempt(attempt, ex_rows, explanation_rows=explanation_rows)
+        is_sealed_val: bool | None = False
+        if attempt.get("sitting_id"):
+            is_sealed_val = mock_correction_service.load_sealed_with_retry(
+                lambda: _mock_sealed(attempt),
+                attempt_id=attempt_id,
+            )
+        prefetched_policy: dict | None = None
+        policy_unavailable = False
+        if attempt.get("user_id") and explanation_rows:
+            prefetched_policy = mock_correction_service.load_policy_with_retry("listening", attempt)
+            policy_unavailable = prefetched_policy is None
+        return key, explanation_rows, is_sealed_val, prefetched_policy, policy_unavailable
+
+    answer_key, explanation_rows, is_sealed_val, prefetched_policy, policy_unavailable = await asyncio.to_thread(
+        _load_key_with_one_explanation_read,
+    )
 
     new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
     result = grader.grade_attempt(
@@ -2287,21 +2324,44 @@ async def submit_listening_test_attempt(
             "submitted_at": now_iso,
         }
         performance_finalized = mock_correction_service.finalize_item_observations(
-            "listening", submitted_attempt, result["per_question"]
+            "listening", submitted_attempt, result["per_question"], frozen_rows=explanation_rows,
         )
         # Sealed 4-skill mock: grade + persist above (the admin's draft), but never
         # expose the score to the student until the sitting is released.
-        if _mock_sealed(attempt):
-            receipt = {"received": True, "sitting_id": attempt["sitting_id"], "sealed": True}
-            capture = mock_correction_service.capture_required_envelope(
-                "listening", submitted_attempt, result["per_question"]
-            )
-            if capture:
-                receipt.update(capture)
-            return receipt
+        if attempt.get("sitting_id"):
+            if is_sealed_val is None:
+                return {
+                    "attempt_id": attempt_id,
+                    "sitting_id": attempt["sitting_id"],
+                    "received": True,
+                    "sealed": True,
+                    "result_withheld": True,
+                    "performance_finalized": performance_finalized,
+                }
+            if is_sealed_val:
+                receipt = {"received": True, "sitting_id": attempt["sitting_id"], "sealed": True}
+                if policy_unavailable:
+                    receipt["result_withheld"] = True
+                    return receipt
+                capture = mock_correction_service.capture_required_envelope(
+                    "listening",
+                    submitted_attempt,
+                    result["per_question"],
+                    frozen_rows=explanation_rows,
+                    policy=prefetched_policy,
+                    skip_capture_lookup=True,
+                )
+                if capture:
+                    receipt.update(capture)
+                return receipt
 
         capture = mock_correction_service.capture_required_envelope(
-            "listening", submitted_attempt, result["per_question"]
+            "listening",
+            submitted_attempt,
+            result["per_question"],
+            frozen_rows=explanation_rows,
+            policy=mock_correction_service.STRICTEST_POLICY if policy_unavailable else prefetched_policy,
+            skip_capture_lookup=True,
         )
         if capture:
             capture["performance_finalized"] = performance_finalized
@@ -2529,7 +2589,12 @@ async def get_listening_test_attempt(
     return await asyncio.to_thread(_get_listening_test_attempt_sync, attempt_id, user["id"])
 
 
-def _listening_answer_key_for_attempt(attempt: dict, exercise_rows: list[dict] | None = None) -> list[dict]:
+def _listening_answer_key_for_attempt(
+    attempt: dict,
+    exercise_rows: list[dict] | None = None,
+    *,
+    explanation_rows: list[dict] | None = None,
+) -> list[dict]:
     """The answer key the final submit grades with (and recheck reuses).
 
     A frozen mock snapshot wins; otherwise the test's current exercise rows
@@ -2554,7 +2619,9 @@ def _listening_answer_key_for_attempt(attempt: dict, exercise_rows: list[dict] |
                   .in_("content_id", section_ids).execute())
         exercise_rows = ex_res.data or []
     answer_key = grader.collect_answer_key(exercise_rows)
-    return mock_correction_service.apply_scoring_overrides("listening", test_id, answer_key)
+    return mock_correction_service.apply_scoring_overrides(
+        "listening", test_id, answer_key, frozen_rows=explanation_rows,
+    )
 
 
 def _listening_review_gate(attempt_id: str, user_id: str, *, allow_admin: bool) -> tuple[dict, bool]:

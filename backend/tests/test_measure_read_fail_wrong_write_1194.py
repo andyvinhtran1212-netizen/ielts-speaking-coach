@@ -58,9 +58,9 @@ def test_real_anchors_1191_and_1192_detected_on_41e5cf401():
     assert anchors
     labels_1191 = [r.label for r in anchors if "1191" in r.route]
     labels_1192 = [r.label for r in anchors if "1192" in r.route]
-    # 1191 (wrong write / 500 after write) is still caught. 1192 used to downgrade the
-    # tier silently; since its fix the failed read is refused and nothing is written.
-    assert any(lbl in (m1194.LABEL_WRONG_WRITE_OK, m1194.LABEL_ERR_AFTER_WRITE) for lbl in labels_1191), anchors
+    # Both used to be caught writing wrong rows. Since their fixes a failed 1191 read ends
+    # like a clean run, and a failed 1192 read is refused with nothing written.
+    assert labels_1191 and set(labels_1191) == {m1194.LABEL_PASS}, anchors
     assert labels_1192 == [m1194.LABEL_CLEAN_REJECT], anchors
 
 

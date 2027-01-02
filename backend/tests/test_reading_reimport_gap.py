@@ -16,6 +16,7 @@ from fastapi import HTTPException, UploadFile
 from routers import admin_reading as ar
 from routers import reading_student as rs
 from services import mock_correction_service, mock_exam_service, mock_paper_policy
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 
 def _iso(dt: datetime) -> str:

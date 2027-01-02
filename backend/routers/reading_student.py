@@ -2086,7 +2086,7 @@ _REIMPORT_IN_PROGRESS_DETAIL = (
 )
 
 
-def _reading_answer_key_for_attempt(attempt: dict) -> list[dict]:
+def _reading_answer_key_for_attempt(attempt: dict, *, explanation_rows: list[dict] | None = None) -> list[dict]:
     """The answer key the final submit grades with (and recheck reuses).
 
     A frozen mock snapshot wins; otherwise the test's current question rows
@@ -2140,7 +2140,7 @@ def _reading_answer_key_for_attempt(attempt: dict) -> list[dict]:
         _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
     answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
     answer_key = mock_correction_service.apply_scoring_overrides(
-        "reading", test_uuid, answer_key
+        "reading", test_uuid, answer_key, frozen_rows=explanation_rows,
     )
     if not answer_key:
         _fail_reimport_503("yielded empty answer_key during submit")
@@ -2244,7 +2244,26 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         raise HTTPException(422, "Time limit exceeded — attempt expired.")
 
     from services import mock_correction_service
-    answer_key = _reading_answer_key_for_attempt(attempt)
+    try:
+        explanation_rows = mock_correction_service.load_explanation_rows_with_retry(
+            "reading", test_uuid,
+        )
+    except mock_correction_service.CorrectionError:
+        if marking_snapshot is None:
+            logger.warning(
+                "submit: explanation lookup failed after retries test=%s (no snapshot) — returning 503",
+                test_uuid,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=mock_correction_service.SUBMIT_READ_UNAVAILABLE_DETAIL,
+            )
+        logger.warning(
+            "submit: explanation lookup failed after retries test=%s (has snapshot) — continuing without explanation rows",
+            test_uuid,
+        )
+        explanation_rows = []
+    answer_key = _reading_answer_key_for_attempt(attempt, explanation_rows=explanation_rows)
 
     # Sprint 20.9 D3 — gather authoritative answers from reading_attempt_answers
     # (where PATCH /answers has been atomically upserting per (attempt, q_num)
@@ -2276,6 +2295,23 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
     if attempt.get("sitting_id"):
         from services import mock_exam_service
         mock_exam_service.drop_band_in_raw_exam(attempt, "reading", result)
+
+    # Mục 1191 / D-1552: read seal state & explanation policy BEFORE the CAS
+    # finalize write (with retry) so a transient post-write read failure can
+    # never turn a committed submission into a 500 or leak unreleased answers.
+    sitting_id = attempt.get("sitting_id")
+    is_sealed_val: bool | None = False
+    if sitting_id:
+        from services import mock_exam_service
+        is_sealed_val = mock_correction_service.load_sealed_with_retry(
+            lambda: mock_exam_service.is_sealed(sitting_id),
+            attempt_id=attempt_id,
+        )
+    prefetched_policy: dict | None = None
+    policy_unavailable = False
+    if attempt.get("user_id") and explanation_rows:
+        prefetched_policy = mock_correction_service.load_policy_with_retry("reading", attempt)
+        policy_unavailable = prefetched_policy is None
 
     # Re-check the hard player deadline atomically with the final write. The
     # answer-key reads and grading above can straddle resume_expires_at even
@@ -2315,26 +2351,46 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         "submitted_at": submitted_at,
     }
     performance_finalized = mock_correction_service.finalize_item_observations(
-        "reading", submitted_attempt, result["per_question"]
+        "reading", submitted_attempt, result["per_question"], frozen_rows=explanation_rows,
     )
     # Sealed 4-skill mock: this attempt belongs to a sitting whose scores are
     # withheld until an admin releases results. We STILL grade + persist above
     # (that's the draft the admin reviews) — we just never expose the score to
     # the student here. The gate is server-side, not a hidden button.
-    sitting_id = attempt.get("sitting_id")
     if sitting_id:
-        from services import mock_exam_service
-        if mock_exam_service.is_sealed(sitting_id):
+        if is_sealed_val is None:
+            return {
+                "attempt_id": attempt_id,
+                "sitting_id": sitting_id,
+                "received": True,
+                "sealed": True,
+                "result_withheld": True,
+                "performance_finalized": performance_finalized,
+            }
+        if is_sealed_val:
             receipt = {"received": True, "sitting_id": sitting_id, "sealed": True}
+            if policy_unavailable:
+                receipt["result_withheld"] = True
+                return receipt
             capture = mock_correction_service.capture_required_envelope(
-                "reading", submitted_attempt, result["per_question"]
+                "reading",
+                submitted_attempt,
+                result["per_question"],
+                frozen_rows=explanation_rows,
+                policy=prefetched_policy,
+                skip_capture_lookup=True,
             )
             if capture:
                 receipt.update(capture)
             return receipt
 
     capture = mock_correction_service.capture_required_envelope(
-        "reading", submitted_attempt, result["per_question"]
+        "reading",
+        submitted_attempt,
+        result["per_question"],
+        frozen_rows=explanation_rows,
+        policy=mock_correction_service.STRICTEST_POLICY if policy_unavailable else prefetched_policy,
+        skip_capture_lookup=True,
     )
     if capture:
         capture["performance_finalized"] = performance_finalized

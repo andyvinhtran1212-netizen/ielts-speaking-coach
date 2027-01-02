@@ -23,6 +23,7 @@ from fastapi import HTTPException
 
 from routers import listening as listening_router
 from services import listening_test_grader as grader
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 
 # ── Grader: answer normalisation + matching ────────────────────────────────

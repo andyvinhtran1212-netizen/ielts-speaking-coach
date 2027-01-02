@@ -19,6 +19,7 @@ from services import listening_test_grader as grader
 from test_listening_answer_number_forms import (
     ATTEMPT_ID, _fixture_keys, _RegradeDB,
 )
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 
 def _new(user, expected, alternatives=(), word_limit=None):

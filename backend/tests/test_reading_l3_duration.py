@@ -14,6 +14,7 @@ from services.content_import_service import (
     parse_reading_test,
     validate_reading_test,
 )
+from explanation_rows_fake import paper_without_explanations  # noqa: F401
 
 _ADMIN_AUTH = {"Authorization": "Bearer fake.admin.jwt"}
 _ADMIN_USER = {"id": "00000000-0000-0000-0000-00000000aaaa", "email": "admin@x"}

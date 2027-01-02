@@ -64,6 +64,9 @@ class _Query:
         self.filters.append(("in", col, set(vals)))
         return self
 
+    def order(self, *_args, **_kwargs):
+        return self
+
     def limit(self, _n):
         return self
 
@@ -174,6 +177,7 @@ def _patch_common(monkeypatch, db: _FakeDb):
     from routers.listening import _common as lis_common
     from services import mock_attempt_flags, mock_correction_service, mock_paper_policy
     monkeypatch.setattr(lis_common, "supabase_admin", db)
+    monkeypatch.setattr(mock_correction_service, "supabase_admin", db)
     monkeypatch.setattr(mock_paper_policy, "guard_owned_attempt", lambda *_a, **_kw: None)
     monkeypatch.setattr(mock_paper_policy, "load_marking_snapshot", lambda *_a, **_kw: None)
     monkeypatch.setattr(mock_paper_policy, "attempt_receipt", lambda *_a, **_kw: {})
@@ -303,8 +307,13 @@ def test_note_persisted_exam_result_runs_on_loop_when_post_finalize_raises_c1(mo
         loop_idents.append(threading.get_ident())
         noted.append((row["id"], expected_questions))
 
+    from services import mock_correction_service
     monkeypatch.setattr(mod, "note_persisted_exam_result", _note)
-    monkeypatch.setattr(mod, "_mock_sealed", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("sealed boom")))
+    monkeypatch.setattr(
+        mock_correction_service,
+        "capture_required_envelope",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("sealed boom")),
+    )
 
     async def _run():
         main_ident = threading.get_ident()
