@@ -52,19 +52,130 @@ def test_empty_sessions_do_not_count_as_in_progress():
 
 def test_retake_sessions_are_excluded():
     """Phiên kiểm tra lại là mẫu nhỏ ngẫu nhiên — trộn vào là làm sai cả thời
-    lượng lẫn số chặng."""
-    src = _src()
-    assert 'x.get("kind") or "run"' in src
+    lượng, số chặng lẫn trục vướng."""
+    out = _run_report_with_pages({
+        "class_assignment_items": [{"id": "i1", "student_id": "st1", "passed_at": None, "mastery": None}],
+        "students": [{"id": "st1", "user_id": "u1"}],
+        "quiz_sessions": [
+            {"id": "s-run", "user_id": "u1", "kind": "run", "class_assignment_item_id": "i1",
+             "started_at": "2026-08-20T00:00:00+00:00", "ended_at": "2026-08-20T00:05:00+00:00",
+             "duration_sec": 300},
+            {"id": "s-retake", "user_id": "u1", "kind": "retake", "class_assignment_item_id": "i1",
+             "started_at": "2026-08-20T01:00:00+00:00", "ended_at": "2026-08-20T01:10:00+00:00",
+             "duration_sec": 600},
+        ],
+        "quiz_attempts": [
+            {"session_id": "s-run", "qid": "q1", "answer_given": "1", "is_correct": True,
+             "response_time_ms": 4000, "created_at": "2026-08-20T00:01:00+00:00"},
+            {"session_id": "s-retake", "qid": "q2", "answer_given": "0", "is_correct": False,
+             "response_time_ms": 9000, "created_at": "2026-08-20T01:01:00+00:00"},
+        ],
+        "quiz_questions": [
+            {"qid": "q1", "answer": 1, "type": "mcq", "item_key": "Axis1"},
+            {"qid": "q2", "answer": 1, "type": "mcq", "item_key": "RetakeOnly"},
+        ],
+    })
+    learner = out["students"][0]
+    assert learner["stages_done"] == 1
+    assert learner["minutes"] == 5.0
+    assert learner["questions"] == 1
+    assert learner["correct"] == 1
+    assert out["axes"] == []
 
 
 def test_ids_are_chunked_and_rows_are_paged():
     """Hai giới hạn KHÁC NHAU: PostgREST cắt ở 1000 dòng mà không báo, còn
     `in.(...)` quá dài làm mặt đọc 500 thay vì hiện được gì."""
-    src = _src()
-    assert "_REPORT_IDS" in src
-    assert "_report_pages" in src
-    pager = inspect.getsource(qs._report_pages)
-    assert ".range(" in pager, "không phân trang thì im lặng mất dòng thứ 1001"
+    items = [{"id": f"i{n:03d}", "assignment_id": "a1", "student_id": f"st{n:03d}"} for n in range(1, 121)]
+    students = [{"id": f"st{n:03d}", "user_id": f"u{n:03d}"} for n in range(1, 121)]
+    sessions = [
+        {"id": f"s{n:03d}", "bank_id": "b1", "user_id": f"u{n:03d}",
+         "class_assignment_item_id": f"i{n:03d}", "kind": "run",
+         "started_at": "2026-08-20T00:00:00+00:00", "ended_at": "2026-08-20T00:05:00+00:00",
+         "duration_sec": 300}
+        for n in range(1, 121)
+    ]
+    questions = [
+        {"id": f"qr{k}", "bank_id": "b1", "qid": f"q{k}", "answer": 1,
+         "type": "mcq", "item_key": "Articles", "counts_toward_mastery": True}
+        for k in range(1, 11)
+    ]
+    attempts = [
+        {"id": f"a{n:03d}-{k:02d}", "session_id": f"s{n:03d}", "qid": f"q{k}",
+         "answer_given": "1", "is_correct": True, "response_time_ms": 2000,
+         "created_at": "2026-08-20T00:01:00+00:00"}
+        for n in range(1, 121)
+        for k in range(1, 11)
+    ]
+    in_sizes: list[tuple[str, int]] = []
+    ordered_tables: list[str] = []
+
+    class _PagedQuery:
+        def __init__(self, table_name, rows, cols="*"):
+            self._table = table_name
+            self._rows = list(rows)
+            self._cols = cols
+
+        def eq(self, col, val):
+            return _PagedQuery(self._table, [r for r in self._rows if r.get(col) == val], self._cols)
+
+        def in_(self, col, vals):
+            vals_list = list(vals)
+            in_sizes.append((self._table, len(vals_list)))
+            allowed = set(vals_list)
+            return _PagedQuery(self._table, [r for r in self._rows if r.get(col) in allowed], self._cols)
+
+        def order(self, col, **_k):
+            ordered_tables.append(self._table)
+            return _PagedQuery(
+                self._table,
+                sorted(self._rows, key=lambda r: str(r.get(col) or "")),
+                self._cols,
+            )
+
+        def limit(self, n):
+            return _PagedQuery(self._table, self._rows[:n], self._cols)
+
+        def range(self, a, b):
+            return _PagedQuery(self._table, self._rows[a:b + 1], self._cols)
+
+        def execute(self):
+            sliced = self._rows[:1000]
+            if not self._cols or "*" in self._cols:
+                return type("Resp", (), {"data": [dict(r) for r in sliced]})()
+            want = [c.strip() for c in self._cols.replace("\n", " ").split(",") if c.strip()]
+            return type("Resp", (), {"data": [{k: r.get(k) for k in want} for r in sliced]})()
+
+    tables = {
+        "class_assignments": [{"id": "a1", "content_config": {}}],
+        "class_assignment_items": items,
+        "students": students,
+        "quiz_sessions": sessions,
+        "quiz_attempts": attempts,
+        "quiz_questions": questions,
+    }
+
+    class _PagedDB:
+        def table(self, name):
+            rows = tables.get(name, [])
+
+            class _T:
+                def select(self, cols="*", **_k):
+                    return _PagedQuery(name, rows, cols)
+
+            return _T()
+
+    with patch.object(qs, "supabase_admin", _PagedDB()), \
+         patch.object(qs, "course_required_sections", lambda *_a: ["quiz"]), \
+         patch.object(qs, "_course_stage_count", lambda *_a: (1, 0, True)):
+        out = qs.course_attempt_report(bank_id="b1", assignment_id="a1")
+
+    assert out["stale"] is False
+    assert sum(s["questions"] for s in out["students"]) == 1200
+    assert in_sizes and all(size <= qs._REPORT_IDS for _, size in in_sizes)
+    assert {"class_assignment_items", "students", "quiz_sessions", "quiz_attempts", "quiz_questions"}.issubset(
+        set(ordered_tables)
+    )
 
 
 def test_the_report_never_writes():
@@ -132,11 +243,35 @@ def test_stalled_students_sort_to_the_top():
 def test_the_report_is_anchored_to_one_assignment_not_the_bank():
     """Cùng một bộ đề giao được cho NHIỀU LỚP. Đọc theo bank thì lượt làm của
     lớp khác trộn vào cả bảng lẫn trục vướng."""
-    src = _src()
     assert "assignment_id" in inspect.signature(qs.course_attempt_report).parameters
-    assert 'table("class_assignment_items"' in src or "class_assignment_items" in src
-    assert 'x.get("class_assignment_item_id") in item_ids' in src, \
-        "phiên phải thuộc ĐÚNG bài giao này"
+    out = _run_report_with_pages({
+        "class_assignment_items": [
+            {"id": "i1", "assignment_id": "a1", "student_id": "st1", "passed_at": None, "mastery": None},
+        ],
+        "students": [{"id": "st1", "user_id": "u1"}],
+        "quiz_sessions": [
+            {"id": "s1", "user_id": "u1", "kind": "run", "class_assignment_item_id": "i1",
+             "started_at": "2026-08-20T00:00:00+00:00", "ended_at": "2026-08-20T00:05:00+00:00",
+             "duration_sec": 300},
+            {"id": "s-other-asg", "user_id": "u-other", "kind": "run", "class_assignment_item_id": "i-other",
+             "started_at": "2026-08-20T00:00:00+00:00", "ended_at": "2026-08-20T00:05:00+00:00",
+             "duration_sec": 300},
+            {"id": "s-self-practice", "user_id": "u-self", "kind": "run", "class_assignment_item_id": None,
+             "started_at": "2026-08-20T00:00:00+00:00", "ended_at": "2026-08-20T00:05:00+00:00",
+             "duration_sec": 300},
+        ],
+        "quiz_attempts": [
+            {"session_id": "s1", "qid": "q1", "answer_given": "1", "is_correct": True,
+             "response_time_ms": 4000, "created_at": "2026-08-20T00:01:00+00:00"},
+            {"session_id": "s-other-asg", "qid": "q1", "answer_given": "0", "is_correct": False,
+             "response_time_ms": 4000, "created_at": "2026-08-20T00:01:00+00:00"},
+            {"session_id": "s-self-practice", "qid": "q1", "answer_given": "0", "is_correct": False,
+             "response_time_ms": 4000, "created_at": "2026-08-20T00:01:00+00:00"},
+        ],
+        "quiz_questions": [{"qid": "q1", "answer": 1, "type": "mcq", "item_key": "Axis1"}],
+    })
+    assert [s["user_id"] for s in out["students"]] == ["u1"]
+    assert out["axes"] == []
 
 
 def test_students_who_never_opened_the_task_still_get_a_row():

@@ -75,14 +75,76 @@ def test_idle_time_is_labelled_as_an_ESTIMATE_with_its_threshold():
     assert qs.IDLE_CUTOFF_SEC == 180
 
 
+def _attempt_report_for_pair(attempts, questions, *, sessions=None, items=None, students=None):
+    rows_by_table = {
+        "class_assignments": [{"id": "a1", "content_config": {"pass_pct": 75}}],
+        "class_assignment_items": items if items is not None else [
+            {"id": "i1", "assignment_id": "a1", "student_id": "st1", "passed_at": None, "mastery": None},
+        ],
+        "students": students if students is not None else [{"id": "st1", "user_id": "u1"}],
+        "quiz_sessions": sessions if sessions is not None else [
+            {"id": "s1", "bank_id": "b1", "user_id": "u1", "kind": "run",
+             "class_assignment_item_id": "i1", "duration_sec": 60,
+             "ended_at": "2026-08-06T01:00:00+00:00"},
+        ],
+        "quiz_attempts": attempts,
+        "quiz_questions": [{**q, "bank_id": "b1"} for q in questions],
+        "quiz_banks": [{"id": "b1", "title": "Buổi 1"}],
+    }
+
+    class _Q:
+        def __init__(self, rows, cols="*"):
+            self._rows, self._cols = list(rows), cols
+
+        def eq(self, c, v): return _Q([r for r in self._rows if r.get(c) == v], self._cols)
+        def in_(self, c, vs): return _Q([r for r in self._rows if r.get(c) in set(vs)], self._cols)
+        def order(self, c, **_k): return _Q(sorted(self._rows, key=lambda r: str(r.get(c) or "")), self._cols)
+        def limit(self, n): return _Q(self._rows[:n], self._cols)
+        def range(self, a, b): return _Q(self._rows[a:b + 1], self._cols)
+
+        def execute(self):
+            want = ([c.strip() for c in self._cols.replace("\n", " ").split(",")]
+                    if self._cols != "*" else None)
+            data = ([{k: x.get(k) for k in want} for x in self._rows] if want
+                    else [dict(x) for x in self._rows])
+            return type("R", (), {"data": data})()
+
+    class _DB:
+        def table(self, name):
+            rows = rows_by_table.get(name, [])
+
+            class _T:
+                def select(self, cols="*", **_k): return _Q(rows, cols)
+
+            return _T()
+
+    with patch.object(qs, "supabase_admin", _DB()):
+        return qs.course_attempt_report(bank_id="b1", assignment_id="a1")
+
+
 def test_the_class_table_and_the_single_report_count_time_the_same_way():
     """Hai con số khác nhau cho CÙNG một em thì giáo viên không biết tin cái
-    nào. Cả hai phải lấy lượt ĐẦU của mỗi câu."""
-    table = inspect.getsource(qs.course_attempt_report)
-    assert "seen_q" in table and "key2 in seen_q" in table
-    assert 'all_rows.sort(key=lambda x: x.get("created_at")' in table, \
-        "lượt đầu chỉ đúng nếu sắp theo thời gian"
-    assert "IDLE_CUTOFF_SEC" in table
+    nào. Cả hai phải lấy lượt ĐẦU của mỗi câu và cùng `IDLE_CUTOFF_SEC`."""
+    qs_rows = [{"id": "qr1", "qid": "q0", "type": "mcq", "subtype": "gap",
+                "item_key": "chia động từ", "prompt": "She ___",
+                "options": ["go", "goes"], "answer": 1, "order": 0}]
+    attempts = [
+        {"id": "a2", "session_id": "s1", "qid": "q0", "is_correct": False,
+         "answer_given": "0", "response_time_ms": 300000,
+         "created_at": "2026-08-06T00:05:00+00:00"},
+        {"id": "a1", "session_id": "s1", "qid": "q0", "is_correct": True,
+         "answer_given": "1", "response_time_ms": 200000,
+         "created_at": "2026-08-06T00:01:00+00:00"},
+    ]
+    single = _report(passed=True, assignment_id="a1", questions=qs_rows, attempts=attempts)
+    table = _attempt_report_for_pair(attempts, qs_rows)
+    row = table["students"][0]
+    assert table["idle_cutoff_sec"] == single["totals"]["idle_cutoff_sec"] == qs.IDLE_CUTOFF_SEC
+    assert row["idle_sec"] == single["totals"]["idle_sec"] == 20
+    assert row["median_sec"] == single["totals"]["median_sec"] == 200.0
+    assert (row["correct"], row["questions"]) == (
+        single["totals"]["correct"], single["totals"]["answered"]
+    ) == (1, 1)
 
 
 def test_the_report_never_writes():
@@ -175,43 +237,91 @@ def test_the_teacher_path_does_not_go_through_the_learner_gate():
 
 def test_one_rule_for_axes_scores_and_time():
     """Em làm Q1 đúng, đóng tab, làm lại và trả lời Q1 sai: "Bài từng em" nói
-    Q1 đúng, còn "Chi tiết làm bài" lại tăng lỗi trục và lệch số đúng/tổng nếu
-    mỗi bên đếm một kiểu."""
-    src = inspect.getsource(qs.course_attempt_report)
-    i = src.index("if not uid or not a.get(\"qid\") or key2 in seen_q:")
-    # Cắt tới HẾT vòng lặp, không đếm ký tự: thêm vài dòng chú thích là mốc
-    # cần soi trôi ra ngoài cửa sổ (bẫy đã lặp nhiều lần trong phiên này).
-    seg = src[i:src.index("now = datetime.now", i)]
-    assert "wrong[key] = wrong.get(key, 0) + 1" in seg, "trục cũng phải lấy lượt đầu"
-    assert "slow.setdefault" in seg, "thời gian mỗi trục cũng vậy"
-    assert "asked = len(firsts)" in src, "số câu lấy từ lượt đầu, không cộng tổng phiên"
-    assert 'sum(int(x.get("total_questions")' not in src
+    Q1 đúng, còn "Chi tiết làm bài" không được tăng lỗi trục hay lệch số đúng/tổng."""
+    qs_rows = [{"id": "qr1", "qid": "q0", "type": "mcq", "subtype": "gap",
+                "item_key": "chia động từ", "prompt": "She ___",
+                "options": ["go", "goes"], "answer": 1, "order": 0}]
+    attempts = [
+        {"id": "a1", "session_id": "s1", "qid": "q0", "is_correct": True,
+         "answer_given": "1", "response_time_ms": 5000,
+         "created_at": "2026-08-06T00:01:00+00:00"},
+        {"id": "a2", "session_id": "s1", "qid": "q0", "is_correct": False,
+         "answer_given": "0", "response_time_ms": 40000,
+         "created_at": "2026-08-06T00:05:00+00:00"},
+    ]
+    single = _report(passed=True, assignment_id="a1", questions=qs_rows, attempts=attempts)
+    table = _attempt_report_for_pair(
+        attempts, qs_rows,
+        sessions=[{"id": "s1", "bank_id": "b1", "user_id": "u1", "kind": "run",
+                   "class_assignment_item_id": "i1", "duration_sec": 60,
+                   "total_questions": 99, "ended_at": "2026-08-06T01:00:00+00:00"}],
+    )
+    row = table["students"][0]
+    assert single["questions"][0]["is_correct"] is True
+    assert (row["questions"], row["correct"], row["median_sec"]) == (1, 1, 5.0)
+    assert table["axes"] == []
 
 
 def test_attempts_are_sorted_ACROSS_batches_not_inside_each():
     """`seen_q` dùng chung cho mọi lô, nên sắp trong từng lô sẽ để một lượt MỚI
     hơn ở lô đầu chặn mất lượt CŨ hơn ở lô sau — lớp trên 100 phiên là gặp."""
-    src = inspect.getsource(qs.course_attempt_report)
-    i = src.index("all_rows.sort")
-    assert "for i in range(0, len(sessions), _REPORT_IDS)" in src[:i], \
-        "phải THU hết rồi mới sắp"
-    assert "rows.sort" not in src.split("all_rows.sort")[0], "không sắp trong từng lô"
+    items = [{"id": f"i{n:03d}", "assignment_id": "a1", "student_id": f"st{n:03d}"}
+             for n in range(1, 111)]
+    students = [{"id": f"st{n:03d}", "user_id": f"u{n:03d}"} for n in range(1, 111)]
+    students[104]["user_id"] = "u001"
+    sessions = [
+        {"id": f"s{n:03d}", "bank_id": "b1",
+         "user_id": "u001" if n == 105 else f"u{n:03d}",
+         "kind": "run", "class_assignment_item_id": f"i{n:03d}",
+         "duration_sec": 60, "ended_at": "2026-08-06T01:00:00+00:00"}
+        for n in range(1, 111)
+    ]
+    attempts = [
+        {"id": "a-late-batch1", "session_id": "s001", "qid": "q0", "is_correct": False,
+         "answer_given": "0", "response_time_ms": 2000, "created_at": "2026-08-06T10:00:00+00:00"},
+        {"id": "a-early-batch2", "session_id": "s105", "qid": "q0", "is_correct": True,
+         "answer_given": "1", "response_time_ms": 2000, "created_at": "2026-08-06T08:00:00+00:00"},
+    ]
+    qs_rows = [{"id": "qr1", "qid": "q0", "type": "mcq", "item_key": "Axis",
+                "options": ["go", "goes"], "answer": 1, "order": 0}]
+    table = _attempt_report_for_pair(
+        attempts, qs_rows, sessions=sessions, items=items, students=students,
+    )
+    u1 = next(s for s in table["students"] if s["user_id"] == "u001")
+    assert (u1["questions"], u1["correct"]) == (1, 1)
+    assert table["axes"] == []
 
 
 # ── Vòng bot PR 952 ─────────────────────────────────────────────────────────
 
 def test_all_THREE_surfaces_grade_with_the_SAME_helper():
     """`log_progress` nhận nguyên cờ `is_correct` do CLIENT gửi, nên cả ba mặt
-    đọc phải tự chấm lại — và phải chấm bằng CÙNG một thước.
-
-    Trước đây ba nơi chấm ba kiểu: lượt xét so CHUỖI, báo cáo parse SỐ, bảng lớp
-    parse SỐ rồi lùi về cờ client. `answer_given="01"` cho hai kết quả trái
-    nhau (codex #970). Ghim LỜI GỌI, không ghim biểu thức: bản trước ghim đúng
-    chuỗi `int(a.get("answer_given")) == want`, nên gom về một hàm chung — việc
-    ĐÚNG — lại làm chốt đỏ.
-    """
-    for fn in (qs.course_verdict, qs.course_answer_report, qs.course_attempt_report):
-        assert "grade_attempt(" in inspect.getsource(fn), fn.__name__
+    đọc phải tự chấm lại và cho cùng kết quả với `answer_given=" 01 "` và `"x"`."""
+    qs_rows = [
+        {"id": "qr1", "qid": "q0", "type": "mcq", "subtype": "gap",
+         "item_key": "chia động từ", "prompt": "She ___",
+         "options": ["go", "goes"], "answer": 1, "order": 0},
+        {"id": "qr2", "qid": "q1", "type": "mcq", "subtype": "gap",
+         "item_key": "mạo từ", "prompt": "___ apple",
+         "options": ["a", "an"], "answer": 1, "order": 1},
+    ]
+    attempts = [
+        {"id": "a1", "session_id": "s1", "qid": "q0", "is_correct": False,
+         "answer_given": " 01 ", "response_time_ms": 4000,
+         "created_at": "2026-08-06T00:01:00+00:00"},
+        {"id": "a2", "session_id": "s1", "qid": "q1", "is_correct": True,
+         "answer_given": "x", "response_time_ms": 4000,
+         "created_at": "2026-08-06T00:02:00+00:00"},
+    ]
+    assert qs.grade_attempt(" 01 ", 1) is True
+    assert qs.grade_attempt("x", 1) is False
+    single = _report(passed=True, assignment_id="a1", questions=qs_rows, attempts=attempts)
+    table = _attempt_report_for_pair(attempts, qs_rows)
+    by_q = {q["qid"]: q["is_correct"] for q in single["questions"]}
+    assert by_q == {"q0": True, "q1": False}
+    row = table["students"][0]
+    assert (row["correct"], row["questions"]) == (1, 2)
+    assert [a["axis"] for a in table["axes"]] == ["mạo từ"]
 
 
 def test_the_grader_never_falls_back_to_the_client_flag_when_the_bank_HAS_an_answer():

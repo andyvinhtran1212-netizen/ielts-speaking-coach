@@ -571,6 +571,19 @@ def _course_answered_qids(session_ids: list[str]) -> set[str] | None:
     return out
 
 
+def _parse_answer_index(answer_given) -> int | None:
+    """Đổi ``answer_given`` thành chỉ số nguyên theo đúng luật của ``grade_attempt``.
+
+    ``"01"`` và ``" 1 "`` đều trả ``1``; giá trị không đọc được trả ``None``.
+    """
+    try:
+        # `int()` nuốt cả khoảng trắng thừa lẫn số 0 đứng đầu: `" 01 "` là lựa
+        # chọn số 1, không phải một chuỗi lạ.
+        return int(str(answer_given).strip())
+    except (TypeError, ValueError):
+        return None
+
+
 def grade_attempt(answer_given, answer) -> bool | None:
     """Đúng/sai của MỘT lượt làm. `None` = đề không so được, nơi gọi tự lo.
 
@@ -595,14 +608,12 @@ def grade_attempt(answer_given, answer) -> bool | None:
     """
     if not isinstance(answer, int):
         return None
-    try:
-        # `int()` nuốt cả khoảng trắng thừa lẫn số 0 đứng đầu: `" 01 "` là lựa
-        # chọn số 1, không phải một chuỗi lạ.
-        return int(str(answer_given).strip()) == answer
-    except (TypeError, ValueError):
+    picked = _parse_answer_index(answer_given)
+    if picked is None:
         # Đề CÓ đáp án mà lượt làm không đọc được ⇒ SAI. Lùi về cờ client ở đây
         # là mở đúng cái cửa mà cả hàm này sinh ra để đóng.
         return False
+    return picked == answer
 
 
 def _course_mcq_order(bank_id: str) -> list[str]:

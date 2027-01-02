@@ -198,5 +198,10 @@
     "label": "Không thấy ai gọi",
     "refs": [],
     "note": "đã đọc tay: `admin-class-detail.tsx:209` chỉ gọi GET; `exercise-book/http-api.ts:98` là đường exercise-book-grants"
+  },
+  "GET /admin/cohorts/{cohort_id}/assignments/{assignment_id}/weak-groups": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: endpoint mới của 1403 chưa nối UI; `exercise-book/http-api.ts:98` là đường exercise-book-grants"
   }
 }
