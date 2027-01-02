@@ -463,3 +463,185 @@ def test_r6_does_not_read_an_image_address_as_question_text():
         "word_limit": "ONE WORD ONLY", "template": {"image_url": "https://x.test/wheel-diagram.png"},
     }]}])
     assert check_reading_test(paper).by_rule("R6") == []
+
+
+# ── Grouped mcq_single Choose TWO/THREE & shared word-bank summaries ─────────
+
+
+def test_grouped_mcq_single_choose_two_and_three_zero_false_positives_and_catches_wrong_conclusion():
+    opts = [{"label": x, "text": f"Option {x}"} for x in "ABCDE"]
+    paper = _fake_paper([{
+        "passage_order": 1,
+        "body_markdown": "**A**  Alpha beta gamma delta epsilon.",
+        "questions": [
+            # Choose TWO pair (2 consecutive mcq_single rows, no explicit `group`).
+            {
+                "q_num": 1, "question_type": "mcq_single",
+                "instruction": "Questions 1-2. Choose TWO letters, A-E.",
+                "prompt": "Which TWO benefits are mentioned?",
+                "options": opts, "answer": "B",
+                "solution": {"steps": "Chốt: B, C."},
+            },
+            {
+                "q_num": 2, "question_type": "mcq_single",
+                "instruction": "Questions 1-2. Choose TWO letters, A-E.",
+                "prompt": "Which TWO benefits are mentioned?",
+                "options": opts, "answer": "C",
+                "solution": {"steps": "Đáp án là B."},
+            },
+            # Choose THREE group (3 consecutive mcq_single rows, no explicit `group`).
+            {
+                "q_num": 3, "question_type": "mcq_single",
+                "instruction": "Questions 3-5. Choose THREE letters, A-E.",
+                "prompt": "Which THREE factors are mentioned?",
+                "options": opts, "answer": "A",
+                "solution": {"steps": "Chốt: A, C, E."},
+            },
+            {
+                "q_num": 4, "question_type": "mcq_single",
+                "instruction": "Questions 3-5. Choose THREE letters, A-E.",
+                "prompt": "Which THREE factors are mentioned?",
+                "options": opts, "answer": "C",
+                "solution": {"steps": "Answer is E."},
+            },
+            {
+                "q_num": 5, "question_type": "mcq_single",
+                "instruction": "Questions 3-5. Choose THREE letters, A-E.",
+                "prompt": "Which THREE factors are mentioned?",
+                "options": opts, "answer": "E",
+                "solution": {"steps": "Đáp án là A."},
+            },
+        ],
+    }])
+    rep = check_reading_test(paper)
+    assert rep.by_rule("R4") == []
+    assert rep.by_rule("R6") == []
+
+    # Wrong conclusion inside the TWO pair and THREE group must still be flagged by R4.
+    paper.passages[0]["questions"][0]["solution"] = {"steps": "Chốt: D."}
+    paper.passages[0]["questions"][3]["solution"] = {"steps": "Chốt: B."}
+    rep_bad = check_reading_test(paper)
+    assert {f.q_num for f in rep_bad.by_rule("R4")} == {1, 4}
+    assert rep_bad.by_rule("R6") == []
+
+
+def test_two_pairs_without_group_in_same_passage_never_merge_keys():
+    opts = [{"label": x, "text": f"Option {x}"} for x in "ABCDE"]
+    # Case 1: two ungrouped mcq_single Choose TWO pairs (B/C and D/E).
+    single_paper = _fake_paper([{
+        "passage_order": 1,
+        "body_markdown": "**A**  First and second pair context.",
+        "questions": [
+            {
+                "q_num": 1, "question_type": "mcq_single",
+                "instruction": "Questions 1-2. Choose TWO letters.",
+                "prompt": "Which TWO benefits are stated?",
+                "options": opts, "answer": "B",
+                "solution": {"steps": "Chốt: D."},  # belongs to pair 2 -> MUST flag
+            },
+            {
+                "q_num": 2, "question_type": "mcq_single",
+                "instruction": "Questions 1-2. Choose TWO letters.",
+                "prompt": "Which TWO benefits are stated?",
+                "options": opts, "answer": "C",
+                "solution": {"steps": "Chốt: B."},
+            },
+            {
+                "q_num": 3, "question_type": "mcq_single",
+                "instruction": "Questions 3-4. Choose TWO letters.",
+                "prompt": "Which TWO drawbacks are stated?",
+                "options": opts, "answer": "D",
+                "solution": {"steps": "Chốt: B."},  # belongs to pair 1 -> MUST flag
+            },
+            {
+                "q_num": 4, "question_type": "mcq_single",
+                "instruction": "Questions 3-4. Choose TWO letters.",
+                "prompt": "Which TWO drawbacks are stated?",
+                "options": opts, "answer": "E",
+                "solution": {"steps": "Chốt: D, E."},
+            },
+        ],
+    }])
+    rep_single = check_reading_test(single_paper)
+    assert {f.q_num for f in rep_single.by_rule("R4")} == {1, 3}
+    assert rep_single.by_rule("R6") == []
+
+    # Case 2: two legacy scalar mcq_multi pairs without `group` (previously merged under `pair:mcq_multi`).
+    multi_paper = _fake_paper([{
+        "passage_order": 1,
+        "body_markdown": "**A**  First and second legacy multi pair context.",
+        "questions": [
+            {
+                "q_num": 5, "question_type": "mcq_multi",
+                "prompt": "Choose TWO benefits.", "options": opts, "answer": "B",
+                "solution": {"steps": "Chốt: D."},  # leaked from pair 2 -> MUST flag
+            },
+            {
+                "q_num": 6, "question_type": "mcq_multi",
+                "prompt": "Choose TWO benefits.", "options": opts, "answer": "C",
+                "solution": {"steps": "Chốt: B, C."},
+            },
+            {
+                "q_num": 7, "question_type": "mcq_multi",
+                "prompt": "Choose TWO drawbacks.", "options": opts, "answer": "D",
+                "solution": {"steps": "Chốt: C."},  # leaked from pair 1 -> MUST flag
+            },
+            {
+                "q_num": 8, "question_type": "mcq_multi",
+                "prompt": "Choose TWO drawbacks.", "options": opts, "answer": "E",
+                "solution": {"steps": "Chốt: E."},
+            },
+        ],
+    }])
+    rep_multi = check_reading_test(multi_paper)
+    assert {f.q_num for f in rep_multi.by_rule("R4")} == {5, 7}
+    assert rep_multi.by_rule("R6") == []
+
+
+def test_shared_word_bank_summary_propagates_options_without_mutating_and_checks_r4():
+    word_bank = [
+        {"label": "A", "text": "solar"},
+        {"label": "B", "text": "wind"},
+        {"label": "C", "text": "coal"},
+    ]
+    q2_raw = {
+        "q_num": 2,
+        "question_type": "summary_completion",
+        "prompt": "Gap 2.",
+        "answer": "B",
+        "alternatives": [],
+        "solution": {"steps": "Chốt: B."},
+    }
+    paper = _fake_paper([{
+        "passage_order": 1,
+        "body_markdown": "**A**  Clean energy grew rapidly across coastal towns.",
+        "questions": [
+            {
+                "q_num": 1,
+                "question_type": "summary_completion",
+                "instruction": "Complete the summary using the list of words, A-C.",
+                "prompt": "Gap 1.",
+                "template": {"summary_text": "Energy shifted from {{1}} toward {{2}}."},
+                "options": word_bank,
+                "answer": "A",
+                "alternatives": [],
+                "solution": {"steps": "Chốt: A."},
+            },
+            q2_raw,
+        ],
+    }])
+    rep = check_reading_test(paper)
+    assert rep.by_rule("R1") == []
+    assert [u for u in rep.unchecked if u.rule == "R1"] == []
+    assert rep.by_rule("R2") == []
+    assert rep.by_rule("R3") == []
+    assert rep.by_rule("R4") == []
+    assert rep.by_rule("R6") == []
+    assert "options" not in q2_raw, "check_reading_test must not mutate caller question dicts"
+
+    # Second gap claiming wrong option letter must still be flagged by R4.
+    q2_raw["solution"] = {"steps": "Chốt: C."}
+    rep_bad = check_reading_test(paper)
+    assert [f.q_num for f in rep_bad.by_rule("R4")] == [2]
+    assert [u for u in rep_bad.unchecked if u.rule == "R1"] == []
+    assert rep_bad.by_rule("R2") == []

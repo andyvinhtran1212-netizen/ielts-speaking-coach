@@ -11,6 +11,12 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from services import content_duplicate_check
+from services.content_import_service import (
+    _READING_CANONICAL_BINARY_ANSWERS,
+    _READING_QUESTION_TYPES_REQUIRE_OPTIONS,
+    _SUMMARY_GAP_RE,
+    _is_valid_reading_option_list,
+)
 from services.listening_test_grader import check_answer, normalize_answer
 from services.paper_check.limits import count_words, exceeds_word_limit, parse_word_limit
 from services.paper_check.models import CheckReport, Finding, UncheckedItem
@@ -20,6 +26,7 @@ from services.paper_check.variants import (
     norm_contains_word_boundary,
 )
 from services.reading_explanation_lint import find_internal_markup, lint_solution_fields
+from services.reading_test_grader import collect_answer_key
 
 DEFAULT_POLICY_LABEL = "kỳ thi thử (mặc định: Đọc không bật luật mở rộng số/dạng viết)"
 
@@ -83,7 +90,7 @@ _CHOICE_LETTER_RE = re.compile(r"^[A-Z]$")
 _BLANK_RE = re.compile(r"_{2,}|\(\s*\d+\s*\)\s*_{1,}|\[blank\]|\{\s*\d+\s*\}", re.IGNORECASE)
 _SPACE_RE = re.compile(r"\s+")
 _ELLIPSIS_SPLIT_RE = re.compile(r"\.{3,}|…")
-_CHOOSE_TWO_RE = re.compile(r"choose\s+two|pick\s+two|chọn\s+hai", re.IGNORECASE)
+_MULTI_SELECT_TYPES = frozenset({"mcq_multi", "choose_two", "multi_select"})
 
 
 def _walk_strings(node: Any, path: str = "") -> list[tuple[str, str]]:
@@ -181,13 +188,163 @@ def _question_text(q: dict[str, Any]) -> str:
     return prompt or tmpl
 
 
-def _is_choose_two(q: dict[str, Any]) -> bool:
-    qtype = str(q.get("question_type") or "").lower()
-    if qtype in ("mcq_multi", "choose_two", "multi_select"):
-        return True
-    if q.get("group"):
-        return True
-    return bool(_CHOOSE_TWO_RE.search(_instruction_text(q)))
+def _effective_options_for_passage(qs: list[dict[str, Any]]) -> list[Any]:
+    """Mirror ``validate_reading_questions`` shared word-bank summary propagation."""
+    effective: list[Any] = [q.get("options") for q in qs]
+    active_summary: tuple[str, list[dict[str, Any]], set[int], str, str] | None = None
+
+    for idx, q in enumerate(qs):
+        qtype = str(q.get("question_type") or "")
+        qn = q.get("q_num")
+        opts = q.get("options")
+        tmpl = q.get("template")
+        summary_text = tmpl.get("summary_text") if isinstance(tmpl, dict) else None
+        has_summary_text = isinstance(summary_text, str) and bool(summary_text.strip())
+        q_instr = str(q.get("instruction") or "").strip()
+        q_limit = str(q.get("word_limit") or "").strip().upper()
+
+        if qtype in _READING_QUESTION_TYPES_REQUIRE_OPTIONS or qtype in _READING_CANONICAL_BINARY_ANSWERS:
+            active_summary = None
+            continue
+
+        in_active_summary = (
+            not has_summary_text
+            and active_summary is not None
+            and qtype == active_summary[0]
+            and isinstance(qn, int)
+            and not isinstance(qn, bool)
+            and qn in active_summary[2]
+            and (not q_instr or q_instr == active_summary[3])
+            and (not q_limit or q_limit == active_summary[4])
+        )
+        if in_active_summary:
+            assert active_summary is not None
+            effective[idx] = active_summary[1]
+        elif _is_valid_reading_option_list(opts):
+            if has_summary_text:
+                gap_qnums = {int(m.group(1)) for m in _SUMMARY_GAP_RE.finditer(summary_text)}
+                active_summary = (
+                    (qtype, opts, gap_qnums, q_instr, q_limit)
+                    if gap_qnums
+                    else None
+                )
+            else:
+                active_summary = None
+        else:
+            active_summary = None
+
+    return effective
+
+
+def _resolve_passage_groups(
+    qs: list[dict[str, Any]],
+    passage_id: Any,
+) -> tuple[list[str], dict[str, set[str]]]:
+    """Return ``(group_key_per_idx, group_keys_map)`` for one passage.
+
+    Priority:
+      1. Explicit ``q["group"]`` -> ``f"group:{q['group']}"``.
+      2. Consecutive ``mcq_single`` Choose TWO / THREE runs matched by
+         ``reading_test_grader.collect_answer_key`` (same instruction/prompt,
+         same options, same passage, consecutive ``q_num``, exact count 2/3).
+      3. Legacy scalar-answer ``mcq_multi`` / ``choose_two`` / ``multi_select``
+         runs without explicit ``group``: consecutive ``q_num`` sharing
+         ``(question_type, instruction, prompt, options)``, keyed per run by
+         ``f"pair:{qtype}:{first_q_num}"`` so two pairs in one passage never merge.
+    """
+    q_group_keys = [""] * len(qs)
+    group_keys_map: dict[str, set[str]] = defaultdict(set)
+
+    grader_rows: list[dict[str, Any]] = []
+    idx_by_qnum: dict[int, int] = {}
+
+    for idx, q in enumerate(qs):
+        explicit_group = q.get("group")
+        if explicit_group:
+            gkey = f"group:{explicit_group}"
+            q_group_keys[idx] = gkey
+            if not isinstance(q.get("answer"), list):
+                group_keys_map[gkey].update(k.upper() for k in _answer_keys(q))
+            continue
+
+        q_num = q.get("q_num")
+        qtype = str(q.get("question_type") or "").lower()
+        if isinstance(q_num, int) and not isinstance(q_num, bool) and qtype == "mcq_single":
+            instr = _instruction_text(q).strip()
+            prompt = str(q.get("prompt") or "").strip()
+            combined_prompt = f"{instr}\n{prompt}".strip() if instr else prompt
+            opts = q.get("options")
+            if isinstance(opts, dict):
+                opts = [{"label": k, "text": v} for k, v in opts.items()]
+            grader_rows.append({
+                "q_num": q_num,
+                "question_type": "mcq_single",
+                "prompt": combined_prompt,
+                "passage_id": passage_id,
+                "payload": {"options": opts or []},
+                "answer": {
+                    "answer": q.get("answer"),
+                    "alternatives": list(q.get("alternatives") or []),
+                },
+            })
+            idx_by_qnum[q_num] = -1 if q_num in idx_by_qnum else idx
+
+    if grader_rows:
+        for item in collect_answer_key(grader_rows):
+            gkey = item.get("group_key")
+            q_num = item.get("q_num")
+            if not gkey or not isinstance(q_num, int):
+                continue
+            idx = idx_by_qnum.get(q_num, -1)
+            if idx < 0:
+                continue
+            q_group_keys[idx] = gkey
+            if not isinstance(qs[idx].get("answer"), list):
+                group_keys_map[gkey].update(k.upper() for k in _answer_keys(qs[idx]))
+
+    scalar_multi = [
+        (idx, q)
+        for idx, q in enumerate(qs)
+        if not q_group_keys[idx]
+        and str(q.get("question_type") or "").lower() in _MULTI_SELECT_TYPES
+        and not isinstance(q.get("answer"), list)
+        and isinstance(q.get("q_num"), int)
+        and not isinstance(q.get("q_num"), bool)
+    ]
+    scalar_multi.sort(key=lambda pair: pair[1]["q_num"])
+    pos = 0
+    while pos < len(scalar_multi):
+        start_idx, first = scalar_multi[pos]
+        first_qtype = str(first.get("question_type") or "").lower()
+        first_sig = (
+            first_qtype,
+            _instruction_text(first).strip(),
+            str(first.get("prompt") or "").strip(),
+            tuple(sorted(_option_map(first).items())),
+        )
+        run = [(start_idx, first)]
+        end = pos + 1
+        while end < len(scalar_multi):
+            cur_idx, cur = scalar_multi[end]
+            prev = run[-1][1]
+            cur_sig = (
+                str(cur.get("question_type") or "").lower(),
+                _instruction_text(cur).strip(),
+                str(cur.get("prompt") or "").strip(),
+                tuple(sorted(_option_map(cur).items())),
+            )
+            if cur_sig != first_sig or cur["q_num"] != prev["q_num"] + 1:
+                break
+            run.append((cur_idx, cur))
+            end += 1
+        if len(run) >= 2:
+            gkey = f"pair:{first_qtype}:{first['q_num']}"
+            for r_idx, r_q in run:
+                q_group_keys[r_idx] = gkey
+                group_keys_map[gkey].update(k.upper() for k in _answer_keys(r_q))
+        pos = end
+
+    return q_group_keys, group_keys_map
 
 
 def _option_map(q: dict[str, Any]) -> dict[str, str]:
@@ -373,8 +530,8 @@ def _check_r4(
     keys = _answer_keys(q)
     if not keys:
         return
-    # A Choose TWO pair split over two rows is compared with the keys of the whole group.
-    if _is_choose_two(q) and len(group_keys) >= 2:
+    # A Choose TWO / THREE group split over multiple rows is compared with the whole group's keys.
+    if group_keys and len(group_keys) >= 2:
         keys = sorted(group_keys)
     expected = ", ".join(keys)
     opts = _option_map(q)
@@ -597,36 +754,32 @@ def check_reading_test(
         qs = [q for q in (passage.get("questions") or []) if isinstance(q, dict)]
         total_questions += len(qs)
 
-        # Pre-compute Choose TWO key sets per group.
-        group_keys_map: dict[str, set[str]] = defaultdict(set)
-        for q in qs:
-            if _is_choose_two(q):
-                gkey = str(q.get("group") or f"pair:{q.get('question_type')}")
-                # A list key already holds the whole answer; only one-letter rows form a pair.
-                if not isinstance(q.get("answer"), list):
-                    group_keys_map[gkey].update(k.upper() for k in _answer_keys(q))
+        effective_opts_list = _effective_options_for_passage(qs)
+        q_group_keys, group_keys_map = _resolve_passage_groups(qs, p_idx)
 
-        for q in qs:
-            q_num = q.get("q_num")
+        for idx, q in enumerate(qs):
+            effective_opts = effective_opts_list[idx]
+            eff_q = q if effective_opts is q.get("options") else {**q, "options": effective_opts}
+            q_num = eff_q.get("q_num")
             loc = f"passage {p_idx} / q {q_num}"
             max_words, allows_number = parse_word_limit(
-                q.get("word_limit"),
-                _instruction_text(q),
+                eff_q.get("word_limit"),
+                _instruction_text(eff_q),
                 passage.get("instructions"),
             )
 
-            _check_r1(q, q_num, loc, max_words, allows_number, findings, unchecked)
-            _check_r2(q, q_num, loc, passage_text, findings, unchecked)
-            _check_r3(q, q_num, loc, passage_text, max_words, allows_number, findings)
+            _check_r1(eff_q, q_num, loc, max_words, allows_number, findings, unchecked)
+            _check_r2(eff_q, q_num, loc, passage_text, findings, unchecked)
+            _check_r3(eff_q, q_num, loc, passage_text, max_words, allows_number, findings)
 
-            gkey = str(q.get("group") or f"pair:{q.get('question_type')}") if _is_choose_two(q) else ""
-            _check_r4(q, q_num, loc, group_keys_map.get(gkey, set()), passage_text, findings)
-            _check_r5(q, q_num, loc, passage_text, findings, unchecked)
-            _check_r6_question(q, q_num, loc, passage_labels, findings, unchecked)
+            gkey = q_group_keys[idx]
+            _check_r4(eff_q, q_num, loc, group_keys_map.get(gkey, set()) if gkey else set(), passage_text, findings)
+            _check_r5(eff_q, q_num, loc, passage_text, findings, unchecked)
+            _check_r6_question(eff_q, q_num, loc, passage_labels, findings, unchecked)
 
             # Reuse reading_explanation_lint for internal authoring tags.
-            sol_issues = lint_solution_fields(q.get("solution")) if isinstance(q.get("solution"), dict) else []
-            exp_hits = find_internal_markup(q.get("explanation"))
+            sol_issues = lint_solution_fields(eff_q.get("solution")) if isinstance(eff_q.get("solution"), dict) else []
+            exp_hits = find_internal_markup(eff_q.get("explanation"))
             if sol_issues or exp_hits:
                 tags = sorted({tag for _fp, hits in sol_issues for tag in hits} | set(exp_hits))
                 findings.append(Finding(
@@ -643,10 +796,10 @@ def check_reading_test(
                 ))
 
             # Track normalized question text for R6 duplicate detection
-            # (skip Choose TWO pairs and table/note/form/flow completion rows).
-            qtype = str(q.get("question_type") or "").lower()
-            if not _is_choose_two(q) and qtype not in TABLE_NOTE_TYPES:
-                norm_q = normalize_answer(_BLANK_RE.sub(" ", _question_text(q)))
+            # (skip grouped Choose TWO/THREE runs and table/note/form/flow completion rows).
+            qtype = str(eff_q.get("question_type") or "").lower()
+            if not gkey and qtype not in TABLE_NOTE_TYPES:
+                norm_q = normalize_answer(_BLANK_RE.sub(" ", _question_text(eff_q)))
                 if len(norm_q) >= 8:
                     seen_texts[norm_q].append(q_num)
 
