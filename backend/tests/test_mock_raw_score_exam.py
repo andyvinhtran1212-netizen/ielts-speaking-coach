@@ -265,7 +265,7 @@ def test_release_refuses_a_review_signed_off_after_it_was_read(fake_db, wf, monk
     if release == "class":
         assert publish() == []
     else:
-        with pytest.raises(wf.ConflictError, match="claimed"):
+        with pytest.raises(wf.ConflictError, match="Chưa chốt band nên chưa công bố được. Bấm Lưu & chốt band trước."):
             publish()
     assert after_sign_off["row"]["status"] == "reviewed"
     assert row == after_sign_off["row"]
