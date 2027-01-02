@@ -14,26 +14,27 @@ from contextlib import suppress
 from fastapi import APIRouter, File, Header, Query, UploadFile
 
 from routers.admin import require_admin
-from services import exam_service
+from services import cross_process_lock, exam_service
 
 router = APIRouter(prefix="/admin/exams", tags=["admin-exams"])
 
 
 async def _commit_import(text: str):
-    # Student play/submit share this lock, so they cannot read a deleted key.
+    # Student play/submit share the in-memory lock; acquire it first.
     async with exam_service.import_lock():
-        work = asyncio.ensure_future(asyncio.to_thread(exam_service.import_exam, text, dry_run=False))
-        try:
-            return await asyncio.shield(work)
-        except asyncio.CancelledError:
-            # Cancellation cannot stop the thread between metadata upsert and
-            # question replacement. Keep the lock until every write finishes.
-            while not work.done():
-                with suppress(asyncio.CancelledError):
-                    await asyncio.wait({work})
-            if not work.cancelled():
-                work.exception()
-            raise
+        async with cross_process_lock.exam_import_lock():
+            work = asyncio.ensure_future(asyncio.to_thread(exam_service.import_exam, text, dry_run=False))
+            try:
+                return await asyncio.shield(work)
+            except asyncio.CancelledError:
+                # Cancellation cannot stop the thread between metadata upsert and
+                # question replacement. Keep both locks until every write finishes.
+                while not work.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.wait({work})
+                if not work.cancelled():
+                    work.exception()
+                raise
 
 
 @router.get("")
