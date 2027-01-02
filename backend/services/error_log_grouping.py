@@ -6,8 +6,9 @@ the stored group states; this module turns rows into groups.
 * ``errors`` (``error_logs``): one group per
   ``sha1(source|level|path with uuids/numbers → :id|message with uuids,
   numbers and quoted strings → ?)``, so two errors that differ only in an id
-  fall into the same group. An HTTP status code is kept, so "status 500" and
-  "status 404" are two groups.
+  fall into the same group. HTTP status codes and React error codes (with
+  ``react.dev/errors/<code>?args[]=…`` stripped) are kept, so "status 500" and
+  "status 404", or React #418 and #310, are separate groups.
 * ``grading`` (failed Speaking sessions and responses, the rows the old
   ``/admin/alerts`` page listed): one group per (skill, step, kind of task).
 * ``feedback`` (``user_feedback`` ratings and flags): one group per (skill,
@@ -32,10 +33,19 @@ SOURCES = ("errors", "grading", "feedback")
 _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 _PATH_ID_RE = re.compile(rf"{_UUID}|(?<=/)\d+(?=/|$)")
 _QUOTED_RE = re.compile(r"'[^']*'|\"[^\"]*\"|`[^`]*`|“[^”]*”|‘[^’]*’")
-# An HTTP status after "HTTP"/"status"/"code", or opening the message
-# ("404 Not Found"), is kept: a 500 and a 404 are different incidents.
+# Strip only React's `?args[]=...` query tail up to whitespace so identical
+# React error codes with different args merge into one group.
+_REACT_ARGS_RE = re.compile(r"(?i)(react\.dev/errors/\d+)\?args\[\]=\S*")
+# An HTTP status after "HTTP"/"status"/"code", opening the message
+# ("404 Not Found"), or a React error code is kept: different codes are
+# different incidents.
 _MSG_ID_RE = re.compile(
-    rf"(?P<keep>(?i:\b(?:http|status|code)\b)[\s:=/]*[1-5]\d\d\b(?!\.\d)|^[1-5]\d\d\b(?=\s+\D))"
+    rf"(?P<keep>"
+    rf"(?i:\b(?:http|status|code)\b)[\s:=/]*[1-5]\d\d\b(?!\.\d)"
+    rf"|^[1-5]\d\d\b(?=\s+\D)"
+    rf"|(?i:\bMinified React error #)\d+\b"
+    rf"|(?i:\breact\.dev/errors/)\d+\b"
+    rf")"
     rf"|{_UUID}|\d+(?:\.\d+)?")
 _SPACE_RE = re.compile(r"\s+")
 _MESSAGE_MAX = 500
@@ -64,7 +74,8 @@ def normalize_path(url: Optional[str]) -> str:
 
 
 def normalize_message(message: Optional[str]) -> str:
-    text = _QUOTED_RE.sub("?", str(message or ""))
+    text = _REACT_ARGS_RE.sub(r"\1", str(message or ""))
+    text = _QUOTED_RE.sub("?", text)
     text = _MSG_ID_RE.sub(lambda m: m.group("keep") or "?", text)
     return _SPACE_RE.sub(" ", text).strip()[:_MESSAGE_MAX]
 

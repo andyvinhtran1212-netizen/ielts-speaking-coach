@@ -951,6 +951,14 @@ async def request_validation_handler(request: Request, exc: RequestValidationErr
 # unstructured details are replaced with a safe {error_code, message, ref} + the
 # original is logged. Structured 5xx dicts that already carry an error_code (e.g.
 # response_persist_failed) pass through untouched.
+_EXPECTED_UNAVAILABLE_WARNING_PATHS = frozenset({
+    "/admin/vocabulary/curated-availability",
+    "/admin/vocabulary/editorial/units",
+    "/admin/vocabulary/editorial/units/{unit_id}",
+    "/admin/vocabulary/pilot-metrics",
+})
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     import uuid as _uuid
@@ -975,7 +983,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
                     error_code in ("feature_disabled", "reading_reimport_in_progress")
                     or (
                         error_code == "feature_unavailable"
-                        and safe_path == "/admin/vocabulary/curated-availability"
+                        and safe_path in _EXPECTED_UNAVAILABLE_WARNING_PATHS
                         and getattr(exc, "_expected_unavailable_warning", False) is True
                     )
                 )
