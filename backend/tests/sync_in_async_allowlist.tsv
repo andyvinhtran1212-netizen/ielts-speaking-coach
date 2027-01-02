@@ -13,80 +13,12 @@
 # Reconciled with staging 292df61a6 after the 01/11/2026 merge rounds (owner decision):
 # stale entries removed or shrunk; the rows below the existing order marked
 # 'Existing staging #NNNN' are debt that was already on staging, not new code.
-routers/error_logs.py::dismiss_error_log::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
-routers/error_logs.py::generate_test_error::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
-routers/error_logs.py::undismiss_error_log::db.execute	1	G7	Existing inline sync DB execution; offload in G7.
-routers/exercises.py::admin_bulk_action::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/exercises.py::admin_bulk_action::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::admin_edit_exercise::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/exercises.py::admin_generate_d1_batch::routers.exercises._generate_and_insert_batch	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::admin_list_exercises::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/exercises.py::admin_publish_exercise::routers.exercises._admin_set_status	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::admin_publish_exercise::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::admin_reject_exercise::routers.exercises._admin_set_status	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::admin_reject_exercise::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::admin_unpublish_exercise::routers.exercises._admin_set_status	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/exercises.py::admin_unpublish_exercise::routers.exercises._safe_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/export.py::export_session_pdf::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/feedback.py::admin_list_feedback::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
-routers/feedback.py::admin_patch_feedback_status::db.execute	1	G2	Existing inline sync DB execution; offload in G2.
 routers/grading.py::_run_vocab_extraction::services.lemmatizer.lemmatize	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 routers/grading.py::_run_vocab_extraction::services.vocab_enrichment.enrich_vocabulary_batch	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/listening/student_fulltest.py::_change_listening_package_status::services.listening_package_import.set_package_status	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/dictation.py::admin_dictation_reports_aggregate::routers.listening.dictation._all_dictation_aggregate_rows	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/dictation.py::admin_dictation_reports_aggregate::routers.listening.dictation._all_dictation_user_ids	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/dictation.py::admin_get_dictation_report::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/dictation.py::admin_get_dictation_report::routers.listening._common._rows_by_id	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/attempts.py::admin_get_listening_attempt::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/attempts.py::admin_get_listening_attempt::routers.listening._common._rows_by_id	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/dictation.py::admin_list_dictation_reports::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/dictation.py::admin_list_dictation_reports::routers.listening.dictation._all_dictation_user_ids	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/dictation.py::admin_list_dictation_reports::routers.listening.dictation._dictation_list_rows_for_users	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/dictation.py::admin_list_dictation_reports::routers.listening._common._rows_by_id	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/attempts.py::admin_list_listening_attempts::db.execute	3	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/attempts.py::admin_list_listening_attempts::routers.listening._common._rows_by_id	2	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/student_fulltest.py::admin_listening_player_preview::db.execute	1	G1	Existing inline sync DB execution; offload in G1.
-routers/listening/student_fulltest.py::admin_listening_player_preview::routers.listening.student_fulltest._assemble_listening_player_payload	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/__init__.py::post_listening_attempt::routers.listening._grade_and_save_dictation	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/__init__.py::post_listening_attempt::routers.listening._grade_and_save_mcq	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening/__init__.py::post_listening_attempt::routers.listening._grade_and_save_true_false	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening_source_collection.py::get_source_audio::routers.listening_source_collection._context	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/listening_source_collection.py::get_source_audio::storage.create_signed_urls	1	G1	Existing sync Storage network call; offload in G1.
-routers/listening_source_collection.py::open_source_study::routers.listening_source_collection._context	1	G1	Existing sync helper reaches blocking I/O; offload caller in G1.
-routers/reading_student.py::boot_shared_reading_test::routers.reading_student._assemble_test_detail	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/reading_student.py::boot_shared_reading_test::routers.reading_student._assert_exam_content_allowed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/reading_student.py::boot_shared_reading_test::routers.reading_student._fetch_in_progress_payload	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/reading_student.py::boot_shared_reading_test::routers.reading_student._resolve_share	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/reading_student.py::boot_shared_reading_test::services.mock_paper_policy.load_marking_snapshot	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/reading_student.py::start_shared_reading_test_attempt::db.execute	2	G2	Existing inline sync DB execution; offload in G2.
-routers/reading_student.py::start_shared_reading_test_attempt::routers.reading_student._assert_exam_content_allowed	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/reading_student.py::start_shared_reading_test_attempt::routers.reading_student._resolve_share	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-routers/reading_student.py::start_shared_reading_test_attempt::services.mock_attempt_flags.review_flag_state	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/gemini.py::generate_part1_questions::services.gemini._cache_get	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/gemini.py::generate_part1_questions::services.gemini._cache_set	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/gemini.py::generate_part2_cuecard::services.gemini._cache_get	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/gemini.py::generate_part2_cuecard::services.gemini._cache_set	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/gemini.py::generate_part3_questions::services.gemini._cache_get	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/gemini.py::generate_part3_questions::services.gemini._cache_set	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/grammar_check.py::GrammarCheckService.check::services.grammar_check.GrammarCheckService._persist_events	3	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/grammar_check.py::GrammarCheckService.check::services.grammar_check._cache_get	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/grammar_check.py::GrammarCheckService.check::services.grammar_check._cache_set	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/grammar_quiz_revisions.py::commit_revision::services.grammar_quiz_revisions._source	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-services/grammar_quiz_revisions.py::preview_revision::services.grammar_quiz_revisions._source	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-services/off_topic_judge.py::OffTopicJudge.judge::services.grading_telemetry.log_fallback_events	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
-services/pdf_generator.py::generate_session_pdf::db.execute	4	G2	Existing inline sync DB execution; offload in G2.
 services/quiz_service/sessions.py::regrade_failed_course_writing::db.execute	2	G0	Existing inline sync DB execution; offload in G0.
 services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service._common.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service._common._report_pages	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
 services/quiz_service/sessions.py::regrade_failed_course_writing::services.quiz_service.sessions.bank_has_mcq	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/sentence_lab.py::submit_course_writing::db.execute	4	G0	Existing inline sync DB execution; offload in G0.
-services/quiz_service/sentence_lab.py::submit_course_writing::services.quiz_service._common._assignment_item_for	2	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/sentence_lab.py::submit_course_writing::services.quiz_service._common.refresh_course_completion	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/quiz_service/sentence_lab.py::submit_course_writing::services.quiz_service.read_play._bank_meta_or_404	1	G0	Existing sync helper reaches blocking I/O; offload caller in G0.
-services/rate_limit.py::rate_limit_exercise.decorator.wrapper::services.rate_limit.enforce_exercise_rate_limit	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
-services/rate_limit.py::rate_limit_flashcard.decorator.wrapper::services.rate_limit.enforce_flashcard_rate_limit	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
-services/staff_guard.py::resolve_staff::services.staff_guard.lookup_role	1	G7	Existing sync helper reaches blocking I/O; offload caller in G7.
 services/tts_audio.py::get_or_create_audio::services.tts_audio.audio_exists	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/tts_audio.py::get_or_create_audio::services.tts_audio.upload_mp3	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
 services/vocab_extractor.py::extract_vocab::anthropic.Anthropic.messages.create	1	G2	Existing sync AI client call; offload in G2.
-services/writing_prompt_analysis.py::run_and_store_analysis::db.execute	3	G2	Existing inline sync DB execution; offload in G2.

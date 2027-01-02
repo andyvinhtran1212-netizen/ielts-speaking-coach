@@ -71,6 +71,14 @@ describe('Kỳ thi list (FR-140)', () => {
     expect(screen.getByRole('link', { name: 'Đang mở' })).toBeTruthy();
   });
 
+  it('opens the paper library and the setup page from the header', async () => {
+    routes({ '/admin/mock-exams': { exams: [exam()] } });
+    render(<MockExamList />);
+    await screen.findByRole('link', { name: 'Thi thử cuối khoá' });
+    expect(screen.getByRole('link', { name: 'Kho đề' }).getAttribute('href')).toBe('/admin/mock-exams#test-library');
+    expect(screen.getByRole('link', { name: 'Tổ chức kỳ thi' }).getAttribute('href')).toBe('/admin/mock-tests/new');
+  });
+
   it('empty and error states', async () => {
     routes({ '/admin/mock-exams': { exams: [] } });
     render(<MockExamList />);

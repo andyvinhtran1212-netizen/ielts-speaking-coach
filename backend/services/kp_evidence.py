@@ -164,6 +164,7 @@ def _load_kp_index(db=None) -> dict[tuple, str]:
     while True:
         rows = (client.table("knowledge_points")
                 .select("id,kp_type,ref_slug,anchor")
+                .order("id")
                 .range(start, start + 999).execute().data or [])
         for r in rows:
             idx[(r["kp_type"], r["ref_slug"], r.get("anchor") or "")] = r["id"]

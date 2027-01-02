@@ -528,6 +528,21 @@ function SampleBlock({ sample }: { sample: any }) {
   );
 }
 
+/** Class work saved in an earlier session that was never handed in (item 1290). */
+function ExpiredWorkNote({ note }: { note?: { text: string; href: string } | null }) {
+  if (!note) return null;
+  return (
+    <div className="ds-callout practice-warning-callout text-sm mb-4" role="note">
+      <div>
+        {note.text}
+        {note.href ? (
+          <a href={note.href} className="font-semibold" style={{ display: 'flex', alignItems: 'center', width: 'fit-content', minHeight: 44, color: 'inherit', textDecoration: 'underline' }}>Xem lại bài cũ</a>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function FeedbackDetails({ feedback, confidenceId }: { feedback: any; confidenceId?: string }) {
   return (
     <>
@@ -1121,6 +1136,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
         </div>
 
         <div id="state-prep" className={stateClass('prep', 'state block-state flex-1 av-w-read py-8 ds-fadein practice-stage practice-stage--player')}>
+          <ExpiredWorkNote note={view.prep.expiredWork} />
           <div id="prep-fallback-warning" className="ds-callout practice-warning-callout" style={{ display: view.prep.fallbackWarningVisible ? '' : 'none' }}>
             <Icon name="alert-triangle" /><span>AI chưa sẵn sàng — đang dùng câu hỏi dự phòng. Chất lượng có thể thấp hơn bình thường.</span>
           </div>
@@ -1156,7 +1172,10 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           {showPrepVocabHints ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} stopAudioRef={stopHintAudioRef} /> : null}
           <p id="prep-instruction" className="practice-prep-instruction text-xs text-center mb-6">{view.prep.instruction}</p>
           {room?.prepMic}
+          <p data-prep-resume-note="" className="practice-rec-hint text-sm text-center mb-3" style={{ display: view.prep.startButtonVisible && view.prep.resumeNote ? '' : 'none' }}>{view.prep.resumeNote}</p>
+          <p data-prep-min-hint="" className="practice-rec-hint text-xs text-center mb-3" style={{ display: view.prep.startButtonVisible && view.prep.minHint ? '' : 'none' }}>{view.prep.minHint}</p>
           <button id="prep-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" style={{ display: view.prep.startButtonVisible ? '' : 'none' }} disabled={view.frame.writeLocked} onClick={() => callPractice('goToRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
+          <button data-prep-finish-graded="" type="button" className="btn-ghost w-full py-3 mt-3 text-sm font-semibold" style={{ display: view.prep.startButtonVisible && view.prep.finishGradedVisible ? '' : 'none' }} disabled={view.frame.writeLocked} onClick={() => callPractice('finishSession')}>Xem kết quả các câu đã chấm</button>
           <div id="inline-rec-section" style={{ display: view.prep.inlineRecordingVisible ? '' : 'none', marginTop: 16 }}>
             {room?.recorder}
             <div id="rec-error" role="alert" className="ds-callout practice-error-callout" style={{ display: view.recording.errorVisible ? '' : 'none' }}>{view.recording.error}</div>
@@ -1165,7 +1184,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
               <button type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" disabled={view.frame.writeLocked} onClick={() => callPractice('startRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
             </div>
             <div id="rec-recording" style={{ display: view.recording.substate === 'recording' ? '' : 'none' }}>
-              <div className="text-center mb-4"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="rec-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums">{view.recording.timer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói rõ ràng vào microphone</p></div>
+              <div className="text-center mb-4"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="rec-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums">{view.recording.timer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói rõ ràng vào microphone</p><p data-rec-min-hint="" className="practice-p2c-min-hint text-xs mt-2" style={{ display: view.recording.minHint ? '' : 'none' }}>{view.recording.minHint}</p></div>
               <canvas id="rec-canvas" width="600" height="56" className="practice-rec-canvas" />
               <button type="button" className="btn-danger practice-icon-btn w-full py-4 text-sm font-bold" onClick={() => callPractice('stopRecording')}><Icon name="square" />Dừng ghi âm</button>
             </div>
@@ -1184,6 +1203,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
 
         <div id="state-sheet" className={stateClass('sheet', 'state block-state flex-1 av-w-read py-8')}>
           {room?.answerSheet}
+          <ExpiredWorkNote note={view.sheet.expiredWork} />
           <div className="av-sheet__meter" id="sheet-meter" hidden={!view.sheet.meterVisible}>
             <div className="av-sheet__ticks" id="sheet-ticks" aria-hidden="true">
               {view.sheet.slots.map((slot: any) => <i data-state={slot.state} key={`meter:${slot.key}`} />)}
@@ -1221,10 +1241,11 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
               </section>
             ))}
           </div>
-          <div className="av-sheet__submit" id="sheet-submit" data-ready={String(view.sheet.ready)}><span className="av-sheet__submit-note" id="sheet-submit-note">{view.sheet.submitNote}</span><button className="btn btn-primary" id="btn-sheet-submit" type="button" disabled={!view.sheet.ready || view.sheet.submitting} onClick={() => callPractice('submitSheet')}>{view.sheet.submitting ? 'Đang nộp…' : view.sheet.submitLabel}</button></div>
+          <div className="av-sheet__submit" id="sheet-submit" data-ready={String(view.sheet.ready)}><div style={{ flex: '1 1 240px' }}><span className="av-sheet__submit-note" id="sheet-submit-note">{view.sheet.submitNote}</span>{view.sheet.deadlineNote ? <p className="av-sheet__submit-note" style={{ margin: '4px 0 0' }}>{view.sheet.deadlineNote}</p> : null}</div><button className="btn btn-primary" id="btn-sheet-submit" type="button" disabled={!view.sheet.ready || view.sheet.submitting} onClick={() => callPractice('submitSheet')}>{view.sheet.submitting ? 'Đang nộp…' : view.sheet.submitLabel}</button></div>
         </div>
 
         <div id="state-p2a" className={stateClass('p2a', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
+          <ExpiredWorkNote note={view.prep.expiredWork} />
           <div className="flex items-center gap-2 mb-5"><span className="ds-badge ds-badge-teal">Part 2</span><span id="p2a-topic" className="practice-p2a-topic text-sm">{topicLabel(view.part2.topic)}</span></div>
           <div className="card practice-card--cue p-5 mb-5"><p className="practice-cue-card__label text-xs font-bold uppercase tracking-wider mb-3">Cue Card</p><p id="p2a-question" className="practice-p2a-question text-base font-semibold mb-4">{view.part2.question}</p><ul id="p2a-bullets" className="space-y-2 mb-3" style={{ listStyle: 'none', padding: 0, margin: 0 }}>{view.part2.bullets.map((bullet: string, index: number) => <li className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</li>)}</ul><p id="p2a-reflection" className="practice-p2a-reflection text-sm">{view.part2.reflection}</p></div>
           {activeState === 'p2a' ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} stopAudioRef={stopHintAudioRef} /> : null}
@@ -1362,7 +1383,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <div id="feedback-audio-section" className="practice-feedback-audio" style={{ display: view.feedback.audioVisible ? '' : 'none' }}><p className="practice-card-eyebrow practice-card-eyebrow--faint text-xs font-bold uppercase tracking-wider mb-2">Bài nói của bạn</p><div className="flex gap-2"><button type="button" className="btn-ghost practice-icon-btn py-2.5 text-xs font-semibold" style={{ flex: 1 }} onClick={() => callPractice('replayAudio')}><Icon name="volume-2" />Nghe lại</button><button type="button" className="btn-ghost practice-icon-btn py-2.5 text-xs font-semibold" style={{ flex: 1 }} onClick={() => callPractice('downloadAudio')}><Icon name="download" />Tải audio</button></div></div></div>
           <div id="grammar-resources" className="practice-feedback-divider" style={{ display: view.feedback.grammarResource ? '' : 'none' }}><div className="practice-feedback-divider__inner"><p className="practice-feedback-eyebrow text-xs font-bold uppercase tracking-wider mb-1">Mẹo ngữ pháp nhanh</p><p className="practice-feedback-sub text-xs mb-3">Dựa trên lỗi ngữ pháp trong câu trả lời vừa rồi</p><div id="grammar-resources-cards" className="flex flex-col gap-2.5"><GrammarResource resource={view.feedback.grammarResource} /></div></div></div>
           <div id="pronunciation-section" className="practice-feedback-divider" style={{ display: view.feedback.pronunciation.visible ? '' : 'none' }}><div className="practice-feedback-divider__inner"><p className="practice-feedback-eyebrow practice-feedback-eyebrow--xs">Phân tích phát âm chuyên sâu</p><p className="practice-feedback-sub practice-feedback-sub--xs">Ngoài nhận xét chung ở trên, hệ thống cũng phân tích kỹ hơn phần phát âm để bạn biết nên luyện thêm ở đâu.</p><div id="pron-loading-block" className="practice-pron-loading" style={{ display: 'none' }}><div className="spinner practice-pron-loading__spinner" /><p className="practice-pron-loading__text">Đang phân tích bài nói của bạn...</p></div><div id="pron-result-block" style={{ display: view.feedback.pronunciation.visible ? '' : 'none' }}><PronunciationPanel pronunciation={view.feedback.pronunciation} /></div></div></div>
-          <div className="practice-feedback-actions flex flex-col gap-3"><button id="btn-back-sheet" type="button" className="btn-primary practice-icon-btn w-full py-3.5 text-sm" style={{ display: view.feedback.backToSheetVisible ? '' : 'none' }} onClick={() => callPractice('backToSheet')}><Icon name="arrow-left" />Quay lại phiếu làm bài</button><button id="btn-next-q" type="button" className="btn-primary practice-icon-btn w-full py-3.5 text-sm" style={{ display: view.feedback.nextVisible ? '' : 'none' }} onClick={() => callPractice('nextQuestion')}>Câu tiếp theo<Icon name="arrow-right" /></button>{view.feedback.followupError ? <p id="followup-error" className="text-xs text-center" role="alert" style={{ color: 'var(--av-error, #ef4444)', margin: 0 }}>{view.feedback.followupError}</p> : null}<button id="btn-followup" type="button" className="btn-primary practice-icon-btn w-full py-3.5 text-sm" disabled={!!view.feedback.followupLoading} style={{ display: view.feedback.followupVisible ? '' : 'none' }} onClick={() => callPractice('requestFollowup')}>{view.feedback.followupLoading ? 'Đang tạo câu hỏi…' : 'Trả lời câu hỏi nối tiếp'}</button><button id="btn-finish" type="button" className={view.feedback.followupVisible ? 'btn-ghost practice-icon-btn w-full py-3.5 text-sm' : 'btn-primary practice-icon-btn w-full py-3.5 text-sm'} style={{ display: view.feedback.finishVisible ? '' : 'none' }} onClick={() => callPractice('finishSession')}><Icon name="check" />{view.feedback.finishLabel}</button></div>
+          <div className="practice-feedback-actions flex flex-col gap-3"><button id="btn-back-sheet" type="button" className="btn-primary practice-icon-btn w-full py-3.5 text-sm" style={{ display: view.feedback.backToSheetVisible ? '' : 'none' }} onClick={() => callPractice('backToSheet')}><Icon name="arrow-left" />Quay lại phiếu làm bài</button><button id="btn-next-q" type="button" className="btn-primary practice-icon-btn w-full py-3.5 text-sm" style={{ display: view.feedback.nextVisible ? '' : 'none' }} onClick={() => callPractice('nextQuestion')}>Câu tiếp theo<Icon name="arrow-right" /></button>{view.feedback.followupError ? <p id="followup-error" className="text-xs text-center" role="alert" style={{ color: 'var(--av-error, #ef4444)', margin: 0 }}>{view.feedback.followupError}</p> : null}<button id="btn-followup" type="button" className="btn-primary practice-icon-btn w-full py-3.5 text-sm" disabled={!!view.feedback.followupLoading} style={{ display: view.feedback.followupVisible ? '' : 'none' }} onClick={() => callPractice('requestFollowup')}>{view.feedback.followupLoading ? 'Đang tạo câu hỏi…' : 'Trả lời câu hỏi nối tiếp'}</button><button id="btn-finish" type="button" className={view.feedback.followupVisible ? 'btn-ghost practice-icon-btn w-full py-3.5 text-sm' : 'btn-primary practice-icon-btn w-full py-3.5 text-sm'} style={{ display: view.feedback.finishVisible ? '' : 'none' }} onClick={() => callPractice('finishSession')}><Icon name="check" />{view.feedback.finishLabel}</button>{view.feedback.deadlineNote ? <p className="av-sheet__submit-note" style={{ margin: 0 }}>{view.feedback.deadlineNote}</p> : null}{view.feedback.finishNote ? <p data-finish-note="" className="practice-rec-hint text-xs text-center">{view.feedback.finishNote}</p> : null}</div>
         </div>
 
         <div id="state-completion" className={stateClass('completion', 'state flex-1 items-center justify-center flex-col gap-0 px-6 text-center practice-stage practice-stage--completion')}>

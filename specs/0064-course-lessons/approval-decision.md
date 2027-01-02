@@ -37,3 +37,16 @@ Ngày 03/12/2026, Andy duyệt **`D-022`** (thay quyết định 23/11 ẩn nút
 Phạm vi sửa spec `0064`:
 - Mở khối `"Luyện tập · N câu"` (`FR-040`, Non-goals, Open questions #2, `tasks.md`) khi bộ câu đã xuất bản và không phải loại `course`; giữ `practice = null` (ẩn khối) ở các trường hợp khác.
 - Mở trình quiz có sẵn từ bài giảng kèm nút nội bộ `"Về bài giảng"`, ghi `"Đã học"` khi hoàn thành một lượt luyện cho bài không có video, cập nhật đếm `"N câu luyện"` ở Hôm nay, và giữ việc kiểm quyền khoá bên trong quiz (phương án C) ngoài phạm vi đợt này.
+
+## D-1936 & D-1937 Amendments approved (31/12/2026)
+
+Ngày 31/12/2026 lúc 15:40 VN, anh Andy gõ trực tiếp hai dòng duyệt sửa spec `0064` (ghi tại `02-DECISIONS.md` mục `D-1936` và `D-1937`, cho lô `1448`, `1449`, `1450`):
+
+> duyệt sửa spec 0064 FR-048: trang Khoá học của admin có thêm xem trước bài, xuất bản nhiều bài một lần và bảng kiểm trước khi mở bán; khoá online chưa có bài nào được xuất bản thì chưa mở đăng ký được
+
+> duyệt sửa spec 0064 FR-047: ngoài script, admin nạp được bài học của khoá bằng tệp nén trên trang Khoá học, luôn xem trước rồi mới ghi, bài mới vẫn là bản nháp; nạp lên web thật vẫn cần anh duyệt từng lô
+
+Phạm vi sửa spec `0064`:
+- **`FR-048` (`D-1936`):** bổ sung xem trước bài (kể cả bản nháp, `private_host` không lộ đường dẫn), xuất bản nhiều bài một lần (một giao dịch, mỗi bài thật sự đổi ghi một dòng `governance_audit`), bảng kiểm trước khi mở bán (`sell-check`), và chặn mở đăng ký khoá online chưa có bài xuất bản (`409 course_has_no_lessons`).
+- **`FR-047` (`D-1937`) & `ui-states.md`:** bổ sung nạp bài học bằng tệp nén `.zip` trên trang Khoá học (luôn xem trước rồi mới ghi kèm mã kế hoạch, bài mới luôn là bản nháp, không đổi cờ bài cũ, không xoá bài thiếu); bỏ câu chỉ nạp bằng script ở `ui-states.md`.
+- Giữ nguyên giới hạn: nạp bài thật lên web thật vẫn cần anh Andy duyệt từng lô. Không uỷ quyền migration, ghi DB thật, bật cờ, hay đổi biến môi trường.

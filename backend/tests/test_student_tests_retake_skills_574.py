@@ -204,7 +204,7 @@ def test_writing_exempt_sitting_excludes_writing_in_both_lists(fake_db, svc, mon
     _learner_flag(monkeypatch, False)
     u = str(uuid4())
     cohort_id = str(uuid4())
-    monkeypatch.setattr(svc, "_user_in_cohort", lambda uid, cid: str(uid) == u and str(cid) == cohort_id)
+    monkeypatch.setattr(svc, "_active_cohort_ids_for_user", lambda uid: {cohort_id} if str(uid) == u else set())
     exam = _seed_exam(fake_db, cohort_id=cohort_id, speaking=True)
     exam["writing_task1_prompt_id"] = "wt1-1"
 
@@ -285,7 +285,7 @@ def test_in_progress_sitting_without_assigned_skills_falls_back_to_exam(fake_db,
     _learner_flag(monkeypatch, False)
     u = str(uuid4())
     cohort_id = str(uuid4())
-    monkeypatch.setattr(svc, "_user_in_cohort", lambda uid, cid: str(uid) == u and str(cid) == cohort_id)
+    monkeypatch.setattr(svc, "_active_cohort_ids_for_user", lambda uid: {cohort_id} if str(uid) == u else set())
     exam = _seed_exam(fake_db, cohort_id=cohort_id, speaking=True)
     exam["writing_task1_prompt_id"] = "wt1-1"
     _seed_sitting(fake_db, exam["id"], u, status="lrw_in_progress", assigned_skills=None)
@@ -298,7 +298,7 @@ def test_sequential_exam_with_stray_assignment_keeps_exam_skills(fake_db, svc, m
     _learner_flag(monkeypatch, False)
     u = str(uuid4())
     cohort_id = str(uuid4())
-    monkeypatch.setattr(svc, "_user_in_cohort", lambda uid, cid: str(uid) == u and str(cid) == cohort_id)
+    monkeypatch.setattr(svc, "_active_cohort_ids_for_user", lambda uid: {cohort_id} if str(uid) == u else set())
     exam = _seed_exam(fake_db, cohort_id=cohort_id, speaking=True)
     exam["writing_task1_prompt_id"] = "wt1-1"
     _seed_assignment(fake_db, exam["id"], u, ["writing"])
@@ -311,7 +311,7 @@ def test_regular_cohort_exam_stays_unchanged(fake_db, svc, monkeypatch):
     _learner_flag(monkeypatch, False)
     u = str(uuid4())
     cohort_id = str(uuid4())
-    monkeypatch.setattr(svc, "_user_in_cohort", lambda uid, cid: str(uid) == u and str(cid) == cohort_id)
+    monkeypatch.setattr(svc, "_active_cohort_ids_for_user", lambda uid: {cohort_id} if str(uid) == u else set())
     exam = _seed_exam(fake_db, cohort_id=cohort_id, speaking=True)
     exam["writing_task1_prompt_id"] = "wt1-1"
 

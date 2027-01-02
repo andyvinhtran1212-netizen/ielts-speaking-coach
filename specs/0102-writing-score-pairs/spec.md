@@ -76,8 +76,7 @@ giáo viên chốt tại thời điểm trả bài. Đã kiểm trên `staging` 
 - Mọi giao diện: không trang, thẻ hay dòng nào mới cho học viên, giáo viên hay
   admin. Đọc cặp điểm chỉ bằng truy vấn và báo cáo của script.
 - Tổng hợp, so sánh hay công bố độ lệch (SCOREGAP-0091, G12-C04…C08).
-- Bài thi thử (`writing_essays.sitting_id` không NULL), trả qua
-  `essay_service.deliver_reviewed_essay` khi công bố kỳ thi (GOI-12 mục 10 câu C5).
+- Bài thi thử **không có dấu chấm mù** (`writing_essays.sitting_id` không NULL và thiếu dấu chấm mù hợp lệ), trả qua `essay_service.deliver_reviewed_essay` khi công bố kỳ thi. (Bài thi thử chấm mù hợp lệ được ghi thành cặp riêng theo sửa đổi FR-002/FR-006 ngày 30/12/2026.)
 - Bài trả tức thì không qua người (`review_mode='ai_instant'`, RPC
   `fn_deliver_writing_essay_instant` của mig 384) và bài bị gắn cờ tạo thẳng ở
   trạng thái `delivered` mà không có phản hồi: không có điểm người chấm nên
@@ -117,6 +116,11 @@ giáo viên chốt tại thời điểm trả bài. Đã kiểm trên `staging` 
   vai trò người trả, `reviewer_can_edit_bands`, đường trả, ngữ cảnh bài lớp, lớp và Task. Ảnh chụp được ghép theo `writing_feedback_id` của các
   dòng trong chuỗi, không theo số version (số version được dùng lại sau
   `_gc_orphan_versions`).
+  - **Sửa đổi 30/12/2026 (bài thi thử chấm mù, `approval-decision.md`):**
+    - Bài thi thử có dấu chấm mù hợp lệ, kỳ đã công bố và bài đã trả thì có một cặp riêng, đánh dấu chấm mù. Cặp do lượt đối soát ghi sau khi trả bài. Bài thi thử không có dấu vẫn bỏ qua.
+    - Với cặp mù, `teacher_*` là điểm lúc giáo viên lưu lần đầu, không phải điểm đã trả. Điểm máy là ảnh chụp mới nhất có trước lúc đó. Sửa điểm hay chấm lại sau đó vẫn tính cặp, đếm riêng `"đã đổi sau khi thấy điểm máy"`.
+    - Số liệu cặp mù và cặp thường không trộn vào nhau.
+    - Số cặp mù vẫn là 0 tới khi cờ chấm mù bật trên web thật; việc đó cần dòng duyệt riêng của anh Andy.
 - **FR-003:** Hai bảng chỉ ghi thêm. UPDATE, DELETE trực tiếp và TRUNCATE bị từ
   chối với mọi vai trò kể cả `service_role`, lỗi `<tên bảng>_append_only`. Chỉ có
   hai ngoại lệ, mỗi ngoại lệ gắn với đúng dòng cha đang bị xoá, không với một cờ chung
@@ -143,8 +147,7 @@ giáo viên chốt tại thời điểm trả bài. Đã kiểm trên `staging` 
   đầu trong chuỗi, bản đang hiện), đánh dấu `reconstructed=true`,
   `delivery_path='reconcile'`. Bài không dựng được (không còn ảnh chụp AI nào,
   không có phản hồi) bị bỏ qua và đếm theo lý do.
-- **FR-006:** Không màn hình, response API hay thông báo nào của học viên, giáo
-  viên, admin đổi.
+- **FR-006:** Không màn hình, response API hay thông báo nào của học viên, giáo viên, admin đổi. Với cặp mù của bài thi thử (`FR-002`), số liệu cặp mù và cặp thường tách riêng, không trộn vào nhau; người đọc thẳng cơ sở dữ liệu hay nhật ký thì mã không chặn được. Số cặp mù vẫn là 0 tới khi cờ chấm mù bật trên web thật, việc đó cần dòng duyệt riêng.
 - **FR-007:** Cờ `runtime_flags.writing_score_pairs_record` được seed `false`.
   Đọc bằng `runtime_flags.is_enabled(..., default=False, on_error=False)`: lỗi đọc
   cờ thì coi như tắt (không ghi), đối soát ghi bù sau. Trigger chụp điểm AI
@@ -153,10 +156,7 @@ giáo viên chốt tại thời điểm trả bài. Đã kiểm trên `staging` 
 - **FR-008:** Script `writing_score_pairs_reconcile` mặc định dry-run; chỉ ghi khi
   có `--execute`. Nó ghi bù ảnh chụp cho dòng AI còn trong `writing_feedback` mà
   chưa có ảnh chụp khớp band hiện tại (sót do FR-009 hoặc lúc công tắc FR-010 tắt;
-  ảnh ghi bù có `captured_late=true`), ghi bù bài `delivered` (sau khi bật cờ) chưa có cặp, dựng lại
-  bài trả trước khi bật cờ, bỏ qua bài thi thử, bài `ai_instant` và bài không có
-  phản hồi. `--report` in số cặp theo tháng và theo `reviewer_role`, số bài bỏ qua
-  theo lý do, số ảnh chụp ghi bù. Đầu ra không có email, tên học viên hay nội dung bài.
+  ảnh ghi bù có `captured_late=true`), ghi bù bài `delivered` (sau khi bật cờ) chưa có cặp, ghi cặp riêng cho bài thi thử chấm mù hợp lệ (kỳ đã công bố và bài đã trả, tách riêng số liệu với cặp thường), dựng lại bài trả trước khi bật cờ, bỏ qua bài thi thử **không có dấu chấm mù**, bài `ai_instant` và bài không có phản hồi. `--report` in số cặp theo tháng và theo `reviewer_role` (tách riêng cặp mù và cặp thường, đếm riêng `"đã đổi sau khi thấy điểm máy"`), số bài bỏ qua theo lý do, số ảnh chụp ghi bù. Đầu ra không có email, tên học viên hay nội dung bài.
 - **FR-009:** Trigger chụp điểm AI không bao giờ làm hỏng lần ghi điểm AI. Toàn bộ thân
   hàm trigger, gồm cả lần đọc cờ của FR-010 và INSERT ảnh chụp, nằm trong một khối bắt
   `WHEN OTHERS`, ghi `RAISE WARNING '[score-snapshot] failed feedback=%'`
@@ -283,8 +283,7 @@ giáo viên chốt tại thời điểm trả bài. Đã kiểm trên `staging` 
 
 **Quyết định ngày 27/11/2026.** Andy đã duyệt các mặc định ở mục 1, 2, 4, 5 và 6 dưới đây. Mục 3 đã chốt ngày 23/11. Quyết định này ghi nhận phạm vi nghiệp vụ, lịch đối soát dự kiến và ngưỡng nghiệm thu. Tạo cron hoặc triển khai vẫn cần duyệt riêng.
 
-1. **Bài thi thử (GOI-12 câu C5).** Chưa đưa vào, tách sau khi có đủ số
-   cặp bài lớp. Lý do: band thi thử theo kỹ năng, luồng công bố khác.
+1. **Bài thi thử (GOI-12 câu C5 — đã sửa 30/12/2026).** Bài thi thử có dấu chấm mù hợp lệ, kỳ đã công bố và bài đã trả thì ghi thành cặp riêng đánh dấu chấm mù (`FR-002`, `FR-008`), tách riêng số liệu với cặp thường; `teacher_*` lấy lúc lưu lần đầu trước khi thấy điểm máy. Bài thi thử không có dấu chấm mù vẫn bỏ qua. Số cặp mù vẫn là 0 tới khi cờ chấm mù bật trên web thật (cần dòng duyệt riêng).
 2. **Giáo viên instructor sửa band (câu C9).** Giữ quyền hiện tại trong spec này;
    cặp của instructor ghi `reviewer_can_edit_bands=false`. Nếu G09-T17 mở sửa
    band, đường đó phải đi qua `upsert_composed_version`, và hằng

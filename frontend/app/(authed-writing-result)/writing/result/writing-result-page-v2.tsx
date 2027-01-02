@@ -20,12 +20,14 @@ import { Tabs, type TabItem } from '@/components/ui/tabs';
 import { TextArea } from '@/components/ui/text-area';
 import { Task1LearnLinks } from '@/components/writing/task1-learn-links';
 import { TEACHER_REVIEW_NOTE, mockWithoutFeedback, pendingProgress } from '@/lib/result-pending-model.mjs';
+import { FAILED_ASSIGNED, FAILED_SELF_PRACTICE } from '@/lib/writing-essay-list.mjs';
 import {
   WRITING_TASK_LABELS,
   countWritingWords,
   formatWritingDate,
   regradeRequestCopy,
   regradeStatusText,
+  writingBandLabel,
   writingTipPreview,
 } from '@/lib/writing-result-model.mjs';
 
@@ -126,6 +128,18 @@ function OtherWork({ fromMyClass }: { fromMyClass: boolean }) {
   );
 }
 
+function failedWaitingNote(essay: any): string {
+  if (essay?.is_self_practice === true) return FAILED_SELF_PRACTICE;
+  if (
+    essay
+    && Object.prototype.hasOwnProperty.call(essay, 'review_mode')
+    && (essay.review_mode === null || essay.review_mode === 'teacher_review')
+  ) {
+    return FAILED_ASSIGNED;
+  }
+  return 'Bài của bạn đã được lưu, nhưng phiếu kết quả chưa sẵn sàng. Bạn thử xem lại sau ít phút; nếu vẫn chưa có, hãy nhắn giáo viên.';
+}
+
 /** A mock essay whose exam is released without feedback for it: nothing is on its way. */
 function MockWithoutFeedback({ essay, sittingId, onReload, fromMyClass }: { essay: any; sittingId: string; onReload: () => void; fromMyClass: boolean }) {
   return (
@@ -146,14 +160,22 @@ function Waiting({ essay, onReload, fromMyClass }: { essay: any; onReload: () =>
   const progress = pendingProgress({ status: essay?.status, reviewMode: essay?.review_mode });
   const sittingId = mockWithoutFeedback(essay);
   if (sittingId) return <MockWithoutFeedback essay={essay} sittingId={sittingId} onReload={onReload} fromMyClass={fromMyClass} />;
+  const isFailed = essay?.status === 'failed' && !essay?.mock_sitting_id;
+  const title = progress
+    ? progress.steps[progress.currentIndex].label
+    : isFailed
+      ? 'Chưa chấm được'
+      : 'Chưa mở được phiếu kết quả';
   // Hôm nay leaves mock essays out of "Vừa có kết quả", so one that is being
   // marked again shows its steps without that sentence.
   const text = !progress
-    ? 'Bài của bạn đã được lưu, nhưng phiếu kết quả chưa sẵn sàng. Bạn thử xem lại sau ít phút; nếu vẫn chưa có, hãy nhắn giáo viên.'
+    ? isFailed
+      ? failedWaitingNote(essay)
+      : 'Bài của bạn đã được lưu, nhưng phiếu kết quả chưa sẵn sàng. Bạn thử xem lại sau ít phút; nếu vẫn chưa có, hãy nhắn giáo viên.'
     : essay?.mock_sitting_id && progress.note === TEACHER_REVIEW_NOTE ? null : progress.note;
   return (
     <>
-      <PageBlock id="wr-waiting" title={progress ? progress.steps[progress.currentIndex].label : 'Chưa mở được phiếu kết quả'}>
+      <PageBlock id="wr-waiting" title={title}>
         {progress ? (
           <ol className={styles.progress} aria-label="Tiến trình bài viết">
             {progress.steps.map((step, index) => (
@@ -312,7 +334,7 @@ function Delivered({ view, essayId, accountId, fromMyClass, onReload }: {
   const [panel, setPanel] = useState<PanelId>('essay');
 
   useEffect(() => {
-    document.title = hideScores ? 'Phân tích bài viết' : `Phân tích bài viết — Band ${feedback.overall_band_score ?? '—'}`;
+    document.title = hideScores ? 'Phân tích bài viết' : `Phân tích bài viết — ${writingBandLabel(feedback, null)}`;
   }, [feedback.overall_band_score, hideScores]);
 
   const panels: Array<TabItem & { id: PanelId; title: string; body: ReactNode }> = [

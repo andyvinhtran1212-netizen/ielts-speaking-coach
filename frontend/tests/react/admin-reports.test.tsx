@@ -212,7 +212,7 @@ describe('AdminReports', () => {
     api.getWith.mockResolvedValue({ unexpected: true });
     render(<AdminReports />);
     await settle();
-    expect(screen.getByRole('alert').textContent).toContain('Chưa tải được hoạt động học viên');
+    expect(screen.getAllByRole('alert').some((el) => el.textContent?.includes('Chưa tải được hoạt động học viên'))).toBe(true);
   });
 
   it('partial traffic warns above the figure and leaves missing days as "không có dữ liệu"', async () => {

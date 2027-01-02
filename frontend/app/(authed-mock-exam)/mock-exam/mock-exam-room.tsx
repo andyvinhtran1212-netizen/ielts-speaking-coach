@@ -81,8 +81,8 @@ export interface MockExamRoomProps {
    * lost the right to anyone, so the room says it is opening rather than "another
    * tab". Omitted: treated as settled (a read-only tab shows the other-tab notice).
    */
-  guardState?: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported';
-  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported'): void;
+  guardState?: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'load-failed' | 'unsupported';
+  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'load-failed' | 'unsupported'): void;
   reloadFromServer(): Promise<unknown>;
   starting: Section | null;
   startError: string | null;
@@ -142,11 +142,11 @@ export const MOCK_ROOM_COPY = {
   retake: { en: 'Select a section to start. Each section has its own timer and is submitted automatically when time runs out.', vi: 'Chọn một phần để bắt đầu. Mỗi phần có đồng hồ riêng và tự nộp khi hết giờ.' },
   collected: { en: 'Test collected', vi: 'Bài thi đã được thu' },
   collectedBody: (days: number) => ({
-    en: `Your answers have been received. Results are expected in ${days} days and will appear on the Mock Tests page.`,
+    en: `Your answers have been received. Results are expected in ${days} ${days === 1 ? 'day' : 'days'} and will appear on the Mock Tests page.`,
     vi: `Bài của bạn đã tới máy chủ. Kết quả dự kiến có sau ${days} ngày và sẽ hiện ở trang Thi thử.`,
   }),
   collectedBodyUnconfirmed: (days: number) => ({
-    en: `Results are expected in ${days} days and will appear on the Mock Tests page.`,
+    en: `Results are expected in ${days} ${days === 1 ? 'day' : 'days'} and will appear on the Mock Tests page.`,
     vi: `Kết quả dự kiến có sau ${days} ngày và sẽ hiện ở trang Thi thử.`,
   }),
   speaking: { en: 'Complete the three-part Speaking section to finish the test.', vi: 'Hãy làm phần Speaking ba phần để hoàn thành bài thi.' },

@@ -19,6 +19,10 @@ def _seed(db, action):
         "status": "published", "active_section": action,
         "listening_test_id": "paper-1", "reading_test_id": "paper-1",
     })
+    db.seed("reading_tests", {"id": "paper-1", "total_questions": 40})
+    db.seed("listening_content", {"id": "section-1", "test_id": "paper-1"})
+    db.seed("listening_exercises", {"id": "exercise-1", "content_id": "section-1", "payload": {
+        "answers": [{"q_num": n, "answer": "a"} for n in range(1, 41)]}})
     db.seed("mock_exam_sittings", {
         "id": "sitting-1", "mock_exam_id": "exam-1", "user_id": "learner-1",
         "status": "under_review", "sealed": True,

@@ -163,6 +163,13 @@ Per `TESTPOLICY-0057`, `test_note_bodies_are_never_logged` in `backend/tests/tes
 | `inspect.getsource(RN)` asserting exact `logger.warning(...)` lines and `"print(" not in src` | `test_note_bodies_are_never_logged[normal\|missing_table\|other_db_error]`: calls real `GET`/`PATCH` handlers with a distinctive note sentinel across normal read/save, missing `review_notes` table, and a DB `RuntimeError` echoing the sentinel; asserts the sentinel never appears in `caplog` messages/args or stdout/stderr. |
 | `inspect.getsource(svc)` asserting exact `logger.warning(...)` line and `"print(" not in src` | `test_my_flagged_q_nums_read_failure_logs_only_exception_type`: triggers a `RuntimeError` containing a sentinel during `svc.my_flagged_q_nums`; asserts return is `[]`, log message is `"[review_notes] my_flagged_q_nums read failed: RuntimeError"`, and the sentinel never appears in logs or stdout/stderr. |
 
+## Mục 1248 (D-1640) — AdminMockReviews skipped-list naming — 2026-12-28
+
+| Test file | Retired check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-mock-reviews-next-behavior.test.mjs` | Replaced literal token `sittingId.slice(0, 8)` (moved into `resolveRosterDisplayName` helper in `admin-mock-reviews-model.mjs`) with `resolveRosterDisplayName(skip.sittingId, rows)`. | `frontend/tests/react/admin-mock-reviews-bulk-writing-1248.test.tsx` (behavioral RTL test verifying unique names show name only, duplicate names include 8-char code, and missing names show 8-char code). |
+| `frontend/tests/mock-roster-bulk-claim-bands.test.mjs`, `frontend/tests/mock-roster-retest-picker.test.mjs` | Updated literal regexes from `setReleaseTarget({ kind: 'bulk'` to `openReleaseDialog({ kind: 'bulk'` and from `<code>{skip.sittingId.slice(0, 8)}</code>` to `resolveRosterDisplayName(skip.sittingId, rows)`. | `frontend/tests/react/admin-mock-reviews-bulk-writing-1248.test.tsx` (behavioral RTL tests for bulk/single release dialog reload, warnings, and skipped-list naming). |
+
 ## Mục 660 (D-795) — AdminUsersPanel code lookup visibility — 2026-12-23
 
 | Test file | Retired check | Covered by |
@@ -1551,6 +1558,35 @@ A submission refused with 409 now goes through one helper that keeps the words b
 | `frontend/tests/practice-exam-room-boxes.test.mjs`: `finishSession` goes to the result after a 500, and after a 401 with the room off | Intentionally flipped: the page stays with the retry. The room's sign-in box after a 401 moved, unchanged, to the same new file |
 | `frontend/tests/speaking-session-result-native-route.test.mjs`: `practice.js` contains the text of `_singleSessionResultUrl` and calls it four times | Retired: the new file checks both addresses it can open, `/result?id=…` in the Next page and `/pages/result.html?id=…` without it |
 
+## Admin library and instructors on the v2 kit — 2026-12-23 (mục 674 / D-820)
+
+Both pages moved from a page stylesheet in `public/css` to a CSS module, so their layouts no longer link the old sheet. Per `TESTPOLICY-0057` the source checks were retired and replaced by executed checks:
+
+| Retired source check | Replacement (rendered in Vitest) |
+|---|---|
+| `admin-library-next-behavior.test.mjs` `LAYOUT` matches `/css/admin-library-next.css` | `frontend/tests/react/admin-library-v2-674.test.tsx`: the layout provides the v2 fonts and loads no page sheet; failed read shows retry, not an empty shelf; publish and edit payloads |
+| `admin-instructors-next-behavior.test.mjs` `LAYOUT`/`CSS` source matches (sheet link, `calc(100vw - 328px)`, two media queries) | `frontend/tests/react/admin-instructors-v2-674.test.tsx`: same layout check, retry on a failed first read, rows kept when a refresh fails. `frontend/tooling/verify-admin-instructors-flow.mjs` still measures overflow at 390 and 1440 px and the two-column list |
+
+## Activation-code ledger on the v2 kit — 2026-12-23 (mục 674 / D-820)
+
+| Retired source check | Replacement |
+|---|---|
+| `design-fix-1-admin-primitives.test.mjs` "access codes / chip + action semantics" (three matches on `adm-chip`, `adm-status-pill`, `au-row-actions` in the panel source) | `frontend/tests/react/admin-activation-codes-v2-674.test.tsx`: each ledger state is shown in words, the row menu works by keyboard, and every write keeps its method, path and body. `frontend/tooling/verify-admin-users-flow.mjs` walks the same page in a browser |
+
+## Admin Writing queue, regrade requests and new submission on the v2 kit — 2026-12-23 (mục 676 / D-799)
+
+The three pages moved from page stylesheets in `public/css` to CSS modules. Source checks that matched the old markup or the old sheets were retired; checks on contracts, guards and copy stay.
+
+| Retired source check | Replacement (rendered in Vitest) |
+|---|---|
+| `admin-writing-queue-next-behavior.test.mjs` sheet links, media queries, `<Dialog open=`, `awq-pagination` | `frontend/tests/react/admin-writing-queue-v2-676.test.tsx`: layout, retry on a failed first read, confirm before every write. `frontend/tooling/verify-admin-writing-queue-flow.mjs` measures overflow at 390, 768 and 1440 px |
+| `grade-queue.test.mjs` "Thiếu hình" badge markup, bulk bar markup, grade-anyway/skip button markup | same file: only the flagged essay shows the badge; no bulk selection outside "Chờ trả"; "Chấm dù ngắn", "Bỏ qua" and bulk return keep their payloads |
+| `mock-tests-cockpit.test.mjs` `?embed=1` header and lane markup | same file: with `embed=1` there is no h1 and no lane rail |
+| `admin-directory-soft-navigation.test.mjs` queue hub `<Link className="awq-hub-link">` | same file: the hub link renders through `next/link` |
+| `admin-toast.test.mjs` queue row (`<StatusBanner banner={banner} />`) | `admin-writing-queue-copy.test.tsx`, `admin-writing-queue-short-skip.test.tsx`: the result of a write stays on the page |
+| `admin-writing-regrade-next-behavior.test.mjs` sheet links, media queries, `awr-no-deduct` and `awr-decisions` markup | `admin-writing-regrade-decisions.test.tsx` (no-deduct line, decisions only while pending) and `admin-writing-regrade-v2-676.test.tsx` |
+| `admin-writing-new-next-behavior.test.mjs` sheet link and media queries | `admin-writing-new-v2-676.test.tsx`: layout, unchanged submit body, receipt kept when the answer is lost |
+
 ## Read-only Writing give shows the stored draft — 2026-12-25 (WRITING-REOPEN-CHOOSE-1 / D-1157)
 
 The old editor now keeps the server draft in `ms.serverText`, so the line the regex pinned has moved. Per `TESTPOLICY-0057` it was retired; the behaviour was already executed elsewhere:
@@ -1840,6 +1876,7 @@ The edit, archive and restore dialogs of `/admin/students` moved to `frontend/co
 | `mock-cockpit-consolidation.test.mjs`: `{!embedded && <>` for `mock-reviews` | V "drops the page header and the steps only inside the console frame" |
 | `back-nav-origin.test.mjs`: the back control's `<a className="adm-btn-secondary">` markup | V "prints only a settled result, and names the skills to sit again" checks the rendered link and its address |
 | `admin-mock-reviews-next-behavior.test.mjs`: the text `openDetail(id, activeSkill)` after a mutation (item 838) | `frontend/tests/react/admin-mock-reviews-keep-draft-838.test.tsx`: every save rereads the record, keeps the typed text on failure, and "Kiểm tra lại" judges the save whose reread failed |
+| `mock-roster-bulk-claim-bands.test.mjs`: `setReleaseTarget({ kind: 'bulk', ids: actionRows(['reviewed'])`; `mock-roster-retest-picker.test.mjs`: `disabled={!actionRows(['reviewed']).length \|\| Boolean(busy)} onClick={() => setReleaseTarget({ kind: 'bulk'` (mục 1057) | V (`frontend/tests/react/admin-mock-reviews-v2.test.tsx`): release dialog opens only for reviewed rows, confirmation title and non-reversible copy; band mismatch behavior in `frontend/tests/react/admin-mock-reviews-band-mismatch-1057.test.tsx` |
 
 ## SPEAKING-ROOM-REENTRY-1 — the Speaking room flag is checked by behaviour
 
@@ -1928,3 +1965,11 @@ Changing a due date or reopening an assignment now combines the audit-log warnin
 |---|---|
 | `frontend/tests/admin-action-log.test.mjs` (`admin-class-homework.tsx` `audit_logged === false` banner regex) | "keeps both audit-log warning and missing-student notice in the single banner when both occur" |
 | `frontend/tests/admin-due-date-edit.test.mjs` (`saveDue` `setDueEditor(null); await canonicalMutation(...)` regex) | "closes dialog, reloads list, shows missing count, and opens backfill dialog to submit POST /backfill" & "shows normal success copy when missing_students is 0" |
+
+## Writing settle-before-close + instructor regrade reopen (items 1231 & 647, D-1601) — 2026-12-29
+
+When `reopen_review_after_regrade` fails during post-grade settlement, the job now stays `running` (instead of closing as `completed`) so the sweep retries reopening the instructor review row (`523-1231.diff`).
+
+| Previous check (item 647) | Replacement |
+|---|---|
+| `backend/tests/test_instructor_regrade_647.py::test_bg_regrade_reopen_error_is_logged_and_does_not_fail_job`: expected job status `completed` on reopen failure | Same file: expects job status `running` so the sweep retries the reopen cleanly |

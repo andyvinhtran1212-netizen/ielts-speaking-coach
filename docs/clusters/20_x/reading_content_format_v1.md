@@ -49,7 +49,7 @@ YAML-frontmatter + Markdown-body conventions; read that for the base rules).
 | `image_url` | optional | string | Cloudinary `https://…` URL (charts/diagrams). See §5 |
 | `word_count` | optional | int | ≥ 0 |
 | `estimated_minutes` | optional | int | > 0 |
-| `published` | optional | bool | Default `false` → row `status='draft'`; `true` → `published` |
+| `published` | optional | bool | Default `false` (`status='draft'`) for new items. On update of an existing slug, omitting or leaving blank preserves the current `status`; `true` → `published`, explicit `false` → `draft`. |
 | `glossary` | optional | object[] | `[{term, definition, example?, audio_url?}]` |
 
 ### Body

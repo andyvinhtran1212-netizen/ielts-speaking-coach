@@ -36,6 +36,7 @@ import {
   listeningTrapPracticeLink,
   normalizeListeningReview,
 } from '@/lib/listening-review-model.mjs';
+import { dictationOrigin } from '@/lib/listening-dictation-controller.mjs';
 import {
   fetchListeningReviewNextSteps,
   type ListeningReviewNextSteps,
@@ -460,9 +461,11 @@ function TranscriptPane({ sections, activeSection, activeAnchor, onSection, pane
   const v2 = useReviewV2().enabled;
   const [unfolded, setUnfolded] = useState(false);
   useEffect(() => { if (!retrying) setUnfolded(false); }, [retrying]);
-  const paragraphs = useMemo(() => listeningTranscriptParagraphs(
-    retrying ? listeningHideQuestionMarkers(section?.transcript) : section?.transcript,
-  ), [retrying, section?.transcript]);
+  const paragraphs = useMemo(() => {
+    // A pack without a full transcript keeps its extracts inside code fences.
+    const raw = String(section?.transcript ?? '').replace(/```/g, '');
+    return listeningTranscriptParagraphs(retrying ? listeningHideQuestionMarkers(raw) : raw);
+  }, [retrying, section?.transcript]);
   const folded = retrying && !unfolded;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   // Before the anchor effect: a located line then scrolls from the top.
@@ -710,8 +713,11 @@ export function ListeningReviewWorkspace() {
   const dictationHref = useMemo(() => {
     if (!showNextActions || !data?.formId || !liveHref({ href: '/listening/dictation/session', today: null })) return null;
     const section = listeningReviewDictationSection(data.review, data.sections);
-    return admitCorePlayer('listening_dictation', { test_id: data.formId, ...(section ? { section: String(section) } : {}) });
-  }, [data, showNextActions]);
+    const from = dictationOrigin(params?.from);
+    return admitCorePlayer('listening_dictation', {
+      test_id: data.formId, ...(section ? { section: String(section) } : {}), ...(from ? { from } : {}),
+    });
+  }, [data, params?.from, showNextActions]);
   const showClassNextActions = Boolean(
     phase === 'ready'
     && data

@@ -413,6 +413,7 @@ def commit_rows(
             supabase_admin.table("web_explanation_objects")
             .select("object_id,source_hash,binding_status,is_current")
             .eq("content_version", version)
+            .order("id")
             .range(start, start + 999)
             .execute().data or []
         )

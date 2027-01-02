@@ -14,7 +14,25 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse
 
-GRADER_VERSION = "vocab-unit-rules-v1"
+from services.listening_test_grader import _SPELLING_PAIRS
+
+GRADER_VERSION = "vocab-unit-rules-v2"
+
+# 1016 (D-1310): exclude 3 meaning/POS-distinct pairs on the vocab side;
+# NEVER modify `_SPELLING_PAIRS` in listening_test_grader.py.
+EXCLUDED_SPELLING_PAIRS = frozenset(
+    {
+        ("practise", "practice"),
+        ("licence", "license"),
+        ("metre", "meter"),
+    }
+)
+_VOCAB_SPELLING_MAP: dict[str, str] = {}
+for _uk, _us in _SPELLING_PAIRS:
+    if (_uk.lower(), _us.lower()) in EXCLUDED_SPELLING_PAIRS:
+        continue
+    _VOCAB_SPELLING_MAP[_uk.lower()] = _uk.lower()
+    _VOCAB_SPELLING_MAP[_us.lower()] = _uk.lower()
 MASTERY_DIMENSIONS = (
     "meaning_recall",
     "usage_control",
@@ -50,10 +68,88 @@ def _string_list(value: Any) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()]
 
 
+_DEVICE_CHAR_TABLE = str.maketrans(
+    {
+        # Curly quotes / primes -> straight ASCII quotes.
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u2032": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u201f": '"',
+        "\u2033": '"',
+        # Unicode hyphens/dashes/minus (U+2010..U+2014, U+2212) -> ASCII hyphen-minus.
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2212": "-",
+        # Non-ASCII whitespace -> regular space.
+        "\u00a0": " ",
+        "\u1680": " ",
+        "\u2000": " ",
+        "\u2001": " ",
+        "\u2002": " ",
+        "\u2003": " ",
+        "\u2004": " ",
+        "\u2005": " ",
+        "\u2006": " ",
+        "\u2007": " ",
+        "\u2008": " ",
+        "\u2009": " ",
+        "\u200a": " ",
+        "\u202f": " ",
+        "\u205f": " ",
+        "\u3000": " ",
+        # Zero-width characters -> removed.
+        "\u200b": None,
+        "\u200c": None,
+        "\u200d": None,
+        "\u2060": None,
+        "\ufeff": None,
+        # Full-width digits only -> ASCII (NO NFKC, preserving ½, m², ①).
+        **{chr(0xFF10 + i): str(i) for i in range(10)},
+    }
+)
+
+
+def fold_device_chars(value: str) -> str:
+    """Fold phone-autocorrected chars into ASCII equivalents using NFC (never NFKC)."""
+    return unicodedata.normalize("NFC", value).translate(_DEVICE_CHAR_TABLE)
+
+
 def _normalise_answer(value: str) -> str:
     value = unicodedata.normalize("NFKC", value).casefold()
     value = re.sub(r"[^\w'\-]+", " ", value, flags=re.UNICODE)
     return re.sub(r"\s+", " ", value).strip()
+
+
+def _normalise_answer_1015(value: str) -> str:
+    """1015 normalisation: fold device chars with NFC first, then casefold & tokenise.
+
+    Text made only of marks keeps the old reading, so `-` never matches a `—` answer.
+    """
+    if not any(ch.isalnum() for ch in value):
+        return _normalise_answer(value)
+    folded = fold_device_chars(value).casefold()
+    folded = re.sub(r"[^\w'\-]+", " ", folded, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", folded).strip()
+
+
+def _strip_diacritics(value: str) -> str:
+    decomposed = unicodedata.normalize("NFD", value)
+    without_marks = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return unicodedata.normalize("NFC", without_marks)
+
+
+def _normalise_answer_1016(value: str) -> str:
+    """1016 normalisation: 1015 + diacritic strip + per-token UK/US map."""
+    folded = _strip_diacritics(_normalise_answer_1015(value))
+    return " ".join(_VOCAB_SPELLING_MAP.get(tok, tok) for tok in folded.split())
 
 
 def _contains_phrase(answer: str, phrase: str) -> bool:
@@ -65,12 +161,13 @@ def _matches_ordered_frame(
     answer: str,
     frame: list[Any],
     maximum_gap_words: int,
+    normalise_fn=_normalise_answer,
 ) -> bool:
     """Match trusted token slots in order without accepting arbitrary regexes."""
     tokens = answer.split()
     slots = [
         [candidate.split() for candidate in (
-            _normalise_answer(item) for item in _string_list(slot)
+            normalise_fn(item) for item in _string_list(slot)
         ) if candidate]
         for slot in frame
     ]
@@ -96,22 +193,14 @@ def _matches_ordered_frame(
     return match_slot(0, 0)
 
 
-def grade_response(task: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
-    """Deterministically grade a task; caller-supplied correctness is ignored."""
-    raw_answer = response.get("answer")
-    if not isinstance(raw_answer, str):
-        raise VocabUnitRuleError("Câu trả lời phải là văn bản")
-    answer = raw_answer.strip()
-    if not answer:
-        raise VocabUnitRuleError("Câu trả lời không được để trống")
-    if len(answer) > 1200:
-        raise VocabUnitRuleError("Câu trả lời dài quá giới hạn 1.200 ký tự")
-    key = task.get("answer_key")
-    if not isinstance(key, dict):
-        raise VocabUnitRuleError("Task chưa có answer key hợp lệ")
-
-    normalised = _normalise_answer(answer)
-    accepted = [_normalise_answer(item) for item in _string_list(key.get("accepted"))]
+def _score_with_normaliser(
+    task: dict[str, Any],
+    answer: str,
+    key: dict[str, Any],
+    normalise_fn,
+) -> float:
+    normalised = normalise_fn(answer)
+    accepted = [normalise_fn(item) for item in _string_list(key.get("accepted"))]
     task_type = str(task.get("task_type") or "")
     score = 0.0
 
@@ -140,13 +229,18 @@ def grade_response(task: dict[str, Any], response: dict[str, Any]) -> dict[str, 
             )
         group_hits = 0
         for group in required_groups:
-            alternatives = [_normalise_answer(item) for item in _string_list(group)]
+            alternatives = [normalise_fn(item) for item in _string_list(group)]
             if alternatives and any(_contains_phrase(normalised, item) for item in alternatives):
                 group_hits += 1
         minimum_words = int(key.get("minimum_words") or 0)
         word_ok = len(normalised.split()) >= minimum_words
-        forbidden = [_normalise_answer(item) for item in _string_list(key.get("forbidden"))]
-        forbidden_ok = not any(_contains_phrase(normalised, item) for item in forbidden)
+        # A phrase the old reading catches stays caught: folding `–` joins two
+        # words into one token and would otherwise hide it.
+        forbidden_ok = not any(
+            _contains_phrase(read(answer), read(item))
+            for read in (_normalise_answer, normalise_fn)
+            for item in _string_list(key.get("forbidden"))
+        )
         checks = group_hits + int(word_ok) + int(forbidden_ok)
         denominator = len(required_groups) + 2
         if required_frames:
@@ -180,7 +274,7 @@ def grade_response(task: dict[str, Any], response: dict[str, Any]) -> dict[str, 
             if maximum_gap_words < 0 or maximum_gap_words > 20:
                 raise VocabUnitRuleError("maximum_gap_words phải nằm trong khoảng 0–20")
             frame_ok = any(
-                _matches_ordered_frame(normalised, frame, maximum_gap_words)
+                _matches_ordered_frame(normalised, frame, maximum_gap_words, normalise_fn)
                 for frame in required_frames
             )
             checks += int(frame_ok)
@@ -189,7 +283,31 @@ def grade_response(task: dict[str, Any], response: dict[str, Any]) -> dict[str, 
     else:
         raise VocabUnitRuleError(f"Task type '{task_type}' chưa được hỗ trợ")
 
-    score = round(max(0.0, min(1.0, score)), 4)
+    return round(max(0.0, min(1.0, score)), 4)
+
+
+def grade_response(task: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically grade a task; caller-supplied correctness is ignored."""
+    raw_answer = response.get("answer")
+    if not isinstance(raw_answer, str):
+        raise VocabUnitRuleError("Câu trả lời phải là văn bản")
+    answer = raw_answer.strip()
+    if not answer:
+        raise VocabUnitRuleError("Câu trả lời không được để trống")
+    if len(answer) > 1200:
+        raise VocabUnitRuleError("Câu trả lời dài quá giới hạn 1.200 ký tự")
+    key = task.get("answer_key")
+    if not isinstance(key, dict):
+        raise VocabUnitRuleError("Task chưa có answer key hợp lệ")
+
+    # 1015 + 1016 cover typed answers only: read the whole answer three ways and
+    # keep the best score. A task with `options` is clicked, not typed, and two of
+    # its options may differ by exactly what these readings ignore.
+    readings = [_normalise_answer]
+    if not task.get("options"):
+        readings += [_normalise_answer_1015, _normalise_answer_1016]
+    score = max(_score_with_normaliser(task, answer, key, read) for read in readings)
+
     correct = score == 1.0
     return {
         "correct": correct,
