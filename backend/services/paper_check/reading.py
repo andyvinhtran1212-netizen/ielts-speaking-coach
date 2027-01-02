@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from typing import Any
 
 from services import content_duplicate_check
@@ -128,27 +129,39 @@ def _answer_keys(q: dict[str, Any]) -> list[str]:
     return [str(x).strip() for x in (raw if isinstance(raw, list) else [raw]) if str(x or "").strip()]
 
 
-def conclusion_claims(text: str, *, label_key: bool, known_text: str = "") -> list[tuple[str, bool]]:
+def conclusion_claims(
+    text: str,
+    *,
+    label_key: bool,
+    known_text: str = "",
+    option_texts: Iterable[str] = (),
+) -> list[tuple[str, bool]]:
     """Answers that ``text`` states as its conclusion, as ``(claim, is_label)``.
 
     For a label key (letter, numeral, TRUE...) only labels and whole option texts are
     meaningful, so prose claims are returned for the caller to compare with the options.
+    Complete option text matches are checked before interpreting a leading capital letter
+    as a label (e.g. option B = "A new system").
     For a written key, words after "is"/"là" count when ``known_text`` holds them word for
     word, or when they are one or two words that close the sentence and are no remark
     ("the answer is clear"). After ":" a short claim always counts.
     """
     clean = re.sub(r"[*`]+", "", text)
+    option_norms = {norm for opt in option_texts if (norm := normalize_answer(opt))} if label_key else set()
     claims: list[tuple[str, bool]] = []
     for match in _R4_CONCLUSION_RE.finditer(clean):
         if _R4_NEGATION_BEFORE_RE.search(clean[max(0, match.start() - 24):match.start()]):
             continue
         rest = clean[match.end():]
+        end = _R4_CLAIM_END_RE.search(rest)
+        claim = _SPACE_RE.sub(" ", rest[:end.start()] if end else rest).strip(" \t'‘")
+        if option_norms and claim and normalize_answer(claim) in option_norms:
+            claims.append((claim, False))
+            continue
         label = _R4_LABEL_RE.match(rest) if label_key else None
         if label:
             claims.append((_SPACE_RE.sub(" ", label.group(0)), True))
             continue
-        end = _R4_CLAIM_END_RE.search(rest)
-        claim = _SPACE_RE.sub(" ", rest[:end.start()] if end else rest).strip(" \t'‘")
         if not claim:
             continue
         if not label_key:
@@ -539,7 +552,12 @@ def _check_r4(
     variants = [] if label_key else expand_key_variants(expected, list(q.get("alternatives") or []))
     sources = _walk_strings(q.get("solution"), "solution") + _walk_strings(q.get("explanation"), "explanation")
     for sub_path, text in sources:
-        for claimed, is_label in conclusion_claims(text, label_key=label_key, known_text=passage_text):
+        for claimed, is_label in conclusion_claims(
+            text,
+            label_key=label_key,
+            known_text=passage_text,
+            option_texts=opts.values(),
+        ):
             if label_key:
                 if not contradicts_key(claimed, is_label, keys, opts):
                     continue
