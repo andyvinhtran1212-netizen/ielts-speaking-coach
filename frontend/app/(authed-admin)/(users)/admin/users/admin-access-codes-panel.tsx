@@ -66,10 +66,14 @@ const LEDGER_PILL: Record<Exclude<LedgerFilter, ''>, string> = {
   revoked: styles.pillRevoked,
 };
 
+const normalizePermissions = (items: string[]) => [...new Set(items)].sort();
+
 type EditDraft = {
   code: AccessCode;
   permissions: string[];
   sessionLimit: string;
+  baselinePermissions: string[];
+  baselineSessionLimit: number | null;
   error: string;
 };
 
@@ -264,12 +268,25 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
       setEdit({ ...edit, error: validation.error || 'Dữ liệu mã không hợp lệ.' });
       return;
     }
+    const patch: Record<string, unknown> = {};
+    const nextPermissions = normalizePermissions(edit.permissions);
+    if (
+      nextPermissions.length !== edit.baselinePermissions.length
+      || nextPermissions.some((item, index) => item !== edit.baselinePermissions[index])
+    ) {
+      patch.permissions = edit.permissions;
+    }
+    const nextSessionLimit = validation.sessionLimit ?? null;
+    if (nextSessionLimit !== edit.baselineSessionLimit) {
+      patch.session_limit = nextSessionLimit;
+    }
+    if (Object.keys(patch).length === 0) {
+      setEdit(null);
+      return;
+    }
     setMutationBusy(true);
     try {
-      await window.api.patch(`/admin/access-codes/${encodeURIComponent(edit.code.id)}`, {
-        permissions: edit.permissions,
-        session_limit: validation.sessionLimit,
-      });
+      await window.api.patch(`/admin/access-codes/${encodeURIComponent(edit.code.id)}`, patch);
       const reloaded = await loadCodes(true);
       setEdit(null);
       setBanner(reloaded
@@ -369,7 +386,14 @@ export function AdminAccessCodesPanel({ profileId, cohorts, cohortsError, expiri
                 {!code.is_revoked && code.is_active && <RowMenu label={`Thao tác khác với mã ${code.code}`} items={[
                   {
                     label: 'Sửa quyền',
-                    onSelect: () => setEdit({ code, permissions: [...code.permissions], sessionLimit: code.session_limit == null ? '' : String(code.session_limit), error: '' }),
+                    onSelect: () => setEdit({
+                      code,
+                      permissions: [...code.permissions],
+                      sessionLimit: code.session_limit == null ? '' : String(code.session_limit),
+                      baselinePermissions: normalizePermissions(code.permissions),
+                      baselineSessionLimit: code.session_limit ?? null,
+                      error: '',
+                    }),
                   },
                   {
                     label: 'Cấp mã mới',

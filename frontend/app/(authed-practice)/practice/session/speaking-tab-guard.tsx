@@ -17,7 +17,7 @@ import type { speakingRoomStrings } from '@/lib/exam-room/strings-speaking.mjs';
 
 import { callApp } from './practice-exam-room';
 
-export type SpeakingTabState = 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported';
+export type SpeakingTabState = 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'load-failed' | 'unsupported';
 
 type Channel = { postMessage(m: unknown): void; close(): void; onmessage: ((e: { data: unknown }) => void) | null };
 type Strings = ReturnType<typeof speakingRoomStrings>;
@@ -43,21 +43,29 @@ export function useSpeakingTabGuard(attemptKey: string) {
     // The guard reloads from the server every time it takes the right, the
     // first time too. Only a tab that was read-only can be behind the server.
     let behind = false;
+    // The browser took the lock while the page was away (Back, then Forward).
+    let away = false;
+    let last: SpeakingTabState = 'pending';
     const guard = createTabGuard({
       surface: 'speaking',
       attemptKey,
       flush: () => Promise.resolve(callApp('roomFlush') ?? { secured: true, unsaved: 0 }),
-      // A tab taking over holds nothing unsent (it was read-only), so a page
-      // reload is the honest "reload the attempt from the server": it shows the
-      // answers the other tab sent, and takes the lock again on the way in. The
-      // first tab to open has nothing to catch up on and must not reload.
-      reloadFromServer: () => {
-        if (!behind) return Promise.resolve();
+      // A page reload is the honest "reload the attempt from the server": it
+      // shows the answers the other tab sent, and takes the lock again on the
+      // way in. The first tab to open has nothing to catch up on and must not
+      // reload. A take that is not sent yet lives only in this page, so the page
+      // stays: also when another tab wrote while this one was away.
+      reloadFromServer: async () => {
+        if (!behind && !away) return undefined;
+        const kept = await Promise.resolve(callApp('roomFlush')).catch(() => ({ secured: false })) as { secured?: boolean } | undefined;
+        if (kept && kept.secured !== true) { away = false; return undefined; }
         window.location.reload();
         return new Promise(() => {});
       },
       onChange: (next: SpeakingTabState) => {
         if (next === 'read-only' || next === 'stuck') behind = true;
+        if (next === 'pending' && last !== 'pending') away = true;
+        last = next;
         setState(next);
         if (next !== 'writer') setRefused(false);
         if (next === 'read-only' && !reported) { reported = true; trackExamRoomEvent('exam_room_other_tab', { surface: 'speaking' }); }
@@ -111,7 +119,7 @@ export function SpeakingTabNotice({ state, refused, strings, lang, onTakeover, o
     body = <Notice kind="info" lang={lang}>{strings.checkingTab}</Notice>;
   } else if (state === 'read-only') {
     body = <Notice kind="warning" lang={lang} action={<Button variant="secondary" size="sm" onClick={onTakeover}>{strings.useThisTab}</Button>}>{strings.otherTab}</Notice>;
-  } else if (state === 'stuck') {
+  } else if (state === 'stuck' || state === 'load-failed') {
     body = <Notice kind="warning" lang={lang} action={<Button variant="secondary" size="sm" onClick={onReload}>{strings.reload}</Button>}>{strings.otherTabStuck}</Notice>;
   } else if (state === 'writer' && refused) {
     body = <Notice kind="info" lang={lang}>{strings.handoverRefused}</Notice>;

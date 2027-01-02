@@ -19,6 +19,9 @@ const FRAME_V2_ROUTES = [
   '/admin/mock-tests/[examId]/setup',
   // Item 432 (G09-T38 lát 1): the Speaking queue is a page of the new frame.
   '/admin/speaking/grading',
+  // Item 1411 (D-1875): hidden manual import pages exist only under ADMIN_FRAME_V2.
+  '/admin/reading/import',
+  '/admin/writing/tips/import',
 ];
 const CONCRETE = {
   '/admin/learners/[ref]': '/admin/learners/s-1',
@@ -29,7 +32,7 @@ const CONCRETE = {
 const concrete = (route) => CONCRETE[route] ?? route;
 
 describe('route registry frameV2 data', () => {
-  test('exactly the eleven new-frame pages are marked frameV2', () => {
+  test('exactly the thirteen new-frame pages are marked frameV2', () => {
     const marked = ROUTES.filter((e) => e.frameV2 === true).map((e) => e.route).sort();
     assert.deepEqual(marked, [...FRAME_V2_ROUTES].sort());
   });

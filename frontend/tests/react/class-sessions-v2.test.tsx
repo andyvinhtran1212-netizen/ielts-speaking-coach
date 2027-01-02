@@ -202,6 +202,20 @@ it('homework of the open session by lesson_id, with the FR-097 button (FR-123)',
   expect(await screen.findByText('Buổi này chưa có bài tập về nhà.')).toBeTruthy();
 });
 
+// Item 1178: the class page tells the learner that grading failed and what to do.
+it('homework: a failed Writing grading shows its state and the retry note, not the waiting state', async () => {
+  mount(classMe(), assigned([work('i1', 'L2', {
+    submitted_at: '2026-11-22T10:00:00Z', review_state: 'submitted', grading_failed: true,
+    group: 'awaiting_review', action: 'review_submitted', accepting: false,
+    assignment: { id: 'a-i1', cohort_id: 'c1', cohort_name: 'Lớp tối', title: 'Bài i1', skill: 'writing',
+      due_at: '2026-11-25T10:00:00Z', instructions: null, content_config: {} },
+  })]));
+  const homework = (await screen.findByText('Bài i1')).closest('li')!;
+  expect(homework.textContent).toContain('Chưa chấm được');
+  expect(homework.textContent).toContain('Hãy nhắn giáo viên của bạn để được chấm lại.');
+  expect(homework.textContent).not.toContain('Chờ giáo viên duyệt');
+});
+
 it('a stale homework read warns alongside the linked assignment button', async () => {
   mount(classMe(), assigned([work('i1', 'L2')], { homework_stale: true }));
   const block = await screen.findByRole('region', { name: 'Bài tập về nhà của buổi' });
@@ -325,6 +339,30 @@ it('the three Lộ trình cards, the class card current', async () => {
     screen.getByText('Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.'),
   ).toBeTruthy();
   expect(screen.queryByText(/thẻ bên cạnh/)).toBeNull();
+});
+
+// Item 1268: the card shows the same number as /course, which leaves out work more than 14 days overdue.
+it.each([[2, 'Bài được giao (2)'], [undefined, 'Bài được giao (4)'], ['2', 'Bài được giao (4)']])(
+  'the assigned card with the number %s reads %s (item 1268)', async (total, label) => {
+    const late = (id: string) => work(id, null, { group: 'overdue', is_missing: true });
+    mount(classMe(), assigned([work('i1', 'L2'), late('d3'), late('d20'), late('d40')], { assigned_total_open: total }));
+    const nav = await screen.findByRole('navigation', { name: 'Lộ trình' });
+    expect(await within(nav).findByRole('link', { name: label })).toBeTruthy();
+  });
+
+it('zero is a real number: the assigned card shows none (item 1268)', async () => {
+  const old = work('d20', 'L2', { group: 'overdue', is_missing: true });
+  mount(classMe(), assigned([old], { assigned_total_open: 0 }));
+  const nav = await screen.findByRole('navigation', { name: 'Lộ trình' });
+  await within(await screen.findByRole('region', { name: 'Bài tập về nhà của buổi' })).findByText(/Bài d20/);
+  expect(within(nav).getByRole('link', { name: 'Bài được giao' })).toBeTruthy();
+});
+
+it('the assigned card has no number when the list could not be read (item 1268)', async () => {
+  mount(classMe(), assigned([], { assigned_total_open: null, degraded: ['items'] }));
+  const nav = await screen.findByRole('navigation', { name: 'Lộ trình' });
+  await waitFor(() => expect(calls('/api/student/assigned')).toBe(1));
+  expect(within(nav).getByRole('link', { name: 'Bài được giao' })).toBeTruthy();
 });
 
 // CLASS-OPEN-ERROR-COPY-1 (D-365): a failed open shows learner copy, never the

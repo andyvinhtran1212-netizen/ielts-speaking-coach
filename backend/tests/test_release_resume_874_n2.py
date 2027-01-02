@@ -122,11 +122,14 @@ def _base_tables(*, review_status="reviewed", sitting_status="lrw_submitted", se
         }],
         "mock_exam_sittings": [{
             "id": SITTING_ID,
+            "mock_exam_id": "exam-1",
             "status": sitting_status,
             "sealed": sealed,
             "essay_task1_id": ESSAY_ID,
             "essay_task2_id": None,
         }],
+        # Writing only: release checks the exam's Listening/Reading papers first.
+        "mock_exams": [{"id": "exam-1", "listening_test_id": None, "reading_test_id": None}],
         "writing_essays": [{
             "id": ESSAY_ID,
             "status": essay_status,
@@ -149,6 +152,7 @@ def test_kill_after_review_release_then_retry_resumes_and_preserves_metadata():
     db = _KillDB(_base_tables(), kill_after_write=1)
     delivered = []
     with patch.object(mrw, "supabase_admin", db), \
+         patch.object(mock_exam_service, "supabase_admin", db), \
          patch.object(mrw, "_writing_pending_tasks", lambda *_: []), \
          patch.object(mock_exam_service, "get_sitting", lambda sid: db.tables["mock_exam_sittings"][0]), \
          patch.object(essay_service, "deliver_reviewed_essay", _deliver_factory(db, delivered)):

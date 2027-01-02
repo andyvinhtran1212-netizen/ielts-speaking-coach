@@ -4,9 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import Link from 'next/link';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { ClassConvertLegacyDialog } from '@/components/admin/class-convert-legacy-dialog';
 import { ClassGrantExtraDialog } from '@/components/admin/class-grant-extra-dialog';
 import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
 import { ClassSpeakingBoards } from '@/components/admin/class-speaking-boards';
+import { getConvertClassPreview } from '@/lib/admin-class-convert-api';
+import { convertBannerLine, type ConvertClassPreview } from '@/lib/admin-class-convert-model.mjs';
 import { CREDIT_METERING_NOTE } from '@/lib/admin-class-grant-extra-model.mjs';
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
@@ -18,6 +21,7 @@ import {
 } from '@/lib/admin-student-search.mjs';
 import {
   buildUnsubmittedReminder,
+  changedLessonBody,
   formatLateJoinerAssignBanner,
   isProgressHomeworkComplete,
   latestSkillActivity,
@@ -34,6 +38,7 @@ import {
   unsubmittedHomeworkCount,
   validateLessonDraft,
 } from '@/lib/admin-class-detail-model.mjs';
+import { changedCohortBody, cohortDraft as buildCohortDraft } from '@/lib/admin-classes-model.mjs';
 import { normalizeStudentWork } from '@/lib/admin-class-student-work-model.mjs';
 
 import type {
@@ -58,12 +63,22 @@ import type { SubmissionAssignment, SubmissionStudent } from './admin-class-subm
 import type { StudentWorkSubject } from './admin-class-student-work-types';
 
 type CohortDraft = {
+  id: string | null;
   name: string;
   codePrefix: string;
   description: string;
   courseId: string;
   error: string;
+  baseline?: {
+    name: string;
+    course_id: string | null;
+    code_prefix: string | null;
+    description: string | null;
+  } | null;
 };
+
+const CONFLICT_COPY = 'Nội dung này vừa được sửa ở nơi khác. Chép phần bạn đang viết rồi mở lại để xem bản mới.';
+const statusOf = (caught: unknown) => typeof caught === 'object' && caught !== null && 'status' in caught ? Number((caught as { status?: unknown }).status) : 0;
 
 type ConfirmState =
   | { kind: 'remove-member'; member: Member }
@@ -121,6 +136,7 @@ function EmptyState({ title, text, action }: { title: string; text: string; acti
 
 export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: string; frameV2?: boolean }) {
   const profile = useAdminProfile();
+  const isAdmin = profile.role === 'admin';
   const [tab, setTab] = useState<DetailTab>('roster');
   const [roster, setRoster] = useState<RosterPayload | null>(null);
   const [repeatErrors, setRepeatErrors] = useState<RepeatErrorsPayload | null>(null);
@@ -134,6 +150,9 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const [busy, setBusy] = useState(false);
   const [cohortDraft, setCohortDraft] = useState<CohortDraft | null>(null);
   const [grantExtraOpen, setGrantExtraOpen] = useState(false);
+  const [convertLegacyOpen, setConvertLegacyOpen] = useState(false);
+  const [convertPreview, setConvertPreview] = useState<ConvertClassPreview | null>(null);
+  const [convertPreviewFailed, setConvertPreviewFailed] = useState(false);
   const [memberPicker, setMemberPicker] = useState(false);
   const [students, setStudents] = useState<StudentOption[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
@@ -146,6 +165,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const [lessonsLoading, setLessonsLoading] = useState(false);
   const [lessonsError, setLessonsError] = useState<string | null>(null);
   const [lessonEditor, setLessonEditor] = useState<LessonDraft | null>(null);
+  const [lessonConflict409, setLessonConflict409] = useState(false);
   const [progress, setProgress] = useState<ProgressPayload | null>(null);
   const [progressLoading, setProgressLoading] = useState(false);
   const [progressError, setProgressError] = useState<string | null>(null);
@@ -164,6 +184,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const overviewSequence = useRef(0);
   const repeatErrorsSequence = useRef(0);
   const repeatErrorsAbort = useRef<AbortController | null>(null);
+  const convertPreviewSequence = useRef(0);
   const lessonsSequence = useRef(0);
   const progressSequence = useRef(0);
   const studentWorkSequence = useRef(0);
@@ -251,8 +272,34 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
     }
   }, [cohortId]);
 
+  const loadConvertPreview = useCallback(async () => {
+    const requestId = ++convertPreviewSequence.current;
+    if (!isAdmin || !roster?.cohort.course_id || !roster?.cohort.is_active) {
+      setConvertPreview(null);
+      setConvertPreviewFailed(false);
+      return;
+    }
+    try {
+      const data = await getConvertClassPreview(cohortId);
+      if (requestId !== convertPreviewSequence.current) return;
+      setConvertPreview(data);
+      setConvertPreviewFailed(false);
+    } catch {
+      if (requestId !== convertPreviewSequence.current) return;
+      setConvertPreview(null);
+      setConvertPreviewFailed(true);
+    }
+  }, [isAdmin, cohortId, roster?.cohort.course_id, roster?.cohort.is_active]);
+
   useEffect(() => {
-    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setGrantExtraOpen(false); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
+    void loadConvertPreview();
+    return () => {
+      convertPreviewSequence.current += 1;
+    };
+  }, [loadConvertPreview]);
+
+  useEffect(() => {
+    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setGrantExtraOpen(false); setConvertLegacyOpen(false); setConvertPreview(null); setConvertPreviewFailed(false); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
     setRosterError(null); setCoursesError(null); setLessonsError(null); setProgressError(null);
     setLastProgressFetchedAt(null);
     setLessonsLoading(false); setProgressLoading(false);
@@ -476,6 +523,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
   const refreshCurrent = async () => {
     if (busy) return;
     void loadRepeatErrors();
+    void loadConvertPreview();
     if (tab === 'lessons') await loadLessons();
     else if (tab === 'progress') await loadProgress();
     else if (tab === 'homework') setHomeworkRefreshKey((value) => value + 1);
@@ -493,28 +541,24 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
 
   const openCohortEditor = () => {
     if (!roster) return;
-    setCohortDraft({
-      name: roster.cohort.name,
-      codePrefix: roster.cohort.code_prefix || '',
-      description: roster.cohort.description || '',
-      courseId: roster.cohort.course_id || '',
-      error: '',
-    });
+    setCohortDraft(buildCohortDraft(roster.cohort) as CohortDraft);
   };
 
   const saveCohort = async (event: FormEvent) => {
     event.preventDefault();
     if (!cohortDraft || busy) return;
-    const name = cohortDraft.name.trim();
-    if (!name) { setCohortDraft({ ...cohortDraft, error: 'Nhập tên lớp để tiếp tục.' }); return; }
+    const validation = changedCohortBody(cohortDraft) as { ok: boolean; error?: string; body?: Record<string, unknown>; changed?: boolean };
+    if (!validation.ok || !validation.body) {
+      setCohortDraft({ ...cohortDraft, error: validation.error || 'Dữ liệu lớp không hợp lệ.' });
+      return;
+    }
+    if (validation.changed === false) {
+      setCohortDraft(null);
+      return;
+    }
     setBusy(true);
     try {
-      await window.api.patch(`/admin/cohorts/${encodeURIComponent(cohortId)}`, {
-        name,
-        code_prefix: cohortDraft.codePrefix.trim() || null,
-        description: cohortDraft.description.trim() || null,
-        course_id: cohortDraft.courseId || null,
-      });
+      await window.api.patch(`/admin/cohorts/${encodeURIComponent(cohortId)}`, validation.body);
       const canonical = await loadOverview(true);
       setCohortDraft(null);
       setBanner(canonical
@@ -584,6 +628,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
     setBusy(true); setStudentsError('');
     try {
       const result = await window.api.post(`/admin/cohorts/${encodeURIComponent(cohortId)}/students`, { student_id: selectedStudent });
+      void loadConvertPreview();
       const canonical = await loadOverview(true);
       studentSearchSequence.current += 1;
       if (studentSearchTimer.current) { clearTimeout(studentSearchTimer.current); studentSearchTimer.current = null; }
@@ -600,6 +645,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
     setConfirm(null); setBusy(true); setBanner(null);
     try {
       await window.api.delete(`/admin/cohorts/${encodeURIComponent(cohortId)}/students/${encodeURIComponent(member.student_id)}`);
+      void loadConvertPreview();
       const canonical = await loadOverview(true);
       invalidateProgress();
       setBanner(canonical
@@ -609,27 +655,72 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
     finally { setBusy(false); }
   };
 
+  const closeLessonEditor = () => {
+    if (busy) return;
+    setLessonEditor(null);
+    setLessonConflict409(false);
+  };
+
+  const reloadLatestLesson = async () => {
+    if (!lessonEditor?.id || busy) return;
+    const targetId = lessonEditor.id;
+    setBusy(true);
+    try {
+      const data = await window.api.get<unknown>(`/admin/cohorts/${encodeURIComponent(cohortId)}/lessons`);
+      const normalized = normalizeLessonsPayload(data) as Lesson[];
+      setLessons(normalized);
+      const fresh = normalized.find((item) => item.id === targetId);
+      if (!fresh) {
+        setLessonEditor({ ...lessonEditor, error: 'Buổi học này không còn tồn tại trong lớp.' });
+        setLessonConflict409(false);
+        return;
+      }
+      setLessonEditor(lessonDraft(fresh) as LessonDraft);
+      setLessonConflict409(false);
+    } catch (caught) {
+      setLessonEditor({ ...lessonEditor, error: messageOf(caught) });
+    } finally { setBusy(false); }
+  };
+
   const saveLesson = async (event: FormEvent) => {
     event.preventDefault();
     if (!lessonEditor || busy) return;
-    const validation = validateLessonDraft(lessonEditor) as { ok: boolean; error?: string; body?: Record<string, unknown> };
+    const validation = (lessonEditor.id ? changedLessonBody(lessonEditor) : validateLessonDraft(lessonEditor)) as { ok: boolean; error?: string; body?: Record<string, unknown>; changed?: boolean };
     if (!validation.ok || !validation.body) {
       setLessonEditor({ ...lessonEditor, error: validation.error || 'Dữ liệu buổi học không hợp lệ.' });
       return;
     }
+    if (lessonEditor.id && validation.changed === false) {
+      setLessonEditor(null);
+      setLessonConflict409(false);
+      return;
+    }
+    const payload: Record<string, unknown> = { ...validation.body };
+    if (lessonEditor.id && lessonEditor.baseline) {
+      if ('body_md' in payload) payload.expected_body_md = lessonEditor.baseline.body_md;
+      if ('attachments' in payload) payload.expected_attachments = lessonEditor.baseline.attachments;
+    }
     setBusy(true);
     try {
       const base = `/admin/cohorts/${encodeURIComponent(cohortId)}/lessons`;
-      if (lessonEditor.id) await window.api.patch(`${base}/${encodeURIComponent(lessonEditor.id)}`, validation.body);
-      else await window.api.post(base, validation.body);
+      if (lessonEditor.id) await window.api.patch(`${base}/${encodeURIComponent(lessonEditor.id)}`, payload);
+      else await window.api.post(base, payload);
       const canonical = await loadLessons(true);
       const wasEdit = Boolean(lessonEditor.id);
       setLessonEditor(null);
+      setLessonConflict409(false);
       setBanner(canonical
         ? { kind: 'success', text: wasEdit ? 'Đã lưu buổi học.' : 'Đã thêm buổi học.' }
         : { kind: 'error', text: 'Đã lưu buổi học nhưng chưa đọc lại được dòng thời gian chuẩn.' });
-    } catch (caught) { setLessonEditor({ ...lessonEditor, error: messageOf(caught) }); }
-    finally { setBusy(false); }
+    } catch (caught) {
+      if (lessonEditor.id && statusOf(caught) === 409) {
+        setLessonConflict409(true);
+        setLessonEditor({ ...lessonEditor, error: CONFLICT_COPY });
+      } else {
+        setLessonConflict409(false);
+        setLessonEditor({ ...lessonEditor, error: messageOf(caught) });
+      }
+    } finally { setBusy(false); }
   };
 
   const deleteLesson = async (lesson: Lesson) => {
@@ -672,6 +763,9 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
           <button className="adm-btn-secondary" type="button" onClick={() => void refreshCurrent()} disabled={busy || rosterLoading || lessonsLoading || progressLoading}>Tải lại</button>
           <button className="adm-btn-secondary" type="button" onClick={openCohortEditor} disabled={busy}>Sửa thông tin lớp</button>
           <button className="adm-btn-secondary" type="button" onClick={() => setGrantExtraOpen(true)} disabled={busy}>Cấp thêm lượt…</button>
+          {isAdmin && convertPreview && Number(convertPreview.counts?.to_convert || 0) > 0 && (
+            <button className="adm-btn-secondary" type="button" onClick={() => setConvertLegacyOpen(true)} disabled={busy}>Cấp lượt cho lớp cũ…</button>
+          )}
           <small className="acx-hero-grant-note">{CREDIT_METERING_NOTE}</small>
         </div>
       </header>
@@ -686,6 +780,20 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
       {staleRoster && <div className="acd-warning" role="alert">Không đọc được sổ mới nhất: {rosterError}. Số liệu đầu trang và sổ bên dưới có thể đã cũ.</div>}
       {rosterShapeWarning && <div className="acd-warning" role="alert">Sĩ số máy chủ báo {roster?.member_count.toLocaleString('vi-VN')} nhưng chỉ đọc được {roster?.members.length.toLocaleString('vi-VN')} hồ sơ hợp lệ. Bảng và KPI có thể thiếu học viên.</div>}
       {coursesError && <div className="acd-warning" role="alert">Không đọc được danh mục khoá: {coursesError}. Liên kết khoá hiện tại được giữ nguyên khi sửa.</div>}
+
+      {isAdmin && convertPreviewFailed && (
+        <div className="acv-banner" role="status">
+          <p>Chưa kiểm được lớp này còn học viên dùng mã cũ hay không.</p>
+          <button className="adm-btn-secondary" type="button" onClick={() => void loadConvertPreview()} disabled={busy}>Kiểm tra lại</button>
+        </div>
+      )}
+
+      {isAdmin && convertPreview && Number(convertPreview.counts?.to_convert || 0) > 0 && (
+        <div className="acv-banner" role="status">
+          <p>{convertBannerLine(convertPreview.counts.to_convert)}</p>
+          <button className="adm-btn-secondary" type="button" onClick={() => setConvertLegacyOpen(true)} disabled={busy}>Cấp lượt cho lớp cũ…</button>
+        </div>
+      )}
 
       {repeatErrors && repeatErrors.items.length > 0 && (
         <ClassRepeatErrorsBlock
@@ -837,7 +945,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
           {lessonsLoading && !lessons ? <EmptyState title="Đang tải buổi học…" text="Đang đọc dòng thời gian nội dung chuẩn." /> : lessons && !lessons.length ? <EmptyState title="Chưa có buổi học" text="Thêm buổi đầu tiên và lưu nháp trước khi đăng cho học viên." /> : lessons ? <div className="acx-lessons">
             {lessons.map((lesson) => <article className="acx-lesson" key={lesson.id}>
               <div className="acx-lesson-marker"><span>{lesson.lesson_no != null ? `Buổi ${lesson.lesson_no}` : 'Chưa số'}</span><i /></div>
-              <div className="acx-lesson-card"><div className="acx-lesson-head"><div><div className="acx-lesson-title"><h3>{lesson.title}</h3><span className={`adm-status-pill ${lesson.is_published ? 'is-active' : 'is-archived'}`}>{lesson.is_published ? 'Đã đăng' : 'Bản nháp'}</span></div><p>{formatDate(lesson.lesson_date)}</p></div><div><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setLessonEditor(lessonDraft(lesson) as LessonDraft)} disabled={busy}>Sửa</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete-lesson', lesson })} disabled={busy}>Xóa</button></div></div>
+              <div className="acx-lesson-card"><div className="acx-lesson-head"><div><div className="acx-lesson-title"><h3>{lesson.title}</h3><span className={`adm-status-pill ${lesson.is_published ? 'is-active' : 'is-archived'}`}>{lesson.is_published ? 'Đã đăng' : 'Bản nháp'}</span></div><p>{formatDate(lesson.lesson_date)}</p></div><div><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { setLessonConflict409(false); setLessonEditor(lessonDraft(lesson) as LessonDraft); }} disabled={busy}>Sửa</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete-lesson', lesson })} disabled={busy}>Xóa</button></div></div>
                 {lesson.body_md && <p className="acx-lesson-body">{lesson.body_md}</p>}
                 {lesson.attachments.length > 0 && <div className="acx-files">{lesson.attachments.map((file, index) => file.is_safe ? <a key={`${file.url}-${index}`} href={file.url} target="_blank" rel="noopener noreferrer">{file.label}</a> : <span className="acx-file-legacy" key={`${file.url}-${index}`}>{file.label || 'Tài liệu chưa đặt tên'} · liên kết cũ không mở được</span>)}</div>}
               </div>
@@ -915,14 +1023,14 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
         </form>
       </Dialog>
 
-      <Dialog open={Boolean(lessonEditor)} title={lessonEditor?.id ? 'Sửa buổi học' : 'Thêm buổi học'} description="Tiêu đề là bắt buộc. Tắt trạng thái đăng để giữ nội dung ở bản nháp." busy={busy} onClose={() => setLessonEditor(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setLessonEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="acx-lesson-form" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu buổi học'}</button></>}>
+      <Dialog open={Boolean(lessonEditor)} title={lessonEditor?.id ? 'Sửa buổi học' : 'Thêm buổi học'} description="Tiêu đề là bắt buộc. Tắt trạng thái đăng để giữ nội dung ở bản nháp." busy={busy} onClose={closeLessonEditor} actions={<><button className="adm-btn-secondary" type="button" onClick={closeLessonEditor} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="submit" form="acx-lesson-form" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu buổi học'}</button></>}>
         <form id="acx-lesson-form" className="acd-form" onSubmit={saveLesson}>
           <div className="acx-form-row"><Field label="Buổi số"><input type="number" min="1" step="1" value={lessonEditor?.lessonNo || ''} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, lessonNo: event.target.value, error: '' })} /></Field><Field label="Ngày học"><input type="date" value={lessonEditor?.lessonDate || ''} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, lessonDate: event.target.value, error: '' })} /></Field></div>
           <Field label="Tiêu đề"><input autoFocus required maxLength={300} value={lessonEditor?.title || ''} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, title: event.target.value, error: '' })} /></Field>
           <Field label="Nội dung"><textarea rows={6} value={lessonEditor?.body || ''} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, body: event.target.value, error: '' })} placeholder="Mục tiêu, nội dung đã học, việc cần chuẩn bị…" /></Field>
           <div className="acx-attachments"><div className="acx-attachments-head"><strong>Tài liệu</strong><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => lessonEditor && setLessonEditor({ ...lessonEditor, attachments: [...lessonEditor.attachments, { label: '', url: '', is_safe: true }], attachmentsTouched: true, error: '' })}>Thêm tài liệu</button></div>{lessonEditor?.attachments.map((attachment, index) => <div className="acx-attachment-row" key={index}><input aria-label={`Tên tài liệu ${index + 1}`} placeholder="Tên tài liệu" value={attachment.label} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, attachments: lessonEditor.attachments.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value, is_safe: true } : item), attachmentsTouched: true, error: '' })} /><input aria-label={`Đường dẫn tài liệu ${index + 1}`} type="text" inputMode="url" placeholder="https://…" value={attachment.url} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, attachments: lessonEditor.attachments.map((item, itemIndex) => itemIndex === index ? { ...item, url: event.target.value, is_safe: true } : item), attachmentsTouched: true, error: '' })} /><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => lessonEditor && setLessonEditor({ ...lessonEditor, attachments: lessonEditor.attachments.filter((_, itemIndex) => itemIndex !== index), attachmentsTouched: true, error: '' })}>Xóa</button></div>)}</div>
           <label className="acx-publish"><input type="checkbox" checked={Boolean(lessonEditor?.isPublished)} onChange={(event) => lessonEditor && setLessonEditor({ ...lessonEditor, isPublished: event.target.checked, error: '' })} /><span><strong>Hiển thị cho học viên</strong><small>Tắt để lưu bản nháp và đăng sau.</small></span></label>
-          {lessonEditor?.error && <div className="acd-inline-error" role="alert">{lessonEditor.error}</div>}
+          {lessonEditor?.error && <div className="acd-inline-error" role="alert"><span>{lessonEditor.error}</span>{lessonConflict409 && lessonEditor.id ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void reloadLatestLesson()} disabled={busy}>Xem bản mới</button> : null}</div>}
         </form>
       </Dialog>
 
@@ -933,6 +1041,23 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
         members={members}
         onClose={() => setGrantExtraOpen(false)}
         onGranted={(summaryText) => setBanner({ kind: 'success', text: summaryText })}
+        onOpenLegacyConvert={isAdmin ? () => {
+          setGrantExtraOpen(false);
+          setConvertLegacyOpen(true);
+        } : undefined}
+      />
+
+      <ClassConvertLegacyDialog
+        open={convertLegacyOpen}
+        cohortId={cohortId}
+        cohortName={roster?.cohort.name || ''}
+        initialPreview={convertPreview}
+        onClose={() => setConvertLegacyOpen(false)}
+        onConverted={(summaryText) => {
+          setBanner({ kind: 'success', text: summaryText });
+          void loadOverview(true);
+          void loadConvertPreview();
+        }}
       />
 
       <Dialog open={Boolean(confirm)} title={confirm?.kind === 'remove-member' ? 'Gỡ học viên khỏi lớp?' : 'Xóa buổi học?'} description={confirm?.kind === 'remove-member' ? <>Gỡ <strong>{confirm.member.name}</strong> khỏi sổ điểm danh. Tài khoản và lịch sử không bị xóa.</> : confirm?.kind === 'delete-lesson' ? <>Xóa <strong>{confirm.lesson.title}</strong>. Bài tập đã gắn vẫn tồn tại nhưng không còn liên kết buổi.</> : undefined} busy={busy} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => { if (confirm?.kind === 'remove-member') void removeMember(confirm.member); if (confirm?.kind === 'delete-lesson') void deleteLesson(confirm.lesson); }} disabled={busy}>{confirm?.kind === 'remove-member' ? 'Gỡ khỏi lớp' : 'Xóa buổi học'}</button></>} />

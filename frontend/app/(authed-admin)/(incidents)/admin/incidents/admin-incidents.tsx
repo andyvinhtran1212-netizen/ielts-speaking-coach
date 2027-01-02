@@ -35,12 +35,18 @@ import {
   inboxQueryString,
   parseInboxQuery,
   releaseBadgeFor,
+  retryDismissGroups,
   undoActionFor,
 } from '@/lib/admin-incidents-model.mjs';
 
 type InboxState = ReturnType<typeof parseInboxQuery>;
 type Pending = { action: IncidentAction; groups: IncidentGroup[] } | null;
-type Banner = { kind: 'success' | 'error'; text: string; undo?: { action: IncidentAction; groups: IncidentGroup[] } } | null;
+type Banner = {
+  kind: 'success' | 'error';
+  text: string;
+  undo?: { action: IncidentAction; groups: IncidentGroup[] };
+  retry?: { action: IncidentAction; groups: IncidentGroup[] };
+} | null;
 
 const BULK_ACTIONS: IncidentAction[] = ['claim', 'resolve', 'ignore', 'reopen'];
 const keyOf = (g: IncidentGroup) => `${g.source}:${g.fingerprint}`;
@@ -95,17 +101,19 @@ export function AdminIncidents({ webRelease = null }: { webRelease?: string | nu
   const allChecked = items.length > 0 && chosen.length === items.length;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
 
-  const run = async (action: IncidentAction, groups: IncidentGroup[], fromUndo = false) => {
+  const run = async (action: IncidentAction, groups: IncidentGroup[], fromUndo = false, fromRetry = false) => {
     setBusy(true);
     try {
       const out = await postIncidentBulk(action, bulkRefs(groups));
       const failed = new Set(out.conflicts.map((c) => `${c.source}:${c.fingerprint}`));
       const changed = groups.filter((g) => !failed.has(keyOf(g)));
       const undo = undoActionFor(action);
+      const retryGroups = retryDismissGroups(action, groups, out.dismiss_failed) as IncidentGroup[];
       setBanner({
         kind: out.conflicts.length && !out.changed ? 'error' : 'success',
-        text: bulkResultText(action, out),
+        text: bulkResultText(action, out, { fromRetry }),
         ...(undo && !fromUndo && out.changed ? { undo: { action: undo, groups: changed } } : {}),
+        ...(retryGroups.length ? { retry: { action, groups: retryGroups } } : {}),
       });
       setSelected(new Set());
       await load(current.current);
@@ -183,6 +191,10 @@ export function AdminIncidents({ webRelease = null }: { webRelease?: string | nu
       {banner ? (
         <div className={`inc-banner is-${banner.kind}`} role="status">
           <span>{banner.text}</span>
+          {banner.retry ? (
+            <button type="button" disabled={busy}
+              onClick={() => { const r = banner.retry!; setBanner(null); void run(r.action, r.groups, true, true); }}>Làm nốt</button>
+          ) : null}
           {banner.undo ? (
             <button type="button" disabled={busy}
               onClick={() => { const u = banner.undo!; setBanner(null); void run(u.action, u.groups, true); }}>Hoàn tác</button>

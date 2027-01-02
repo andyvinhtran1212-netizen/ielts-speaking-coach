@@ -144,9 +144,15 @@ def test_single_task2_exam_states_and_single_save_unchanged(fake_db, wf):
         )
 
     roster_by_id = {r["sitting_id"]: r for r in wf.roster_response(exam["id"])["roster"]}
-    assert roster_by_id[s_pending["id"]]["writing_pending"] == ["Task 2"]
-    assert roster_by_id[s_graded["id"]]["writing_pending"] == ["Task 2"]
-    assert roster_by_id[s_failed["id"]]["writing_pending"] == ["Task 2"]
+    assert roster_by_id[s_pending["id"]]["writing_pending"] == [
+        {"label": "Task 2", "essay_id": s_pending["essay_task2_id"], "can_skip": True},
+    ]
+    assert roster_by_id[s_graded["id"]]["writing_pending"] == [
+        {"label": "Task 2", "essay_id": s_graded["essay_task2_id"], "can_skip": False},
+    ]
+    assert roster_by_id[s_failed["id"]]["writing_pending"] == [
+        {"label": "Task 2", "essay_id": s_failed["essay_task2_id"], "can_skip": False},
+    ]
     assert roster_by_id[s_reviewed["id"]]["writing_pending"] == []
     assert roster_by_id[s_skipped["id"]]["writing_pending"] == []
 
@@ -170,7 +176,9 @@ def test_two_task_and_two_task1_dynamic_labels(fake_db, wf):
     assert out_std["saved"] == []
     assert "(Task 2)" in _skip_map(out_std)[s_std["id"]]
     assert "Task 1" not in _skip_map(out_std)[s_std["id"]]
-    assert wf.roster_response(exam_std["id"])["roster"][0]["writing_pending"] == ["Task 2"]
+    assert wf.roster_response(exam_std["id"])["roster"][0]["writing_pending"] == [
+        {"label": "Task 2", "essay_id": s_std["essay_task2_id"], "can_skip": True},
+    ]
 
     # Two Task 1 prompts: labels must be Task 1A / Task 1B from _writing_labels.
     exam_dup = _exam(fake_db, listening=("academic", 40), reading=("academic", 40), writing=("task1_academic", "task1_general"))
@@ -190,8 +198,13 @@ def test_two_task_and_two_task1_dynamic_labels(fake_db, wf):
     assert "(Task 1A, Task 1B)" in reasons[s_dup_both["id"]]
 
     roster_by_id = {r["sitting_id"]: r for r in wf.roster_response(exam_dup["id"])["roster"]}
-    assert roster_by_id[s_dup_b["id"]]["writing_pending"] == ["Task 1B"]
-    assert roster_by_id[s_dup_both["id"]]["writing_pending"] == ["Task 1A", "Task 1B"]
+    assert roster_by_id[s_dup_b["id"]]["writing_pending"] == [
+        {"label": "Task 1B", "essay_id": s_dup_b["essay_task2_id"], "can_skip": False},
+    ]
+    assert roster_by_id[s_dup_both["id"]]["writing_pending"] == [
+        {"label": "Task 1A", "essay_id": s_dup_both["essay_task1_id"], "can_skip": True},
+        {"label": "Task 1B", "essay_id": s_dup_both["essay_task2_id"], "can_skip": False},
+    ]
 
 
 def test_unpromoted_writing_text_and_blank_task(fake_db, wf):
@@ -218,7 +231,9 @@ def test_unpromoted_writing_text_and_blank_task(fake_db, wf):
     )
 
     roster_by_id = {r["sitting_id"]: r for r in wf.roster_response(exam["id"])["roster"]}
-    assert roster_by_id[s_text["id"]]["writing_pending"] == ["Task 2"]
+    assert roster_by_id[s_text["id"]]["writing_pending"] == [
+        {"label": "Task 2", "essay_id": None, "can_skip": False},
+    ]
     assert roster_by_id[s_blank["id"]]["writing_pending"] == []
     assert roster_by_id[s_unconfigured_slot["id"]]["writing_pending"] == []
 

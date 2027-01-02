@@ -1,11 +1,73 @@
 """Shared content only; legacy wallet/SRS tables retain their owners."""
 from datetime import datetime, timezone
 from types import SimpleNamespace
+import unicodedata
 from fastapi import HTTPException
 from models.vocabulary_sets import SharedCard, SetOut, SessionOut, SessionBrief
+from services.listening_test_grader import _SPELLING_PAIRS
 from services.srs import due_cutoff, update_srs
-from services.vocab_answer_forms import forms_pattern, is_accepted
+from services.vocab_answer_forms import _normalize, accepted_forms, forms_pattern, is_accepted
 from services.vocab_speech_text import vocabulary_speech_text
+
+# 1015 + 1016 (D-1309, D-1310, Phản biện A1-A3) for typed vocabulary_sets answers.
+# A1: full-width DIGITS ONLY (U+FF10..U+FF19), never full-width letters/punctuation.
+# A3: exact 5 zero-width code points (no U+00AD).
+_VOCAB_1015_TABLE = str.maketrans({
+    "\u2012": "-",
+    "\u200b": None,
+    "\u200c": None,
+    "\u200d": None,
+    "\u2060": None,
+    "\ufeff": None,
+    **{chr(0xFF10 + i): str(i) for i in range(10)},
+})
+# A2: derive from _SPELLING_PAIRS, excluding the 3 meaning/POS-distinct pairs on vocab side.
+_EXCLUDED_SPELLING_PAIRS = frozenset({
+    ("practise", "practice"),
+    ("licence", "license"),
+    ("metre", "meter"),
+})
+_VOCAB_SPELLING_MAP: dict[str, str] = {}
+for _uk, _us in _SPELLING_PAIRS:
+    if (_uk.lower(), _us.lower()) in _EXCLUDED_SPELLING_PAIRS:
+        continue
+    _VOCAB_SPELLING_MAP[_uk.lower()] = _uk.lower()
+    _VOCAB_SPELLING_MAP[_us.lower()] = _uk.lower()
+
+
+def _norm_vocab_1015(value: str) -> str:
+    folded = _normalize((value or "").translate(_VOCAB_1015_TABLE))
+    return folded[:-1] if folded.endswith(".") else folded
+
+
+def _norm_vocab_1016(value: str) -> str:
+    decomposed = unicodedata.normalize("NFD", _norm_vocab_1015(value))
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    nfc = unicodedata.normalize("NFC", stripped)
+    return " ".join(_VOCAB_SPELLING_MAP.get(tok, tok) for tok in nfc.split())
+
+
+def is_accepted_vocab_set(answer: str, headword: str) -> bool:
+    """Grade typed vocabulary_sets answers without changing legacy ``is_accepted``."""
+    if is_accepted(answer, headword):
+        return True
+    # Point 4: marks-only answers/forms (incl. Sm like U+2212) stay strictly on legacy is_accepted.
+    if not any(ch.isalnum() for ch in (answer or "")):
+        return False
+    forms = [form for form in accepted_forms(headword) if any(ch.isalnum() for ch in form)]
+    if not forms:
+        return False
+    # 1015 pass: U+2012, 5 zero-width codes, full-width digits only, one trailing period on both sides.
+    ans_1015 = _norm_vocab_1015(answer)
+    if not ans_1015:
+        return False
+    if ans_1015 in {_norm_vocab_1015(form) for form in forms}:
+        return True
+    # 1016 pass: 1015 + diacritic strip + per-token UK/US map (excl. 3 pairs) AFTER _normalize.
+    ans_1016 = _norm_vocab_1016(answer)
+    if not ans_1016:
+        return False
+    return ans_1016 in {_norm_vocab_1016(form) for form in forms}
 
 
 def is_review_due(next_review_at, cutoff: datetime | None = None) -> bool:
@@ -203,7 +265,7 @@ def answer_session(db, row, user_id, client_id, payload, raw_answers):
         if mode != "flashcards" and rating is not None:
             raise HTTPException(422, "Phiên luyện nhớ dùng câu trả lời, không dùng tự đánh giá.")
         answers.append({"index": index, "answer": answer, "expected": item["expected"],
-                        "correct": None if mode == "flashcards" else is_accepted(answer, item["expected"]), "rating": rating})
+                        "correct": None if mode == "flashcards" else is_accepted_vocab_set(answer, item["expected"]), "rating": rating})
     for _ in range(4):
         old = {p["card_id"]: p for p in progress_rows(db, user_id, [row["items"][a["index"]]["card_id"] for a in answers])}
         changes = []

@@ -164,9 +164,12 @@ export function actionsFor(status) {
 }
 
 /** Plain words for the result of a bulk call. */
-export function bulkResultText(action, out) {
+export function bulkResultText(action, out, options = {}) {
+  const fromRetry = Boolean(options?.fromRetry);
   const changed = out?.changed ?? 0;
   const conflicts = Array.isArray(out?.conflicts) ? out.conflicts : [];
+  const dismissFailed = Array.isArray(out?.dismiss_failed) ? out.dismiss_failed : [];
+  const warnings = Array.isArray(out?.warnings) ? out.warnings.filter((w) => typeof w === 'string' && w.trim()) : [];
   const parts = [`${ACTION_LABEL[action]}: ${changed.toLocaleString('vi-VN')} nhóm.`];
   const moved = conflicts.filter((c) => c.code === 'count_changed').length;
   const gone = conflicts.filter((c) => c.code === 'not_found').length;
@@ -176,6 +179,18 @@ export function bulkResultText(action, out) {
   if (gone) parts.push(`${gone} nhóm không còn.`);
   if (failed) parts.push(`${failed} nhóm chưa ghi được; thử lại sau ít phút.`);
   if (refused) parts.push(`${refused} nhóm chưa đổi: đã có ghi nhận mới hoặc không còn; tải lại để xem.`);
-  if (out?.dismiss_failed?.length) parts.push('Một số dòng lỗi cũ chưa được đánh dấu; nhóm vẫn đã xử lý.');
+  if (dismissFailed.length) parts.push('Một số dòng lỗi cũ chưa được đánh dấu.');
+  else if (fromRetry && conflicts.length === 0) parts.push('Đã đánh dấu nốt các dòng còn lại.');
+  for (const warning of warnings) parts.push(warning.trim());
   return parts.join(' ');
+}
+
+/** Groups whose old rows failed to be marked during close; retry sends no note. */
+export function retryDismissGroups(action, groups, dismissFailed) {
+  if (action !== 'resolve' && action !== 'ignore') return [];
+  const failed = new Set(Array.isArray(dismissFailed) ? dismissFailed : []);
+  if (!failed.size) return [];
+  return (Array.isArray(groups) ? groups : []).filter(
+    (g) => (g.source === 'errors' || g.source === 'feedback') && failed.has(g.fingerprint),
+  );
 }

@@ -21,9 +21,14 @@ import {
   formatWhen,
   learnerHref,
   releaseBadgeFor,
+  retryDismissGroups,
 } from '@/lib/admin-incidents-model.mjs';
 
-type Banner = { kind: 'success' | 'error'; text: string } | null;
+type Banner = {
+  kind: 'success' | 'error';
+  text: string;
+  retry?: { action: IncidentAction; groups: IncidentGroupDetail[] };
+} | null;
 
 function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : 'lỗi không xác định';
@@ -48,17 +53,20 @@ export function AdminIncidentDetail({ source, fingerprint, webRelease = null }: 
 
   useEffect(() => { void load(); }, [load]);
 
-  const act = async (action: IncidentAction) => {
-    if (!group) return;
-    const body = note.trim();
+  const act = async (action: IncidentAction, overrideGroups?: IncidentGroupDetail[], skipNote = false) => {
+    const targetGroups = overrideGroups ?? (group ? [group] : []);
+    if (!targetGroups.length) return;
+    const body = skipNote ? '' : note.trim();
     setBusy(true);
     try {
-      const out = await postIncidentBulk(action, bulkRefs([group]), body || undefined);
+      const out = await postIncidentBulk(action, bulkRefs(targetGroups), body || undefined);
+      const retryGroups = retryDismissGroups(action, targetGroups, out.dismiss_failed) as IncidentGroupDetail[];
       setBanner({
         kind: out.conflicts.length ? 'error' : 'success',
-        text: bulkResultText(action, out),
+        text: bulkResultText(action, out, { fromRetry: skipNote }),
+        ...(retryGroups.length ? { retry: { action, groups: retryGroups } } : {}),
       });
-      if (!out.conflicts.length) setNote('');
+      if (!out.conflicts.length && !skipNote) setNote('');
       await load();
     } catch (caught) {
       setBanner({ kind: 'error', text: `Chưa thực hiện được: ${messageOf(caught)}` });
@@ -112,7 +120,15 @@ export function AdminIncidentDetail({ source, fingerprint, webRelease = null }: 
         {group.claimed_by_name ? <div><dt>Người nhận</dt><dd>{group.claimed_by_name}</dd></div> : null}
       </dl>
 
-      {banner ? <div className={`inc-banner is-${banner.kind}`} role="status">{banner.text}</div> : null}
+      {banner ? (
+        <div className={`inc-banner is-${banner.kind}`} role="status">
+          <span>{banner.text}</span>
+          {banner.retry ? (
+            <button type="button" disabled={busy}
+              onClick={() => { const r = banner.retry!; setBanner(null); void act(r.action, r.groups, true); }}>Làm nốt</button>
+          ) : null}
+        </div>
+      ) : null}
 
       <section className="inc-actions" aria-label="Xử lý nhóm">
         <label htmlFor="inc-note">Ghi chú kèm thao tác (không bắt buộc)</label>

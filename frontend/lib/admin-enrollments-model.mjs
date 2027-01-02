@@ -290,7 +290,7 @@ export function sanitizeCsvTextCell(raw) {
 
 export function buildConfirmedOrdersCsv(orders) {
   const header =
-    'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái';
+    'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái,Ngày thu hồi quyền,Lý do thu hồi';
   const list = Array.isArray(orders) ? [...orders] : [];
   list.sort((a, b) => {
     const ta = a?.confirmed_at ? Date.parse(String(a.confirmed_at)) : Number.POSITIVE_INFINITY;
@@ -316,7 +316,9 @@ export function buildConfirmedOrdersCsv(orders) {
         : '';
     const confirmedVn = sanitizeCsvTextCell(formatVietnamDateTime(order?.confirmed_at));
     const status = sanitizeCsvTextCell(orderStatusLabel(order?.status));
-    lines.push(`${code},${course},${tuition},${received},${confirmedVn},${status}`);
+    const revokedVn = sanitizeCsvTextCell(formatVietnamDateTime(order?.entitlement_revoked_at));
+    const revokeReason = sanitizeCsvTextCell(order?.entitlement_revoke_reason ?? '');
+    lines.push(`${code},${course},${tuition},${received},${confirmedVn},${status},${revokedVn},${revokeReason}`);
   }
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
@@ -831,5 +833,144 @@ export function buildSevenDayCardView(counts) {
     channelsNote: typeof raw.channels_note === 'string' && raw.channels_note.trim()
       ? `Kênh: ${raw.channels_note}`
       : 'Kênh: thẻ này chưa tính nguồn khách.',
+  };
+}
+
+// 1266 · ADMIN-ORDER-REFUND-CHECK-1 (D-1661): read-only Điều 4.1 evidence block.
+// Never decides eligibility from page-open time, never renders a refund button
+// or "đã hoàn" status, and never turns a read error into "chưa có".
+function formatVnDateDmy(isoDate) {
+  if (typeof isoDate !== 'string') return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : isoDate;
+}
+
+function formatVnTodayDmy(now) {
+  return formatVnDateDmy(currentVietnamDateIso(now));
+}
+
+function formatVndPlainNumber(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '';
+  return Math.trunc(value).toLocaleString('vi-VN');
+}
+
+export function buildRefundCheckView(detail, now = new Date()) {
+  if (!detail || detail.status !== 'confirmed') return null;
+  if (detail.refund_check_lookup_failed === true || !detail.refund_check || typeof detail.refund_check !== 'object') {
+    return {
+      kind: 'error',
+      heading: 'Điều kiện hoàn tiền (Điều 4.1)',
+      errorLine: '⚠ Chưa đọc được dữ liệu điều kiện hoàn tiền.',
+    };
+  }
+  const rc = detail.refund_check;
+  const deadlineDmy = formatVnDateDmy(rc.deadline_vn_date);
+  const anchorDmy = formatVnDateDmy(rc.anchor_vn_date);
+  const receivedMissing = rc.received_vnd_missing === true || typeof rc.received_vnd !== 'number';
+  const receivedLine = receivedMissing
+    ? 'Số tiền đã nhận: chưa có số'
+    : `Số tiền đã nhận: ${formatAdminVnd(rc.received_vnd)}`;
+
+  const deadlineLine = rc.entitlement_lookup_failed === true
+    ? 'Mốc hạn xin hoàn: chưa đọc được (chưa kiểm tra được quyền học của đơn).'
+    : deadlineDmy
+      ? `Yêu cầu gửi trước hết ngày ${deadlineDmy} thì còn trong hạn`
+      : 'Mốc hạn xin hoàn: chưa đọc được';
+
+  const pastDeadlineLine =
+    rc.entitlement_lookup_failed !== true && rc.past_deadline === true && deadlineDmy
+      ? `Đã qua hạn xin hoàn ngày ${deadlineDmy}. Nếu học viên gửi yêu cầu trước đó thì vẫn tính.`
+      : null;
+
+  const renewalNoteLine =
+    rc.renewal_starts_later === true && anchorDmy
+      ? `Kỳ mới bắt đầu ngày ${anchorDmy}, 7 ngày tính từ ngày đó. Bài nộp trước ngày này không tính.`
+      : null;
+
+  // The date found is only the first one when every source was read and the AI
+  // log has nothing clearly older (re-recording an old answer keeps its date).
+  // A Speaking answer is saved after it is graded, hence the ten minutes.
+  const aiLogIsOlder =
+    Date.parse(rc.ai_usage_logs?.first_at ?? '') < Date.parse(rc.first_submission_at ?? '') - 10 * 60_000;
+  const mayHaveEarlier =
+    aiLogIsOlder || [rc.writing, rc.speaking, rc.ai_usage_logs].some((source) => source?.status === 'error');
+
+  let firstSubmissionLine;
+  if (rc.first_submission_status === 'found' && rc.first_submission_at) {
+    const srcLabel =
+      rc.first_submission_source === 'writing'
+        ? ' (Writing)'
+        : rc.first_submission_source === 'speaking'
+          ? ' (Speaking)'
+          : '';
+    const shownAt = `${formatVietnamDateTime(rc.first_submission_at)}${srcLabel}`;
+    firstSubmissionLine = mayHaveEarlier
+      ? `Bài sớm nhất đọc được: ${shownAt}. Có thể có bài sớm hơn, cần xem tay.`
+      : `Bài đầu tiên nộp để chấm: ${shownAt}`;
+  } else if (rc.first_submission_status === 'needs_manual_review') {
+    firstSubmissionLine = 'Bài đầu tiên nộp để chấm: cần xem tay';
+  } else if (rc.first_submission_status === 'none') {
+    firstSubmissionLine = 'Bài đầu tiên nộp để chấm: chưa có';
+  } else {
+    firstSubmissionLine = 'Bài đầu tiên nộp để chấm: chưa đọc được';
+  }
+
+  const manualReviewDetail =
+    (rc.first_submission_status === 'needs_manual_review' || aiLogIsOlder) && rc.ai_usage_logs?.first_at
+      ? `Nhật ký chấm AI ghi nhận lượt chấm sau mốc từ ${formatVietnamDateTime(rc.ai_usage_logs.first_at)} (câu cũ có thể đã được thu lại nên cần xem tay).`
+      : null;
+
+  const sourceWarnings = [];
+  if (rc.entitlement_lookup_failed === true) {
+    sourceWarnings.push('Quyền học: chưa đọc được');
+  }
+  if (rc.writing?.status === 'error') {
+    sourceWarnings.push('Writing: chưa đọc được');
+  }
+  if (rc.speaking?.status === 'error') {
+    sourceWarnings.push('Speaking: chưa đọc được');
+  }
+  if (rc.ai_usage_logs?.status === 'error') {
+    sourceWarnings.push('Nhật ký chấm AI: chưa đọc được');
+  }
+
+  const courseNote = rc.course_activity_note || 'người bán tự quyết';
+  const courseWritingLine =
+    rc.course_writing?.status === 'error'
+      ? 'Bài viết trong khoá: chưa đọc được'
+      : `Bài viết trong khoá: ${typeof rc.course_writing?.count === 'number' ? rc.course_writing.count : 0} (${courseNote})`;
+  const coursePronLine =
+    rc.course_pronunciation?.status === 'error'
+      ? 'Lượt phát âm trong khoá: chưa đọc được'
+      : `Lượt phát âm trong khoá: ${typeof rc.course_pronunciation?.count === 'number' ? rc.course_pronunciation.count : 0} (${courseNote})`;
+
+  const ent = rc.entitlement && typeof rc.entitlement === 'object' ? rc.entitlement : null;
+  const revokedLine = ent?.revoked_at
+    ? `Đã thu hồi quyền lúc ${formatVietnamDateTime(ent.revoked_at)}`
+    : null;
+  const revokeReasonLine = ent?.revoked_at
+    ? `Lý do thu hồi: ${ent.revoke_reason || '—'}`
+    : null;
+
+  const amountPart = receivedMissing ? '{số}' : formatVndPlainNumber(rc.received_vnd);
+  const todayDmy = formatVnTodayDmy(now);
+  const codePart = detail.order_code || 'AVER-…';
+  const revokeReasonTemplate = `Hoàn ${amountPart} đ ngày ${todayDmy}, đơn ${codePart}`;
+
+  return {
+    kind: 'ready',
+    heading: 'Điều kiện hoàn tiền (Điều 4.1)',
+    receivedLine,
+    deadlineLine,
+    pastDeadlineLine,
+    renewalNoteLine,
+    firstSubmissionLine,
+    manualReviewDetail,
+    sourceWarnings,
+    courseWritingLine,
+    coursePronLine,
+    revokedLine,
+    revokeReasonLine,
+    revokeReasonTemplate,
   };
 }

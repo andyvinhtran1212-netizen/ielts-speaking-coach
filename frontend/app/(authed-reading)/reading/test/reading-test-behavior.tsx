@@ -30,6 +30,7 @@ interface RawTest {
   time_limit_minutes?: unknown;
   band_target?: unknown;
   user_best_score?: unknown;
+  user_best_total?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
   user_has_resumable_attempt?: unknown;
@@ -46,6 +47,7 @@ export interface ReadingTest {
   timeLimitMinutes: number | null;
   bandTarget: string | null;
   bestScore: number | null;
+  bestTotal: number | null;
   attemptCount: number;
   submittedAttemptCount: number;
   hasResumableAttempt: boolean;
@@ -127,6 +129,7 @@ function normalizeTests(payload: unknown, attemptsLookupFailed = false): Reading
       timeLimitMinutes: positiveReadingInt(raw?.time_limit_minutes),
       bandTarget: displayValue(raw?.band_target),
       bestScore: attemptsLookupFailed ? null : nullableScore(raw?.user_best_score),
+      bestTotal: attemptsLookupFailed ? null : positiveReadingInt(raw?.user_best_total),
       attemptCount: attemptsLookupFailed ? 0 : nonNegInt(raw?.user_attempt_count),
       submittedAttemptCount: attemptsLookupFailed ? 0 : nonNegInt(raw?.user_submitted_attempt_count),
       hasResumableAttempt: attemptsLookupFailed ? false : raw?.user_has_resumable_attempt === true,

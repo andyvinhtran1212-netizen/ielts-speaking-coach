@@ -248,7 +248,71 @@
     }
   }
 
-  async function _apiRequest(method, path, body, isFormData, extraHeaders, opts) {
+  // Default deadline for learner and instructor calls so a request swallowed
+  // by the network never leaves a page stuck on "saving" forever. Skips file
+  // uploads, keepalive saves (no wait may be added before `fetch`), and admin
+  // routes (/admin/ and /api/admin/) that may run long imports.
+  // /instructor/ stays bounded. Selection is strictly by HTTP method:
+  // POST = 300s, all other methods = 60s, opts.timeoutMs always wins.
+  var _DEFAULT_DEADLINE_MS = 60000;
+  var _POST_DEADLINE_MS = 300000;
+
+  function _createRequestId() {
+    try {
+      return (window.crypto && typeof window.crypto.randomUUID === 'function')
+        ? window.crypto.randomUUID()
+        : 'fb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function _isAdminPath(path) {
+    return typeof path === 'string'
+      && (path.indexOf('/admin/') === 0 || path.indexOf('/api/admin/') === 0);
+  }
+
+  function _resolveDeadlineMs(method, opts) {
+    if (opts && typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 && isFinite(opts.timeoutMs)) {
+      return opts.timeoutMs;
+    }
+    return String(method || '').toUpperCase() === 'POST'
+      ? _POST_DEADLINE_MS
+      : _DEFAULT_DEADLINE_MS;
+  }
+
+  function _apiRequest(method, path, body, isFormData, extraHeaders, opts) {
+    var own = opts && opts.signal;
+    if (isFormData || (opts && opts.keepalive) || _isAdminPath(path)
+        || typeof AbortController !== 'function' || typeof setTimeout !== 'function') {
+      return _sendRequest(method, path, body, isFormData, extraHeaders, opts);
+    }
+    var requestId = (opts && opts._requestId) || _createRequestId();
+    var stop = new AbortController();
+    var bounded = {};
+    if (opts) { for (var key in opts) bounded[key] = opts[key]; }
+    bounded.signal = stop.signal;
+    if (requestId) bounded._requestId = requestId;
+    var forward = function () { stop.abort(own.reason); };
+    if (own) { if (own.aborted) forward(); else own.addEventListener('abort', forward, { once: true }); }
+    var deadlineMs = _resolveDeadlineMs(method, opts);
+    var timer;
+    var late = new Promise(function (_resolve, reject) {
+      timer = setTimeout(function () {
+        var err = /** @type {any} */ (new TypeError('Failed to fetch'));
+        err.timeout = true;
+        err.request_id = requestId;
+        reject(err);
+        stop.abort(err);
+      }, deadlineMs);
+    });
+    var work = _sendRequest(method, path, body, isFormData, extraHeaders, bounded);
+    var finish = function () { clearTimeout(timer); if (own) own.removeEventListener('abort', forward); };
+    work.then(finish, finish);
+    return Promise.race([work, late]);
+  }
+
+  async function _sendRequest(method, path, body, isFormData, extraHeaders, opts) {
     // Đường `keepalive` KHÔNG ĐƯỢC `await` trước khi gọi `fetch`.
     //
     // `keepalive` chỉ cứu được một request ĐÃ TỒN TẠI. Chờ lấy token trước là
@@ -299,13 +363,8 @@
     // is what the backend logs under (middleware prefers the inbound header),
     // so failures below attach it to the thrown error — error-reporter then
     // ships it and the frontend report joins to the exact server log line.
-    var requestId = null;
-    try {
-      headers['X-Request-ID'] = requestId =
-        (window.crypto && typeof window.crypto.randomUUID === 'function')
-          ? window.crypto.randomUUID()
-          : 'fb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
-    } catch (e) { /* correlation is optional */ }
+    var requestId = (opts && opts._requestId) || _createRequestId();
+    if (requestId) headers['X-Request-ID'] = requestId;
     // TASK B2 — admin opt-in to see staging E2E/QA test data (toggle in the
     // admin gate). The backend honours it only for admins on staging.
     try {
@@ -384,9 +443,28 @@
         // here after sign-in); an unclaimed one keeps the old redirect.
         if (!_announceExpired()) window.location.href = '/login';
       }
-      // Callers awaiting a bodyless write can distinguish the redirect/notice
-      // from its successful 204. Preserve the legacy return for other callers.
-      if (!(opts && opts.rejectUnauthorized)) return null;
+      // 1126 PR 2 (D-1461): non-GET writes must reject on 401 so callers never
+      // confuse the redirect/dialog return with a successful 204/null write.
+      if (method === 'GET' && !(opts && opts.rejectUnauthorized)) return null;
+      if (method !== 'GET' && !displaced) {
+        var expDetail = null;
+        var expCode = null;
+        try {
+          var expErr = await response.json();
+          if (expErr && typeof expErr === 'object') {
+            expDetail = expErr.detail || null;
+            var expIsObj = expDetail && typeof expDetail === 'object';
+            var expFields = expIsObj ? expDetail : expErr;
+            if (typeof expFields.code === 'string') expCode = expFields.code;
+          }
+        } catch (_) {}
+        var expThrown = /** @type {any} */ (new Error('Phiên đăng nhập đã hết hạn, nội dung chưa được lưu.'));
+        expThrown.status = 401;
+        expThrown.detail = expDetail;
+        expThrown.code = expCode;
+        expThrown.request_id = requestId;
+        throw expThrown;
+      }
     }
 
     if (!response.ok) {
@@ -399,16 +477,25 @@
       // detail is an object we coerce a readable summary; otherwise
       // we use the string verbatim.
       var detail   = err.detail;
-      var isObj    = detail && typeof detail === 'object';
+      var isList   = Array.isArray(detail);
+      var isObj    = detail && typeof detail === 'object' && !isList;
       // Exercise-book contract v1.3.1 §0: `{detail: "<text>", code, ...}` puts
       // the code (and the step-up fields) at the TOP level; older routes nest
       // them in an object detail. Read both, so either shape reaches the same
       // branches below and the caller gets `.code`.
       var fields   = isObj ? detail : err;
       var code     = fields.code;
+      // 1163 / D-1521: on staff paths (/admin, /instructor), surface the
+      // top-level Vietnamese `message` when FastAPI returns a 422 list detail.
+      // Learner paths intentionally stay "HTTP 422" so learnerErrorMessage
+      // keeps returning its existing friendly copy.
+      var isStaffPath = typeof path === 'string' && /^\/(?:admin|instructor)(?:\/|\?|$)/.test(path);
+      var staffListMessage = (isList && isStaffPath && typeof err.message === 'string' && err.message.trim())
+        ? err.message.trim()
+        : null;
       var message  = isObj
         ? (detail.message || 'HTTP ' + response.status)
-        : (detail || 'HTTP ' + response.status);
+        : (staffListMessage || (isList ? 'HTTP ' + response.status : (detail || 'HTTP ' + response.status)));
       var thrown   = /** @type {any} */ (new Error(message));
       thrown.status = response.status;
       thrown.detail = detail || null;

@@ -142,8 +142,11 @@ check('course mồ côi vẫn là option được chọn', await dialog.getByLab
 await page.getByRole('button', { name: 'Lưu thay đổi' }).click();
 await page.getByText('Đã lưu thông tin lớp.', { exact: true }).waitFor({ state: 'visible' });
 const orphanPatch = requests.find((item) => item.method === 'PATCH' && item.path === '/admin/cohorts/co-orphan');
-check('đổi tên giữ nguyên course_id mồ côi rồi canonical reload',
-  JSON.parse(orphanPatch?.body || '{}').course_id === 'course-missing'
+// Item 1260: the form sends only the changed fields, so the orphan course link is not in the body at all.
+const orphanBody = JSON.parse(orphanPatch?.body || '{}');
+check('đổi tên chỉ gửi tên, giữ nguyên course_id mồ côi rồi canonical reload',
+  JSON.stringify(orphanBody) === JSON.stringify({ name: 'Lớp Liên Kết Mới' })
+  && cohorts.find((item) => item.id === 'co-orphan')?.course_id === 'course-missing'
   && writeHasLaterCanonicalRead('PATCH', /^\/admin\/cohorts\/co-orphan$/)
   && await page.getByText('Lớp Liên Kết Mới', { exact: true }).count() === 1);
 

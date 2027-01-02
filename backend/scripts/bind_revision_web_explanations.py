@@ -433,7 +433,7 @@ def load_inputs(db, skill: str, revision_test_id: str) -> dict:
     source_objects = _all(lambda: db.table("web_explanation_objects").select(objects)
                           .eq(fk, source["id"]).order("question_number").order("id"))
     revision_objects = _all(lambda: db.table("web_explanation_objects").select("id,object_id")
-                            .eq(fk, revision["id"]).order("object_id"))
+                            .eq(fk, revision["id"]).order("object_id").order("id"))
     keys, revision_fp = _paper_questions(db, skill, revision["id"])
     _, source_fp = _paper_questions(db, skill, source["id"])
     return {"revision": revision, "source": source, "source_objects": source_objects,
