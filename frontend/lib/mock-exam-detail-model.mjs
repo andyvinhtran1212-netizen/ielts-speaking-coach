@@ -22,14 +22,17 @@ const TAB_IDS = new Set(DETAIL_TABS.map((t) => t.id));
 
 /**
  * Item 840 adds the routes behind Phân tích, Nhật ký, "Trả kết quả…", "Cộng giờ…" and
- * "Sửa điểm sau khi trả…". Until it is merged those calls answer 404, so the page hides
- * them and keeps the bulk release of the Chấm tab. Item 840 turns this to `true`.
+ * "Sửa điểm sau khi trả…". Turned on together with item 840's backend routes.
  */
-export const EXAM_DETAIL_ROUTES_READY = false;
+export const EXAM_DETAIL_ROUTES_READY = true;
 const TABS_NEEDING_ROUTES = new Set(['phan-tich', 'nhat-ky']);
 
-export function detailTabs(routesReady) {
-  return routesReady ? DETAIL_TABS : DETAIL_TABS.filter((t) => !TABS_NEEDING_ROUTES.has(t.id));
+export function detailTabs(routesReady, showAudience = true) {
+  return DETAIL_TABS.filter((t) => {
+    if (!routesReady && TABS_NEEDING_ROUTES.has(t.id)) return false;
+    if (!showAudience && t.id === 'thi-sinh') return false;
+    return true;
+  });
 }
 const TIMED_SECTIONS = new Set(['listening', 'reading', 'writing']);
 

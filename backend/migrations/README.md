@@ -223,6 +223,13 @@ column holds data.
 the backend-only `review_notes` table and two partial unique indexes that allow one
 per-question flag per attempt and sender; its preflight stops on existing duplicates,
 which only `scripts/archive_duplicate_feedback_flags.sql` may archive (Andy's typed approval).
+`447` is `pending_feature mock_exam_events` and `448` is `pending_feature
+mock_exam_release_parts` (MOCKORG-0086 G09-T33): 447 adds the append-only exam
+timeline `mock_exam_events`, per-section `mock_exam_sittings.extra_seconds` and
+`mock_exam_room_messages`; 448 adds `mock_exam_sittings.released_skills`, the
+append-only `mock_exam_score_edits` and a unique release `request_key` index on
+the timeline. Both are backend-only with SELECT/INSERT only for service_role;
+448 needs 447. Rollbacks refuse while rows exist.
 `501` is `pending_feature course_bank_service_write`: since 309 its CHECK
 `quiz_banks_grammar_revision_shape` calls `grammar_quiz_allowed_code`, whose
 EXECUTE the 309/314/339 blanket loops revoke from service_role, so every

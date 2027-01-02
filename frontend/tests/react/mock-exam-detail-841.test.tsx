@@ -211,12 +211,15 @@ describe('mock-exam-detail-model', () => {
   });
 });
 
+const FLAGS_ON = { flags: [{ key: 'mock_exam_audiences', enabled: true }] };
+
 describe('MockExamDetail — Nhánh 1', () => {
   it('monitors a live exam, prevents double-click collect, locks when stale, and re-reads after 409', async () => {
     let snap = liveSnapshot();
     let failLive = false;
     get.mockImplementation(async (path: string) => {
       if (path === '/admin/mock-exams') return { exams: [liveExam()] };
+      if (path === '/admin/runtime-flags') return FLAGS_ON;
       if (path === '/admin/mock-exams/e1/live') {
         if (failLive) throw new Error('503');
         return snap;
@@ -334,6 +337,7 @@ describe('MockExamDetail — Nhánh 1', () => {
 
     get.mockImplementation(async (path: string) => {
       if (path === '/admin/mock-exams') return { exams: [selfExam] };
+      if (path === '/admin/runtime-flags') return FLAGS_ON;
       if (path === '/admin/mock-exams/e1/live') return selfSnap;
       throw new Error(`unexpected GET ${path}`);
     });
@@ -375,6 +379,7 @@ describe('MockExamDetail — Nhánh 1', () => {
   it('shows humanized Nhật ký, non-empty Nhánh 2 links, and supports keyboard tab navigation', async () => {
     get.mockImplementation(async (path: string) => {
       if (path === '/admin/mock-exams') return { exams: [liveExam({ display_state: 'running' })] };
+      if (path === '/admin/runtime-flags') return FLAGS_ON;
       if (path === '/admin/mock-exams/e1/live') return liveSnapshot();
       if (path === '/admin/mock-exams/e1/events') {
         return {
@@ -413,6 +418,7 @@ describe('MockExamDetail — Nhánh 1', () => {
     });
     get.mockImplementation(async (path: string) => {
       if (path === '/admin/mock-exams') return { exams: [liveExam({ display_state: 'running' })] };
+      if (path === '/admin/runtime-flags') return FLAGS_ON;
       if (path === '/admin/mock-exams/e1/live') return snap;
       throw new Error(`unexpected GET ${path}`);
     });
@@ -451,6 +457,7 @@ describe('MockExamDetail — Nhánh 1', () => {
     });
     get.mockImplementation(async (path: string) => {
       if (path === '/admin/mock-exams') return { exams: [selfExam] };
+      if (path === '/admin/runtime-flags') return FLAGS_ON;
       if (path === '/admin/mock-exams/e1/live') return selfSnap;
       throw new Error(`unexpected GET ${path}`);
     });
@@ -501,6 +508,7 @@ describe('MockExamDetail — Nhánh 1', () => {
     let liveReads = 0;
     get.mockImplementation(async (path: string) => {
       if (path === '/admin/mock-exams') return { exams: [selfExam] };
+      if (path === '/admin/runtime-flags') return FLAGS_ON;
       if (path === '/admin/mock-exams/e1/live') {
         liveReads += 1;
         return selfSnap;
@@ -521,6 +529,7 @@ describe('MockExamDetail — Nhánh 1', () => {
   it('shows where each learner comes from, in words, using the real audience shape', async () => {
     get.mockImplementation(async (path: string) => {
       if (path === '/admin/mock-exams') return { exams: [liveExam()] };
+      if (path === '/admin/runtime-flags') return FLAGS_ON;
       if (path === '/admin/mock-exams/e1/audience') {
         return {
           items: [
@@ -541,7 +550,7 @@ describe('MockExamDetail — Nhánh 1', () => {
   });
 
   it('offers setup links only for a draft, which is all the setup page edits', async () => {
-    get.mockImplementation(async () => ({ exams: [liveExam({ display_state: 'scheduled' })] }));
+    get.mockImplementation(async (path: string) => (path === '/admin/runtime-flags' ? FLAGS_ON : { exams: [liveExam({ display_state: 'scheduled' })] }));
     render(<MockExamDetail examId="e1" />);
     expect(await screen.findByRole('heading', { name: 'Đề thi' })).toBeTruthy();
     expect(document.querySelector('a[href*="/setup"]')).toBeNull();
@@ -550,7 +559,10 @@ describe('MockExamDetail — Nhánh 1', () => {
   it('keeps what the current console shows: Speaking, retest mark, pacing link, ended exam', async () => {
     const snap = liveSnapshot({ exam: { active_section: 'done', is_open: false, section_time_left_seconds: null } });
     Object.assign(snap.students[0] as object, { needs_retest: true, speaking: { required: true, count: 2, completed_at: null } });
-    get.mockImplementation(async (path: string) => (path === '/admin/mock-exams' ? { exams: [liveExam()] } : snap));
+    get.mockImplementation(async (path: string) => {
+      if (path === '/admin/runtime-flags') return FLAGS_ON;
+      return path === '/admin/mock-exams' ? { exams: [liveExam()] } : snap;
+    });
     render(<MockExamDetail examId="e1" />);
     expect(await screen.findByRole('columnheader', { name: 'Speaking' })).toBeTruthy();
     expect(screen.getByText('2 phần')).toBeTruthy();

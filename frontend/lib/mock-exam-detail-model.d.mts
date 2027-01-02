@@ -5,7 +5,7 @@ export type DetailExamMode = 'live' | 'self_paced';
 export type DetailTabDef = { id: DetailTabId; label: string };
 export const DETAIL_TABS: readonly DetailTabDef[];
 export const EXAM_DETAIL_ROUTES_READY: boolean;
-export function detailTabs(routesReady: boolean): readonly DetailTabDef[];
+export function detailTabs(routesReady: boolean, showAudience?: boolean): readonly DetailTabDef[];
 export const SECTION_LABELS: Readonly<Record<string, string>>;
 export const SELF_PACED_STATUS_LABELS: Readonly<Record<SelfPacedStatus, string>>;
 

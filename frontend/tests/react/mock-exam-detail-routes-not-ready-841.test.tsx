@@ -8,6 +8,7 @@ vi.mock('@/components/admin-access-gate', () => ({
 }));
 
 import { MockExamDetail } from '@/app/(authed-admin)/(mock-tests)/admin/mock-tests/[examId]/mock-exam-detail';
+import { EXAM_DETAIL_ROUTES_READY } from '@/lib/mock-exam-detail-model.mjs';
 
 const EXAMS = { exams: [{
   id: 'ex-1', code: 'M1', title: 'Mock 1', status: 'published', exam_mode: 'sequential', exam_mode_v2: 'live',
@@ -39,7 +40,12 @@ afterEach(() => {
   delete (window as { api?: unknown }).api;
 });
 
-function mount(tab: string, routesReady: boolean, post = vi.fn(async (): Promise<unknown> => ({}))) {
+function mount(
+  tab: string,
+  routesReady: boolean,
+  post = vi.fn(async (): Promise<unknown> => ({})),
+  flags: { key: string; enabled: boolean }[] = [],
+) {
   const get = vi.fn(async (path: string) => {
     asked.push(path);
     if (path === '/admin/mock-exams') return EXAMS;
@@ -48,7 +54,7 @@ function mount(tab: string, routesReady: boolean, post = vi.fn(async (): Promise
       return { roster: [row('1', 'Học viên A', releasedAs.status, releasedAs.incomplete), row('2', 'Học viên B', 'released')] };
     }
     if (path.endsWith('/retest-summary')) return { total_sittings: 2, reviewed_sittings: 2, needs_retest_count: 0, per_skill: { listening: 0, reading: 0, writing: 0, speaking: 0 }, students: [] };
-    if (path === '/admin/runtime-flags') return { flags: [] };
+    if (path === '/admin/runtime-flags') return { flags };
     if (path === '/admin/mock-reviews/rev-1') {
       return {
         review: { id: 'rev-1', sitting_id: 'sit-1', status: 'reviewed', claimed_by: 'admin-1', ai_draft: {}, final_bands: { listening: 7, overall: 7 }, per_skill_notes: {}, retest_flags: {}, examiner_comment_vi: '' },
@@ -83,7 +89,7 @@ it.each(['phan-tich', 'nhat-ky'])('an old link to %s opens a tab that works and 
 });
 
 it('shows every tab and the new release once the routes are there', async () => {
-  mount('tra-ket-qua', true);
+  mount('tra-ket-qua', true, undefined, [{ key: 'mock_exam_audiences', enabled: true }]);
   expect(await screen.findByRole('button', { name: 'Trả kết quả…' })).toBeTruthy();
   expect(screen.getByRole('tab', { name: 'Phân tích' })).toBeTruthy();
   expect(screen.getByRole('tab', { name: 'Nhật ký' })).toBeTruthy();
@@ -124,7 +130,7 @@ it('a release whose list cannot be read again asks to compare instead of reporti
     rosterFails = true;
     return { released: 1, partial: 0, skipped: 0, skipped_items: [], replayed: false };
   });
-  mount('tra-ket-qua', true, post);
+  mount('tra-ket-qua', true, post, [{ key: 'mock_exam_audiences', enabled: true }]);
   const open = await screen.findByRole('button', { name: 'Trả kết quả…' });
   await waitFor(() => expect((open as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(open);
@@ -132,4 +138,30 @@ it('a release whose list cannot be read again asks to compare instead of reporti
   fireEvent.click(screen.getByRole('button', { name: 'Xác nhận trả kết quả' }));
   expect(await screen.findByText(/chưa đọc lại được danh sách để xác nhận/)).toBeTruthy();
   expect(post).toHaveBeenCalledTimes(1);
+});
+
+it('enables the exam detail routes flag once backend routes are present', () => {
+  expect(EXAM_DETAIL_ROUTES_READY).toBe(true);
+});
+
+it('disables release when the marking tab has unsaved changes', async () => {
+  const post = mount('cham', true, undefined, [{ key: 'mock_exam_audiences', enabled: true }]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Học viên A' }));
+  const comment = () => screen.getByRole('textbox', { name: /Nhận xét tổng cho học viên/, hidden: true }) as HTMLTextAreaElement;
+  await waitFor(() => comment());
+  fireEvent.change(comment(), { target: { value: 'Bản nháp chưa lưu' } });
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Trả kết quả' }));
+  const releaseBtn = await screen.findByRole('button', { name: 'Trả kết quả…' });
+  await waitFor(() => expect(screen.getByText(/Thẻ Chấm còn thay đổi chưa lưu/)).toBeTruthy());
+  expect((releaseBtn as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(releaseBtn);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Chấm' }));
+  fireEvent.change(comment(), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('tab', { name: 'Trả kết quả' }));
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Trả kết quả…' }) as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByText(/Thẻ Chấm còn thay đổi chưa lưu/)).toBeNull();
 });

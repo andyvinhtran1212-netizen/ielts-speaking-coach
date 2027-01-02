@@ -35,3 +35,8 @@ Cờ cấu hình và nhật ký (gói 5.8):
 - Cờ của gói khác mà G09 đọc: `mock_exam_audiences_learner` (G08-T22: cổng học viên đọc bảng người dự thi và áp quy tắc chạy liền các phần; tắt → `schedule` từ chối kỳ live nhiều nguồn, T31), `credit_metering` (G04: bật đo lượt ở đường chấm; nhãn "Chưa chuyển sang đo lượt" và thao tác T43 **không** phụ thuộc cờ này — chuyển lớp cũ làm được trước khi bật đo).
 - Env: `CARE_NOTE_EDIT_HOURS` (mặc định 24, Q16), `REVIEW_SOFT_LOCK_MINUTES` (mặc định 30, Q19), `MOCK_SELF_PACED_GAP_SECONDS` (mặc định 0 = phần kế bắt đầu ngay; Q31).
 - Sự kiện log backend (logger, không bảng mới): `admin_search` (độ dài q, số kết quả, không ghi q), `hidden_import_opened` (route, actor id), `incident_group_action`, `assignment_remind` (số người).
+
+## Sai lệch còn mở (Mục 840 · D-1066)
+
+- **FR-148 chưa gửi thông báo hay email cho thí sinh:** cả `release` lẫn `score-edit` chưa phát thông báo/thư (vòng quét GOI-11 chưa nối vào `mock_exam_events`). Chưa được đánh dấu FR-148 là hoàn tất.
+- **`POST /admin/mock-exams/sittings/{sitting_id}/score-edit` chạy độc lập với cờ `mock_exam_audiences`:** dùng cùng quyền `require_admin` như `bulk-release`; nếu chưa áp migration `448` (`fn_mock_exam_score_edit`) thì trả `503` câu rõ. `GET /api/mock-exams/sittings/{sitting_id}/result` chỉ trả `skill` và `edited_at` (không trả `reason` hay tên người sửa), kèm `stale_feedback_skills` / `feedback_predates_score_edit` khi sửa band Writing hoặc Speaking.
