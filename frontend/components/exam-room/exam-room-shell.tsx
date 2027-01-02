@@ -36,6 +36,7 @@ import { OutcomePanel, outcomeSentence, TimeUpChoice } from './time-up-panel';
 import { trackExamRoomEvent } from './track';
 import type { ExamRoomSaveStatus, ExamRoomShellProps } from './types';
 import { useGuardWait } from './use-guard-wait';
+import { useOpenAfterSave } from './use-open-after-save';
 
 type ConnectionState = ReturnType<typeof initialConnectionState>;
 
@@ -76,7 +77,7 @@ function safeLocalStorage(): Storage | null {
 
 export function ExamRoomShell(props: ExamRoomShellProps) {
   const {
-    mode, surface, embedded = false, embeddedNavigator = false, connectionShownInFrame = false, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
+    mode, surface, embedded = false, embeddedNavigator = false, connectionShownInFrame = false, connectionCopy, bare = false, isFullTest = false, toolbar, notices, attemptKey, title, subtitle, timer = null, saveStatus,
     sections = [], questions = [], currentQ, onJump, onToggleFlag, flagsReady, layout, submit, exit,
     onSessionExpired, onSessionConflict, timeUpChoice, session = 'active', tabGuard, viewportWidth, ownerKey,
   } = props;
@@ -99,6 +100,8 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const unsaved = unsavedCount(saveStatus, questions);
   const unsavedRef = useRef(unsaved);
   unsavedRef.current = unsaved;
+  const savingRef = useRef(false);
+  savingRef.current = saveStatus.state === 'saving';
   const savedUpTo = clockTime(saveStatus.lastSavedAt);
 
   // ---- connection (FR-014) -------------------------------------------
@@ -114,7 +117,8 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   }, []);
   useEffect(() => {
     const off = () => dispatch({ type: 'offline', at: Date.now() });
-    const on = () => dispatch({ type: 'online', at: Date.now(), unsaved: unsavedRef.current });
+    // A save still on its way is not saved yet: the strip waits for its answer.
+    const on = () => dispatch({ type: 'online', at: Date.now(), unsaved: Math.max(unsavedRef.current, savingRef.current ? 1 : 0) });
     window.addEventListener('offline', off);
     window.addEventListener('online', on);
     return () => { window.removeEventListener('offline', off); window.removeEventListener('online', on); };
@@ -135,6 +139,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   // ---- one writing tab (FR-017) ----------------------------------------
   const [guardState, setGuardState] = useState<TabGuardState>(tabGuard ? 'pending' : 'unsupported');
   const [handoverRefused, setHandoverRefused] = useState(false);
+  const [otherTabUnsaved, setOtherTabUnsaved] = useState(false);
   const guardRef = useRef<ReturnType<typeof createTabGuard> | null>(null);
   const tabGuardRef = useRef(tabGuard);
   tabGuardRef.current = tabGuard;
@@ -159,11 +164,13 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         if (next === 'read-only' && !reported) { reported = true; trackRef.current('exam_room_other_tab', { surface }); }
       },
       onHandoverRefused: () => setHandoverRefused(true),
+      onOtherTabUnsaved: setOtherTabUnsaved,
       locks: typeof navigator !== 'undefined' && 'locks' in navigator ? navigator.locks : null,
       // The guard reads `e.data` only; the DOM MessageEvent type is wider than its port type.
       channelFactory: typeof BroadcastChannel === 'undefined' ? null : (name: string) => new BroadcastChannel(name) as unknown as TabGuardChannel,
       storage: safeLocalStorage(),
     });
+    setOtherTabUnsaved(false);
     guardRef.current = guard;
     guard.start();
     setGuardState(guard.state);
@@ -300,6 +307,11 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   useEffect(() => {
     if (submitOpen && !submitting && submitBlocked) setSubmitOpen(false);
   }, [submitOpen, submitting, submitBlocked]);
+  // Pressing Submit right after typing lands on the save of that last answer.
+  const saveOnItsWay = button?.why === 'saving';
+  const openAfterSave = useOpenAfterSave({
+    waiting: saveOnItsWay, open: openSubmit, blocked: submitBlocked, cancelKey: `${attemptKey}|${currentQ ?? ''}`,
+  });
   const confirmSubmit = () => {
     if (!submit || submitting) return;
     const liveWriter = guardRef.current ? guardRef.current.canWrite() : true;
@@ -394,7 +406,12 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const spoken = choosingAtTimeUp
     ? [strings.timeUpChoiceTitle, timeUpChoice?.costNote].filter(Boolean).join('. ')
     : outcomeText ?? (timeUp ? strings.timeUp : '');
-  useEffect(() => { if (spoken && !submitOpen) setAnnounce(spoken); }, [spoken, submitOpen, attemptKey]);
+  const lastSpoken = useRef('');
+  useEffect(() => {
+    if (spoken && !submitOpen) { lastSpoken.current = spoken; setAnnounce(spoken); }
+    // The paper opened again (the device clock was wrong): the old sentence goes, so the real end is heard.
+    else if (!spoken && lastSpoken.current) { const old = lastSpoken.current; lastSpoken.current = ''; setAnnounce((current) => (current === old ? '' : current)); }
+  }, [spoken, submitOpen, attemptKey]);
   // The page is held to one screen, each column scrolling on its own, only while the
   // columns are the whole room. With a result or a choice above them the page scrolls.
   const fill = layout.kind === 'single' && Boolean(layout.fill);
@@ -459,7 +476,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
     />
   ) : null;
 
-  const connectionStrip = connection.status === 'online' || connectionShownInFrame ? null : <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} keepOpen={embedded || surface === 'mock'} />;
+  const connectionStrip = connection.status === 'online' || connectionShownInFrame ? null : <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} keepOpen={embedded || surface === 'mock'} copy={connectionCopy} />;
   const head = (
     <>
       <div className={styles.banners}>
@@ -467,6 +484,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         {guardOn ? (
           <OtherTabNotice
             state={guardState}
+            otherTabUnsaved={otherTabUnsaved}
             strings={strings}
             onTakeover={() => guardRef.current?.requestTakeover()}
             onReload={() => guardRef.current?.reload()}
@@ -548,16 +566,18 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
 
   const submitNode = submit && button && !outcomeShown ? (
     <span className={styles.submitGroup}>
-      {submitReason ? <span className={styles.reason} id={reasonId}>{submitReason}</span> : null}
       <Button
         variant="primary"
         aria-describedby={submitReason ? reasonId : undefined}
-        disabled={button.disabled}
+        // A native `disabled` set while the button is being pressed swallows the click.
+        disabled={button.disabled && !saveOnItsWay}
+        aria-disabled={saveOnItsWay || undefined}
         aria-haspopup="dialog"
-        onClick={openSubmit}
+        onClick={saveOnItsWay ? openAfterSave : openSubmit}
       >
         {button.why === 'offline' ? button.label : submit.label}
       </Button>
+      <span className={styles.reason} id={reasonId}>{submitReason}</span>
     </span>
   ) : null;
   const bottom = navigatorNode || submitNode ? (

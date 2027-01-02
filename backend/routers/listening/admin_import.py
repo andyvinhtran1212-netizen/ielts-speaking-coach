@@ -32,6 +32,7 @@ from services.class_assignment_service import (
 from services import listening_fulltest_import
 from services import listening_drill_import
 from services.mock_paper_policy import database_policy_error
+from services.storage_limits import BUCKET_LIMITS
 
 from ._common import _upload_audio_to_bucket, admin_router, logger, require_admin
 
@@ -751,28 +752,17 @@ def _read_text_upload(upload: UploadFile, label: str, *, exts: tuple) -> bytes:
 
 
 def _fulltest_dup_sections(result) -> list[tuple[int | None, str]]:
-    """Match listening_fulltest_import.py:733-740 transcript construction (no placeholder)."""
+    """Match listening_fulltest_import.join_section_transcript (no placeholder)."""
     display = result.display_transcript or {}
     questions = list(getattr(result, "questions", None) or [])
-    by_q = {q["q_num"]: q for q in questions if isinstance(q, dict) and q.get("q_num") is not None}
     section_nums = sorted(
         set(display.keys())
         | {q.get("section_num") for q in questions if isinstance(q, dict) and q.get("section_num") is not None}
     )
-    sections: list[tuple[int | None, str]] = []
-    for sec_num in section_nums:
-        disp = display.get(sec_num)
-        if disp:
-            text = "\n\n".join(disp)
-        else:
-            script_bits = [
-                (by_q[q].get("solution") or {}).get("script")
-                for q in sorted(by_q)
-                if by_q[q].get("section_num") == sec_num
-            ]
-            text = "\n\n".join(s for s in script_bits if s)
-        sections.append((sec_num, text))
-    return sections
+    return [
+        (sec_num, listening_fulltest_import.join_section_transcript(display, questions, sec_num))
+        for sec_num in section_nums
+    ]
 
 
 def _append_listening_dup_warnings(
@@ -849,7 +839,8 @@ async def admin_import_fulltest_dry_run(
     return preview
 
 
-_FULLTEST_MAX_AUDIO_BYTES = 60 * 1024 * 1024   # 60MB headroom over the ~26MB pack
+_FULLTEST_MAX_AUDIO_BYTES = BUCKET_LIMITS["listening-audio"][0]
+_FULLTEST_MAX_AUDIO_MB = _FULLTEST_MAX_AUDIO_BYTES // (1024 * 1024)
 
 
 @admin_router.post("/import-fulltest/commit")
@@ -886,7 +877,7 @@ async def admin_import_fulltest_commit(
     audio_bytes = read_upload_capped(
         audio, _FULLTEST_MAX_AUDIO_BYTES,
         lambda size: upload_error("listening-audio", 413, max_bytes=_FULLTEST_MAX_AUDIO_BYTES,
-                                  message=f"Audio quá lớn ({size//(1024*1024)} MB > 60 MB)."))
+                                  message=f"Audio quá lớn ({size//(1024*1024)} MB > {_FULLTEST_MAX_AUDIO_MB} MB)."))
 
     # Parse + FAIL-LOUD validation (the accuracy gate).
     try:

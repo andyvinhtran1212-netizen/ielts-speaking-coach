@@ -139,7 +139,7 @@ def test_unset_reads_as_four_nulls_and_a_teacher_may_read(client):
     res = client.get(URL)
     assert res.status_code == 200
     assert res.json()["items"] == [
-        {"skill": s, "value": None, "title": None, "available": None}
+        {"skill": s, "value": None, "title": None, "kind": None, "available": None}
         for s in ("speaking", "writing", "listening", "reading")]
 
 
@@ -189,7 +189,7 @@ def test_valid_write_stores_only_the_requested_skills_and_one_log_row(db, client
     assert log[0]["actor_id"] == ADMIN["id"]
     items = {i["skill"]: i for i in res.json()["items"]}
     assert items["reading"] == {"skill": "reading", "value": {"test_uuid": RT},
-                                "title": "Reading A", "available": True}
+                                "title": "Reading A", "kind": None, "available": True}
     assert items["speaking"]["title"] == "Hometown"
     # A fresh read (no cache) answers the same.
     learner_starters.clear_cache()
@@ -350,7 +350,7 @@ def test_candidates_filters_open_non_cambridge_non_test_papers_per_skill(db, cli
     ]
     res_l = client.get(CANDIDATES_URL, params={"skill": "listening"})
     assert res_l.status_code == 200
-    assert res_l.json() == {"items": [{"id": "l-ok", "title": "Practice Listening 1"}], "truncated": False}
+    assert res_l.json() == {"items": [{"id": "l-ok", "title": "Practice Listening 1", "kind": None}], "truncated": False}
 
     db.tables["reading_public_practice_catalog"] = [
         _reading(id="r-ok", title="Practice Reading 1", created_at="2026-12-10T00:00:00Z"),
@@ -361,7 +361,7 @@ def test_candidates_filters_open_non_cambridge_non_test_papers_per_skill(db, cli
     ]
     res_r = client.get(CANDIDATES_URL, params={"skill": "reading"})
     assert res_r.status_code == 200
-    assert res_r.json() == {"items": [{"id": "r-ok", "title": "Practice Reading 1"}], "truncated": False}
+    assert res_r.json() == {"items": [{"id": "r-ok", "title": "Practice Reading 1", "kind": None}], "truncated": False}
 
     db.tables["topics"] = [
         {"id": "t-ok", "title": "Hometown", "part": 1, "is_active": True, "created_at": "2026-12-10T00:00:00Z"},
@@ -370,7 +370,7 @@ def test_candidates_filters_open_non_cambridge_non_test_papers_per_skill(db, cli
     ]
     res_s = client.get(CANDIDATES_URL, params={"skill": "speaking"})
     assert res_s.status_code == 200
-    assert res_s.json() == {"items": [{"id": "t-ok", "title": "Hometown"}], "truncated": False}
+    assert res_s.json() == {"items": [{"id": "t-ok", "title": "Hometown", "kind": "Part 1"}], "truncated": False}
 
 
 def test_candidates_truncates_at_200_and_filters_by_q(db, client):
@@ -388,7 +388,7 @@ def test_candidates_truncates_at_200_and_filters_by_q(db, client):
     filtered = client.get(CANDIDATES_URL, params={"skill": "speaking", "q": "unique hobby"})
     assert filtered.status_code == 200
     assert filtered.json() == {
-        "items": [{"id": "t-005", "title": "Unique Hobby Topic"}],
+        "items": [{"id": "t-005", "title": "Unique Hobby Topic", "kind": "Part 1"}],
         "truncated": False,
     }
 
@@ -496,7 +496,7 @@ def test_candidates_searches_beyond_1000_rows_before_truncating(db, client):
     found = client.get(CANDIDATES_URL, params={"skill": "reading", "q": "vượt 1000"})
     assert found.status_code == 200
     assert found.json() == {
-        "items": [{"id": "r-old-target", "title": "Bài cũ vượt 1000"}],
+        "items": [{"id": "r-old-target", "title": "Bài cũ vượt 1000", "kind": None}],
         "truncated": False,
     }
 
@@ -504,3 +504,56 @@ def test_candidates_searches_beyond_1000_rows_before_truncating(db, client):
     assert unfiltered.status_code == 200
     assert len(unfiltered.json()["items"]) == 200
     assert unfiltered.json()["truncated"] is True
+
+
+def test_candidates_and_current_items_expose_paper_kind_without_extra_reads_or_search_leak(db, client):
+    db.tables["listening_public_practice_catalog"] = [
+        _listening(id="l-full", title="Listening Alpha", test_type="full", created_at="2026-12-10T05:00:00Z"),
+        _listening(id="l-mini", title="Listening Beta", test_type="mini", created_at="2026-12-10T04:00:00Z"),
+        _listening(id="l-drill", title="Listening Gamma", test_type="drill", created_at="2026-12-10T03:00:00Z"),
+        _listening(id="l-practice", title="Listening Delta", test_type="practice", created_at="2026-12-10T02:00:00Z"),
+        _listening(id="l-empty", title="Listening Epsilon", test_type="", created_at="2026-12-10T01:00:00Z"),
+        _listening(id="l-unknown", title="Listening Zeta", test_type="custom", created_at="2026-12-10T00:00:00Z"),
+    ]
+    db.tables["reading_public_practice_catalog"] = [
+        _reading(id="r-full", test_id="R-F", title="Reading Full", test_type="full", created_at="2026-12-10T02:00:00Z"),
+        _reading(id="r-mini", test_id="R-M", title="Reading One", test_type="mini", created_at="2026-12-10T01:00:00Z"),
+    ]
+    db.tables["topics"] = [
+        {"id": ST, "title": "Hometown", "part": 2, "is_active": True, "created_at": "2026-12-10T00:00:00Z"},
+    ]
+
+    l_cands = client.get(CANDIDATES_URL, params={"skill": "listening"}).json()["items"]
+    assert {r["id"]: r["kind"] for r in l_cands} == {
+        "l-full": "Full test",
+        "l-mini": "Mini test",
+        "l-drill": "Bài luyện",
+        "l-practice": "Bài luyện",
+        "l-empty": None,
+        "l-unknown": None,
+    }
+    # Kind label ("Mini test") must NOT leak into candidate title search.
+    assert client.get(CANDIDATES_URL, params={"skill": "reading", "q": "Mini"}).json()["items"] == []
+
+    # Current items carry exact kind and keep DB read count at 2 per L/R paper (open_papers + catalog meta, +1 children).
+    queries = []
+    orig_table = db.table
+
+    def counting_table(name):
+        queries.append(name)
+        return orig_table(name)
+
+    db.table = counting_table
+    current = learner_starters.items(db, {
+        "listening": {"test_uuid": "l-mini"},
+        "reading": {"test_uuid": "r-full"},
+        "speaking": {"topic_id": ST},
+    })
+    by_skill = {row["skill"]: row for row in current}
+    assert by_skill["listening"]["kind"] == "Mini test"
+    assert by_skill["reading"]["kind"] == "Full test"
+    assert by_skill["speaking"]["kind"] == "Part 2"
+    assert by_skill["writing"]["kind"] is None
+    assert queries.count("listening_public_practice_catalog") == 2
+    assert queries.count("reading_public_practice_catalog") == 2
+    assert queries.count("topics") == 1

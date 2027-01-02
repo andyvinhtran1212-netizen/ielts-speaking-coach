@@ -1,11 +1,19 @@
 """AIBUDGET-0033 budget core (T003; FR-001 to FR-009, FR-021).
 
+CẢNH BÁO (1098 · D-1429): CHƯA ĐƯỢC BẬT chế độ chặn (``AI_BUDGET_MODE=enforce``)
+ở bất kỳ môi trường nào, vì phần lưu bài chờ ngân sách (T006, T007) chưa có và
+cách xử lý khi đọc cờ lỗi phải quyết lại theo FR-005. Cờ ``ai_budget_guard``
+trong ``runtime_flags`` mặc định TẮT (không có dòng hoặc lỗi đọc đều là tắt).
+``AI_BUDGET_MODE`` để trống cũng là CHẶN: phải đặt ``shadow`` trước khi bật cờ.
+
 The single chokepoint between a paid provider request and the provider. Call
 sites (T004) reserve before they send and settle or release afterwards:
 
-    est = ai_budget.estimate("anthropic", model, input_text=prompt, max_tokens=n)
-    async with ai_budget.guard("anthropic", model, "speaking_grading", est,
-                               request_key=key) as lease:
+    async with ai_budget.guard(
+        "anthropic", model, "speaking_grading",
+        lambda: ai_budget.estimate("anthropic", model, input_text=prompt, max_tokens=n),
+        request_key=key,
+    ) as lease:
         resp = await client.messages.create(...)
         lease.settle(cost_from(resp.usage))
 
@@ -47,12 +55,15 @@ prompt, a learner id or a credential.
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import io
 import logging
 import math
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any, Iterable, Literal, Mapping, Sequence
+from typing import Any, Callable, Iterable, Literal, Mapping, Sequence
 
 from services import ai_budget_config, ai_pricing
 
@@ -389,13 +400,75 @@ class _BadShape(Exception):
     pass
 
 
+# Runtime switch (1098 · D-1429): missing row or lookup error defaults OFF (False).
+GUARD_FLAG_KEY = "ai_budget_guard"
+
+# Set by :func:`guard_sync` for the private event loop it runs the budget
+# calls on. The shared async client belongs to the server's loop, so a sync
+# call site (a worker thread or an operator script) uses the calling thread's
+# own sync client instead of sharing it across loops.
+_SYNC_TRANSPORT: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "ai_budget_sync_transport", default=False,
+)
+
+# Sync RPCs run on this long-lived pool, not on the private loop's default
+# executor: ``asyncio.run`` joins its default executor on shutdown, so an RPC
+# still hung after the 2 s deadline would hold the caller until HTTP timeout.
+_SYNC_RPC_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ai-budget-rpc")
+
+
+def _rpc_execute_sync(name: str, params: dict[str, Any]) -> Any:
+    from database import thread_supabase_admin
+
+    return thread_supabase_admin().rpc(name, params).execute().data
+
+
+def _flag_execute_sync(build: Callable[[Any], Any]) -> Any:
+    from database import thread_supabase_admin
+
+    return build(thread_supabase_admin()).execute()
+
+
+async def _flag_query_run(build: Callable[[Any], Any]) -> Any:
+    if _SYNC_TRANSPORT.get():
+        return await asyncio.get_running_loop().run_in_executor(
+            _SYNC_RPC_POOL, _flag_execute_sync, build
+        )
+    from database import get_supabase_async
+
+    client = await get_supabase_async()
+    return await build(client).execute()
+
+
+async def is_guard_enabled() -> bool:
+    """Read ``runtime_flags.ai_budget_guard`` asynchronously (15 s cache).
+
+    A missing row returns ``False``; a DB error or a 2 s timeout also logs a
+    warning (the failure is not cached, so the next call reads again).
+    Never calls sync DB on the server event loop.
+    """
+    from services import runtime_flags
+
+    async def _run(build: Callable[[Any], Any]) -> Any:
+        return await asyncio.wait_for(_flag_query_run(build), timeout=RPC_TIMEOUT_SECONDS)
+
+    return await runtime_flags.ais_enabled(
+        GUARD_FLAG_KEY, default=False, run=_run, on_error=False,
+    )
+
+
 async def _rpc_execute(name: str, params: dict[str, Any]) -> Any:
     """Call one migration-333 function on the shared async client.
 
     The async client is used whatever ``USE_ASYNC_DB`` is, as the AI ledger
     already does, so the 2 s deadline can cancel a hung request instead of
-    blocking the event loop.
+    blocking the event loop. Under :func:`guard_sync` the call runs on a
+    worker thread's own sync client; the deadline still refuses on time.
     """
+    if _SYNC_TRANSPORT.get():
+        return await asyncio.get_running_loop().run_in_executor(
+            _SYNC_RPC_POOL, _rpc_execute_sync, name, params
+        )
     from database import get_supabase_async
 
     client = await get_supabase_async()
@@ -742,20 +815,60 @@ class Lease:
 
 
 class _Guard:
-    def __init__(self, line: BudgetLine, kwargs: dict[str, Any]) -> None:
-        self._line = line
+    def __init__(
+        self,
+        provider: str,
+        model: str,
+        estimate_usd: float | None | Callable[[], float | None],
+        operation: str | None,
+        kwargs: dict[str, Any],
+    ) -> None:
+        self._provider = provider
+        self._model = model
+        self._estimate = estimate_usd
+        self._operation = operation
         self._kwargs = kwargs
         self._lease: Lease | None = None
+        self._line_no = 1
 
     async def __aenter__(self) -> Lease:
-        reservation = await reserve([self._line], **self._kwargs)
-        self._lease = Lease(reservation, self._line.provider)
+        # FR-007: check AI_KILL_SWITCH (env only, 0 DB reads) even when the
+        # budget guard switch is off so no guarded request runs while paused.
+        if ai_budget_config.kill_switch_on():
+            _log("refuse", feature=self._kwargs["feature"], reason="kill_switch",
+                 providers=[self._provider])
+            raise AIBudgetRefused("kill_switch")
+        if not await is_guard_enabled():
+            reservation = Reservation(
+                self._kwargs["request_key"],
+                self._kwargs["feature"],
+                recorded=False,
+                decision="guard_disabled",
+            )
+            self._lease = Lease(reservation, self._provider)
+            return self._lease
+        try:
+            est = self._estimate() if callable(self._estimate) else self._estimate
+        except AIBudgetRefused as exc:
+            # ``estimate`` raises for a request without an upper bound. Hand it
+            # to ``reserve`` as None so AI_BUDGET_MODE decides: refused in
+            # enforce, logged and let through in shadow.
+            if exc.reason != "config_invalid":
+                raise
+            est = None
+        line = BudgetLine(self._provider, self._model, est, operation=self._operation)
+        self._line_no = line.line_no
+        reservation = await reserve([line], **self._kwargs)
+        self._lease = Lease(reservation, self._provider)
         return self._lease
 
     async def __aexit__(self, exc_type, exc, tb) -> bool:
         lease = self._lease
         assert lease is not None
-        res, provider, line_no = lease.reservation, lease.provider, self._line.line_no
+        res, provider, line_no = lease.reservation, lease.provider, self._line_no
+        if res.decision == "guard_disabled":
+            # Switch off: 0 RPCs on exit too, never alter provider errors.
+            return False
         if exc is None:
             if lease._not_sent:
                 await res.release(provider, line_no=line_no)
@@ -786,7 +899,7 @@ def guard(
     provider: str,
     model: str,
     feature: str,
-    estimate_usd: float | None,
+    estimate_usd: float | None | Callable[[], float | None],
     *,
     request_key: str,
     operation: str | None = None,
@@ -799,21 +912,196 @@ def guard(
 ) -> _Guard:
     """Async context manager around one provider request (FR-001).
 
-    Reserves on entry (raising :class:`AIBudgetRefused` or
-    :class:`AIBudgetReplay` before the body runs). On exit it settles at the
-    cost given to ``lease.settle``, releases when the request provably was
-    not sent, and otherwise settles at the estimate. A provider error that
-    reports the account's spend limit is re-raised as
-    ``AIBudgetRefused("provider_spend_limit")`` after closing the scope.
+    ``estimate_usd`` may be a number, ``None``, or a zero-argument callable; a
+    callable is invoked only when ``runtime_flags.ai_budget_guard`` is enabled,
+    so unpriced models cannot block requests while the switch is off (1098).
     """
-    line = BudgetLine(provider, model, estimate_usd, operation=operation)
-    return _Guard(line, {
-        "request_key": request_key, "feature": feature, "user_id": user_id,
-        "resource_type": resource_type, "resource_id": resource_id,
-        "ttl_seconds": ttl_seconds, "configs": configs, "mode": mode,
-    })
+    return _Guard(
+        provider,
+        model,
+        estimate_usd,
+        operation,
+        {
+            "request_key": request_key, "feature": feature, "user_id": user_id,
+            "resource_type": resource_type, "resource_id": resource_id,
+            "ttl_seconds": ttl_seconds, "configs": configs, "mode": mode,
+        },
+    )
 
 
 def kill_switch_on() -> bool:
     """FR-007, re-exported for call sites: read from the environment per call."""
     return ai_budget_config.kill_switch_on()
+
+
+# ── Call-site helpers & guard_sync (restored from #1927 for 1098) ───────────
+
+def gemini_request_options(timeout: float | None = None) -> dict[str, Any]:
+    """Pass ``retry=None`` so gapic does not silently retry 503s for 600 s."""
+    options: dict[str, Any] = {"retry": None}
+    if timeout is not None:
+        options["timeout"] = timeout
+    return options
+
+
+def attempt_key(feature: str) -> str:
+    """A request key for one provider attempt that has no stored identity."""
+    return f"{feature}:{uuid.uuid4().hex}"
+
+
+def _token(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return 0
+    return max(int(value), 0)
+
+
+def anthropic_actual_usd(model: str, response: Any) -> float | None:
+    """Cost of one Anthropic response from ``usage``; None when absent."""
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    tokens = {
+        "input_tokens": _token(getattr(usage, "input_tokens", 0)),
+        "cache_read_tokens": _token(getattr(usage, "cache_read_input_tokens", 0)),
+        "cache_write_tokens": _token(getattr(usage, "cache_creation_input_tokens", 0)),
+        "output_tokens": _token(getattr(usage, "output_tokens", 0)),
+    }
+    if not any(tokens.values()):
+        return None
+    cost, _ = ai_pricing.estimate_token_cost("anthropic", model, **tokens)
+    return cost
+
+
+def gemini_actual_usd(model: str, response: Any) -> float | None:
+    """Cost of one Gemini response from ``usage_metadata``; None when absent."""
+    from services.ai_usage_logger import gemini_usage_tokens
+
+    usage = getattr(response, "usage_metadata", None)
+    if usage is None:
+        return None
+    tokens = gemini_usage_tokens(usage)
+    if not any(tokens.values()):
+        return None
+    cost, _ = ai_pricing.estimate_token_cost(
+        "google", model, input_tokens=tokens["input_tokens"],
+        output_tokens=tokens["output_tokens"], thinking_tokens=tokens["thinking_tokens"],
+    )
+    return cost
+
+
+def image_size(data: bytes | None) -> tuple[int, int] | None:
+    """Decoded ``(width, height)`` of image bytes, or None when unreadable."""
+    if not data:
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as picture:
+            width, height = picture.size
+    except Exception:
+        return None
+    if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
+def image_sizes(images: Iterable[bytes | None]) -> list[tuple[int, int]] | None:
+    """Sizes of every image sent, or None when any of them is unreadable."""
+    sizes = []
+    for data in images:
+        size = image_size(data)
+        if size is None:
+            return None
+        sizes.append(size)
+    return sizes
+
+
+_PRIVATE_LOOP_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ai-budget")
+
+
+def _run_on_private_loop(coro: Any) -> Any:
+    token = _SYNC_TRANSPORT.set(True)
+    try:
+        return asyncio.run(coro)
+    finally:
+        _SYNC_TRANSPORT.reset(token)
+
+
+def _run_sync(coro: Any) -> Any:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return _run_on_private_loop(coro)
+    return _PRIVATE_LOOP_POOL.submit(_run_on_private_loop, coro).result()
+
+
+class _SyncGuard:
+    """:func:`guard` for blocking provider SDK calls (sync clients, scripts)."""
+
+    def __init__(self, guard_cm: _Guard) -> None:
+        self._guard = guard_cm
+
+    def __enter__(self) -> Lease:
+        return _run_sync(self._guard.__aenter__())
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        return _run_sync(self._guard.__aexit__(exc_type, exc, tb))
+
+
+def guard_sync(
+    provider: str,
+    model: str,
+    feature: str,
+    estimate_usd: float | None | Callable[[], float | None],
+    *,
+    request_key: str,
+    operation: str | None = None,
+    user_id: str | None = None,
+    resource_type: str | None = None,
+    resource_id: str | None = None,
+    ttl_seconds: int = RESERVATION_TTL_SECONDS,
+    configs: Mapping[str, ai_budget_config.ScopeConfig] | None = None,
+    mode: str | None = None,
+) -> _SyncGuard:
+    """Sync context manager with the same contract as :func:`guard`."""
+    return _SyncGuard(guard(
+        provider, model, feature, estimate_usd, request_key=request_key,
+        operation=operation, user_id=user_id, resource_type=resource_type,
+        resource_id=resource_id, ttl_seconds=ttl_seconds, configs=configs, mode=mode,
+    ))
+
+
+GEMINI_DEFAULT_MAX_OUTPUT_TOKENS = 65_536
+
+
+def generate_content_sync(
+    model: Any,
+    model_name: str,
+    prompt: str,
+    *,
+    feature: str,
+    operation: str | None = None,
+    max_output_tokens: int = GEMINI_DEFAULT_MAX_OUTPUT_TOKENS,
+) -> Any:
+    """One guarded, non-retried blocking Gemini request (operator scripts)."""
+    with guard_sync(
+        "google",
+        model_name,
+        feature,
+        lambda: estimate_or_none("google", model_name, input_text=prompt, max_tokens=max_output_tokens),
+        request_key=attempt_key(feature),
+        operation=operation,
+    ) as lease:
+        response = model.generate_content(prompt, request_options=gemini_request_options())
+        actual = gemini_actual_usd(model_name, response)
+        if actual is not None:
+            lease.settle(actual)
+    from services import ai_usage_logger
+
+    ai_usage_logger.log_gemini_response(
+        response,
+        model=model_name,
+        feature=feature,
+        operation=operation,
+    )
+    return response

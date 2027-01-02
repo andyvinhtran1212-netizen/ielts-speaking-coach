@@ -60,6 +60,7 @@ from services.retention import DEFAULT_WINDOW, RetentionPolicy, compute_expiry, 
 from services import retention_policy
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
+    is_resume_active,
     require_resume_active,
 )
 
@@ -1427,8 +1428,8 @@ async def list_sessions(
             )
             # nullsfirst=False keeps NULL bands (in-progress sessions) at the
             # bottom regardless of sort direction — otherwise score_desc would
-            # surface unfinished sessions at the top.
-            q = q.order(sort_col, desc=sort_desc, nullsfirst=False)
+            # surface unfinished sessions at the top. Tie-break on id (1160).
+            q = q.order(sort_col, desc=sort_desc, nullsfirst=False).order("id", desc=sort_desc)
 
             if paginated:
                 effective_page = page or 1
@@ -1734,6 +1735,22 @@ def _load_full_test_parts_sync(owner_id: str, attempt_id: str) -> tuple[list[dic
     return rows, False
 
 
+# A session in one of these states never takes another answer.
+_CLOSED_SESSION_STATUSES = frozenset({"completed", "submitted", "analysis_failed"})
+
+
+def _full_test_p1_id_sync(owner_id: str, session: dict) -> str | None:
+    """Part 1 of a finished three-Part attempt, by the same rule as the list."""
+    from services.speaking_session_links import resolve_complete_full_test_p1_map
+
+    try:
+        p1_by_attempt = resolve_complete_full_test_p1_map(supabase_admin, owner_id, [session])
+    except Exception as exc:
+        logger.warning("[get_session] full_test_p1_id lookup failed: %s", exc)
+        return None
+    return p1_by_attempt.get(str(session["full_test_attempt_id"]))
+
+
 @router.get("/{session_id}", response_model=SessionDetailResponse)
 async def get_session(
     session_id: str,
@@ -1861,6 +1878,14 @@ async def get_session(
         if not full_test_parts_lookup_failed:
             full_test_parts = parts
 
+    full_test_p1_id = None
+    if (
+        session.get("mode") == "test_full"
+        and session.get("full_test_attempt_id")
+        and session.get("status") in _CLOSED_SESSION_STATUSES
+    ):
+        full_test_p1_id = await asyncio.to_thread(_full_test_p1_id_sync, owner_id, session)
+
     out = {
         **session,
         "session_id": session["id"],   # alias so frontend can use either field
@@ -1878,6 +1903,7 @@ async def get_session(
         ),
         "full_test_parts": full_test_parts,
         "full_test_parts_lookup_failed": full_test_parts_lookup_failed,
+        "full_test_p1_id": full_test_p1_id,
         "previous_same_topic": (
             await run_in_threadpool(_previous_same_topic, session, owner_id, window)
             if _eligible_for_previous_same_topic(session)
@@ -1965,6 +1991,63 @@ def _previous_same_topic(session: dict, user_id: str, window=None) -> dict | Non
     }
 
 
+def _expired_class_work(session: dict, item_id: str) -> dict | None:
+    """Latest expired in-progress session for the same learner and class item
+    that still holds at least one saved answer (Mục 1290 · D-1693).
+
+    Runs inside its own ``try`` so a read error never hides ``class_task``
+    (which carries the submission lock / deadline truth).
+    """
+    user_id = session.get("user_id")
+    session_id = session.get("id")
+    if not user_id or not session_id:
+        return None
+    try:
+        now = datetime.now(timezone.utc)
+        rows = (
+            supabase_admin.table("sessions")
+            .select("id, started_at, content_purged_at, resume_expires_at")
+            .eq("user_id", user_id)
+            .eq("class_assignment_item_id", item_id)
+            .eq("status", "in_progress")
+            .neq("id", session_id)
+            .lt("resume_expires_at", now.isoformat())
+            .order("started_at", desc=True)
+            .limit(20)
+            .execute().data
+        ) or []
+        candidate_ids = [r["id"] for r in rows if r.get("id")]
+        if not candidate_ids:
+            return None
+        resp_rows = (
+            supabase_admin.table("responses")
+            .select("session_id, question_id")
+            .in_("session_id", candidate_ids)
+            .execute().data
+        ) or []
+        saved_by_session: dict[str, set[str]] = {}
+        for resp in resp_rows:
+            sid = resp.get("session_id")
+            qid = resp.get("question_id")
+            if sid and qid:
+                saved_by_session.setdefault(sid, set()).add(str(qid))
+        for row in rows:
+            sid = row.get("id")
+            saved = len(saved_by_session.get(sid, ()))
+            if saved > 0:
+                return {
+                    "session_id": sid,
+                    "started_at": row.get("started_at"),
+                    "saved": saved,
+                    "reviewable": row.get("content_purged_at") is None,
+                }
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[sessions] expired class work lookup failed session=%s: %s",
+                       session_id, exc)
+        return None
+
+
 def _class_task_state(session: dict) -> dict | None:
     """Bài giao lớp còn nhận bài nữa không — cho phiếu làm bài biết mà nói thật.
 
@@ -1997,12 +2080,16 @@ def _class_task_state(session: dict) -> dict | None:
         if not rows:
             return None
         a = rows[0]
+        expired_work = None
+        if not item.get("submitted_at") and is_resume_active(session):
+            expired_work = _expired_class_work(session, item["id"])
         return {
             "item_id":      item["id"],
             "title":        a.get("title"),
             "due_at":       a.get("due_at"),
             "submitted_at": item.get("submitted_at"),
             "accepting":    bool(is_accepting_submissions(a)),
+            "expired_work": expired_work,
         }
     except Exception as exc:  # noqa: BLE001
         logger.warning("[sessions] class task state failed session=%s: %s",
@@ -2802,6 +2889,16 @@ async def finalize_full_test(
 
     _validate_full_test_chain(all_ids, s_res.data or [])
     bind_owned_attempt((s_res.data or [])[0])
+
+    # An earlier hand-in landed but its reply was lost, and grading may already have
+    # finished some or all parts. Nothing is left to submit, so confirm it again.
+    statuses = {s.get("status") for s in s_res.data or []}
+    if statuses & {"completed", "analysis_failed"} and statuses <= {
+        "submitted",
+        "completed",
+        "analysis_failed",
+    }:
+        return {"accepted": True, "session_ids": all_ids}
 
     # The request can spend time validating the 9/1/5 question set before the
     # terminal write below.  Reject an already-expired open part now for a

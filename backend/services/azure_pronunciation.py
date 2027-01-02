@@ -32,7 +32,15 @@ import logging
 import struct
 import subprocess
 import time
+from contextvars import ContextVar
 from typing import Optional
+
+from services.io_threads import run_cpu_heavy
+
+# Set when a caller (e.g. grading._azure_assess_bounded) already ran
+# _convert_to_wav via run_cpu_heavy BEFORE starting its outer wait_for timeout,
+# so wait time for the CPU slot never eats into the Azure timeout (1142).
+_skip_inline_wav: ContextVar[bool] = ContextVar("azure_skip_inline_wav", default=False)
 
 import httpx
 
@@ -328,6 +336,28 @@ def _build_summary(
     return lines[:3]
 
 
+def _preflight_assessment() -> tuple[dict | None, str, str]:
+    """Run pronunciation early-exit checks before any ffmpeg WAV conversion.
+
+    Returns ``(fixture_result, key, region)``. Raises the same errors as
+    ``assess_pronunciation`` when the kill switch is on or Azure credentials
+    are missing. Shared by ``assess_pronunciation`` and
+    ``grading._azure_assess_bounded`` so rules live in one place (1142 / #4080).
+    """
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("pronunciation")
+    from services import provider_fixtures
+    if provider_fixtures.fixture_mode_enabled():
+        return provider_fixtures.fixture_pronunciation(), "", ""
+    key = getattr(settings, "AZURE_SPEECH_KEY", "") or ""
+    region = getattr(settings, "AZURE_SPEECH_REGION", "") or ""
+    if not key or not region:
+        raise ValueError(
+            "AZURE_SPEECH_KEY và AZURE_SPEECH_REGION phải được khai báo trong .env"
+        )
+    return None, key, region
+
+
 # ── Public API ─────────────────────────────────────────────────────────────────
 
 async def assess_pronunciation(
@@ -360,18 +390,9 @@ async def assess_pronunciation(
         ValueError:   AZURE_SPEECH_KEY or AZURE_SPEECH_REGION not set.
         RuntimeError: Azure returned a non-200 or non-JSON response.
     """
-    from services.rate_limit import enforce_ai_kill_switch
-    enforce_ai_kill_switch("pronunciation")
-    from services import provider_fixtures
-    if provider_fixtures.fixture_mode_enabled():
-        return provider_fixtures.fixture_pronunciation()
-    key    = getattr(settings, "AZURE_SPEECH_KEY",    "") or ""
-    region = getattr(settings, "AZURE_SPEECH_REGION", "") or ""
-
-    if not key or not region:
-        raise ValueError(
-            "AZURE_SPEECH_KEY và AZURE_SPEECH_REGION phải được khai báo trong .env"
-        )
+    fixture_result, key, region = _preflight_assessment()
+    if fixture_result is not None:
+        return fixture_result
 
     url = (
         f"https://{region}.stt.speech.microsoft.com"
@@ -382,11 +403,12 @@ async def assess_pronunciation(
     # Convert to WAV PCM before sending — WAV is universally decoded by Azure
     # without container-parsing issues that cause InitialSilenceTimeout on WebM.
     # Audit 2026-07-02: _convert_to_wav shells out to ffmpeg via a BLOCKING
-    # subprocess.run (up to 30s). Offload it to a worker thread so it never
-    # stalls the event loop — this coroutine runs inline on the loop until its
-    # first await, and the grader/judge/other requests must keep progressing in
-    # parallel (this is called as a concurrent task from the grading pipeline).
-    wav_bytes = await asyncio.to_thread(_convert_to_wav, audio_bytes)
+    # subprocess.run (up to 30s). 1142: run via run_cpu_heavy so queued ffmpeg
+    # calls wait on the event loop before borrowing a worker thread.
+    if _skip_inline_wav.get():
+        wav_bytes = None
+    else:
+        wav_bytes = await run_cpu_heavy(_convert_to_wav, audio_bytes)
     if wav_bytes:
         send_bytes        = wav_bytes
         send_content_type = "audio/wav"

@@ -151,6 +151,13 @@ if (!playedFixtureAudio.endsWith('/fixture-audio/example.mp3')) throw new Error(
 await card.focus();
 await page.keyboard.press('Enter');
 if ((await card.getAttribute('class')).includes('is-flipped')) throw new Error('Enter did not flip the vocabulary card back');
+// The card turns for half a second (rotateY): mid-turn the button's box is squeezed
+// sideways, so measure the target only once the turn has finished.
+const turned = await card.evaluate((node) => Promise.race([
+  Promise.allSettled(node.getAnimations().map((turn) => turn.finished)).then(() => true),
+  new Promise((resolve) => setTimeout(() => resolve(false), 5_000)),
+]));
+if (!turned) throw new Error('Vocabulary card did not finish turning');
 const audioBox = await page.locator('.fcs-audio').first().boundingBox();
 if (!audioBox || audioBox.width < 44 || audioBox.height < 44) throw new Error('Vocabulary audio target is below 44px');
 

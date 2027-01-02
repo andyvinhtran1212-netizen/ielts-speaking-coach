@@ -100,7 +100,9 @@ export const EXAM_ROOM_STRINGS_VI = Object.freeze({
   otherTab: 'Bài này đang mở ở tab khác.',
   otherTabOnceAudioWarning: 'Chuyển sang tab này sẽ dừng bài nghe ở tab kia và phát tiếp theo thời gian đã trôi của lượt làm. Phần âm thanh bị lỡ hoặc đã qua sẽ không nghe lại được.',
   useThisTab: 'Dùng tab này',
-  otherTabStuck: 'Tab kia không phản hồi. Bạn đóng tab đó rồi bấm Tải lại.',
+  otherTabStuck: 'Tab kia không phản hồi. Bạn xem lại tab đó trước. Nếu tab bị treo thì đóng lại rồi bấm Tải lại.',
+  otherTabUnsaved: 'Tab kia còn câu chưa lưu. Bạn quay lại tab đó làm tiếp và đừng đóng tab đó.',
+  tabLoadFailed: 'Chưa tải được câu trả lời đã lưu. Bạn kiểm tra kết nối rồi bấm Tải lại.',
   reload: 'Tải lại',
 
   submitting: 'Đang nộp bài…',

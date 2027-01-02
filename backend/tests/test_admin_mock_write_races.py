@@ -85,7 +85,9 @@ def write_db(monkeypatch):
     db = FakeSupabase()
     db.tables["mock_exams"] = [{
         "id": "exam-1", "exam_mode": "retake", "reading_test_id": "paper-1",
+        "writing_task1_prompt_id": "prompt-1",
     }]
+    db.tables["reading_tests"] = [{"id": "paper-1", "total_questions": 40}]
     db.tables["mock_exam_assignments"] = [{
         "id": "assignment-1", "exam_id": "exam-1", "user_id": "learner-1",
         "skills": ["writing"], "open_from": None, "open_until": "2026-12-01T12:00:00+00:00",
@@ -276,8 +278,8 @@ def test_final_bands_losing_race_with_release_preserves_released_state(app, monk
         "claimed_by": "admin-1", "final_bands": dict(bands),
     }]
     write_db.tables["mock_exam_sittings"][0]["status"] = "under_review"
-    monkeypatch.setattr(wf, "_required_skills", lambda *_: ("reading",))
-    monkeypatch.setattr(wf, "_unconvertible_skills", lambda *_: set())
+    monkeypatch.setattr(wf, "_required_skills", lambda *_, **__: ("reading",))
+    monkeypatch.setattr(wf, "_unconvertible_skills", lambda *_, **__: set())
     release = threading.Event()
     real_table = write_db.table
 

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import { ExerciseBookAdminEntry } from '@/components/exercise-book/exercise-book-entry';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
+import { checkDueDateYear } from '@/lib/due-date-year';
 import { normalizeCohortsPayload } from '@/lib/admin-classes-model.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
@@ -251,6 +252,7 @@ export function AdminClassHomework({ cohortId, courseId = null, archived = false
   const lastGive = useRef<{ cohortId: string; body: Record<string, unknown> } | null>(null);
   const lastEditor = useRef<{ cohortId: string; draft: HomeworkDraft } | null>(null);
   const otherClassResultsRef = useRef<Record<string, OtherClassResult>>({});
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const [previewingQuestion, setPreviewingQuestion] = useState<string | null>(null);
 
   const loadAssignments = useCallback(async (silent = false) => {
@@ -582,8 +584,16 @@ export function AdminClassHomework({ cohortId, courseId = null, archived = false
   const submitHomework = async (event: FormEvent) => {
     event.preventDefault();
     if (!editor || busy) return;
-    const validation = validateHomeworkDraft(editor, catalog, questions, questionsPerGive) as { ok: boolean; error?: string; body?: Record<string, unknown> };
-    if (!validation.ok || !validation.body) { setEditor({ ...editor, error: validation.error || 'Bài giao không hợp lệ.' }); return; }
+    if (editor.kind !== 'lesson') {
+      const yearError = checkDueDateYear(editor.dueDate);
+      if (yearError) { setEditor({ ...editor, error: yearError }); return; }
+    }
+    const validation = validateHomeworkDraft(editor, catalog, questions, questionsPerGive) as { ok: boolean; error?: string; field?: string; body?: Record<string, unknown> };
+    if (!validation.ok || !validation.body) {
+      setEditor({ ...editor, error: validation.error || 'Bài giao không hợp lệ.' });
+      if (validation.field === 'title') titleInputRef.current?.focus();
+      return;
+    }
     // Same request id for a retry of the SAME (cohort, content) give (lost reply / 5xx);
     // keep Grammar Diagnostic unchanged (no give_request_id).
     const intentKey = tracksGiveRequestId(editor.skill) ? giveIntentKey(cohortId, validation.body) : '';
@@ -760,6 +770,8 @@ export function AdminClassHomework({ cohortId, courseId = null, archived = false
   const saveDue = async () => {
     if (!dueEditor || busy) return;
     const date = dueEditor.dueDate || null;
+    const yearError = checkDueDateYear(date);
+    if (yearError) { setDueEditor({ ...dueEditor, error: yearError }); return; }
     const time = date ? dueEditor.dueTime || '19:00' : null;
     const confirmed = dueEditor.confirmed?.date === date && dueEditor.confirmed?.time === time ? dueEditor.confirmed : null;
     setBusy(true);
@@ -989,7 +1001,7 @@ export function AdminClassHomework({ cohortId, courseId = null, archived = false
                 ? `${editor.postTestCaptureRequired ? 'Nộp bài → chọn confidence → ' : 'Nộp bài → '}xem kết quả và tự mở lời giải tương tác.`
                 : `${editor.postTestCaptureRequired ? 'Nộp bài → chọn confidence → ' : 'Nộp bài → '}xem kết quả thường; web explanation mở khi giáo viên duyệt.`}</div>
           </div>}
-          <Field label="Tên bài giao"><input required maxLength={300} value={editor?.title || ''} onChange={(event) => editor && setEditor({ ...editor, title: event.target.value, error: '' })} /></Field>
+          <Field label="Tên bài giao"><input ref={titleInputRef} aria-required="true" maxLength={300} value={editor?.title || ''} onChange={(event) => editor && setEditor({ ...editor, title: event.target.value, error: '' })} /></Field>
           {(editor?.kind === 'lesson' || editor?.skill === 'speaking') && <div className="ach-kind" role="radiogroup" aria-label="Cách chọn câu"><label><input type="radio" name="ach-question-mode" checked={editor.questionMode === 'random'} onChange={() => setEditor({ ...editor, questionMode: 'random', questionIds: [], error: '' })} />{editor.kind === 'lesson' ? 'Giao cả bộ' : 'Web bốc ngẫu nhiên'}</label><label><input type="radio" name="ach-question-mode" checked={editor.questionMode === 'manual'} onChange={() => setEditor({ ...editor, questionMode: 'manual', questionIds: [], error: '' })} />Tôi tự chọn</label></div>}
           {editor?.questionMode === 'manual' && (editor.kind === 'lesson' || editor.skill === 'speaking') && editor.contentId && <div className="ach-question-list" aria-label="Chọn câu hỏi">{questionsLoading ? <p>Đang tải câu hỏi…</p> : questions.map((question) => {
             const selectedOrder = editor.questionIds.indexOf(question.id);

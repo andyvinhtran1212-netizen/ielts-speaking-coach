@@ -35,6 +35,7 @@ beforeEach(() => {
       getWith: vi.fn(async (path: string) => (path.includes('/attempts/') ? structuredClone(review) : { notes: [] })),
       patchWith: vi.fn(), postWith: vi.fn(async () => ({})), post,
     },
+    marked: { parse: (text: string) => text }, DOMPurify: { sanitize: (html: string) => html },
     renderMarkdown: (text: string) => text.split('\n\n').map((part) => `<p>${part}</p>`).join(''),
     AverFeedback: { attachCardFlag: vi.fn(), mountSurvey: vi.fn() },
     aver: { reportError: vi.fn() },

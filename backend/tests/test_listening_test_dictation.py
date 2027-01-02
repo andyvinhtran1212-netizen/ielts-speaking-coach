@@ -180,6 +180,7 @@ class _Q:
         self._payload = None
         self._eq: list[tuple[str, object]] = []
         self._gt: list[tuple[str, object]] = []
+        self._lte: list[tuple[str, object]] = []
         self._range: tuple[int, int] | None = None
         self._orders: list[tuple[str, bool]] = []
 
@@ -190,6 +191,7 @@ class _Q:
     def eq(self, c, v): self._eq.append((c, v)); return self
     def is_(self, c, v): self._eq.append((c, None if v == "null" else v)); return self
     def gt(self, c, v): self._gt.append((c, v)); return self
+    def lte(self, c, v): self._lte.append((c, v)); return self
     def in_(self, c, vals):
         values = list(vals)
         self.fake.in_filter_sizes.append((self.name, c, len(values)))
@@ -212,6 +214,8 @@ class _Q:
         for c, v in self._gt:
             if r.get(c) is None or not (r.get(c) > v):
                 return False
+        if any(r.get(c) is None or r[c] > v for c, v in self._lte):
+            return False
         # ilike_or_filter sinh 'col.ilike."%pat%"' (value quoted + escaped) —
         # strip cả ngoặc kép lẫn % để so substring, case-insensitive.
         if getattr(self, "_or", None):
@@ -235,6 +239,9 @@ class _Q:
         if self._mode == "insert":
             payloads = self._payload if isinstance(self._payload, list) else [self._payload]
             for p in payloads:
+                if self.name == "dictation_attempt_answers" and any(
+                        (r["attempt_id"], r["sentence_idx"]) == (p["attempt_id"], p["sentence_idx"]) for r in rows):
+                    raise RuntimeError({"code": "23505", "message": "dictation_attempt_answers_pkey"})
                 rows.append(dict(p))
             return _Resp(payloads)
         matched = [r for r in rows if self._match(r)]
@@ -312,6 +319,13 @@ class _Fake:
                 "paper_revision": paper["mock_content_revision"],
                 "policy_revision": paper["policy_revision"],
             })
+        if name == "fn_inspect_mock_paper_policy":
+            return _RpcResult({"protected_references": [
+                {"mock_exam_id": exam["id"]} for exam in self.tables["mock_exams"]
+                if exam.get("listening_test_id") == params["p_test_id"]
+                and (exam.get("status") == "draft"
+                     or (exam.get("status") == "published" and exam.get("active_section") != "done"))
+            ]})
         if name != "fn_claim_dictation_attempt_renderer_affinity":
             raise AssertionError(f"unexpected rpc {name}")
         row = next((item for item in self.tables["dictation_attempts"]

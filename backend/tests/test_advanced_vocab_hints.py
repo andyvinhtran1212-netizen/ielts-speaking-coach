@@ -7,11 +7,15 @@ import re
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from main import app
 from routers import advanced_vocab as mod
 from services import advanced_vocab_service as service
+from tests.advanced_vocab_samples import _sample_package, headword, sample_lessons  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("sample_lessons")
 
 _MAP_PATH = (
     Path(__file__).resolve().parents[2]
@@ -41,7 +45,7 @@ def test_hints_route_returns_6_safe_items_with_public_audio_urls():
     body = resp.json()
     assert body["code"] == "T01"
     assert body["lesson_id"] == "ADV-T01"
-    assert body["title"] == "Family and Upbringing"
+    assert body["title"] == "Invented topic 01"
     assert len(body["items"]) == 6
 
     serialized = json.dumps(body)
@@ -59,10 +63,11 @@ def test_hints_route_returns_6_safe_items_with_public_audio_urls():
 
 def test_hints_route_caps_n_at_6_and_supports_preferred_headwords():
     client = TestClient(app)
+    first, second = headword("ADV-T01", 20), headword("ADV-T01", 9)
     with patch.object(mod, "get_supabase_user", side_effect=_auth):
         capped = client.get("/api/advanced-vocab/hints/T21?n=20", headers={"Authorization": "Bearer tok"})
         ordered = client.get(
-            "/api/advanced-vocab/hints/T01?n=6&headwords=Estrangement,UnknownWord,Authoritarian",
+            f"/api/advanced-vocab/hints/T01?n=6&headwords={first},UnknownWord,{second}",
             headers={"Authorization": "Bearer tok"},
         )
         invalid_n = client.get("/api/advanced-vocab/hints/T01?n=0", headers={"Authorization": "Bearer tok"})
@@ -73,8 +78,8 @@ def test_hints_route_caps_n_at_6_and_supports_preferred_headwords():
     assert ordered.status_code == 200
     headwords = [item["headword"] for item in ordered.json()["items"]]
     assert len(headwords) == 6
-    assert headwords[0] == "Estrangement"
-    assert headwords[1] == "Authoritarian"
+    assert headwords[0] == first
+    assert headwords[1] == second
     assert "UnknownWord" not in headwords
 
     assert invalid_n.status_code == 422

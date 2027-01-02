@@ -8,6 +8,25 @@ from pathlib import Path
 import pytest
 
 from scripts import import_advanced_vocab_core30 as importer
+from tests.advanced_vocab_samples import _sample_package, sample_lessons  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("sample_lessons")
+
+# A fresh process that serves the invented lessons, then runs the importer.
+_DRY_RUN = """
+import sys, tempfile
+from pathlib import Path
+from services import private_content
+from tests.advanced_vocab_samples import sample_files
+from tests.private_content_samples import sample_store
+from scripts import import_advanced_vocab_core30 as importer
+with tempfile.TemporaryDirectory() as root:
+    private_content.store = sample_store(Path(root), sample_files())
+    sys.argv = ["import_advanced_vocab_core30.py", "--lesson", "ADV-T01"]
+    status = importer.main()
+assert "database" not in sys.modules
+raise SystemExit(status)
+"""
 
 
 def test_core30_import_payloads_are_complete_assignment_only_banks():
@@ -39,16 +58,14 @@ def test_core30_import_payloads_are_complete_assignment_only_banks():
 
 
 def test_importer_dry_run_is_offline_without_supabase_environment():
-    script = (Path(__file__).resolve().parents[1] / "scripts"
-              / "import_advanced_vocab_core30.py")
     env = os.environ.copy()
     for key in ("SUPABASE_URL", "SUPABASE_KEY", "SUPABASE_SERVICE_KEY",
                 "SUPABASE_SERVICE_ROLE_KEY"):
         env.pop(key, None)
 
     result = subprocess.run(
-        [sys.executable, str(script), "--lesson", "ADV-T01"],
-        cwd=script.parents[2], env=env, capture_output=True, text=True,
+        [sys.executable, "-c", _DRY_RUN],
+        cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True, text=True,
         check=False,
     )
 

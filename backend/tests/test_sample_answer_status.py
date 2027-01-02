@@ -37,7 +37,7 @@ def test_practice_removed_sample_sets_status(monkeypatch):
     ))
     assert "sample_answer" not in result
     assert result.get("sample_answer_status") == "removed_low_relevance"
-    assert seen == {"user_id": "u1", "session_id": "s1"}
+    assert seen == {"user_id": "u1", "session_id": "s1", "deadline": None}
 
 
 def test_test_mode_removed_improved_sets_status(monkeypatch):

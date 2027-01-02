@@ -22,7 +22,9 @@ import uuid
 from fastapi import HTTPException
 
 from config import settings
+from services.course_option_order import _NAMES_A_CHOICE, course_option_order, course_question_as_shown  # noqa: F401
 from services.maintenance_guard import block_new_work_unless_resuming
+from services.supabase_paging import fetch_all
 from services.class_assignment_service import (
     assignment_timer_state,
     is_accepting_submissions,
@@ -139,10 +141,14 @@ _STUDENT_QUESTION_COLUMNS = (
     "grammar_article_slug, answer, accept, explain, why_wrong, hint"
 )
 _STUDENT_BANK_FIELDS = frozenset(c.strip() for c in _STUDENT_BANK_COLUMNS.split(","))
-# Derived on the server: `article_url` from `grammar_article_slug`, and
-# `option_order` for Course choice questions.
+# Derived on the server: `article_url` from `grammar_article_slug`,
+# `option_order` for Course choice questions, and `answer_word_count` /
+# `text_match_eligible` for self-study text questions (SERVERCHECK-0108 T001).
 _STUDENT_QUESTION_FIELDS = frozenset(
-    c.strip() for c in _STUDENT_QUESTION_COLUMNS.split(",")) | {"article_url", "option_order"}
+    c.strip() for c in _STUDENT_QUESTION_COLUMNS.split(",")) | {
+        "article_url", "option_order", "answer_word_count", "text_match_eligible",
+        "accepts_vietnamese",
+    }
 # A Course bank is graded on the server for every completion mode, so none of
 # these leave it: keys, explanations, per-option traps, hints and the
 # key-bearing parts of match/missing-letter/syllable rows.
@@ -213,60 +219,18 @@ def _bank_has_writing_for_play(bank_id: str, version) -> bool | None:
         return None
 
 
-# Text that names a choice by its letter ("(A)", "phương án B", "D sai") only
-# makes sense in the authored order. A bare B or D is enough; a bare A or C is
-# not, because "a", "ô C" (complement) and similar are ordinary lesson text.
-_NAMES_A_CHOICE = re.compile(
-    r"(?<!\w)[BDE](?![\w'’])|\([A-Ea-e]\)"
-    r"|(?:[Pp]hương án|[Đđ]áp án|[Ll]ựa chọn|[Cc]âu|[Pp]hần|[Bb]ản|[Oo]ption)\s+\**[AC](?!\w)"
-    r"|(?:[Pp]hương án|[Đđ]áp án|(?<!\w)câu)\s+(?:trên|dưới|đầu|cuối|khác)(?!\w)|of the above"
-    r"|(?<!\w)[A-E]\s*[–—-]\s*[A-E](?!\w)"
-    r"|^\W*[AC]\s+(?:đúng|sai|không|là đáp án)"
-    r"|(?<!\w)[Ff]rom A to [DE]"
-    r"|(?<!\w)(?:[Cc]họn|[Kk]ey|[Ll]oại|[Cc]ả)\s+\**[AC](?!\w)"
-    r"|(?:[Pp]hương án|[Đđ]áp án|[Ll]ựa chọn|[Oo]ption)\s*(?:là|:|đúng là)?\s*\**[A-Ea-e](?![\w'’])"
-)
-
-
-def course_option_order(row: dict) -> list[int] | None:
-    """Display order for a Course choice question: `order[shown] = authored`.
-
-    Some banks repeat one key pattern (A, B, C, D, A, ...), so tapping round the
-    letters passes without reading. The order depends on `qid` only: every
-    learner, a reload, the report and the teacher preview agree on the letters.
-    `None` keeps the authored order. Answers are always stored as authored.
-    """
-    options = row.get("options")
-    if row.get("type") not in (None, "mcq") or not isinstance(options, list) or len(options) < 3:
-        return None
-    traps = row.get("why_wrong")
-    texts = [row.get("prompt"), row.get("explain"), *options,
-             *(traps.values() if isinstance(traps, dict) else [])]
-    if any(_NAMES_A_CHOICE.search(str(text or "")) for text in texts):
-        return None
-    qid = str(row.get("qid") or "")
-    return sorted(range(len(options)),
-                  key=lambda i: hashlib.sha256(f"{qid}:{i}".encode()).digest())
-
-
-def course_question_as_shown(row: dict) -> dict:
-    """The authored row with options, key and traps in the learner's order."""
-    order = course_option_order(row)
-    if order is None:
-        return row
-    answer, traps = row.get("answer"), row.get("why_wrong")
-    return {
-        **row,
-        "options": [row["options"][i] for i in order],
-        "answer": order.index(answer) if type(answer) is int and answer in order else answer,
-        "why_wrong": ({str(shown): traps[str(i)] for shown, i in enumerate(order)
-                       if str(i) in traps} if isinstance(traps, dict) else traps),
-    }
-
-
 def _student_question(row: dict, *, course: bool) -> dict:
+    from services.quiz_answer_grader import (
+        quiz_accepts_vietnamese, quiz_answer_word_count, quiz_text_match_eligible,
+    )
+
     out = {k: v for k, v in row.items() if k in _STUDENT_QUESTION_FIELDS}
+    out["answer_word_count"] = quiz_answer_word_count(row)
+    out["text_match_eligible"] = quiz_text_match_eligible(row)
+    out["accepts_vietnamese"] = quiz_accepts_vietnamese(row)
     if course:
+        # Graded banks show no word-count prompt, so its length is not for the browser.
+        out["answer_word_count"] = None
         for field in _COURSE_WITHHELD_FIELDS:
             out.pop(field, None)
         out["option_order"] = course_option_order(row)
@@ -1075,9 +1039,16 @@ def _course_live_required_sections(bank_id: str) -> list[str]:
     try:
         bank_rows = (supabase_admin.table("quiz_banks").select("meta")
                      .eq("id", bank_id).limit(1).execute().data) or []
-        questions = (supabase_admin.table("quiz_questions")
-                     .select("id, type, counts_toward_mastery")
-                     .eq("bank_id", bank_id).limit(2000).execute().data) or []
+        questions = fetch_all(
+            lambda: supabase_admin.table("quiz_questions")
+            .select("id, type, counts_toward_mastery")
+            .eq("bank_id", bank_id)
+            .order("id"),
+            max_pages=11,
+            label="quiz_questions_structure",
+        )
+        if len(questions) > 10_000:
+            raise RuntimeError("quiz_questions exceeded 10000-row safety cap")
         pronunciation_sets = (supabase_admin.table("course_pronunciation_sets")
                               .select("id").eq("bank_id", bank_id)
                               .eq("is_active", True).limit(1).execute().data) or []

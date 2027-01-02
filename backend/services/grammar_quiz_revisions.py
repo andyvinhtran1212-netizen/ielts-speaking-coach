@@ -5,6 +5,7 @@ cohort read is bounded and stays inside the transaction/consistent snapshot.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections import Counter
@@ -558,7 +559,7 @@ async def read_revision(engine: AsyncEngine | None, canonical_code: str) -> Gram
 
 async def preview_revision(engine: AsyncEngine | None, canonical_code: str,
                            request: GrammarRevisionPreviewRequest) -> GrammarRevisionPreview:
-    source = _source(canonical_code,request)
+    source = await asyncio.to_thread(_source,canonical_code,request)
     async def action(c):
         scope = await _scope(c,canonical_code)
         await _require_managed_proof(c,scope)
@@ -568,7 +569,7 @@ async def preview_revision(engine: AsyncEngine | None, canonical_code: str,
 
 async def commit_revision(engine: AsyncEngine | None, canonical_code: str, actor_id: UUID | str,
                           request: GrammarRevisionCommitRequest) -> GrammarRevisionCommitResult:
-    source = _source(canonical_code,request)
+    source = await asyncio.to_thread(_source,canonical_code,request)
     actor = UUID(str(actor_id))
     payload_hash = _payload_hash(canonical_code,source.raw_sha256,request.expected_revision,
         request.preview_fingerprint,request.operation_id)

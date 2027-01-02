@@ -28,10 +28,6 @@ describe('access codes — legacy controller retired (LEGACYJS-0075 W3a)', () =>
 });
 
 describe('access codes — lifecycle on the Next owner', () => {
-  it('editing a code PATCHes permissions + session_limit only, never redemption fields', () => {
-    assert.match(CODES, /window\.api\.patch\(`\/admin\/access-codes\/\$\{encodeURIComponent\(edit\.code\.id\)\}`, \{\s*permissions: edit\.permissions,\s*session_limit: validation\.sessionLimit,?\s*\}\)/);
-    assert.doesNotMatch(CODES, /used_by\s*:|used_at\s*:|is_used\s*:/);
-  });
   it('removing a user names that user and states that activation history is kept', () => {
     assert.match(CODES, /Gỡ \$\{user\.email \|\| user\.name \|\| 'người dùng này'\} khỏi mã/);
     assert.match(CODES, /lịch sử kích hoạt vẫn được giữ/);

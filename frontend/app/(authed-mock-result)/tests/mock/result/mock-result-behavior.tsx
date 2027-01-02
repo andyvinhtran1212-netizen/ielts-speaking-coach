@@ -265,7 +265,9 @@ export function lrGapText(skill: LrSkill) {
     detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu chấm điểm.`;
   } else if (skill.state === 'no_band') {
     why = 'Không quy đổi band';
-    detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu. Bảng quy đổi chỉ áp dụng cho đề đủ 40 câu chấm điểm.`;
+    detail = `Bạn đúng ${skill.score ?? 0}/${skill.max ?? '?'} câu. ${skill.max === 40
+      ? 'Kỳ thi này báo điểm thô, không quy đổi ra band.'
+      : 'Bảng quy đổi chỉ áp dụng cho đề đủ 40 câu chấm điểm.'}`;
   } else if (skill.state === 'no_attempt') {
     why = 'Không nhận được bài làm';
     detail = `Hệ thống không nhận được bài ${label} của bạn.`;

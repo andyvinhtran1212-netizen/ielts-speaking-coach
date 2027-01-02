@@ -33,8 +33,9 @@ INSERT INTO public.sessions VALUES ('{SESS}', '{U1}', 'completed'), ('{SESS2}', 
 CREATE TABLE public.responses (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id uuid REFERENCES public.sessions(id) ON DELETE CASCADE, transcript text);
 INSERT INTO public.responses (session_id, transcript) VALUES ('{SESS}', 'mine'), ('{SESS2}', 'not mine');
-CREATE TABLE public.writing_essays (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), student_id uuid, body text);
-INSERT INTO public.writing_essays (student_id, body) VALUES ('{S1}', 'my essay');
+CREATE TABLE public.writing_essays (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), student_id uuid, essay_text text,
+    status text, marker_col text);
+INSERT INTO public.writing_essays (student_id, essay_text, status, marker_col) VALUES ('{S1}', 'my essay', 'graded', 'M1147');
 """
 
 
@@ -139,7 +140,10 @@ def test_builds_package_with_only_own_data(env):
     responses = json.loads(zf.read("data/responses.session_id.json"))
     assert [r["transcript"] for r in responses] == ["mine"]
     essays = json.loads(zf.read("data/writing_essays.student_id.json"))
-    assert [e["body"] for e in essays] == ["my essay"]
+    assert [e["essay_text"] for e in essays] == ["my essay"]
+    # Item 1147: the build job itself applies the Writing projection.
+    assert set(essays[0]) == {"id", "student_id", "essay_text", "status"}
+    assert {"part": "writing", "essay_id": essays[0]["id"], "reason": "results_not_published"} in manifest["left_out"]
     assert {"table": "credit_ledger", "reason": "table_not_present"} in manifest["left_out"]
     assert [t for t, *_ in env.letters] == ["account_export_ready"]
     assert "https://" not in json.dumps(env.letters[0][2], default=str)
