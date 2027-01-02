@@ -72,8 +72,8 @@ def test_primary_hang_times_out_at_60s_and_fallback_gets_remaining_60s_with_zero
 
     async def _handler(kwargs):
         if kwargs["model"] == "gpt-transcribe":
-            clock.advance(60.0)
-            raise TimeoutError("primary hit 60s budget")
+            clock.advance(40.0)
+            raise TimeoutError("primary hit 40s budget")
         clock.advance(4.0)
         return _ok_resp("fallback ok", duration=10.0)
 
@@ -83,11 +83,8 @@ def test_primary_hang_times_out_at_60s_and_fallback_gets_remaining_60s_with_zero
 
     out = asyncio.run(whisper.transcribe_from_bytes(b"fake", filename="a.webm"))
     assert [c["model"] for c in spy.create_calls] == ["gpt-transcribe", "whisper-1"]
-    assert spy.wait_for_timeouts == [60.0, 60.0]
-    assert spy.options_calls == [
-        {"max_retries": 0, "timeout": 60.0},
-        {"max_retries": 0, "timeout": 60.0},
-    ]
+    assert spy.wait_for_timeouts == [40.0, 35.0]
+    assert spy.options_calls == []
     assert out["transcript_model"] == "whisper-1"
 
     logged: list[dict] = []
@@ -142,18 +139,18 @@ def test_primary_returning_at_59s_does_not_call_fallback(monkeypatch):
 
     out = asyncio.run(whisper.transcribe_from_bytes(b"fake", filename="a.webm"))
     assert [c["model"] for c in spy.create_calls] == ["gpt-transcribe"]
-    assert spy.wait_for_timeouts == [60.0]
+    assert spy.wait_for_timeouts == [40.0]
     assert out["transcript"] == "fast enough"
 
 
-def test_empty_fallback_keeps_120s_and_identical_request_fields_without_with_options(monkeypatch):
+def test_empty_fallback_uses_973_budget_without_with_options(monkeypatch):
     clock = _FakeClock()
     monkeypatch.setattr(whisper.settings, "WHISPER_STT_MODEL", "whisper-1")
     monkeypatch.setattr(whisper.settings, "STT_FALLBACK_MODEL", "")
     monkeypatch.setattr("services.provider_fixtures.fixture_mode_enabled", lambda: False)
 
     async def _handler(_kwargs):
-        clock.advance(90.0)
+        clock.advance(30.0)
         return _ok_resp("whisper ok", duration=6.0)
 
     spy = _BudgetSpyClient(_handler)
@@ -163,9 +160,10 @@ def test_empty_fallback_keeps_120s_and_identical_request_fields_without_with_opt
     out = asyncio.run(whisper.transcribe_from_bytes(b"fake", filename="a.webm"))
     assert out["transcript_model"] == "whisper-1"
     assert spy.options_calls == []
-    assert spy.wait_for_timeouts == []
-    assert set(spy.create_calls[0].keys()) == {"model", "file", "response_format", "language", "prompt"}
-    assert whisper._STT_TIMEOUT_SECONDS == 120.0
+    assert spy.wait_for_timeouts == [40.0]
+    assert set(spy.create_calls[0].keys()) == {"model", "file", "response_format", "language", "prompt", "timeout"}
+    assert whisper.STT_TOTAL_TIMEOUT_SECONDS == 75.0
+    assert whisper.STT_ATTEMPT_TIMEOUT_SECONDS == 40.0
 
 
 def test_unknown_fallback_keeps_120s_and_logs_config_error_once(monkeypatch, caplog):
@@ -187,7 +185,7 @@ def test_unknown_fallback_keeps_120s_and_logs_config_error_once(monkeypatch, cap
     for _ in range(2):
         out = asyncio.run(whisper.transcribe_from_bytes(b"fake", filename="a.webm"))
         assert out["transcript_model"] == "gpt-transcribe"
-    assert spy.wait_for_timeouts == [120.0, 120.0]
+    assert spy.wait_for_timeouts == [40.0, 40.0]
     assert caplog.text.count("[stt] fallback_config_invalid") == 1
 
 
@@ -216,8 +214,8 @@ def test_retired_fallback_keeps_120s_and_logs_config_error_once(monkeypatch, cap
     for _ in range(2):
         with pytest.raises(InternalServerError):
             asyncio.run(whisper.transcribe_from_bytes(b"fake", filename="a.webm"))
-    assert spy.wait_for_timeouts == [120.0, 120.0]
-    assert [c["model"] for c in spy.create_calls] == ["gpt-transcribe", "gpt-transcribe"]
+    assert spy.wait_for_timeouts == [40.0, 40.0, 40.0, 40.0]
+    assert [c["model"] for c in spy.create_calls] == ["gpt-transcribe"] * 4
     assert caplog.text.count("[stt] fallback_config_invalid") == 1
 
 
@@ -238,8 +236,8 @@ def test_same_as_primary_fallback_keeps_120s_and_logs_once(monkeypatch, caplog):
     caplog.set_level(logging.ERROR)
     with pytest.raises(InternalServerError):
         asyncio.run(whisper.transcribe_from_bytes(b"fake", filename="a.webm"))
-    assert spy.wait_for_timeouts == [120.0]
-    assert len(spy.create_calls) == 1
+    assert spy.wait_for_timeouts == [40.0, 40.0]
+    assert [c["model"] for c in spy.create_calls] == ["gpt-transcribe", "gpt-transcribe"]
     assert caplog.text.count("[stt] fallback_config_invalid") == 1
 
 
@@ -263,8 +261,86 @@ def test_primary_5xx_at_second_5_gives_fallback_remaining_115s(monkeypatch):
 
     out = asyncio.run(whisper.transcribe_from_bytes(b"fake", filename="a.webm"))
     assert out["transcript"] == "recovered"
-    assert spy.wait_for_timeouts == [60.0, 115.0]
-    assert spy.options_calls == [
-        {"max_retries": 0, "timeout": 60.0},
-        {"max_retries": 0, "timeout": 115.0},
-    ]
+    assert spy.wait_for_timeouts == [40.0, 40.0]
+    assert spy.options_calls == []
+
+
+def test_429_with_fallback_always_retries_primary_model(monkeypatch):
+    from openai import RateLimitError
+
+    clock = _FakeClock()
+    monkeypatch.setattr(whisper, "_invalid_fallback_logged", set())
+    monkeypatch.setattr(whisper.settings, "WHISPER_STT_MODEL", "gpt-transcribe")
+    monkeypatch.setattr(whisper.settings, "STT_FALLBACK_MODEL", "whisper-1")
+    monkeypatch.setattr("services.provider_fixtures.fixture_mode_enabled", lambda: False)
+
+    req = httpx.Request("POST", "https://api.openai.com/v1/audio/transcriptions")
+    err_429 = RateLimitError("rate limited", response=httpx.Response(429, request=req), body=None)
+    calls = {"n": 0}
+
+    async def _handler(kwargs):
+        calls["n"] += 1
+        assert kwargs["model"] == "gpt-transcribe"
+        if calls["n"] == 1:
+            clock.advance(2.0)
+            raise err_429
+        return _ok_resp("retry ok", duration=6.0)
+
+    spy = _BudgetSpyClient(_handler)
+    _patch_wait_for(monkeypatch, clock, spy)
+    monkeypatch.setattr(whisper, "_get_client", lambda: spy)
+
+    out = asyncio.run(whisper.transcribe_from_bytes(b"fake-bytes", filename="a.webm"))
+    assert [c["model"] for c in spy.create_calls] == ["gpt-transcribe", "gpt-transcribe"]
+    assert len(out["attempts"]) == 2
+    assert out["attempts"][0]["status"] == "error"
+    assert out["attempts"][0]["error_code"] == "http_429"
+    assert out["attempts"][1]["status"] == "success"
+
+
+def test_50s_remaining_request_budget_gives_40s_then_10s(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(whisper, "_invalid_fallback_logged", set())
+    monkeypatch.setattr(whisper.settings, "WHISPER_STT_MODEL", "gpt-transcribe")
+    monkeypatch.setattr(whisper.settings, "STT_FALLBACK_MODEL", "whisper-1")
+    monkeypatch.setattr("services.provider_fixtures.fixture_mode_enabled", lambda: False)
+
+    async def _handler(kwargs):
+        if kwargs["model"] == "gpt-transcribe":
+            clock.advance(40.0)
+            raise TimeoutError("timed out")
+        return _ok_resp("fallback ok", duration=5.0)
+
+    spy = _BudgetSpyClient(_handler)
+    _patch_wait_for(monkeypatch, clock, spy)
+    monkeypatch.setattr(whisper, "_get_client", lambda: spy)
+
+    with whisper.stt_budget(total_timeout_seconds=50.0):
+        out = asyncio.run(whisper.transcribe_from_bytes(b"fake-bytes", filename="a.webm"))
+    assert out["transcript_model"] == "whisper-1"
+    assert spy.wait_for_timeouts == [40.0, 10.0]
+
+
+def test_both_attempts_send_full_audio_bytes(monkeypatch):
+    clock = _FakeClock()
+    monkeypatch.setattr(whisper, "_invalid_fallback_logged", set())
+    monkeypatch.setattr(whisper.settings, "WHISPER_STT_MODEL", "gpt-transcribe")
+    monkeypatch.setattr(whisper.settings, "STT_FALLBACK_MODEL", "whisper-1")
+    monkeypatch.setattr("services.provider_fixtures.fixture_mode_enabled", lambda: False)
+
+    payload = b"0123456789abcdef" * 100
+    seen_payloads: list[bytes] = []
+
+    async def _handler(kwargs):
+        _name, buf = kwargs["file"]
+        seen_payloads.append(buf.read())
+        if len(seen_payloads) == 1:
+            raise _503_err()
+        return _ok_resp("ok", duration=4.0)
+
+    spy = _BudgetSpyClient(_handler)
+    _patch_wait_for(monkeypatch, clock, spy)
+    monkeypatch.setattr(whisper, "_get_client", lambda: spy)
+
+    asyncio.run(whisper.transcribe_from_bytes(payload, filename="a.webm"))
+    assert seen_payloads == [payload, payload]

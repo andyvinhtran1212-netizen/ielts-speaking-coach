@@ -36,7 +36,20 @@ from config import settings
 from database import supabase_admin
 from services.band_rounding import ielts_round
 from services.speaking_submission import (
-    SubmissionReplay, load_response, check_submission, save_response, submission_revision,
+    InFlightOutcome,
+    REQUEST_BUDGET_SECONDS,
+    STORAGE_UPLOAD_TIMEOUT_SECONDS,
+    STT_ATTEMPT_TIMEOUT_SECONDS,
+    STT_MAX_ATTEMPTS,
+    STT_TOTAL_TIMEOUT_SECONDS,
+    SubmissionReplay,
+    acquire_submission_slot,
+    check_submission,
+    complete_slot,
+    load_response,
+    raise_fresh_http_error,
+    save_response,
+    submission_revision,
 )
 from services.pron_calibration import pron_band
 from services import fluency_signals
@@ -44,7 +57,7 @@ from services.db_async import aexecute
 from services.core_attempt_observation import bind_owned_attempt, note_operation_failure, note_owned_speaking_audio, observe_operation
 from routers.auth import get_supabase_user
 from routers.sessions import refuse_if_class_session_archived, require_speaking_entitlement
-from services.whisper import transcribe_from_bytes
+from services.whisper import stt_budget as _stt_budget_ctx, transcribe_from_bytes
 from services import claude_grader
 from services import credits
 from services import azure_pronunciation
@@ -721,8 +734,11 @@ async def grade_response_endpoint(
     # settled as ``failed`` in `finally` unless it was settled ``graded``
     # after the save (fn_credit_settle_attempt, migration 503).
     credit_hold: credits.CreditHold | None = None
+    settlement_task: asyncio.Task | None = None
     credit_release_reason = "request_failed"
     grade_saved = False   # True once a grade is stored: from then on the attempt settles ``graded``
+    owned_slot = None
+    slot_outcome: InFlightOutcome | None = None
     try:
         # ── STEP 1: Auth + session + question ownership ───────────────────────
         auth_user = await get_supabase_user(authorization)
@@ -828,25 +844,47 @@ async def grade_response_endpoint(
 
         # A stable recording UUID + audio hash makes lost acknowledgements replayable.
         # The read revision prevents a late, older take from replacing a newer one.
-        baseline = await asyncio.to_thread(lambda: load_response(supabase_admin, session_id, question_id))
+        # Mục 973 (Bản 1.1/1.2): validate submission_id & expected_revision BEFORE
+        # claiming the in-flight slot, and claim the slot BEFORE reading `responses`
+        # so there is zero gap between "just saved" and "just checked".
         if retry_safe:
             try:
-                submission_id = str(uuid.UUID(submission_id))
+                submission_id = str(uuid.UUID(submission_id)).lower()
             except ValueError:
                 raise HTTPException(422, "Invalid submission_id")
             if not isinstance(expected_revision, str) or not expected_revision:
                 raise HTTPException(422, "Missing expected_revision")
             ext = _guess_ext(audio_file.filename, audio_file.content_type)
             storage_path = f"{user_id}/{session_id}/{question_id}.{submission_id}.{hashlib.sha256(audio_bytes).hexdigest()}{ext}"
+            owned_slot, joined_outcome, audio_bytes = await acquire_submission_slot(
+                (user_id, session_id, question_id, submission_id),
+                storage_path,
+                audio_bytes,
+            )
+            if joined_outcome is not None and joined_outcome.kind == "http_error":
+                raise_fresh_http_error(joined_outcome)
+        baseline = await asyncio.to_thread(lambda: load_response(supabase_admin, session_id, question_id))
+        if retry_safe:
             check_submission(baseline, submission_id, storage_path, expected_revision)
+            if joined_outcome is not None:
+                # The owner succeeded but left no receipt (e.g. superseded): 409, NEVER grade.
+                raise HTTPException(
+                    409,
+                    {
+                        "code": "submission_superseded",
+                        "message": "Bản ghi đã thay đổi. Hãy gửi lại bản ghi đang giữ.",
+                    },
+                )
+            file_size = len(audio_bytes)
             step = "class_archive"
             await refuse_if_class_session_archived(session)
-
         else:
             submission_id = str(uuid.uuid4())
             expected_revision = submission_revision(baseline)
             ext = _guess_ext(audio_file.filename, audio_file.content_type)
             storage_path = f"{user_id}/{session_id}/{question_id}.{submission_id}.{hashlib.sha256(audio_bytes).hexdigest()}{ext}"
+
+        request_deadline = time.monotonic() + REQUEST_BUDGET_SECONDS
 
         # ── Daily grading rate-limit (B5 / Mục 5) ─────────────────────────────
         # The pipeline below runs Whisper + Claude on every call; cap per-user/day
@@ -883,7 +921,13 @@ async def grade_response_endpoint(
         try:
             # BL-09: wall time of the whole STT call (provider retries included).
             stt_started = time.monotonic()
-            stt = await transcribe_from_bytes(audio_bytes, filename=filename)
+            stt_budget = min(STT_TOTAL_TIMEOUT_SECONDS, max(0.0, request_deadline - time.monotonic()))
+            with _stt_budget_ctx(
+                attempt_timeout_seconds=STT_ATTEMPT_TIMEOUT_SECONDS,
+                total_timeout_seconds=stt_budget,
+                max_attempts=STT_MAX_ATTEMPTS,
+            ):
+                stt = await transcribe_from_bytes(audio_bytes, filename=filename)
             stt_latency_ms = int((time.monotonic() - stt_started) * 1000)
         except HTTPException:
             raise
@@ -976,17 +1020,28 @@ async def grade_response_endpoint(
             # — so to_thread here carries no thread-safety risk (unlike the
             # PostgREST .execute() sites, which stay on the parked async facade).
             # Same call, same kwargs, same (ignored) return value.
-            await asyncio.to_thread(
-                supabase_admin.storage.from_(_AUDIO_BUCKET).upload,
-                path=storage_path,
-                file=audio_bytes,
-                file_options={
-                    "content-type": storage_content_type,
-                    "upsert": "true",
-                },
+            upload_timeout = min(
+                STORAGE_UPLOAD_TIMEOUT_SECONDS,
+                max(0.0, request_deadline - time.monotonic()),
+            )
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    supabase_admin.storage.from_(_AUDIO_BUCKET).upload,
+                    path=storage_path,
+                    file=audio_bytes,
+                    file_options={
+                        "content-type": storage_content_type,
+                        "upsert": "true",
+                    },
+                ),
+                timeout=upload_timeout,
             )
             audio_uploaded = True
             logger.info("[grading] storage upload OK → %s", storage_path)
+        except asyncio.TimeoutError:
+            logger.warning("[grading] storage upload TIMED OUT after %.1fs", STORAGE_UPLOAD_TIMEOUT_SECONDS)
+            if retry_safe:
+                raise HTTPException(503, {"code": "recording_storage_unavailable"})
         except Exception as e:
             raise_storage_error(_AUDIO_BUCKET, e)
             err_str = str(e)
@@ -1077,6 +1132,7 @@ async def grade_response_endpoint(
         # (L11). The judge's own telemetry is persisted via its own
         # log_fallback_events call inside OffTopicJudge.judge, so we
         # don't need to plumb its events through fallback_events.
+        remaining_for_grade = max(0.0, request_deadline - time.monotonic())
         grading_task = asyncio.create_task(
             claude_grader.grade_response(
                 question=question_text,
@@ -1091,6 +1147,7 @@ async def grade_response_endpoint(
                 fallback_events=fallback_events,
                 length_context=length_context,
                 fluency_signals=fluency_sig,        # audit #8 (None unless flag on)
+                max_total_timeout_seconds=remaining_for_grade,
             )
         )
         judge_task = asyncio.create_task(
@@ -1170,8 +1227,12 @@ async def grade_response_endpoint(
         # propagation semantics surface awaited exceptions even though
         # OffTopicJudge.judge is designed never to raise.
         try:
-            off_topic_verdict = await judge_task
+            off_topic_verdict = await asyncio.wait_for(
+                judge_task, timeout=max(0.0, request_deadline - time.monotonic()),
+            )
         except Exception as judge_exc:
+            if not judge_task.done():
+                judge_task.cancel()
             logger.warning(
                 "[grading] off-topic judge unexpected error (silent skip): %s",
                 judge_exc,
@@ -1184,8 +1245,12 @@ async def grade_response_endpoint(
         # to keep grading robust to an asyncio cancellation edge case.
         grammar_result: GrammarCheckResult | None = None
         try:
-            grammar_result = await grammar_task
+            grammar_result = await asyncio.wait_for(
+                grammar_task, timeout=max(0.0, request_deadline - time.monotonic()),
+            )
         except Exception as grammar_exc:
+            if not grammar_task.done():
+                grammar_task.cancel()
             logger.warning(
                 "[grading] grammar check unexpected error (silent skip): %s",
                 grammar_exc,
@@ -1196,12 +1261,16 @@ async def grade_response_endpoint(
         pron_result: dict | None = None
         try:
             if pron_task is not None:
-                pron_out = await pron_task
+                pron_out = await asyncio.wait_for(
+                    pron_task, timeout=max(0.0, request_deadline - time.monotonic()),
+                )
                 if pron_sample_on:
                     pron_result, pron_sample = pron_out
                 else:
                     pron_result = pron_out
         except Exception as pron_exc:  # defensive — _assess_pronunciation_safe swallows
+            if pron_task is not None and not pron_task.done():
+                pron_task.cancel()
             logger.warning("[grading] pronunciation task unexpected error (silent skip): %s", pron_exc)
             pron_result = None
         if pron_sample_on and pron_sample is None:
@@ -1657,6 +1726,7 @@ async def grade_response_endpoint(
             # Audio + transcript saved; AI grading unavailable — tell the frontend
             note_operation_failure()
             credit_release_reason = "grader_failed"   # plan 5.6 step 4: no grade, no charge
+            slot_outcome = InFlightOutcome(kind="succeeded", response_id=response_id)
             # `_error` hiển thị cho học viên (lịch sử câu hỏi in nguyên), nên
             # viết tiếng Việt — trùng câu của stub dựng lại từ dòng đã lưu trong
             # practice.js. Frontend nhận "AI tạm gián đoạn" bằng cờ
@@ -1683,8 +1753,11 @@ async def grade_response_endpoint(
         # hold for a covered answer). A failed settle is logged and the hold
         # is left to the expiry sweep (the grade is already the learner's;
         # never 5xx it). Sealed mock sittings are never metered.
-        await _settle_speaking_attempt(credit_hold, "graded")
+        hold = credit_hold
         credit_hold = None
+        settlement_task = asyncio.ensure_future(_settle_speaking_attempt(hold, "graded"))
+        await asyncio.shield(settlement_task)
+        slot_outcome = InFlightOutcome(kind="succeeded", response_id=response_id)
 
         # Sealed 4-skill mock speaking: grading is fully persisted above (the
         # draft the admin reviews), but the per-response feedback is withheld
@@ -1707,14 +1780,36 @@ async def grade_response_endpoint(
 
     except SubmissionReplay as replay:
         # Receipt only: reconciliation uses the owned session read, including its seal.
+        slot_outcome = InFlightOutcome(kind="succeeded", response_id=replay.response_id)
         return {"response_id": replay.response_id, "_replayed": True,
                 "backend_release_sha": _backend_release_sha()}
     except (credits.CreditUnavailable, credits.CreditRefused, credits.CreditReplay) as credit_exc:
-        raise _credit_http_error(credit_exc) from None
-    except HTTPException:
+        http_err = _credit_http_error(credit_exc)
+        slot_outcome = InFlightOutcome(
+            kind="http_error",
+            status_code=http_err.status_code,
+            detail=http_err.detail,
+            headers=dict(http_err.headers) if http_err.headers else None,
+        )
+        raise http_err from None
+    except HTTPException as exc:
+        slot_outcome = InFlightOutcome(
+            kind="http_error",
+            status_code=exc.status_code,
+            detail=exc.detail,
+            headers=dict(exc.headers) if exc.headers else None,
+        )
+        raise
+    except asyncio.CancelledError:
+        slot_outcome = InFlightOutcome(kind="cancelled")
         raise
     except Exception as e:
         logger.exception("[grading] lỗi không mong đợi tại step=%s: %s", step, e)
+        slot_outcome = InFlightOutcome(
+            kind="http_error",
+            status_code=500,
+            detail="Lỗi khi chấm bài. Vui lòng thử lại.",
+        )
         raise HTTPException(500, "Lỗi khi chấm bài. Vui lòng thử lại.") from None
     finally:
         # Plan 5.6 step 4 / FR-015: every path that did not save a grade
@@ -1723,10 +1818,28 @@ async def grade_response_endpoint(
         # is released once no answer it covers can still be saved. Never
         # raises; no-op without a hold. A request that stops after its grade was
         # saved settles ``graded``: the learner has the result.
-        if grade_saved:
-            await _settle_speaking_attempt(credit_hold, "graded")
-        else:
-            await _settle_speaking_attempt(credit_hold, "failed", credit_release_reason)
+        # Mục 973 (Bản 1.1 #4): release the in-flight slot AFTER credit settlement.
+        try:
+            if settlement_task is None and credit_hold is not None:
+                hold = credit_hold
+                credit_hold = None
+                if grade_saved:
+                    settlement_task = asyncio.ensure_future(
+                        _settle_speaking_attempt(hold, "graded")
+                    )
+                else:
+                    settlement_task = asyncio.ensure_future(
+                        _settle_speaking_attempt(hold, "failed", credit_release_reason)
+                    )
+            if settlement_task is not None:
+                while not settlement_task.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.wait({settlement_task})
+                if not settlement_task.cancelled():
+                    settlement_task.exception()
+        finally:
+            if owned_slot is not None:
+                complete_slot(owned_slot, slot_outcome or InFlightOutcome(kind="cancelled"))
 
 
 # ── Credits (COURSEACCESS-0055 plan 5.6, G04-T07) ─────────────────────────────

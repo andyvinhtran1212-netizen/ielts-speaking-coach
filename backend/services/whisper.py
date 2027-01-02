@@ -28,8 +28,12 @@ Test:
     "
 """
 
-from dataclasses import dataclass
 import asyncio
+import contextlib
+import contextvars
+from dataclasses import dataclass
+import functools
+import inspect
 import io
 import logging
 import math
@@ -40,11 +44,23 @@ import time
 import uuid
 
 import httpx
-from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    InternalServerError,
+    RateLimitError,
+)
 
 from config import settings
 from services.io_threads import run_cpu_heavy
 from services.model_retirement import ModelRetiredError, guard_model
+from services.speaking_submission import (
+    STT_ATTEMPT_TIMEOUT_SECONDS,
+    STT_MAX_ATTEMPTS,
+    STT_TOTAL_TIMEOUT_SECONDS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +140,6 @@ def _guard_stt_model(model: str) -> STTCapability:
     return cap
 
 
-_STT_TIMEOUT_SECONDS = 120.0
-_STT_PRIMARY_TIMEOUT_WITH_FALLBACK_SECONDS = 60.0
 _invalid_fallback_logged: set[tuple[str, str]] = set()
 
 
@@ -149,13 +163,27 @@ def _error_code_for_stt(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def _should_fallback_stt(exc: Exception) -> bool:
-    """Fallback once on transient 5xx / timeout / connection errors; never on 4xx or config errors."""
+def _should_fallback_stt(exc: BaseException) -> bool:
+    """Fallback once on transient 5xx / timeout / connection errors; never on 4xx or config errors.
+
+    Mục 973 Bản 1.5 (D-1753): 408 and 429 always retry the PRIMARY model, never fallback.
+    """
     if isinstance(exc, (ModelRetiredError, UnknownSTTModelError, ValueError)):
         return False
     if isinstance(exc, APIStatusError):
         return exc.status_code >= 500
-    return isinstance(exc, (APITimeoutError, APIConnectionError, TimeoutError, asyncio.TimeoutError))
+    return isinstance(
+        exc,
+        (
+            APITimeoutError,
+            APIConnectionError,
+            InternalServerError,
+            httpx.TimeoutException,
+            httpx.TransportError,
+            TimeoutError,
+            asyncio.TimeoutError,
+        ),
+    )
 
 
 _word_timestamps_warned = False
@@ -170,35 +198,12 @@ def _warn_word_timestamps_ignored_once(model: str) -> None:
     logger.warning("[stt] word_timestamps_ignored model=%s", model)
 
 
-async def _create_with_budget(
-    client,
-    req_kwargs: dict,
-    *,
-    use_fallback_budget: bool,
-    deadline_mono: float,
-):
-    if not use_fallback_budget:
-        return await client.audio.transcriptions.create(**req_kwargs)
-    remaining = deadline_mono - time.monotonic()
-    if remaining <= 0:
-        raise TimeoutError("STT fallback deadline exhausted")
-    call_client = (
-        client.with_options(max_retries=0, timeout=remaining)
-        if hasattr(client, "with_options")
-        else client
-    )
-    return await asyncio.wait_for(
-        call_client.audio.transcriptions.create(**req_kwargs),
-        timeout=remaining,
-    )
-
-
 def _resolve_usable_fallback(primary_model: str) -> tuple[str, STTCapability] | None:
     """Return ``(model, cap)`` only when ``STT_FALLBACK_MODEL`` is genuinely usable.
 
     Must be non-empty, different from ``primary_model``, registered in
     ``STT_CAPABILITIES``, and not retired. When configured but unusable, logs
-    ``[stt] fallback_config_invalid`` once so primary keeps the full 120 s budget.
+    ``[stt] fallback_config_invalid`` once and the primary model is retried instead.
     """
     fallback_model = _fallback_stt_model()
     if not fallback_model:
@@ -228,95 +233,142 @@ async def _run_stt_with_fallback(
     *,
     want_words: bool,
     probe_duration_fn,
+    attempt_timeout_seconds: float | None = None,
+    total_timeout_seconds: float | None = None,
+    max_attempts: int | None = None,
 ) -> tuple[str, STTCapability, object, bool, float, list[dict]]:
-    """Run primary STT, falling back at most once to ``STT_FALLBACK_MODEL``.
+    """Run STT under the unified Mục 973 Bản 1.5 (D-1753) budget & fallback rules.
 
-    When ``STT_FALLBACK_MODEL`` is set and genuinely usable, primary runs with a
-    60 s budget (``_STT_PRIMARY_TIMEOUT_WITH_FALLBACK_SECONDS``) while both
-    attempts share a single 120 s total wall-clock deadline (``_STT_TIMEOUT_SECONDS``)
-    with ``max_retries=0``. If the configured fallback is unknown, retired, or
-    equal to primary, a config error is logged once and primary keeps 120 s.
-    Failed attempts are recorded with ``audio_seconds=0.0`` and ``status="error"``
-    (never double-billed).
+    - Max 2 attempts, 40s per attempt, 75s total (overridable via ``stt_budget`` /
+      ``_effective_stt_budget``; callers pass the remaining 160s request budget).
+    - Timeout / 5xx / network error: call ``STT_FALLBACK_MODEL`` if usable, else
+      retry primary. 408 and 429 ALWAYS retry primary. Other 4xx / config errors
+      stop immediately.
+    - Usage ledger (Mục 998): when ``STT_FALLBACK_MODEL`` is configured, every
+      attempt (failed ones with ``audio_seconds=0.0``) is attached to
+      ``exc.stt_attempts``; when unset, failed calls leave no ledger row.
+    - Logs ``[stt] attempts=... durations_ms=... outcome=...`` on every path.
+    - ``max_retries=0`` lives on the client (no ``with_options`` calls).
     """
+    att_to, tot_to, max_att = _effective_stt_budget(
+        STT_ATTEMPT_TIMEOUT_SECONDS if attempt_timeout_seconds is None else attempt_timeout_seconds,
+        STT_TOTAL_TIMEOUT_SECONDS if total_timeout_seconds is None else total_timeout_seconds,
+        STT_MAX_ATTEMPTS if max_attempts is None else max_attempts,
+    )
+    attempts_allowed = max(1, int(max_att))
     fallback_model = _fallback_stt_model()
     use_fallback_budget = bool(fallback_model)
     usable_fallback = _resolve_usable_fallback(primary_model) if use_fallback_budget else None
-    start_mono = time.monotonic()
-    total_deadline_mono = start_mono + _STT_TIMEOUT_SECONDS
-    primary_deadline_mono = (
-        min(total_deadline_mono, start_mono + _STT_PRIMARY_TIMEOUT_WITH_FALLBACK_SECONDS)
-        if usable_fallback is not None
-        else total_deadline_mono
-    )
-    attempts: list[dict] = []
 
-    async def _invoke(model: str, cap: STTCapability, deadline_mono: float):
-        use_words = want_words and cap.supports_timestamp_granularities
+    start_mono = time.monotonic()
+    total_deadline_mono = start_mono + max(0.0, tot_to)
+    attempts: list[dict] = []
+    durations_ms: list[int] = []
+
+    cur_model, cur_cap = primary_model, primary_cap
+    for attempt_idx in range(1, attempts_allowed + 1):
+        remaining = total_deadline_mono - time.monotonic()
+        if remaining <= 0:
+            logger.warning(
+                "[stt] attempts=%d durations_ms=%s outcome=error error_type=TotalBudgetExhausted",
+                len(durations_ms), durations_ms,
+            )
+            err = TimeoutError("STT total budget exhausted")
+            if use_fallback_budget and attempts:
+                setattr(err, "stt_attempts", attempts)
+            raise err
+        per_call = min(float(att_to), remaining)
+        use_words = want_words and cur_cap.supports_timestamp_granularities
         if want_words and not use_words:
-            _warn_word_timestamps_ignored_once(model)
-        kwargs = _build_transcription_kwargs(model, file_factory(), want_words=use_words)
+            _warn_word_timestamps_ignored_once(cur_model)
+        kwargs = _build_transcription_kwargs(cur_model, file_factory(), want_words=use_words)
         started = time.monotonic()
         try:
-            resp = await _create_with_budget(
-                client,
-                kwargs,
-                use_fallback_budget=use_fallback_budget,
-                deadline_mono=deadline_mono,
+            resp = await asyncio.wait_for(
+                client.audio.transcriptions.create(**kwargs, timeout=per_call),
+                timeout=per_call,
             )
         except Exception as exc:
             elapsed_ms = int((time.monotonic() - started) * 1000)
+            durations_ms.append(elapsed_ms)
             attempts.append({
-                "model": model,
+                "model": cur_model,
                 "status": "error",
                 "error_code": _error_code_for_stt(exc),
                 "latency_ms": elapsed_ms,
                 "audio_seconds": 0.0,
             })
-            raise
+            is_408_or_429 = isinstance(exc, APIStatusError) and exc.status_code in (408, 429)
+            retryable = is_408_or_429 or _should_fallback_stt(exc) or _is_retryable_stt_error(exc)
+            budget_left = total_deadline_mono - time.monotonic()
+            can_retry = attempt_idx < attempts_allowed and retryable and budget_left > 0
+            if not can_retry:
+                if attempt_idx < attempts_allowed and retryable and usable_fallback is not None and budget_left <= 0:
+                    logger.error(
+                        "[stt] fallback_skipped primary=%s fallback=%s reason=deadline_exhausted",
+                        primary_model, usable_fallback[0],
+                    )
+                logger.warning(
+                    "[stt] attempts=%d durations_ms=%s outcome=error error_type=%s",
+                    len(durations_ms), durations_ms, type(exc).__name__,
+                )
+                if use_fallback_budget:
+                    setattr(exc, "stt_attempts", attempts)
+                raise
+            if not is_408_or_429 and _should_fallback_stt(exc) and usable_fallback is not None and cur_model == primary_model:
+                fb_model, fb_cap = usable_fallback
+                logger.warning(
+                    "[stt] fallback_attempt primary=%s fallback=%s error=%s",
+                    primary_model, fb_model, _error_code_for_stt(exc),
+                )
+                cur_model, cur_cap = fb_model, fb_cap
+            else:
+                cur_model, cur_cap = primary_model, primary_cap
+            continue
+
         elapsed_ms = int((time.monotonic() - started) * 1000)
+        durations_ms.append(elapsed_ms)
         dur: float = getattr(resp, "duration", 0.0) or 0.0
         if dur <= 0:
-            # ffprobe is a blocking subprocess: keep it off the event loop.
-            dur = await run_cpu_heavy(probe_duration_fn, model)
+            # ffprobe is a blocking subprocess: keep it off the event loop and
+            # bounded by the remaining STT total budget.
+            remaining = total_deadline_mono - time.monotonic()
+            if remaining <= 0:
+                logger.warning(
+                    "[stt] probe_duration_skipped model=%s reason=deadline_exhausted",
+                    cur_model,
+                )
+                dur = 0.0
+            else:
+                try:
+                    if "deadline_mono" in inspect.signature(probe_duration_fn).parameters:
+                        probe_call = functools.partial(
+                            probe_duration_fn, cur_model, deadline_mono=total_deadline_mono
+                        )
+                    else:
+                        probe_call = functools.partial(probe_duration_fn, cur_model)
+                    dur = await asyncio.wait_for(
+                        run_cpu_heavy(probe_call),
+                        timeout=max(0.0, remaining),
+                    )
+                except TimeoutError:
+                    logger.warning(
+                        "[stt] probe_duration_timeout model=%s remaining_s=%.3f",
+                        cur_model, max(0.0, remaining),
+                    )
+                    dur = 0.0
         dur_rounded = round(dur, 2)
         attempts.append({
-            "model": model,
+            "model": cur_model,
             "status": "success",
             "error_code": None,
             "latency_ms": elapsed_ms,
             "audio_seconds": dur_rounded,
         })
-        return resp, use_words, dur_rounded
+        logger.info("[stt] attempts=%d durations_ms=%s outcome=ok", len(durations_ms), durations_ms)
+        return cur_model, cur_cap, resp, use_words, dur_rounded, attempts
 
-    try:
-        resp, used_words, dur = await _invoke(primary_model, primary_cap, primary_deadline_mono)
-        return primary_model, primary_cap, resp, used_words, dur, attempts
-    except Exception as primary_exc:
-        if not use_fallback_budget:
-            # No fallback configured: a failed call leaves no ledger row, as before 998.
-            raise
-        if usable_fallback is None or not _should_fallback_stt(primary_exc):
-            setattr(primary_exc, "stt_attempts", attempts)
-            raise
-        fb_model, fb_cap = usable_fallback
-        if total_deadline_mono - time.monotonic() <= 0:
-            logger.error(
-                "[stt] fallback_skipped primary=%s fallback=%s reason=deadline_exhausted",
-                primary_model, fb_model,
-            )
-            setattr(primary_exc, "stt_attempts", attempts)
-            raise primary_exc
-        logger.warning(
-            "[stt] fallback_attempt primary=%s fallback=%s error=%s",
-            primary_model, fb_model, _error_code_for_stt(primary_exc),
-        )
-        try:
-            resp, used_words, dur = await _invoke(fb_model, fb_cap, total_deadline_mono)
-            return fb_model, fb_cap, resp, used_words, dur, attempts
-        except Exception as fb_exc:
-            setattr(fb_exc, "stt_attempts", attempts)
-            raise
+    raise TimeoutError("STT total budget exhausted")
 
 
 def record_stt_usage_attempts(
@@ -423,22 +475,31 @@ def _probe_duration_seconds(
     audio_bytes: bytes | None = None,
     path: str | None = None,
     model: str | None = None,
+    deadline_mono: float | None = None,
 ) -> float:
     """Best-effort audio duration via ffprobe (bytes over stdin, or a file path).
 
     Chrome MediaRecorder chunked WebM files often omit ``format=duration``
     (returning ``N/A``). When the header probe yields 0, fall back to the last
     audio packet's ``pts_time``. Returns 0.0 (and logs ``[stt] duration_unknown``)
-    if neither probe succeeds.
+    if neither probe succeeds. When ``deadline_mono`` is set, each subprocess
+    call is bounded by ``min(20.0, remaining)`` and skipped if already expired.
     """
     whitelist = "file" if path is not None else "pipe"
     target = path if path is not None else "pipe:0"
     stdin_bytes = None if path is not None else audio_bytes
 
     def _run_probe(entries: list[str]) -> str | None:
+        timeout = 20.0
+        if deadline_mono is not None:
+            rem = deadline_mono - time.monotonic()
+            if rem <= 0:
+                logger.warning("[whisper] ffprobe skipped — STT deadline exhausted")
+                return None
+            timeout = min(20.0, rem)
         cmd = ["ffprobe", "-v", "error", "-protocol_whitelist", whitelist, *entries, target]
         try:
-            proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=20)
+            proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True, timeout=timeout)
         except FileNotFoundError:
             logger.warning("[whisper] ffprobe not found — duration unavailable for non-verbose STT")
             return None
@@ -490,6 +551,44 @@ _VERBATIM_PROMPT = (
 )
 
 
+# Per-task budget override (set by routers/grading.py without breaking mocks
+# or callers that expect the 2-arg `transcribe_from_bytes(audio, filename)` shape).
+_STT_BUDGET_VAR: contextvars.ContextVar[tuple[float, float, int] | None] = (
+    contextvars.ContextVar("whisper_stt_budget", default=None)
+)
+
+
+@contextlib.contextmanager
+def stt_budget(
+    *,
+    attempt_timeout_seconds: float = STT_ATTEMPT_TIMEOUT_SECONDS,
+    total_timeout_seconds: float = STT_TOTAL_TIMEOUT_SECONDS,
+    max_attempts: int = STT_MAX_ATTEMPTS,
+):
+    token = _STT_BUDGET_VAR.set(
+        (float(attempt_timeout_seconds), float(total_timeout_seconds), int(max_attempts))
+    )
+    try:
+        yield
+    finally:
+        _STT_BUDGET_VAR.reset(token)
+
+
+def _effective_stt_budget(
+    attempt_timeout_seconds: float,
+    total_timeout_seconds: float,
+    max_attempts: int,
+) -> tuple[float, float, int]:
+    override = _STT_BUDGET_VAR.get()
+    if override is not None:
+        return (
+            min(float(attempt_timeout_seconds), override[0]),
+            min(float(total_timeout_seconds), override[1]),
+            min(int(max_attempts), override[2]),
+        )
+    return float(attempt_timeout_seconds), float(total_timeout_seconds), int(max_attempts)
+
+
 def _get_client() -> AsyncOpenAI:
     global _client
     if _client is None:
@@ -498,13 +597,35 @@ def _get_client() -> AsyncOpenAI:
                 "OPENAI_API_KEY chưa được cấu hình. "
                 "Thêm OPENAI_API_KEY=sk-... vào file .env."
             )
-        _client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY, timeout=_STT_TIMEOUT_SECONDS)
+        # Mục 973 (Bản 1.2): disable SDK hidden retries; explicit retry loop below
+        # enforces 40s per attempt, 75s total, max 2 calls.
+        _client = AsyncOpenAI(
+            api_key=settings.OPENAI_API_KEY,
+            timeout=STT_ATTEMPT_TIMEOUT_SECONDS,
+            max_retries=0,
+        )
     return _client
+
+
+def _is_retryable_stt_error(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException, APITimeoutError)):
+        return True
+    if isinstance(exc, (APIConnectionError, RateLimitError, InternalServerError, httpx.TransportError)):
+        return True
+    if isinstance(exc, APIStatusError):
+        return exc.status_code in (408, 429) or exc.status_code >= 500
+    return False
 
 
 # ── Public functions ───────────────────────────────────────────────────────────
 
-async def transcribe_audio(audio_file_path: str) -> dict:
+async def transcribe_audio(
+    audio_file_path: str,
+    *,
+    attempt_timeout_seconds: float | None = None,
+    total_timeout_seconds: float | None = None,
+    max_attempts: int | None = None,
+) -> dict:
     """
     Gọi OpenAI Whisper API để transcribe audio file local.
 
@@ -549,7 +670,12 @@ async def transcribe_audio(audio_file_path: str) -> dict:
             cap,
             _file_arg,
             want_words=False,
-            probe_duration_fn=lambda m: _probe_duration_seconds(path=audio_file_path, model=m),
+            probe_duration_fn=lambda m, deadline_mono=None: _probe_duration_seconds(
+                path=audio_file_path, model=m, deadline_mono=deadline_mono
+            ),
+            attempt_timeout_seconds=attempt_timeout_seconds,
+            total_timeout_seconds=total_timeout_seconds,
+            max_attempts=max_attempts,
         )
 
     # ── Extract transcript ─────────────────────────────────────────────────────
@@ -585,7 +711,14 @@ async def transcribe_audio(audio_file_path: str) -> dict:
     return result
 
 
-async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm") -> dict:
+async def transcribe_from_bytes(
+    audio_bytes: bytes,
+    filename: str = "audio.webm",
+    *,
+    attempt_timeout_seconds: float | None = None,
+    total_timeout_seconds: float | None = None,
+    max_attempts: int | None = None,
+) -> dict:
     """
     Transcribe audio directly from in-memory bytes — no temp file, no download.
 
@@ -633,7 +766,12 @@ async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm"
         cap,
         lambda: (filename, io.BytesIO(audio_bytes)),
         want_words=want_words,
-        probe_duration_fn=lambda m: _probe_duration_seconds(audio_bytes=audio_bytes, model=m),
+        probe_duration_fn=lambda m, deadline_mono=None: _probe_duration_seconds(
+            audio_bytes=audio_bytes, model=m, deadline_mono=deadline_mono
+        ),
+        attempt_timeout_seconds=attempt_timeout_seconds,
+        total_timeout_seconds=total_timeout_seconds,
+        max_attempts=max_attempts,
     )
 
     transcript = response.text.strip() if response.text else ""

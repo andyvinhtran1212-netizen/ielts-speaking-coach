@@ -267,7 +267,11 @@ async def run_stt_ab(
             started = time.monotonic()
             try:
                 # Always call transcribe_from_bytes with sample_id as logical filename (Condition 1).
-                out = await whisper.transcribe_from_bytes(audio_bytes, filename=f"{sample.sample_id}.webm")
+                # One call per turn, 120 s: a hidden second call would be paid but not charged to the cap.
+                out = await whisper.transcribe_from_bytes(
+                    audio_bytes, filename=f"{sample.sample_id}.webm",
+                    attempt_timeout_seconds=120.0, total_timeout_seconds=120.0, max_attempts=1,
+                )
                 elapsed_ms = int((time.monotonic() - started) * 1000)
                 returned_model = str(out.get("transcript_model") or "")
                 if returned_model != model:
