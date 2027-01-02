@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { formatOperatorLine, type SiteOperator } from '@/lib/site-info-model.mjs';
 
+import { CopyrightYear } from './copyright-year';
 import { PUBLIC_FOOTER_LINKS, PUBLIC_HREF } from './public-links';
 import styles from './public-shell.module.css';
 
@@ -36,7 +37,7 @@ export function PublicFooter({ operator, operatorSlot }: PublicFooterProps = {})
             </ul>
           </nav>
         </div>
-        <p className={styles.copy}>© 2026 Aver Learning. Bảo lưu mọi quyền.</p>
+        <p className={styles.copy}>© <CopyrightYear /> Aver Learning. Bảo lưu mọi quyền.</p>
         {operator !== undefined
           ? (operatorLine ? <p className={styles.operator}>{operatorLine}</p> : null)
           : operatorSlot ?? null}

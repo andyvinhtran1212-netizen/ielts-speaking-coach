@@ -12,6 +12,11 @@
   color: var(--av2-ink);
 }
 
+/* LearnerShell already sets the width and side space; same left edge as the logo. */
+@media (min-width: 768px) {
+  .main { max-width: none; padding-inline: 0; }
+}
+
 .main p { margin: 0; }
 
 .header { display: grid; gap: var(--av2-space-4); }

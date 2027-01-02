@@ -17,6 +17,11 @@
   gap: var(--av2-space-9);
 }
 
+/* LearnerShell already sets the width and side space; same left edge as the logo. */
+@media (min-width: 768px) {
+  .main { max-width: none; padding-inline: 0; }
+}
+
 @media (min-width: 768px) {
   .main { gap: var(--av2-space-10); }
 }
@@ -43,6 +48,11 @@
   gap: var(--av2-space-3);
   padding-top: var(--av2-space-4);
   border-top: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+/* On a wide page the one main button keeps its own width; on a phone it fills the line. */
+@media (min-width: 768px) {
+  .block > :is(a, button) { justify-self: start; }
 }
 
 .blockTitle.blockTitle {

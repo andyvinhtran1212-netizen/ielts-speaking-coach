@@ -1,3 +1,4 @@
+import { CopyrightYear } from './copyright-year';
 import { COMPACT_FOOTER_LINKS } from './learner-sections';
 import styles from './learner-shell.module.css';
 
@@ -8,7 +9,7 @@ export function CompactFooter() {
       <div className={styles.footerInner}>
         <p className={styles.copy}>
           <span className={styles.brandMarkSmall} aria-hidden="true">A</span>
-          © 2026 Aver Learning
+          © <CopyrightYear /> Aver Learning
         </p>
         <nav aria-label="Chân trang">
           <ul className={styles.footerLinks}>

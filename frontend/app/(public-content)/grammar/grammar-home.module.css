@@ -7,6 +7,11 @@
   padding: var(--av2-space-6) var(--av2-space-8) var(--av2-space-12);
 }
 
+/* The shell already sets the width and side space; same left edge as the logo. */
+@media (min-width: 768px) {
+  .home { max-width: none; padding-inline: 0; }
+}
+
 .crumbs { margin-bottom: var(--av2-space-3); font-size: var(--av2-fs-14); color: var(--av2-muted); }
 .crumbs a { color: var(--av2-link); }
 

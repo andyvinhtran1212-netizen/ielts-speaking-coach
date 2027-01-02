@@ -62,7 +62,7 @@ describe('SITE-OPERATOR-INFO-1: guest shell & operator forwarding (behavioral)',
     expect(within(footerNav).queryByRole('link', { name: 'Trang chủ' })).toBeNull();
 
     const footer = screen.getByRole('contentinfo');
-    expect(footer.textContent).toContain('© 2026 Aver Learning');
+    expect(footer.textContent).toMatch(/© 20\d\d Aver Learning/);
     expect(within(footer).getByTestId('operator-slot').textContent).toBe('Đơn vị mẫu');
   });
 

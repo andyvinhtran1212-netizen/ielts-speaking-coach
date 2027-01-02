@@ -9,6 +9,11 @@
   padding: var(--av2-space-6) var(--av2-space-6) var(--av2-space-12);
 }
 
+/* The shell already sets the width and side space; same left edge as the logo. */
+@media (min-width: 768px) {
+  .page { max-width: none; padding-inline: 0; }
+}
+
 .loading, .empty { color: var(--av2-muted); }
 
 /* breadcrumb */

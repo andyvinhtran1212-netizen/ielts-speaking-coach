@@ -94,7 +94,7 @@ describe('PublicFooter', () => {
     const footer = screen.getByRole('navigation', { name: 'Chân trang' });
     expect(names(footer)).toEqual(['Giới thiệu', 'Khoá học', 'Thư viện', 'Điều khoản', 'Quyền riêng tư', 'Liên hệ']);
     expect(hrefs(footer)).toEqual(['/about', '/', '/library', '/terms', '/privacy', '/contact']);
-    expect(screen.getByRole('contentinfo').textContent).toContain('© 2026 Aver Learning');
+    expect(screen.getByRole('contentinfo').textContent).toMatch(/© 20\d\d Aver Learning/);
   });
 
   it('renders identically when operator is omitted, null, or missing name', () => {
@@ -130,7 +130,7 @@ describe('PublicFooter', () => {
     );
     const ps = full.container.querySelectorAll('footer p');
     expect(ps).toHaveLength(2);
-    expect(ps[0].textContent).toContain('© 2026 Aver Learning');
+    expect(ps[0].textContent).toMatch(/© 20\d\d Aver Learning/);
     expect(ps[1].textContent).toBe(
       'Hộ kinh doanh Aver Example · 123 Đường Mẫu, TP.HCM · Số GCN ĐKKD hộ kinh doanh: 41A8001234 · 0901234567 · hello@example.com',
     );

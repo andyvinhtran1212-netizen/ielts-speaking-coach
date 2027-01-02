@@ -11,6 +11,11 @@
   color: var(--av2-ink);
 }
 
+/* The shell already sets the width and side space; same left edge as the logo. */
+@media (min-width: 768px) {
+  .inner { max-width: none; padding-inline: 0; }
+}
+
 .main { margin-top: var(--av2-space-8); outline: none; }
 .narrow { max-width: 760px; }
 

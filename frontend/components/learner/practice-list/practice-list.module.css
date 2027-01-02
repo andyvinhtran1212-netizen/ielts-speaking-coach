@@ -8,6 +8,12 @@
 }
 .inner { max-width: 1216px; margin: 0 auto; }
 
+/* LearnerShell already sets the width and side space; same left edge as the logo. */
+@media (min-width: 768px) {
+  .page { padding-inline: 0; }
+  .inner { max-width: none; }
+}
+
 .topBar {
   display: flex;
   flex-wrap: wrap;
