@@ -62,6 +62,10 @@ from services.class_assignment_service import (
     TaskMismatchError,
     validate_class_item_for_test,
 )
+from services.homework_done_read import (
+    HomeworkDoneReadResponse,
+    read_homework_done,
+)
 from routers.auth import get_supabase_user
 from services.listening_test_grader import answer_matches
 from services.reading_diagnostic_engine import build_reading_diagnostic
@@ -2911,6 +2915,53 @@ async def get_in_progress_reading_attempt(
     user = await _require_auth(authorization)
     return await asyncio.to_thread(
         _get_in_progress_reading_attempt_sync, test_id, user["id"], class_item, sitting_id
+    )
+
+
+def _get_reading_homework_done_sync(
+    test_id: str,
+    user_id: str,
+    class_item_id: str,
+) -> HomeworkDoneReadResponse:
+    """Resolve ``reading_tests.id`` (even if later unpublished) and read homework done state."""
+    rows = (
+        supabase_admin.table("reading_tests")
+        .select("id")
+        .eq("test_id", test_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if not rows or not rows[0].get("id"):
+        return HomeworkDoneReadResponse(attempt=None)
+    return read_homework_done(
+        supabase_admin,
+        skill="reading",
+        user_id=user_id,
+        test_id=str(rows[0]["id"]),
+        class_item_id=class_item_id,
+    )
+
+
+@router.get(
+    "/test/{test_id}/attempts/homework-done",
+    response_model=HomeworkDoneReadResponse,
+)
+async def get_reading_homework_done(
+    test_id: str,
+    response: Response,
+    class_item: UUID = Query(...),
+    authorization: str | None = Header(default=None),
+):
+    """HOMEWORK-ROOM-DONE-1: caller's latest submitted attempt for this homework item (no score)."""
+    response.headers["Cache-Control"] = "private, no-store"
+    user = await _require_auth(authorization)
+    return await asyncio.to_thread(
+        _get_reading_homework_done_sync,
+        test_id,
+        user["id"],
+        str(class_item),
     )
 
 

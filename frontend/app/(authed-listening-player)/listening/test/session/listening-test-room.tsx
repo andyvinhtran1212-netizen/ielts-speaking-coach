@@ -21,6 +21,12 @@ import type { AudioPlayerProps, AudioPlayerState } from '@/components/ui/audio-p
 import { formatSpeed } from '@/components/ui/media-time';
 import { LISTENING_SPEEDS } from '@/lib/listening-speed-preference.mjs';
 import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
+import {
+  HOMEWORK_DONE_ERROR_COPY,
+  HOMEWORK_DONE_LOADING_COPY,
+  homeworkDoneMessage,
+  type HomeworkDoneViewState,
+} from '@/lib/use-homework-done';
 import styles from './listening-test-room.module.css';
 
 type SaveState = 'pending' | 'retrying' | 'failed';
@@ -111,6 +117,7 @@ export type ListeningTestRoomProps = {
   ownerKey: string;
   backHref: string;
   resultsHref?: string | null;
+  homeworkDone?: HomeworkDoneViewState;
   closedElsewhere?: { message: string; resultsHref: string | null } | null;
   tabGuardEnabled?: boolean;
   sectionNums: number[];
@@ -233,6 +240,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
     nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize, closedElsewhere = null, tabGuardEnabled = true,
+    homeworkDone,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
   const asksBeforeStart = !startBlocked && (resumeAvailable || Boolean(startQuestion));
@@ -294,21 +302,56 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   if (phase === 'sealed') return <main className={SCREEN}><section className="ft-prestart"><p>Listening answers collected. Waiting for the next section…</p></section></main>;
 
   if (phase === 'prestart') {
+    const hwStatus = !resumeAvailable ? homeworkDone?.status : undefined;
+    const hwDone = hwStatus === 'done' && homeworkDone?.attempt && homeworkDone.resultsHref ? homeworkDone : null;
+    const hwLoading = hwStatus === 'loading';
+    const hwError = hwStatus === 'error' ? homeworkDone : null;
+    const hwNotice = hwDone ? (
+      <Notice kind="info" lang="en">{homeworkDoneMessage(hwDone.attempt!)}</Notice>
+    ) : hwLoading ? (
+      <p className="ft-resume-note" role="status">{HOMEWORK_DONE_LOADING_COPY}</p>
+    ) : hwError ? (
+      <Notice kind="warning" lang="en" action={<Button variant="secondary" onClick={hwError.retry}>Retry</Button>}>
+        {HOMEWORK_DONE_ERROR_COPY}
+      </Notice>
+    ) : null;
+    const startAction = (label: string, variant: 'primary' | 'secondary', onClick: () => void) => (
+      <Button variant={variant} onClick={onClick}>{label}</Button>
+    );
     // FR-005: English pre-start screen; "Start a new attempt" asks in the page.
     return <main className={SCREEN} data-exam-room-prestart>
       {admissionRequired ? <section className="ft-prestart av2-always-light"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>
         {soundCheck}
-        <div className="listening-next-actions"><Button onClick={onStartFresh}>Start test</Button><Button variant="secondary" href={backHref}>← Back</Button></div>
+        {hwNotice}
+        <div className="listening-next-actions">
+          {hwDone ? (
+            <>
+              <Button href={hwDone.resultsHref!}>View results</Button>
+              {startAction('Start a new attempt', 'secondary', onStartFresh)}
+            </>
+          ) : !hwLoading ? (
+            startAction('Start test', 'primary', onStartFresh)
+          ) : null}
+          <Button variant="secondary" href={backHref}>← Back</Button>
+        </div>
       </section> : <section className="ft-prestart av2-always-light">
         <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>
         <h1>{title}</h1><p>{sectionNums.length} parts · {total} questions</p>
         <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? RULES_PRACTICE : RULES_FULL}</li></ul></div>
         {soundCheck}
         {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {savedAnswerCount} saved answers. Resume to keep your answers and audio position.</p> : null}
+        {hwNotice}
         {startNotice ? <p ref={startNoticeRef} tabIndex={-1} className={`ft-audio-error ${styles.startNotice}`} role="alert">{startNotice}</p> : null}
         <div className="listening-next-actions"><Button variant="secondary" href={backHref}>← Back</Button>
           {resumeAvailable ? <Button onClick={onResume}>Resume test</Button> : null}
-          {allowNewAttempt ? <Button variant={resumeAvailable ? 'secondary' : 'primary'} onClick={() => { if (asksBeforeStart) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</Button> : null}
+          {hwDone ? (
+            <>
+              <Button href={hwDone.resultsHref!}>View results</Button>
+              {allowNewAttempt ? startAction('Start a new attempt', 'secondary', () => { if (asksBeforeStart) setConfirmNewOpen(true); else onStartFresh(); }) : null}
+            </>
+          ) : allowNewAttempt && !hwLoading ? (
+            <Button variant={resumeAvailable ? 'secondary' : 'primary'} onClick={() => { if (asksBeforeStart) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</Button>
+          ) : null}
         </div>
       </section>}
       <ConfirmDialog

@@ -69,6 +69,13 @@ import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-no
 import type { ExamRoomQuestion, ExamRoomSaveStatus, ExamRoomSection, ExamRoomSession, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
+import {
+  HOMEWORK_DONE_ERROR_COPY,
+  HOMEWORK_DONE_LOADING_COPY,
+  homeworkDoneMessage,
+  useHomeworkDone,
+  type HomeworkDoneViewState,
+} from '@/lib/use-homework-done';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import type * as ReadingRoomModule from './reading-exam-room';
@@ -1072,6 +1079,35 @@ export function ReadingExamSession() {
     paperId: test?.test_id || params?.testId,
   });
   const mockSectionPermitted = liveMockAuth === 'authorized';
+  const homeworkDoneRaw = useHomeworkDone({
+    skill: 'reading',
+    testId: test?.test_id || params?.testId,
+    classItem: params?.classItem,
+    enabled: Boolean(
+      phase === 'prestart'
+      && params?.classItem
+      && !resumeAvailable
+      && !params?.sittingId
+      && !params?.mockEmbed
+      && !params?.adminPreview
+      && !params?.share,
+    ),
+  });
+  const homeworkDone: HomeworkDoneViewState | undefined = useMemo(() => {
+    if (homeworkDoneRaw.status === 'idle') return undefined;
+    return {
+      status: homeworkDoneRaw.status,
+      attempt: homeworkDoneRaw.attempt,
+      resultsHref: homeworkDoneRaw.attempt
+        ? readingReviewHref(homeworkDoneRaw.attempt.attempt_id, {
+          from: params?.from || 'my-class',
+          sittingId: params?.sittingId,
+          classItem: params?.classItem,
+        })
+        : null,
+      retry: homeworkDoneRaw.retry,
+    };
+  }, [homeworkDoneRaw.attempt, homeworkDoneRaw.retry, homeworkDoneRaw.status, params?.classItem, params?.from, params?.sittingId]);
   const mockSectionChecking = shouldCheckLiveMock && (liveMockAuth === 'idle' || liveMockAuth === 'checking');
   const allowNarrowSectionEntry = phoneGate.decision === 'allowed' || mockSectionPermitted;
   const guarded = roomOn && !params?.adminPreview && !params?.mockEmbed;
@@ -2802,6 +2838,7 @@ export function ReadingExamSession() {
           backHref={backHref}
           resumeAvailable={false}
           overdue={false}
+          homeworkDone={homeworkDone}
           onResume={resume}
           onStart={() => void startFreshIfAllowed()}
         />
@@ -2819,6 +2856,7 @@ export function ReadingExamSession() {
           startQuestion={plan?.kind === 'ask' ? plan : null}
           startWarning={startWarning}
           askAgain={askAgain}
+          homeworkDone={homeworkDone}
           onResume={resume}
           onStart={async () => {
             const outcome = await startFreshIfAllowed({ keepScreen: resumeAvailable && attempt?.submit_deadline_passed !== true, previousId: attempt?.attempt_id });
@@ -3014,8 +3052,24 @@ export function ReadingExamSession() {
         >
           <main className="exam-state-shell reading-next-state"><div className="exam-card">
             <h1 className="exam-card__title">Reading test</h1><p>The timer starts when you begin the test.</p>
-            <button className="exam-btn exam-btn--primary" type="button" onClick={() => void startFreshIfAllowed()}>Start test</button>
-            <a className="exam-btn" href={backHref}>← Back</a>
+            {homeworkDone?.status === 'done' && homeworkDone.attempt && homeworkDone.resultsHref ? (
+              <p className="exam-card__note" role="status">{homeworkDoneMessage(homeworkDone.attempt)}</p>
+            ) : homeworkDone?.status === 'loading' ? (
+              <p className="exam-card__note" role="status">{HOMEWORK_DONE_LOADING_COPY}</p>
+            ) : homeworkDone?.status === 'error' ? (
+              <p className="exam-card__note" role="status">{HOMEWORK_DONE_ERROR_COPY}{' '}<button className="exam-btn" type="button" onClick={homeworkDone.retry}>Retry</button></p>
+            ) : null}
+            <div className="reading-next-prestart-actions">
+              {homeworkDone?.status === 'done' && homeworkDone.resultsHref ? (
+                <>
+                  <a className="exam-btn exam-btn--primary" href={homeworkDone.resultsHref}>View results</a>
+                  <button className="exam-btn" type="button" onClick={() => void startFreshIfAllowed()}>Start a new attempt</button>
+                </>
+              ) : homeworkDone?.status !== 'loading' ? (
+                <button className="exam-btn exam-btn--primary" type="button" onClick={() => void startFreshIfAllowed()}>Start test</button>
+              ) : null}
+              <a className="exam-btn" href={backHref}>← Back</a>
+            </div>
           </div></main>
         </ExamEntryGate>
       ) : null}
@@ -3038,12 +3092,26 @@ export function ReadingExamSession() {
               {resumeAvailable && attempt?.submit_deadline_passed === true ? (
                 <p className="exam-card__note" role="status">Your previous attempt ran out of time while you were away. It could not be submitted and has no score.</p>
               ) : null}
+              {!resumeAvailable && homeworkDone?.status === 'done' && homeworkDone.attempt && homeworkDone.resultsHref ? (
+                <p className="exam-card__note" role="status">{homeworkDoneMessage(homeworkDone.attempt)}</p>
+              ) : !resumeAvailable && homeworkDone?.status === 'loading' ? (
+                <p className="exam-card__note" role="status">{HOMEWORK_DONE_LOADING_COPY}</p>
+              ) : !resumeAvailable && homeworkDone?.status === 'error' ? (
+                <p className="exam-card__note" role="status">{HOMEWORK_DONE_ERROR_COPY}{' '}<button className="exam-btn" type="button" onClick={homeworkDone.retry}>Retry</button></p>
+              ) : null}
               <div className="reading-next-prestart-actions">
                 <a className="exam-btn" href={backHref}>← Back</a>
                 {resumeAvailable && attempt?.submit_deadline_passed !== true ? (
                   <button className="exam-btn exam-btn--primary" type="button" onClick={resume}>Resume test</button>
                 ) : null}
-                {!(isFullReadingEntry && !allowNarrowSectionEntry) ? (
+                {!resumeAvailable && homeworkDone?.status === 'done' && homeworkDone.resultsHref ? (
+                  <>
+                    <a className="exam-btn exam-btn--primary" href={homeworkDone.resultsHref}>View results</a>
+                    {!(isFullReadingEntry && !allowNarrowSectionEntry) ? (
+                      <button className="exam-btn" type="button" onClick={() => askThenStart()}>Start a new attempt</button>
+                    ) : null}
+                  </>
+                ) : !(isFullReadingEntry && !allowNarrowSectionEntry) && (resumeAvailable || homeworkDone?.status !== 'loading') ? (
                   <button
                     className={resumeAvailable && attempt?.submit_deadline_passed === true ? 'exam-btn exam-btn--primary' : 'exam-btn'}
                     type="button"
