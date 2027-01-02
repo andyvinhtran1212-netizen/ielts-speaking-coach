@@ -20,6 +20,7 @@ import {
   formatCount,
   formatWhen,
   learnerHref,
+  releaseBadgeFor,
   retryDismissGroups,
 } from '@/lib/admin-incidents-model.mjs';
 
@@ -33,7 +34,7 @@ function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : 'lỗi không xác định';
 }
 
-export function AdminIncidentDetail({ source, fingerprint }: { source: string; fingerprint: string }) {
+export function AdminIncidentDetail({ source, fingerprint, webRelease = null }: { source: string; fingerprint: string; webRelease?: string | null }) {
   const [group, setGroup] = useState<IncidentGroupDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -43,12 +44,12 @@ export function AdminIncidentDetail({ source, fingerprint }: { source: string; f
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      setGroup(await fetchIncidentGroup(source, fingerprint));
+      setGroup(await fetchIncidentGroup(source, fingerprint, webRelease));
     } catch (caught) {
       console.warn('[admin-incidents] detail load failed', caught);
       setLoadError((caught as { status?: number })?.status === 404 ? 'Không tìm thấy nhóm sự cố này.' : messageOf(caught));
     }
-  }, [source, fingerprint]);
+  }, [source, fingerprint, webRelease]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -97,6 +98,13 @@ export function AdminIncidentDetail({ source, fingerprint }: { source: string; f
           {SOURCE_LABEL[group.source]}{group.area ? ` · ${group.area}` : ''} ·{' '}
           <span className={`inc-chip is-${group.status}`}>{STATUS_LABEL[group.status]}</span>
           {group.overdue ? <span className="inc-chip is-overdue">Quá hạn</span> : null}
+          {(() => {
+            const badge = releaseBadgeFor(group.on_current_release);
+            if (!badge) return null;
+            return badge.tone === 'current'
+              ? <> · <span className="inc-chip is-current">{badge.text}</span></>
+              : <> · <span className="inc-release-old">{badge.text}</span></>;
+          })()}
         </p>
       </header>
 

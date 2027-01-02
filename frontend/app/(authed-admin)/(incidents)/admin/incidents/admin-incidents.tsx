@@ -21,15 +21,20 @@ import {
   STATUSES,
   STATUS_FILTER_LABEL,
   STATUS_LABEL,
+  WINDOWS,
+  WINDOW_EMPTY_LABEL,
+  WINDOW_LABEL,
   bulkRefs,
   bulkResultText,
   confirmText,
   formatCount,
+  formatMaybeAtLeast,
   formatWhen,
   groupHref,
   groupsApiQuery,
   inboxQueryString,
   parseInboxQuery,
+  releaseBadgeFor,
   retryDismissGroups,
   undoActionFor,
 } from '@/lib/admin-incidents-model.mjs';
@@ -50,7 +55,7 @@ function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : 'lỗi không xác định';
 }
 
-export function AdminIncidents() {
+export function AdminIncidents({ webRelease = null }: { webRelease?: string | null } = {}) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -75,7 +80,7 @@ export function AdminIncidents() {
     const id = ++sequence.current;
     setLoadError(null);
     try {
-      const out = await fetchIncidentGroups(groupsApiQuery(s));
+      const out = await fetchIncidentGroups(groupsApiQuery(s, webRelease));
       if (id === sequence.current) setData(out);
     } catch (caught) {
       if (id !== sequence.current) return;
@@ -83,7 +88,7 @@ export function AdminIncidents() {
       setData(null);
       setLoadError(messageOf(caught));
     }
-  }, []);
+  }, [webRelease]);
 
   useEffect(() => { setSelected(new Set()); setData(null); void load(state); }, [load, state]);
 
@@ -167,6 +172,11 @@ export function AdminIncidents() {
             {SORTS.map((s) => <option key={s} value={s}>{SORT_LABEL[s as keyof typeof SORT_LABEL]}</option>)}
           </select>
         </label>
+        <label>Thời gian{' '}
+          <select value={state.window} onChange={(e) => go({ window: e.target.value })}>
+            {WINDOWS.map((w) => <option key={w} value={w}>{WINDOW_LABEL[w as keyof typeof WINDOW_LABEL]}</option>)}
+          </select>
+        </label>
       </div>
 
       {data?.sources_failed?.length ? (
@@ -218,7 +228,16 @@ export function AdminIncidents() {
         </div>
       ) : null}
 
-      {data && !items.length ? <p className="inc-empty">Không có nhóm nào ở bộ lọc này.</p> : null}
+      {data && !items.length ? (
+        state.window !== 'all' ? (
+          <p className="inc-empty">
+            {`Không có sự cố trong ${WINDOW_EMPTY_LABEL[state.window as keyof typeof WINDOW_EMPTY_LABEL]}.`}{' '}
+            <button type="button" onClick={() => go({ window: 'all' })}>Xem tất cả</button>
+          </p>
+        ) : (
+          <p className="inc-empty">Không có nhóm nào ở bộ lọc này.</p>
+        )
+      ) : null}
 
       {items.length ? (
         <table className="inc-table">
@@ -237,27 +256,46 @@ export function AdminIncidents() {
             </tr>
           </thead>
           <tbody>
-            {items.map((g) => (
-              <tr key={keyOf(g)} className={g.overdue ? 'is-overdue' : undefined}>
-                <td>
-                  <input type="checkbox" aria-label={`Chọn nhóm ${g.title}`} checked={selected.has(keyOf(g))}
-                    onChange={() => toggle(g)} />
-                </td>
-                <td>
-                  <a href={groupHref(g)} className="inc-title">{g.title}</a>
-                  {g.area ? <div className="inc-area">{g.area}</div> : null}
-                </td>
-                <td>{SOURCE_LABEL[g.source]}</td>
-                <td>{formatCount(g.learners)}</td>
-                <td>{formatCount(g.count)}</td>
-                <td>{formatWhen(g.last_at)}</td>
-                <td>
-                  <span className={`inc-chip is-${g.status}`}>{STATUS_LABEL[g.status]}</span>
-                  {g.overdue ? <span className="inc-chip is-overdue">Quá hạn</span> : null}
-                  {g.claimed_by_name ? <div className="inc-area">{g.claimed_by_name}</div> : null}
-                </td>
-              </tr>
-            ))}
+            {items.map((g) => {
+              const badge = releaseBadgeFor(g.on_current_release);
+              const filtered = state.window !== 'all';
+              const shownLearners = filtered ? (g.window_learners ?? g.learners) : g.learners;
+              const shownCount = filtered ? (g.window_count ?? g.count) : g.count;
+              const atLeast = Boolean(g.is_at_least);
+              return (
+                <tr key={keyOf(g)} className={g.overdue ? 'is-overdue' : undefined}>
+                  <td>
+                    <input type="checkbox" aria-label={`Chọn nhóm ${g.title}`} checked={selected.has(keyOf(g))}
+                      onChange={() => toggle(g)} />
+                  </td>
+                  <td>
+                    <a href={groupHref(g)} className="inc-title">{g.title}</a>
+                    {g.area ? <div className="inc-area">{g.area}</div> : null}
+                    {badge ? (
+                      badge.tone === 'current'
+                        ? <div className="inc-release-row"><span className="inc-chip is-current">{badge.text}</span></div>
+                        : <div className="inc-release-old">{badge.text}</div>
+                    ) : null}
+                  </td>
+                  <td>{SOURCE_LABEL[g.source]}</td>
+                  <td>{formatMaybeAtLeast(shownLearners, atLeast)}</td>
+                  <td>
+                    <div>{formatMaybeAtLeast(shownCount, atLeast)}</div>
+                    <div className="inc-sub">
+                      {filtered
+                        ? `tổng ${formatMaybeAtLeast(g.count, Boolean(g.is_at_least_total))}`
+                        : `7 ngày qua: ${formatMaybeAtLeast(g.count_7d ?? 0, Boolean(g.is_at_least_7d))}`}
+                    </div>
+                  </td>
+                  <td>{formatWhen(g.last_at)}</td>
+                  <td>
+                    <span className={`inc-chip is-${g.status}`}>{STATUS_LABEL[g.status]}</span>
+                    {g.overdue ? <span className="inc-chip is-overdue">Quá hạn</span> : null}
+                    {g.claimed_by_name ? <div className="inc-area">{g.claimed_by_name}</div> : null}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       ) : null}

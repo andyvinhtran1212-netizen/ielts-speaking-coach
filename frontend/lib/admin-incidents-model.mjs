@@ -15,6 +15,14 @@ export const SORTS = Object.freeze(['learners', 'last', 'count']);
 export const SORT_LABEL = Object.freeze({
   learners: 'Học viên bị ảnh hưởng nhiều nhất', last: 'Lần cuối mới nhất', count: 'Số lần nhiều nhất',
 });
+export const WINDOWS = Object.freeze(['24h', '7d', '14d', 'all']);
+export const WINDOW_LABEL = Object.freeze({
+  '24h': '24 giờ', '7d': '7 ngày', '14d': '14 ngày', all: 'Tất cả',
+});
+export const WINDOW_EMPTY_LABEL = Object.freeze({
+  '24h': '24 giờ qua', '7d': '7 ngày qua', '14d': '14 ngày qua',
+});
+const RELEASE_SHA_RE = /^[0-9a-f]{7,64}$/i;
 export const ACTION_LABEL = Object.freeze({
   claim: 'Nhận xử lý', resolve: 'Đánh dấu đã xử lý', ignore: 'Bỏ qua', reopen: 'Mở lại',
 });
@@ -26,8 +34,8 @@ export const REVIEW_QUEUE_HREF = '/admin/feedback';
 const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
 
 /**
- * `{ source, origin, level, status, sort, page }` from the query string; unknown values fall back.
- * @returns {{ source: string | null, origin: string | null, level: string | null, status: string, sort: string, page: number }}
+ * `{ source, origin, level, status, sort, window, page }` from the query string; unknown values fall back.
+ * @returns {{ source: string | null, origin: string | null, level: string | null, status: string, sort: string, window: string, page: number }}
  */
 export function parseInboxQuery(search = '') {
   const q = new URLSearchParams(String(search || '').replace(/^\?/, ''));
@@ -38,33 +46,61 @@ export function parseInboxQuery(search = '') {
     level: pick(q.get('level'), LEVELS, null),
     status: pick(q.get('status'), STATUSES, 'open'),
     sort: pick(q.get('sort'), SORTS, 'learners'),
+    window: pick(q.get('window'), WINDOWS, 'all'),
     page: Number.isFinite(page) && page >= 1 ? page : 1,
   };
 }
 
 /**
  * The query string for a state; defaults are left out so the plain URL stays plain.
- * @param {{ source?: string | null, origin?: string | null, level?: string | null, status?: string, sort?: string, page?: number }} [state]
+ * @param {{ source?: string | null, origin?: string | null, level?: string | null, status?: string, sort?: string, window?: string, page?: number }} [state]
  */
-export function inboxQueryString({ source = null, origin = null, level = null, status = 'open', sort = 'learners', page = 1 } = {}) {
+export function inboxQueryString({ source = null, origin = null, level = null, status = 'open', sort = 'learners', window = 'all', page = 1 } = {}) {
   const q = new URLSearchParams();
   if (source) q.set('source', source);
   if (origin) q.set('origin', origin);
   if (level) q.set('level', level);
   if (status !== 'open') q.set('status', status);
   if (sort !== 'learners') q.set('sort', sort);
+  if (window !== 'all') q.set('window', window);
   if (page > 1) q.set('page', String(page));
   const text = q.toString();
   return text ? `?${text}` : '';
 }
 
-/** The API query of a state (`/admin/incidents/groups?…`). */
-export function groupsApiQuery(state) {
+/** Normalize a release SHA; invalid/missing returns null. */
+export function normalizeReleaseSha(value) {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.trim().toLowerCase();
+  return RELEASE_SHA_RE.test(cleaned) ? cleaned : null;
+}
+
+/**
+ * The API query of a state (`/admin/incidents/groups?…`).
+ * @param {{ source?: string | null, origin?: string | null, level?: string | null, status: string, sort: string, window?: string, page: number }} state
+ * @param {string | null} [webRelease]
+ */
+export function groupsApiQuery(state, webRelease = null) {
   const q = new URLSearchParams({ status: state.status, sort: state.sort, page: String(state.page) });
   if (state.source) q.set('source', state.source);
   if (state.origin) q.set('origin', state.origin);
   if (state.level) q.set('level', state.level);
+  if (state.window && state.window !== 'all') q.set('window', state.window);
+  const webSha = normalizeReleaseSha(webRelease);
+  if (webSha) q.set('web_release', webSha);
   return q;
+}
+
+export function formatMaybeAtLeast(value, isAtLeast = false) {
+  if (!Number.isInteger(value)) return '—';
+  return isAtLeast ? `ít nhất ${formatCount(value)}` : formatCount(value);
+}
+
+export function releaseBadgeFor(onCurrentRelease) {
+  if (typeof onCurrentRelease !== 'number' || !Number.isInteger(onCurrentRelease)) return null;
+  if (onCurrentRelease > 0) return { tone: 'current', text: 'Có trên bản hiện tại' };
+  if (onCurrentRelease === 0) return { tone: 'old', text: 'Chưa thấy trên bản hiện tại' };
+  return null;
 }
 
 export function groupHref(group) {

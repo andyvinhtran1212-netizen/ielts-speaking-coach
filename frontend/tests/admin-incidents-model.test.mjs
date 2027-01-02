@@ -13,20 +13,20 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const FP = 'a'.repeat(40);
 
 describe('incident inbox URL state', () => {
-  it('defaults to open groups, learners first, page 1, all sources', () => {
-    assert.deepEqual(parseInboxQuery(''), { source: null, origin: null, level: null, status: 'open', sort: 'learners', page: 1 });
+  it('defaults to open groups, learners first, page 1, all sources, all time', () => {
+    assert.deepEqual(parseInboxQuery(''), { source: null, origin: null, level: null, status: 'open', sort: 'learners', window: 'all', page: 1 });
     assert.equal(inboxQueryString(parseInboxQuery('')), '');
   });
 
   it('keeps known values and drops unknown ones', () => {
     assert.deepEqual(parseInboxQuery('?source=grading&status=resolved&sort=count&page=3'),
-      { source: 'grading', origin: null, level: null, status: 'resolved', sort: 'count', page: 3 });
-    assert.deepEqual(parseInboxQuery('?source=errors&origin=backend&level=error&status=open&sort=learners&page=1'),
-      { source: 'errors', origin: 'backend', level: 'error', status: 'open', sort: 'learners', page: 1 });
-    assert.deepEqual(parseInboxQuery('source=x&origin=server&level=critical&status=y&sort=z&page=-2'),
-      { source: null, origin: null, level: null, status: 'open', sort: 'learners', page: 1 });
-    assert.equal(inboxQueryString({ source: 'errors', origin: 'backend', level: 'error', status: 'all', sort: 'last', page: 2 }),
-      '?source=errors&origin=backend&level=error&status=all&sort=last&page=2');
+      { source: 'grading', origin: null, level: null, status: 'resolved', sort: 'count', window: 'all', page: 3 });
+    assert.deepEqual(parseInboxQuery('?source=errors&origin=backend&level=error&status=open&sort=learners&window=7d&page=1'),
+      { source: 'errors', origin: 'backend', level: 'error', status: 'open', sort: 'learners', window: '7d', page: 1 });
+    assert.deepEqual(parseInboxQuery('source=x&origin=server&level=critical&status=y&sort=z&window=99d&page=-2'),
+      { source: null, origin: null, level: null, status: 'open', sort: 'learners', window: 'all', page: 1 });
+    assert.equal(inboxQueryString({ source: 'errors', origin: 'backend', level: 'error', status: 'all', sort: 'last', window: '7d', page: 2 }),
+      '?source=errors&origin=backend&level=error&status=all&sort=last&window=7d&page=2');
   });
 
   it('builds the API query and the group link', () => {
