@@ -752,6 +752,354 @@ def withhold_sealed_mock(data: dict[str, list[dict]], skipped: list[dict]) -> li
     return left_out
 
 
+_EXPORT_ESSAY_BASE_FIELDS = frozenset({
+    "id",
+    "student_id",
+    "task_type",
+    "prompt_text",
+    "prompt_image_url",
+    "essay_text",
+    "word_count",
+    "status",
+    "created_at",
+    "updated_at",
+    "sitting_id",
+    "review_mode",
+    "is_self_practice",
+})
+_EXPORT_ESSAY_DELIVERED_FIELDS = _EXPORT_ESSAY_BASE_FIELDS | frozenset({
+    "delivered_at",
+    "instructor_note",
+    "grading_tier",
+    "hide_subbands",
+})
+_EXPORT_FEEDBACK_FIELDS = frozenset({
+    "feedback_json",
+    "overall_band_score",
+    "band_main_criterion",
+    "band_coherence_cohesion",
+    "band_lexical_resource",
+    "band_grammatical_range",
+    "created_at",
+    "essay_id",
+})
+_EXPORT_WRITING_EXCLUDED_TABLES = frozenset({
+    "writing_jobs",
+    "writing_grade_ratings",
+    "instructor_reviews",
+})
+_EXPORT_STUDENT_DROPPED_FIELDS = frozenset({
+    "persona_notes",
+    "is_flagged",
+    "flag_count",
+    "flag_reasons",
+    "flagged_at",
+    "is_under_review",
+    "last_flagged_at",
+    "current_band_estimate",
+    "archived_by",
+    "archive_reason",
+    "created_by",
+})
+_EXPORT_MOCK_REVIEW_FIELDS = frozenset({
+    "id",
+    "sitting_id",
+    "final_bands",
+    "examiner_comment_vi",
+    "per_skill_notes",
+    "retest_flags",
+    "released_at",
+    "created_at",
+})
+
+
+def _norm_version(value: Any) -> Optional[str]:
+    if value is None or isinstance(value, bool):
+        return None
+    text_val = str(value).strip()
+    return text_val or None
+
+
+def _strip_writing_timing(value: Any) -> Any:
+    if isinstance(value, dict):
+        if "writing_timing" not in value:
+            return value
+        cleaned = dict(value)
+        cleaned.pop("writing_timing", None)
+        return cleaned
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except Exception:
+            return value
+        if isinstance(parsed, dict) and "writing_timing" in parsed:
+            parsed.pop("writing_timing", None)
+            return json.dumps(parsed, ensure_ascii=False)
+    return value
+
+
+_EXPORT_USER_FIELDS = frozenset({
+    "id",
+    "email",
+    "role",
+    "display_name",
+    "avatar_url",
+    "is_active",
+    "target_band",
+    "exam_date",
+    "self_level",
+    "preferred_topics",
+    "weekly_goal",
+    "timezone",
+    "notification_email",
+    "onboarding_completed",
+    "joined_at",
+    "created_at",
+    "first_activated_at",
+})
+
+_EXPORT_MOCK_SITTING_FIELDS = frozenset({
+    "id",
+    "mock_exam_id",
+    "user_id",
+    "status",
+    "lrw_started_at",
+    "listening_started_at",
+    "listening_submitted_at",
+    "reading_started_at",
+    "reading_submitted_at",
+    "writing_started_at",
+    "writing_submitted_at",
+    "speaking_completed_at",
+    "listening_attempt_id",
+    "reading_attempt_id",
+    "essay_task1_id",
+    "essay_task2_id",
+    "speaking_session_ids",
+    "assigned_skills",
+    "retake_open_from",
+    "retake_open_until",
+    "writing_not_applicable_at",
+    "writing_submission",
+    "created_at",
+    "updated_at",
+})
+
+_EXPORT_WRITING_SUBMISSION_TASKS = ("task1", "task2")
+_EXPORT_WRITING_SUBMISSION_FIELDS = frozenset({"text", "word_count", "submitted_at"})
+
+_EXPORT_WRITING_SELF_PRACTICE_FIELDS = frozenset({
+    "id",
+    "student_id",
+    "user_id",
+    "prompt_id",
+    "status",
+    "draft_text",
+    "word_count",
+    "elapsed_seconds",
+    "started_at",
+    "submitted_at",
+    "essay_id",
+    "created_at",
+    "updated_at",
+})
+
+
+def _filter_writing_submission(value: Any) -> tuple[Optional[dict], bool]:
+    if value is None:
+        return None, False
+    if not isinstance(value, dict):
+        return None, True
+    out: dict[str, Any] = {}
+    changed = any(k not in _EXPORT_WRITING_SUBMISSION_TASKS for k in value.keys())
+    for task in _EXPORT_WRITING_SUBMISSION_TASKS:
+        if task not in value:
+            continue
+        part = value.get(task)
+        if part is None:
+            out[task] = None
+        elif isinstance(part, dict):
+            filtered = {k: v for k, v in part.items() if k in _EXPORT_WRITING_SUBMISSION_FIELDS}
+            if len(filtered) < len(part):
+                changed = True
+            out[task] = filtered
+        else:
+            changed = True
+    return out, changed
+
+
+def filter_allowed_columns_for_export(data: dict[str, list[dict]]) -> list[dict]:
+    """gói tải dữ liệu: danh sách cột theo spec 0100 (pure, in-place)."""
+    left_out: list[dict] = []
+    removed_profile = False
+    removed_mock = False
+    removed_writing = False
+
+    for key in list(data.keys()):
+        table = _table_name(key)
+        if table == "users":
+            out_rows: list[dict] = []
+            for row in data[key]:
+                projected = {k: v for k, v in row.items() if k in _EXPORT_USER_FIELDS}
+                if len(projected) < len(row):
+                    removed_profile = True
+                out_rows.append(projected)
+            data[key] = out_rows
+        elif table == "mock_exam_sittings":
+            out_rows = []
+            for row in data[key]:
+                projected = {k: v for k, v in row.items() if k in _EXPORT_MOCK_SITTING_FIELDS}
+                if len(projected) < len(row):
+                    removed_mock = True
+                if "writing_submission" in projected:
+                    filtered_sub, sub_changed = _filter_writing_submission(projected["writing_submission"])
+                    if sub_changed:
+                        removed_mock = True
+                    projected["writing_submission"] = filtered_sub
+                out_rows.append(projected)
+            data[key] = out_rows
+        elif table == "writing_self_practice_sessions":
+            out_rows = []
+            for row in data[key]:
+                projected = {k: v for k, v in row.items() if k in _EXPORT_WRITING_SELF_PRACTICE_FIELDS}
+                if len(projected) < len(row):
+                    removed_writing = True
+                out_rows.append(projected)
+            data[key] = out_rows
+
+    if removed_profile:
+        left_out.append({"part": "profile", "reason": "internal_notes"})
+    if removed_mock:
+        left_out.append({"part": "mock_exam", "reason": "internal_notes"})
+    if removed_writing:
+        left_out.append({"part": "writing", "reason": "internal_notes"})
+    return left_out
+
+
+def filter_writing_for_export(data: dict[str, list[dict]]) -> list[dict]:
+    """gói tải dữ liệu: phần Writing theo trang kết quả (pure, in-place)."""
+    from services.writing_band_consistency import sanitize_feedback_for_student
+
+    left_out: list[dict] = []
+    removed_internal = False
+
+    for key in list(data.keys()):
+        if _table_name(key) in _EXPORT_WRITING_EXCLUDED_TABLES:
+            if data.pop(key, None):
+                removed_internal = True
+
+    essay_state: dict[str, tuple[bool, Optional[str], bool]] = {}
+    for key in list(data.keys()):
+        if _table_name(key) != "writing_essays":
+            continue
+        sanitized_essays: list[dict] = []
+        for row in data[key]:
+            eid = _norm_id(row.get("id"))
+            is_delivered = row.get("status") == "delivered" and row.get("deleted_at") is None
+            allowed = _EXPORT_ESSAY_DELIVERED_FIELDS if is_delivered else _EXPORT_ESSAY_BASE_FIELDS
+            projected = {k: v for k, v in row.items() if k in allowed}
+            if len(projected) < len(row):
+                removed_internal = True
+            sanitized_essays.append(projected)
+            if eid is not None:
+                essay_state[eid] = (
+                    is_delivered,
+                    _norm_version(row.get("current_version")),
+                    bool(row.get("hide_subbands")),
+                )
+            if not is_delivered and eid is not None:
+                left_out.append({
+                    "part": "writing",
+                    "essay_id": eid,
+                    "reason": "results_not_published",
+                })
+        data[key] = sanitized_essays
+
+    fb_keys = [k for k in data if _table_name(k) == "writing_feedback"]
+    if fb_keys:
+        matched_fb: dict[str, list[dict]] = {}
+        for key in fb_keys:
+            for fb in data[key]:
+                eid = _norm_id(fb.get("essay_id"))
+                state = essay_state.get(eid) if eid is not None else None
+                if state is None or not state[0]:
+                    continue
+                cur_ver = state[1]
+                fb_ver = _norm_version(fb.get("version"))
+                if cur_ver is None or fb_ver != cur_ver:
+                    continue
+                matched_fb.setdefault(eid, []).append(fb)
+
+        kept_by_essay: dict[str, dict] = {}
+        for eid, (is_delivered, _cur_ver, hide_subbands) in essay_state.items():
+            if not is_delivered:
+                continue
+            candidates = matched_fb.get(eid) or []
+            if not candidates:
+                left_out.append({
+                    "part": "writing",
+                    "essay_id": eid,
+                    "reason": "results_not_published",
+                })
+                continue
+            candidates.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+            cleaned = sanitize_feedback_for_student(candidates[0], hide_scores=hide_subbands)
+            if cleaned is None:
+                continue
+            projected = {k: v for k, v in cleaned.items() if k in _EXPORT_FEEDBACK_FIELDS}
+            if len(projected) < len(candidates[0]):
+                removed_internal = True
+            kept_by_essay[eid] = projected
+
+        for key in fb_keys:
+            out_fb: list[dict] = []
+            seen_eids: set[str] = set()
+            for fb in data[key]:
+                eid = _norm_id(fb.get("essay_id"))
+                if eid is not None and eid in kept_by_essay and eid not in seen_eids:
+                    out_fb.append(kept_by_essay[eid])
+                    seen_eids.add(eid)
+            data[key] = out_fb
+
+    for key in list(data.keys()):
+        table = _table_name(key)
+        if table == "students":
+            new_rows: list[dict] = []
+            for row in data[key]:
+                projected = {k: v for k, v in row.items() if k not in _EXPORT_STUDENT_DROPPED_FIELDS}
+                if len(projected) < len(row):
+                    removed_internal = True
+                new_rows.append(projected)
+            data[key] = new_rows
+        elif table == "essay_regrade_requests":
+            new_rows = []
+            for row in data[key]:
+                if "admin_id" in row:
+                    projected = {k: v for k, v in row.items() if k != "admin_id"}
+                    removed_internal = True
+                    new_rows.append(projected)
+                else:
+                    new_rows.append(row)
+            data[key] = new_rows
+        elif table == "mock_exam_reviews":
+            new_rows = []
+            for row in data[key]:
+                projected = {k: v for k, v in row.items() if k in _EXPORT_MOCK_REVIEW_FIELDS}
+                if "per_skill_notes" in projected:
+                    stripped_notes = _strip_writing_timing(projected["per_skill_notes"])
+                    if stripped_notes != projected["per_skill_notes"]:
+                        removed_internal = True
+                    projected["per_skill_notes"] = stripped_notes
+                if len(projected) < len(row):
+                    removed_internal = True
+                new_rows.append(projected)
+            data[key] = new_rows
+
+    if removed_internal:
+        left_out.append({"part": "writing", "reason": "internal_notes"})
+    return left_out
+
+
 async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]], list[dict]]:
     """Rows for exported entries, their child tables and the alert summary,
     read in one REPEATABLE READ snapshot.
@@ -985,6 +1333,16 @@ async def run_one(engine: Any, *, owner: str, storage: StorageAdapter, lease_sec
         listed_paths = await asyncio.to_thread(storage.list_prefix, AUDIO_BUCKET, claim.user_id)
         data, skipped = await collect_rows(engine, claim.user_id)
         mock_left_out, withheld_session_ids, withheld_recording_paths = _partition_sealed_mock(data, skipped)
+        writing_left_out = filter_writing_for_export(data)
+        column_left_out = filter_allowed_columns_for_export(data)
+        combined_left_out = skipped + mock_left_out + writing_left_out
+        seen_internal_parts = {
+            e.get("part") for e in writing_left_out if e.get("reason") == "internal_notes"
+        }
+        for entry in column_left_out:
+            if entry.get("reason") == "internal_notes" and entry.get("part") in seen_internal_parts:
+                continue
+            combined_left_out.append(entry)
         pdfs, pdf_skipped = await speaking_pdfs(data, render_pdf)
         audio, audio_skipped = await collect_recordings(
             engine,
@@ -999,7 +1357,7 @@ async def run_one(engine: Any, *, owner: str, storage: StorageAdapter, lease_sec
             data,
             pdfs,
             audio,
-            skipped + mock_left_out + pdf_skipped + audio_skipped,
+            combined_left_out + pdf_skipped + audio_skipped,
             now=now,
             max_bytes=max_bytes,
         )

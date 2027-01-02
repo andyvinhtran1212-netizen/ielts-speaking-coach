@@ -6,11 +6,13 @@ import { useSearchParams } from 'next/navigation';
 import type { components } from '@/types/api';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { boundedExamFlush, boundedExamSave, EXAM_PRE_SUBMIT_DEADLINE_MS, EXAM_READ_DEADLINE_MS } from '@/lib/exam-save-deadline.mjs';
 import { DictationComparison } from '@/components/dictation-evidence';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { corePlayerRouteRetired } from '@/lib/core-player-affinity.mjs';
 import { CorePlayerRetiredNotice, reportRetiredCorePlayerAttempt } from '@/components/core-player-retired-notice';
 import {
+  dictationBack,
   dictationParams,
   dictationReceiptKey,
   dictationRendererHref,
@@ -311,7 +313,7 @@ export function useListeningDictationSession() {
 
   const confirmReceipt = useCallback(async (receipt: any, selected: any, run: number) => {
     const canonical = normalizeDictationReceiptReport(
-      await window.api.get(`/api/listening/tests/dictation/session/by-request/${encodeURIComponent(receipt.requestId)}`),
+      await boundedExamSave(() => window.api.get(`/api/listening/tests/dictation/session/by-request/${encodeURIComponent(receipt.requestId)}`), EXAM_READ_DEADLINE_MS),
       receipt,
     );
     clearConfirmedReceipt(receipt);
@@ -344,9 +346,9 @@ export function useListeningDictationSession() {
       throw new Error('Không đủ thông tin để khôi phục kết quả đã lưu.');
     }
     const query = `section_num=${encodeURIComponent(sectionNum)}${receipt.classItem ? `&class_item=${encodeURIComponent(receipt.classItem)}` : ''}`;
-    const canonicalAttempt = normalizeDictationAttempt(await window.api.get(
+    const canonicalAttempt = normalizeDictationAttempt(await boundedExamSave(() => window.api.get(
       `/api/listening/tests/${encodeURIComponent(testId)}/dictation/attempts/in-progress?${query}`,
-    ));
+    ), EXAM_READ_DEADLINE_MS));
     if (sectionRunRef.current !== run || accountRef.current !== receipt.accountId) throw new Error('dictation-reconciliation-scope-ended');
     const recovered = reconcileDictationReceiptWithAttempt(receipt, canonicalAttempt);
     if (!recovered) throw new Error('Dữ liệu đã lưu trên máy chủ chưa đủ để xác nhận kết quả.');
@@ -365,7 +367,9 @@ export function useListeningDictationSession() {
       try { await confirmReceipt(receipt, selected, run); return; }
       catch (caught) { if (!currentScope()) return; if (!isMissingReceipt(caught)) throw caught; }
       try {
-        const posted = await window.api.postWith('/api/listening/tests/dictation/session', receipt.submission, coreOperationHeaders(receipt.requestId));
+        const posted = await boundedExamSave((signal: AbortSignal) => window.api.postWith(
+          '/api/listening/tests/dictation/session', receipt.submission, coreOperationHeaders(receipt.requestId), { signal },
+        ), EXAM_READ_DEADLINE_MS);
         if (!currentScope()) return;
         confirmAttemptReport(posted, receipt, selected, run);
         return;
@@ -375,7 +379,9 @@ export function useListeningDictationSession() {
           activeReceipt = await recoverReceiptFromCanonicalAttempt(receipt, selected, run);
           if (!currentScope()) return;
           try {
-            const posted = await window.api.postWith('/api/listening/tests/dictation/session', activeReceipt.submission, coreOperationHeaders(activeReceipt.requestId));
+            const posted = await boundedExamSave((signal: AbortSignal) => window.api.postWith(
+              '/api/listening/tests/dictation/session', activeReceipt.submission, coreOperationHeaders(activeReceipt.requestId), { signal },
+            ), EXAM_READ_DEADLINE_MS);
             if (!currentScope()) return;
             confirmAttemptReport(posted, activeReceipt, selected, run);
             return;
@@ -483,7 +489,7 @@ export function useListeningDictationSession() {
           setRetiredAttempt(true);
           return;
         }
-        window.location.replace(dictationRendererHref(affinity, `?test_id=${encodeURIComponent(testId)}&section=${selected.section_num}${classQuery}`));
+        window.location.replace(dictationRendererHref(affinity, `?test_id=${encodeURIComponent(testId)}&section=${selected.section_num}${classQuery}${params?.from ? `&from=${params.from}` : ''}`));
         return;
       }
       const pinnedSection = {
@@ -699,7 +705,9 @@ export function useListeningDictationSession() {
     try {
       const path = `/api/listening/tests/dictation/attempts/${encodeURIComponent(retryAttempt.attempt_id)}/sentences/${idx}/practice`;
       const policy = dictationPolicyAcknowledgement(retryAttempt);
-      const reply = await window.api.postWith(path, { user_transcript: submittedAnswer });
+      const reply = await boundedExamSave((signal: AbortSignal) => window.api.postWith(
+        path, { user_transcript: submittedAnswer }, undefined, { signal },
+      ), EXAM_READ_DEADLINE_MS);
       const canonical = normalizeDictationGrade(reply, policy, {
         reference,
         user_text: submittedAnswer,
@@ -811,7 +819,9 @@ export function useListeningDictationSession() {
       const canonical = validateGrade(await coreOperationRequest({
         accountId: user?.id, method: 'POST', path, input: body,
         acknowledged: (reply: any) => !!validateGrade(reply),
-      }, (headers: Record<string, string>) => window.api.postWith(path, body, headers)));
+      }, (headers: Record<string, string>) => boundedExamSave(
+        (signal: AbortSignal) => window.api.postWith(path, body, headers, { signal }), EXAM_READ_DEADLINE_MS,
+      )));
       if (sectionRunRef.current !== run || accountRef.current !== user?.id) return;
       const next = [...results];
       next[sentenceIndex] = {
@@ -832,7 +842,7 @@ export function useListeningDictationSession() {
     if (!section || !attempt || !user?.id || !params) return;
     if (classItem) {
       audioRef.current?.pause?.();
-      await drillPlayback.current().catch(() => {});
+      await boundedExamFlush([drillPlayback.current()], EXAM_PRE_SUBMIT_DEADLINE_MS);
     }
     const totalTime = dictationTotalSeconds(results);
     const requestId = dictationRequestId();
@@ -969,7 +979,7 @@ export function useListeningDictationSession() {
   // A report opened by link has no section list in memory: the page opens the
   // list by its own address. Homework keeps its own "Xem các phần" link.
   const otherSectionsHref = !classItem && report?.test_id && (practiceContext?.section_count ?? 0) > 1
-    ? `/listening/dictation/session?test_id=${encodeURIComponent(report.test_id)}` : null;
+    ? `/listening/dictation/session?test_id=${encodeURIComponent(report.test_id)}${params?.from ? `&from=${params.from}` : ''}` : null;
   const retryAudioRefetchUrl = practiceContext?.attempt ? dictationPracticeContextPath(practiceContext.sessionId) : null;
   const policyVersion = report?.grading_version || attempt?.grading_version || pendingReceipt?.submission?.grading_version || LEGACY_DICTATION_POLICY;
   const retryActiveIdx = retryWrong?.stage === 'active' ? retryWrong.queue[retryWrong.cursor] : null;
@@ -1013,7 +1023,8 @@ export function ListeningDictationSession() {
     retryResult, retryAttemptsExhausted, retryShowResult, retryPassedCount, retryStillWrong,
     retryAudio, retryAudioRefetchUrl, otherSectionsHref,
   } = useListeningDictationSession();
-  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={classItem ? '/course/assigned' : '/listening'} className="dict-next-shell" />;
+  const back = dictationBack(params ?? {});
+  if (retiredAttempt) return <CorePlayerRetiredNotice backHref={back.href} className="dict-next-shell" />;
   if (phase === 'loading') return <main className="dict-next-shell"><p className="dict-next-state">Đang tải bài chép chính tả…</p></main>;
   if (phase === 'error') {
     if (cambridgeBlocked) {
@@ -1021,8 +1032,8 @@ export function ListeningDictationSession() {
         <main className="dict-next-shell">
           <CambridgeCohortNotice
             skill="listening"
-            backHref={classItem ? '/course/assigned' : '/listening'}
-            backLabel={classItem ? '← Về lớp của tôi' : '← Quay lại Listening'}
+            backHref={back.href}
+            backLabel={`← ${back.label}`}
           />
         </main>
       );
@@ -1032,7 +1043,7 @@ export function ListeningDictationSession() {
 
   return <main className="dict-next-shell">
     <header className="dict-next-hero">
-      <a href={classItem ? "/course/assigned" : "/listening"}>{classItem ? "← Về lớp của tôi" : "← Quay lại Listening"}</a><p className="dict-next-eyebrow">LUYỆN NGHE CHỦ ĐỘNG</p>
+      <a href={back.href}>← {back.label}</a><p className="dict-next-eyebrow">LUYỆN NGHE CHỦ ĐỘNG</p>
       <h1>Chép chính tả <span>·</span> {bundle?.title || 'Bài nghe'}</h1>
       <p>Nghe và gõ lại từng câu, sau đó đối chiếu từng từ với transcript. Bạn có thể tua và nghe lại tự do.</p>
       {phase !== 'picker' ? <p data-dictation-policy={policyVersion}>{learnerDictationPolicyLabel(policyVersion)}</p> : null}
@@ -1117,7 +1128,7 @@ export function ListeningDictationSession() {
         <a href="/course/assigned">Về lớp của tôi</a>
         <a href={assignedDictationPath}>Xem các phần chép chính tả</a>
       </div> : null}
-      {!classItem ? <div className="dict-next-actions"><button type="button" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại section</button>{bundle.sections.length > 1 ? <button type="button" onClick={openPicker}>Chọn section khác</button> : otherSectionsHref ? <a href={otherSectionsHref}>Chọn section khác</a> : null}<a href="/listening">Về Listening</a></div> : null}
+      {!classItem ? <div className="dict-next-actions"><button type="button" disabled={!canRestartSection || (!params?.testId && !report?.test_id)} onClick={restartSection}>Làm lại section</button>{bundle.sections.length > 1 ? <button type="button" onClick={openPicker}>Chọn section khác</button> : otherSectionsHref ? <a href={otherSectionsHref}>Chọn section khác</a> : null}<a href={back.href}>{back.short}</a></div> : null}
     </section> : null}
 
     {flagIndex != null ? <div className="dict-next-modal" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setFlagIndex(null); }}><section role="dialog" aria-modal="true" aria-labelledby="flag-title"><h2 id="flag-title">Báo lỗi — câu {flagIndex + 1}</h2><p>Chọn loại lỗi hoặc mô tả cụ thể để đội nội dung kiểm tra.</p><p className="dict-next-reference"><span>Transcript đã lưu</span>{flagContext(flagIndex)?.reference}</p><div className="dict-next-flag-options">{[['audio_unclear', 'Audio khó nghe'], ['transcript_wrong', 'Transcript sai'], ['timing_wrong', 'Cắt đoạn sai']].map(([value, label]) => <button className={flagCategory === value ? 'is-selected' : ''} type="button" onClick={() => setFlagCategory(value)} key={value}>{label}</button>)}</div><textarea autoFocus aria-label="Mô tả lỗi" value={flagNote} onChange={(event) => setFlagNote(event.target.value)} placeholder="Mô tả thêm…" />{flagError ? <p role="alert" className="dict-next-inline-error">{flagError}</p> : null}<div className="dict-next-actions"><button type="button" onClick={() => setFlagIndex(null)}>Hủy</button><button className="is-primary" type="button" disabled={flagging} onClick={() => void submitFlag()}>{flagging ? 'Đang gửi…' : 'Gửi báo lỗi'}</button></div></section></div> : null}

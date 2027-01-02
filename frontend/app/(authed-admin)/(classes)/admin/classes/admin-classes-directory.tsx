@@ -9,6 +9,7 @@ import { getAdminCohorts, getCohortArchivePreview, getPendingLegacyClassConversi
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import {
+  changedCohortBody,
   cohortDraft,
   cohortSummary,
   courseOptionLabel,
@@ -290,9 +291,13 @@ export function AdminClassesDirectory() {
   const submitDraft = async (event: FormEvent) => {
     event.preventDefault();
     if (!draft || mutationBusy) return;
-    const validation = validateCohortDraft(draft) as { ok: boolean; error?: string; body?: Record<string, unknown> };
+    const validation = (draft.id ? changedCohortBody(draft) : validateCohortDraft(draft)) as { ok: boolean; error?: string; body?: Record<string, unknown>; changed?: boolean };
     if (!validation.ok || !validation.body) {
       setDraft({ ...draft, error: validation.error || 'Dữ liệu lớp không hợp lệ.' });
+      return;
+    }
+    if (draft.id && validation.changed === false) {
+      setDraft(null);
       return;
     }
     setMutationBusy(true);

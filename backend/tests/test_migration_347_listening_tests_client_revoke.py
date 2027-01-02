@@ -173,11 +173,36 @@ def test_step0_no_jwt_scoped_backend_client_names_listening_tests():
         if path.name in {"listening_source_collection.py", "listening_package_import.py"} and \
                 path.parent.name == "services":
             continue  # takes `db` from routers/listening*.py, which pass supabase_admin
+        if path == BACKEND / "services" / "student_skill_hub.py":
+            continue  # takes `sb` from routers/student_home.py; test_step0_skill_hub_route_... checks the factory
         assert "supabase_admin" in text, path.name
     source_router = (BACKEND / "routers" / "listening_source_collection.py").read_text(encoding="utf-8")
     assert re.findall(r"service\.\w+\((\w+)", source_router) and set(
         re.findall(r"service\.(?:published_package|source_lessons|source_forms)\((\w+)", source_router)) == {
         "supabase_admin"}
+
+
+def test_step0_skill_hub_route_passes_the_service_role_client_factory(monkeypatch):
+    import asyncio
+
+    from fastapi import Response
+
+    import database
+    from routers import student_home
+
+    seen = []
+
+    async def _user(_authorization):
+        return {"id": "11111111-1111-4111-8111-111111111111", "email": "a@example.test"}
+
+    async def _hub(make_sb, *_args, **_kwargs):
+        seen.append(make_sb)
+        return {}
+
+    monkeypatch.setattr(student_home, "get_supabase_user", _user)
+    monkeypatch.setattr(student_home.student_skill_hub, "get_skill_hub_concurrent", _hub)
+    asyncio.run(student_home.skill_hub(Response(), skill="listening", authorization="Bearer x"))
+    assert seen == [database.thread_supabase_admin]
 
 
 # ── PostgreSQL execution ────────────────────────────────────────────────────

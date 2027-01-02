@@ -16,6 +16,9 @@ from services import listening_test_grader as grader
 from services.listening_programme_feedback import FeedbackUnavailable, build_guided_feedback
 from services.listening_package_import import PackageValidationError
 from tests import listening_source_samples as samples
+from tests.listening_80_days_samples import _sample_listening_store, sample_listening  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures('sample_listening')
 
 
 def _dump(path, value):

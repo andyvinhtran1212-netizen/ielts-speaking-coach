@@ -128,6 +128,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   replace.mockReset();
   window.history.replaceState(null, '', '/');
@@ -218,7 +219,7 @@ it('a Speaking starter opens its session through POST /sessions (T25s)', async (
 
 it('a Reading starter is a plain link; bad session_params fall back to the link', async () => {
   const view = mount('reading', payload('reading', {
-    starter: { title: 'Reading A', meta: 'Reading · đề đầy đủ', uses_credit: false,
+    starter: { title: 'Reading A', meta: 'Reading · Full test', uses_credit: false,
       href: '/core-player/launch?surface=reading_exam&test_id=R-01',
       session_params: { mode: 'practice', part: 2, topic: 'x' } },
   }));
@@ -1026,6 +1027,8 @@ const CLASS_LINES = [
 ] as const;
 
 it.each(CLASS_LINES)('927: a class row, %s', async (_what, fields, line) => {
+  // Dates outside the current year carry the year, so the clock is pinned to the year of the data.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-26T03:00:00Z') });
   mount('listening', payload('listening', { resume: [{ kind: 'listening', title: 'Test 2', state: 'in_progress', href: '/listening/x', updated_at: '2026-12-20T03:00:00Z', ...fields }] }));
   const block = await screen.findByRole('region', { name: 'Làm tiếp' });
   const row = within(block).getByRole('listitem');

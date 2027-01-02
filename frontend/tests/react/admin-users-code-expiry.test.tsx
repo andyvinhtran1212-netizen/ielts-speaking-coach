@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminActivationCodeDetail } from '@/app/(authed-admin)/(users)/admin/activation-codes/[codeId]/admin-activation-code-detail';
 import { AdminAccessCodesPanel } from '@/app/(authed-admin)/(users)/admin/users/admin-access-codes-panel';
 import { AdminUsersPanel } from '@/app/(authed-admin)/(users)/admin/users/admin-users-panel';
+import { SHORT_YEAR_ERROR } from '@/lib/due-date-year';
 
 vi.mock('@/components/admin-access-gate', () => ({
   useAdminProfile: () => ({ id: 'admin-self', email: 'admin@example.test', role: 'admin' }),
@@ -161,6 +162,18 @@ describe('CODE-EXPIRY-END-OF-DAY-1 — generate-and-assign VN end-of-day expiry'
       '/admin/access-codes/generate-and-assign',
       expect.objectContaining({ expires_at: '2026-12-20T23:59:59+07:00' }),
     );
+  });
+
+  it('refuses a two-digit year, sends nothing and keeps the typed date (1158)', async () => {
+    const dialog = await openGenerateDialog();
+    const dateInput = within(dialog).getByLabelText(/Ngày hết hạn/) as HTMLInputElement;
+    fireEvent.change(dateInput, { target: { value: '0026-12-30' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo + gán mã' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain(SHORT_YEAR_ERROR);
+    expect(post).not.toHaveBeenCalled();
+    expect(dateInput.value).toBe('0026-12-30');
   });
 
   it('blocks submission when native <input type="date"> reports validity.badInput for an invalid typed date', async () => {

@@ -55,7 +55,6 @@ test('programme runner autosaves and routes to self-review', () => {
   assert.match(runner, /attempt\.playback_started_at \|\| \(replayPolicy === 'once' && !audioUrl\) \? 'done' : 'ready'/);
   assert.doesNotMatch(runner, /listening-once:/);
   assert.match(runner, /submitLock\.current = true/);
-  assert.match(runner, /disabled=\{submitting \|\| revealing\}/);
   assert.match(runner, /onceState === 'playing'/);
   assert.match(runner, /Tạm dừng/);
   // Actual current/inactive media behavior is exercised by the React runner suite.

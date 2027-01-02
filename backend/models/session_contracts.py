@@ -134,12 +134,20 @@ class SessionResponseReceipt(BaseModel):
     submission_revision: str | None = None
 
 
+class SessionClassExpiredWork(BaseModel):
+    session_id: str
+    started_at: str | None = None
+    saved: int
+    reviewable: bool
+
+
 class SessionClassTask(BaseModel):
     item_id: str
     title: str | None
     due_at: str | None
     submitted_at: str | None
     accepting: bool
+    expired_work: SessionClassExpiredWork | None = None
 
 
 class SessionPreviousSameTopic(BaseModel):

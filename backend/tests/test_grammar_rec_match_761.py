@@ -44,7 +44,7 @@ CASES_42: list[tuple[str, str | None]] = [
     ("Sai động từ", None),
     ("Sai dạng động từ", None),
     ("Chia động từ sai với chủ ngữ số ít", "subject-verb-agreement"),
-    ("Thiếu 's' ở ngôi thứ ba số ít", None),
+    ("Thiếu 's' ở ngôi thứ ba số ít", "present-simple"),
     ("Danh từ số nhiều thiếu 's'", "countable-vs-uncountable"),
     ("Sai danh từ", None),
     ("Sai chủ ngữ", None),
@@ -266,3 +266,93 @@ def test_contractions_do_not_end_a_quoted_example(issue: str, expected_slug: str
 def test_wrong_tense_used_and_unconjugated_verb_keep_their_article(issue, expected):
     result = grammar_service.find_best_match(issue)
     assert result is not None and result["slug"] == expected
+
+
+# ── Missing third-person -s, missing "be", and the subject after "động từ sau" ──
+CASES_THIRD_PERSON_AND_BE: list[tuple[str, str | None]] = [
+    ("Thiếu 's' ở động từ ngôi thứ ba số ít", "present-simple"),
+    ("Động từ thiếu 's' ở ngôi thứ ba số ít", "present-simple"),
+    ("Thiếu 's' ở ngôi thứ ba số ít", "present-simple"),
+    ("Thiếu -s/-es cho động từ ngôi thứ ba số ít", "present-simple"),
+    ("Động từ ngôi thứ ba số ít thiếu 's'", "present-simple"),
+    ("Động từ ngôi thứ ba số ít thiếu đuôi -s", "present-simple"),
+    ("Quên thêm 's' cho động từ ngôi thứ ba số ít", "present-simple"),
+    ("Không thêm 's' cho động từ ngôi thứ ba số ít", "present-simple"),
+    ("Không chia động từ ngôi thứ ba số ít", "present-simple"),
+    ("Chưa chia động từ ở ngôi thứ ba số ít", "present-simple"),
+    ("Sai chia động từ ngôi thứ ba số ít", "present-simple"),
+    ("Động từ không chia theo ngôi thứ ba số ít", "subject-verb-agreement"),
+    ("Động từ ngôi thứ ba thiếu s: \"she go\"", "present-simple"),
+    ("Lỗi chia động từ: 'she go' thiếu 's'", "present-simple"),
+    ("Thiếu động từ to be ở ngôi thứ ba số ít", "missing-main-verbs"),
+    ("Thiếu chủ ngữ ngôi thứ ba", "missing-subjects"),
+    ("Thiếu 's' sở hữu ở danh từ ngôi thứ ba", None),
+    ("Thiếu động từ to be", "missing-main-verbs"),
+    ("Thiếu động từ \"to be\"", "missing-main-verbs"),
+    ("Thiếu to be trước tính từ", "missing-main-verbs"),
+    ("Thiếu 'is' trước tính từ", "missing-main-verbs"),
+    ("Thiếu trợ động từ 'is' trong câu hỏi", None),
+    ("Thiếu 'are' trong câu hỏi", None),
+    ("Thiếu 'be' trong câu bị động", "passive-voice"),
+    ("Thiếu 'is' trong thì hiện tại tiếp diễn", "present-continuous"),
+    ("Thiếu 'is' trước động từ thêm -ing", "present-continuous"),
+    ("Thiếu động từ 'to be' trước V-ing", "present-continuous"),
+    ("Thiếu 'is' trong 'She going to school'", "missing-main-verbs"),
+    ("Thiếu 'are' trong 'There many people'", "there-is-there-are"),
+    ("Thiếu động từ to be sau 'there'", "there-is-there-are"),
+    ("Thiếu mạo từ, thiếu 'is'", "article-errors"),
+    ("Động từ sau 'My mother' phải thêm s", "subject-verb-agreement"),
+    ("Động từ sau 'the students' chia sai", "subject-verb-agreement"),
+    ("Động từ sau 'my friends' chia sai", "subject-verb-agreement"),
+    ("Động từ sau 'want' sai dạng", "gerund-vs-infinitive"),
+    ("Động từ sau 'this' chia sai", "subject-verb-agreement"),
+    ("Thiếu động từ chính", "missing-main-verbs"),
+    ("Thiếu động từ trong câu", None),
+    ("Sai động từ", None),
+    # Near misses: each keeps the article it had, or gives none.
+    ("Không cần thêm 's' vì không phải ngôi thứ ba số ít", None),
+    ("Không thêm 's' sau 'does' dù là ngôi thứ ba", None),
+    ("Thêm s vào động từ sau can với ngôi thứ ba", "modal-verbs"),
+    ("Quên dùng 'has' cho ngôi thứ ba số ít", None),
+    ("Thiếu 'has' ở thì hiện tại hoàn thành ngôi thứ ba", "present-perfect"),
+    ("Thiếu tân ngữ ngôi thứ ba", None),
+    ("Thiếu 's' ngôi thứ ba số ít: 'he go' → 'he goes'", "present-simple"),
+    ("Động từ sau 'the importance of' phải thêm -ing", "gerund-vs-infinitive"),
+    ("Động từ sau 'the best way to' phải là nguyên mẫu", "gerund-vs-infinitive"),
+    ("Động từ sau 'my parents let me' sai dạng", "gerund-vs-infinitive"),
+    ("Động từ sau 'my mother wants' phải là to V", "gerund-vs-infinitive"),
+    ("Động từ sau 'my hobby is' phải thêm -ing", "gerund-vs-infinitive"),
+    ("Động từ sau 'these' phải là 'are'", "subject-verb-agreement"),
+    ("Thiếu 'be' sau động từ khuyết thiếu 'should'", "modal-verbs"),
+    ("Thiếu 'is' ở mệnh đề quan hệ 'who my friend'", "relative-clauses"),
+    ("Thiếu 'is' trong 'He over there'", "missing-main-verbs"),
+    ("Thiếu 'is' trong 'He taller than me' (so sánh hơn)", "comparison"),
+    ("Thiếu ‘is’ trước tính từ", "missing-main-verbs"),
+    ("Thiếu 'be' sau 'should'", "modal-verbs"),
+    ("Thiếu 's' ở danh từ 'student', động từ ngôi thứ ba đã đúng", "singular-vs-plural"),
+    ("Động từ sau 'my mum made me' không cần chia", "gerund-vs-infinitive"),
+]
+
+
+@pytest.mark.parametrize("issue, expected", CASES_THIRD_PERSON_AND_BE)
+def test_third_person_s_and_missing_be_route_to_their_article(issue: str, expected: str | None) -> None:
+    match = grammar_service.find_best_match(issue)
+    assert (match["slug"] if match else None) == expected
+
+
+@pytest.mark.parametrize(
+    "issue, slug, anchor",
+    [
+        ("Thiếu 's' ở động từ ngôi thứ ba số ít", "present-simple", "present-simple.common-mistake.third-person-s-drop"),
+        ("Thiếu động từ to be", "missing-main-verbs", "missing-main-verbs.common-mistake.linking-verb-omission"),
+    ],
+)
+def test_the_new_routes_open_the_right_section(issue: str, slug: str, anchor: str) -> None:
+    found = grammar_service.find_best_anchor(issue, slug)
+    assert (found.get("anchor_id") if isinstance(found, dict) else found) == anchor
+
+
+def test_missing_be_in_used_to_prefers_used_to_article() -> None:
+    match = grammar_service.find_best_match("Thiếu 'be' trong cấu trúc 'be used to'")
+    assert match is not None
+    assert match["slug"] == "used-to-be-used-to-get-used-to"

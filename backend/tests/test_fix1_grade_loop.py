@@ -276,19 +276,30 @@ def test_tier_standard_when_admin_gives_outside_own_scope(fake_db):
     assert writing_student._assignment_grading_tier(a) == "standard"
 
 
-def test_tier_admin_origin_lookup_failure_is_standard(fake_db, monkeypatch):
-    """Ownership/receipt lookup error → fail-safe 'standard', never a blocked submit."""
+def test_tier_admin_origin_lookup_failure_returns_503(fake_db, monkeypatch):
+    """Mục 1192 (D-1553): ownership/receipt lookup failing all 3 retries → HTTP 503
+    instead of silently downgrading to 'standard'."""
+    from fastapi import HTTPException
     from routers import writing_student
     _admin, a = _seed_admin_teacher(fake_db)
     real_table = fake_db.table
+    attempts = {"students": 0}
+    sleeps: list[float] = []
 
     def _table(name):
         if name == "students":
+            attempts["students"] += 1
             raise Exception("boom")
         return real_table(name)
 
     monkeypatch.setattr(fake_db, "table", _table)
-    assert writing_student._assignment_grading_tier(a) == "standard"
+    monkeypatch.setattr(writing_student.time, "sleep", sleeps.append)
+    with pytest.raises(HTTPException) as exc:
+        writing_student._assignment_grading_tier(a)
+    assert exc.value.status_code == 503
+    assert exc.value.detail["message"] == "Chưa nộp được bài. Bài viết vẫn còn, bạn bấm nộp lại."
+    assert attempts["students"] == 3
+    assert sleeps == [0.3, 1.0]
 
 
 # ── e2e MERGE-GATE — submit → queue → claim → deliver → student sees ──

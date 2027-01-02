@@ -33,6 +33,12 @@ import sys as _sys
 import types as _types
 from weakref import WeakKeyDictionary, WeakValueDictionary
 
+from services.listening_titles import (
+    browse_section_title,
+    clean_section_topic_tags,
+    strip_section_title_code,
+)
+
 
 def _reexport(sub):
     g = globals()
@@ -114,6 +120,14 @@ def _fetch_published_listening_content_with_signed_url(
     if viewer_user_id is not None and row.get("test_id"):
         _require_listening_content_cohort(row.get("test_id"), viewer_user_id)
     safe = {field: row.get(field) for field in _STUDENT_LISTENING_CONTENT_FIELDS}
+    raw_tags = safe.get("topic_tags")
+    first_tag = raw_tags[0] if isinstance(raw_tags, list) and raw_tags and isinstance(raw_tags[0], str) else None
+    cleaned_title, stripped = strip_section_title_code(safe.get("title"), first_tag)
+    if stripped:
+        safe["title"] = cleaned_title
+        safe["topic_tags"] = clean_section_topic_tags(
+            raw_tags, first_tag, title_started_with_code=True,
+        )
 
     # Bundle sections may use only the parent test's audio. A missing section
     # path is normal (same contract as the admin route), not a storage outage.
@@ -1155,6 +1169,7 @@ async def admin_list_listening_content(
         supabase_admin.table("listening_content")
         .select("*", count="exact")
         .order("created_at", desc=True)
+        .order("id", desc=True)
         .range(offset, offset + limit - 1)
     )
     if status != "all":
@@ -1813,6 +1828,20 @@ async def list_listening_content(
     for c in items:
         parent_id = str(c.pop("test_id", "") or "")
         parent = parents.get(parent_id)
+        raw_tags = c.get("topic_tags")
+        first_tag = raw_tags[0] if isinstance(raw_tags, list) and raw_tags and isinstance(raw_tags[0], str) else None
+        code = (parent.get("test_id") if parent else None) or first_tag
+        new_title, stripped = browse_section_title(
+            c.get("title"),
+            parent.get("title") if parent else None,
+            code,
+            c.get("ielts_section"),
+        )
+        if stripped:
+            c["title"] = new_title
+            c["topic_tags"] = clean_section_topic_tags(
+                raw_tags, code, title_started_with_code=True,
+            )
         c["practice_test_id"] = str(parent["id"]) if parent else None
         c["practice_test_type"] = parent["test_type"] if parent else None
         c["available_modes"] = (
