@@ -533,3 +533,48 @@ def test_writing_task1_academic_vs_general_and_ambiguous(tmp_path: Path) -> None
         paper_dir=tmp_path,
     )
     assert any(f.rule == "W2" and f.severity == "phải sửa" for f in acad.findings)
+
+
+def test_speaking_part2_validates_cue_card_bullets_per_entry() -> None:
+    from services.paper_check.writing_speaking import check_speaking_topic
+
+    rep = check_speaking_topic(
+        {
+            "id": "FAKE-SPK-MULTI-P2",
+            "part2": [
+                {"prompt": "Describe a book you enjoyed.", "cue_card_bullets": ["What it was", "Why you liked it"]},
+                {"prompt": "Describe a film you watched."},
+            ],
+        },
+        location="speaking.json",
+    )
+    s2 = [f for f in rep.findings if f.rule == "S2"]
+    assert len(s2) == 1
+    assert s2[0].q_num == 2
+    assert s2[0].location == "speaking.json #2"
+    assert s2[0].severity == "phải sửa"
+
+    # Single Part 2 entry with top-level bullets remains accepted.
+    rep_single = check_speaking_topic(
+        {
+            "id": "FAKE-SPK-SINGLE-P2",
+            "part2": {"prompt": "Describe a city you visited."},
+            "cue_card_bullets": ["Where it is", "What you saw"],
+        },
+        location="speaking_single.json",
+    )
+    assert [f for f in rep_single.findings if f.rule == "S2"] == []
+
+    # Top-level bullets must NOT mask missing bullets when multiple Part 2 entries exist.
+    rep_multi_top = check_speaking_topic(
+        {
+            "id": "FAKE-SPK-MULTI-TOP",
+            "cue_card_bullets": ["Shared top bullet"],
+            "part2": [
+                {"prompt": "Card one", "cue_card_bullets": ["Specific bullet"]},
+                {"prompt": "Card two"},
+            ],
+        },
+        location="speaking_multi_top.json",
+    )
+    assert [f.q_num for f in rep_multi_top.findings if f.rule == "S2"] == [2]

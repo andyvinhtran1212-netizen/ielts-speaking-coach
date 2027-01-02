@@ -726,14 +726,9 @@ def check_listening_drill(
         "content_row": getattr(drill_result, "content_row", None) or {},
         "exercise_rows": list(getattr(drill_result, "exercise_rows", None) or []),
     }]
-    duration = audio_duration_seconds
-    if duration is None:
-        raw_dur = getattr(drill_result, "audio_duration_seconds", None)
-        if isinstance(raw_dur, (int, float)) and raw_dur > 0:
-            duration = float(raw_dur)
     return check_listening_sections(
         wrapped,
-        audio_duration_seconds=duration,
+        audio_duration_seconds=audio_duration_seconds,
         test_id=meta.get("test_id"),
         policy_label=policy_label,
         number_forms=number_forms,

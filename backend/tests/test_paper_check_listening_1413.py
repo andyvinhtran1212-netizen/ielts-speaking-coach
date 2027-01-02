@@ -328,3 +328,31 @@ def test_l5_flags_window_with_no_overlapping_segment_and_unchecked_without_bound
     rep_nobounds = check_listening_sections(without_bounds)
     assert rep_nobounds.by_rule("L5") == []
     assert any(u.rule == "L5" and u.q_num == 1 for u in rep_nobounds.unchecked)
+
+
+def test_l8_stays_unchecked_for_drill_with_declared_duration_but_no_measured_audio():
+    from types import SimpleNamespace
+
+    drill_result = SimpleNamespace(
+        section_num=1,
+        test_metadata={"test_id": "FAKE-DRILL-L8"},
+        audio_duration_seconds=120.0,  # declared in timings.json, NOT measured from audio file
+        content_row={
+            "transcript": "The harbour opened early.",
+            "metadata": {
+                "transcript_source": "fulltext",
+                "dictation_segments": [{"idx": 0, "start": 0.0, "end": 5.0, "text": "The harbour opened early."}],
+            },
+        },
+        exercise_rows=[_ex(
+            kind="sentence_completion",
+            instruction="Write ONE WORD ONLY.",
+            questions=[{"q_num": 1, "prompt": "The ____ opened early."}],
+            answers=[{"q_num": 1, "answer": "harbour"}],
+            windows={"1": {"start": 0.0, "end": 180.0}},
+        )],
+    )
+    rep = check_listening_drill(drill_result, audio_duration_seconds=None)
+    assert rep.by_rule("L8") == []
+    assert rep.stats["audio_duration_seconds"] is None
+    assert any(u.rule == "L8" for u in rep.unchecked)

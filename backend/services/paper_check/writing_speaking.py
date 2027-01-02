@@ -332,32 +332,46 @@ def check_speaking_topic(
             location=location,
         ))
 
-    # S2: Part 2 cue card must include bullet prompts.
+    # S2: each Part 2 cue card must include its own bullet prompts
+    # (allow top-level fallback only when there is at most one Part 2 entry).
+    def _has_nonempty_bullets(raw_bullets: Any) -> bool:
+        return isinstance(raw_bullets, list) and any(str(b or "").strip() for b in raw_bullets)
+
     top_bullets = data.get("cue_card_bullets")
     if top_bullets is None:
         top_bullets = data.get("bullets")
-    part2_entries = [raw for _, part, raw in entries if part == 2]
+    has_top_bullets = _has_nonempty_bullets(top_bullets)
+    part2_entries = [(idx, raw) for idx, (_, part, raw) in enumerate(entries, 1) if part == 2]
 
     if saw_part2 or top_bullets is not None:
-        has_bullets = False
-        if isinstance(top_bullets, list) and any(str(b or "").strip() for b in top_bullets):
-            has_bullets = True
-        for entry in part2_entries:
-            eb = entry.get("cue_card_bullets")
-            if eb is None:
-                eb = entry.get("bullets")
-            if isinstance(eb, list) and any(str(b or "").strip() for b in eb):
-                has_bullets = True
-                break
-        if not has_bullets:
-            findings.append(Finding(
-                rule="S2",
-                severity="phải sửa",
-                skill="speaking",
-                q_num=None,
-                message="Chủ đề Nói Part 2 thiếu gợi ý (cue_card_bullets); bổ sung các ý gợi ý cho cue card.",
-                location=location,
-            ))
+        if not part2_entries:
+            if not has_top_bullets:
+                findings.append(Finding(
+                    rule="S2",
+                    severity="phải sửa",
+                    skill="speaking",
+                    q_num=None,
+                    message="Chủ đề Nói Part 2 thiếu gợi ý (cue_card_bullets); bổ sung các ý gợi ý cho cue card.",
+                    location=location,
+                ))
+        else:
+            for idx, entry in part2_entries:
+                eb = entry.get("cue_card_bullets")
+                if eb is None:
+                    eb = entry.get("bullets")
+                entry_has_bullets = _has_nonempty_bullets(eb) or (len(part2_entries) == 1 and has_top_bullets)
+                if not entry_has_bullets:
+                    findings.append(Finding(
+                        rule="S2",
+                        severity="phải sửa",
+                        skill="speaking",
+                        q_num=idx,
+                        message=(
+                            f"Câu hỏi Part 2 vị trí {idx} thiếu gợi ý (cue_card_bullets); "
+                            f"bổ sung các ý gợi ý cho cue card."
+                        ),
+                        location=f"{location} #{idx}",
+                    ))
     else:
         unchecked.append(UncheckedItem(
             rule="S2",
