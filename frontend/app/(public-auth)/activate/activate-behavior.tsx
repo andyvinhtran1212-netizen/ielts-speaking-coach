@@ -156,16 +156,15 @@ function toHttpReply(err: unknown): { status: number; payload: unknown } | null 
 
 async function fetchFreshMe(token: string): Promise<{ status: number; payload: unknown }> {
   // Always bypass the 10 s single-flight cache so post-activation reads see fresh DB truth.
+  // Never send a Cache-Control request header here: backend _CORS_HEADERS does not allow it,
+  // so cross-origin Vercel -> Railway preflight would fail.
   setAuthMeAccount(null);
   await ensureBrowserApiReady();
   try {
     const payload = await getBrowserJson('/auth/me', undefined, undefined, {
       noRedirect: true,
       timeoutMs: ACTIVATE_ME_TIMEOUT_MS,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Cache-Control': 'no-store',
-      },
+      headers: { Authorization: `Bearer ${token}` },
     });
     return { status: 200, payload };
   } catch (err) {
@@ -217,7 +216,7 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
   const [busy, setBusy] = useState<'idle' | 'preview' | 'confirm' | 'refresh' | 'signout'>('idle');
 
   const clientRef = useRef<SupabaseClient | null>(null);
-  const pendingRefreshRef = useRef<{ message: string } | null>(null);
+  const pendingRefreshRef = useRef<{ message: string; userId: string | null } | null>(null);
   const initReadRef = useRef(false);
   const inFlightRef = useRef(false);
   const reqSeqRef = useRef(0);
@@ -293,11 +292,16 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
     setFeedback({ kind: 'warning', text: ACCOUNT_CHANGED_MESSAGE });
   }, []);
 
-  const completeAfterActivation = useCallback(async (token: string, message: string, seq: number) => {
+  const completeAfterActivation = useCallback(async (
+    token: string,
+    message: string,
+    seq: number,
+    expectedUserId: string | null,
+  ) => {
     // Clear preview immediately so the confirm button can never be clicked again
     // even if refreshing /auth/me fails.
     setPreview(null);
-    pendingRefreshRef.current = { message };
+    pendingRefreshRef.current = { message, userId: expectedUserId };
     setRefreshRetry(false);
     setBusy('refresh');
     let destination = '/course';
@@ -350,16 +354,20 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
     if (inFlightRef.current || !pendingRefreshRef.current) return;
     inFlightRef.current = true;
     const seq = ++reqSeqRef.current;
-    const { message } = pendingRefreshRef.current;
+    const { message, userId: expectedUserId } = pendingRefreshRef.current;
     try {
-      const { token } = await readAccessToken(clientRef.current);
+      const session = await readAccessToken(clientRef.current);
       if (disposedRef.current || seq !== reqSeqRef.current) return;
-      if (!token) {
+      if (!session.token) {
         pendingRefreshRef.current = null;
         redirectToLogin('');
         return;
       }
-      await completeAfterActivation(token, message, seq);
+      if (expectedUserId !== null && session.userId !== expectedUserId) {
+        handleSessionAccountChanged(session);
+        return;
+      }
+      await completeAfterActivation(session.token, message, seq, expectedUserId);
     } finally {
       inFlightRef.current = false;
       if (!disposedRef.current && seq === reqSeqRef.current) setBusy('idle');
@@ -462,7 +470,7 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
       }
       const parsed = parseActivateError(status, payload);
       if (parsed.kind === 'already_used_by_you') {
-        await completeAfterActivation(session.token, ACTIVATE_MESSAGES.alreadyUsedByYou, seq);
+        await completeAfterActivation(session.token, ACTIVATE_MESSAGES.alreadyUsedByYou, seq, session.userId);
         return;
       }
       setPreview(null);
@@ -511,7 +519,7 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
       }
       const parsed = parseActivateError(status, payload);
       if (parsed.kind === 'already_used_by_you') {
-        await completeAfterActivation(session.token, 'Đã kích hoạt mã thành công!', seq);
+        await completeAfterActivation(session.token, 'Đã kích hoạt mã thành công!', seq, session.userId);
         return;
       }
       if (parsed.kind === 'unauthorized') {
@@ -582,7 +590,7 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
       if (disposedRef.current || seq !== reqSeqRef.current) return;
 
       if (reply.status >= 200 && reply.status < 300) {
-        await completeAfterActivation(session.token, 'Đã kích hoạt mã thành công!', seq);
+        await completeAfterActivation(session.token, 'Đã kích hoạt mã thành công!', seq, session.userId);
         return;
       }
 
@@ -592,7 +600,7 @@ export function ActivateBehavior({ contactSlot }: { contactSlot?: ReactNode }) {
         return;
       }
       if (parsed.kind === 'already_used_by_you') {
-        await completeAfterActivation(session.token, ACTIVATE_MESSAGES.alreadyUsedByYou, seq);
+        await completeAfterActivation(session.token, ACTIVATE_MESSAGES.alreadyUsedByYou, seq, session.userId);
         return;
       }
       if (parsed.kind === 'promote_incomplete') {

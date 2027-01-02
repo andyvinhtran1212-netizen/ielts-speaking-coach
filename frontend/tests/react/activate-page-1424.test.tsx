@@ -808,12 +808,21 @@ describe('ActivateBehavior (1424 / D-1902)', () => {
     const cta = await screen.findByRole('link', { name: 'Vào khoá học' });
     expect(cta.getAttribute('href')).toBe('/course');
     expect(authHeadersByPath).toContainEqual({ path: '/auth/activate', auth: 'Bearer tok-refreshed' });
-    // Every transport call carries noRedirect: true and explicit timeoutMs.
+    // Every transport call carries noRedirect: true, explicit timeoutMs, and
+    // only CORS-allowlisted headers (never Cache-Control).
+    const allowedHeaders = new Set([
+      'authorization', 'content-type', 'x-reading-password', 'x-reading-anon',
+      'x-request-id', 'x-show-test-data',
+    ]);
     expect(recordedApiCalls.length).toBeGreaterThanOrEqual(4);
     for (const call of recordedApiCalls) {
       expect(call.opts?.noRedirect).toBe(true);
       expect(typeof call.opts?.timeoutMs).toBe('number');
       expect(call.opts?.timeoutMs).toBeGreaterThan(0);
+      for (const name of Object.keys(call.headers || {})) {
+        expect(name.toLowerCase()).not.toBe('cache-control');
+        expect(allowedHeaders.has(name.toLowerCase())).toBe(true);
+      }
     }
   });
 
