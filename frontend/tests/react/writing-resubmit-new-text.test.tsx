@@ -327,7 +327,8 @@ describe.each([['exam room', ['writing']], ['old editor', []]])('%s', (_name, su
   const patches = () => (window as any).api.patchWith.mock.calls.map((call: any[]) => call[1].draft_text);
   const type = (text: string) => fireEvent.input(box(), { target: { value: text } });
   const saveNow = () => fireEvent.click(document.getElementById('modal-btn-save')!);
-  const question = () => screen.findByRole('button', { name: LATER });
+  // The reopen choice dialog can mount slightly past RTL's 1s default on a busy machine (1336).
+  const question = () => screen.findByRole('button', { name: LATER }, { timeout: 5_000 });
   const pick = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
   const reopen = (view: { unmount: () => void }) => reload(view, `?assignment_id=${A}`);
   async function reopened(text: string) {
