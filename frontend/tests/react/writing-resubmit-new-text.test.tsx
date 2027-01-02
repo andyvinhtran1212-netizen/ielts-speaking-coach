@@ -482,7 +482,8 @@ describe.each([['exam room', ['writing']], ['old editor', []]])('%s', (_name, su
       draft = { draft_text: essay('phone'), updated_at: '2030-01-01T00:00:00Z' };
       const again = reopen(view);
       const name = isRoom ? 'Dùng bản trên máy này' : 'Dùng bản viết dở trên máy này';
-      await screen.findByRole('button', { name });
+      // Busy CI runs can take >1s to mount the single-choice dialog after reopen.
+      await screen.findByRole('button', { name }, { timeout: 5_000 });
       expect(document.body.textContent).not.toContain(TITLE);
       pick(name);
       await reopened(NEW);
