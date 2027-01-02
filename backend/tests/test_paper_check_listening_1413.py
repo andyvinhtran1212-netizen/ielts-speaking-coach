@@ -356,3 +356,26 @@ def test_l8_stays_unchecked_for_drill_with_declared_duration_but_no_measured_aud
     assert rep.by_rule("L8") == []
     assert rep.stats["audio_duration_seconds"] is None
     assert any(u.rule == "L8" for u in rep.unchecked)
+
+
+def test_l2_matches_full_option_text_before_leading_label_letter():
+    options = [
+        {"label": "A", "text": "Old system"},
+        {"label": "B", "text": "A new system"},
+    ]
+
+    def _rows(answer: str, why_correct: str) -> list[dict]:
+        return _fake_section(
+            segments=[{"idx": 0, "start": 0.0, "end": 10.0, "text": "A new system replaced the old system."}],
+            exercises=[_ex(
+                kind="mcq_single",
+                instruction="Choose the correct letter, A or B.",
+                questions=[{"q_num": 1, "prompt": "Which system?", "options": options}],
+                answers=[{"q_num": 1, "answer": answer}],
+                solutions={"1": {"why_correct": why_correct}},
+            )],
+        )
+
+    assert check_listening_sections(_rows("B", "The answer is A new system.")).by_rule("L2") == []
+    l2_bad = check_listening_sections(_rows("A", "The answer is A new system.")).by_rule("L2")
+    assert len(l2_bad) == 1 and l2_bad[0].q_num == 1 and l2_bad[0].detail["claimed"] == "A new system"

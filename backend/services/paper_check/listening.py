@@ -426,7 +426,12 @@ def check_listening_sections(
                         (sub_path, claimed, is_label)
                         for sub_path, text in _walk_strings(sol, "solution")
                         if sub_path not in ("solution.answer", "solution.script")
-                        for claimed, is_label in conclusion_claims(text, label_key=label_key, known_text=sec_text)
+                        for claimed, is_label in conclusion_claims(
+                            text,
+                            label_key=label_key,
+                            known_text=sec_text,
+                            option_texts=opts.values(),
+                        )
                     ]
                     for sub_path, claimed, is_label in claims:
                         if label_key:
