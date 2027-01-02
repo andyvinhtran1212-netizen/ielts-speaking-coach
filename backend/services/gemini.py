@@ -323,7 +323,7 @@ async def generate_part1_questions(
         return out
 
     if not fresh:
-        cached = _cache_get(part=1, topic=topic)
+        cached = await asyncio.to_thread(_cache_get, part=1, topic=topic)
         if cached is not None:
             cached_unique = _dedup(cached, set(excluded))
             if len(cached_unique) >= count:
@@ -390,7 +390,7 @@ Return ONLY a valid JSON array — no markdown, no explanation, nothing else:
             f"Part 1 topic={topic!r} returned fewer than {count} unique AI questions"
         )
     if not used_fallback:
-        _cache_set(part=1, topic=topic, questions=result)
+        await asyncio.to_thread(_cache_set, part=1, topic=topic, questions=result)
     return result
 
 
@@ -416,7 +416,7 @@ async def generate_part2_cuecard(
         cue_card_reflection: "and explain why this trip was so memorable to you."
     """
     if not fresh:
-        cached = _cache_get(part=2, topic=topic)
+        cached = await asyncio.to_thread(_cache_get, part=2, topic=topic)
         if cached is not None:
             return cached
 
@@ -445,7 +445,7 @@ Rules:
         bullets = []
     cuecard["cue_card_bullets"] = (bullets + ["", "", ""])[:3]
 
-    _cache_set(part=2, topic=topic, questions=cuecard)
+    await asyncio.to_thread(_cache_set, part=2, topic=topic, questions=cuecard)
     return cuecard
 
 
@@ -493,7 +493,7 @@ async def generate_part3_questions(
         return result
 
     if not fresh:
-        cached = _cache_get(part=3, topic=topic)
+        cached = await asyncio.to_thread(_cache_get, part=3, topic=topic)
         if cached is not None:
             cached_unique = _filter(cached, set(excluded))
             if len(cached_unique) >= count:
@@ -568,5 +568,5 @@ Return ONLY a valid JSON array — no markdown, no explanation:
             f"Part 3 topic={topic!r} returned fewer than {count} unique AI questions"
         )
     if not used_fallback:
-        _cache_set(part=3, topic=topic, questions=result)
+        await asyncio.to_thread(_cache_set, part=3, topic=topic, questions=result)
     return result

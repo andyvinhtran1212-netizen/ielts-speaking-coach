@@ -18,9 +18,9 @@ export function adminReadingSearch(raw = {}) {
   return query.toString();
 }
 
-export function adminReadingLibraryHref(raw = {}) {
+export function adminReadingLibraryHref(raw = {}, basePath = '/admin/reading/content') {
   const query = adminReadingSearch(raw);
-  return `/admin/reading/content${query ? `?${query}` : ''}`;
+  return `${basePath}${query ? `?${query}` : ''}`;
 }
 
 export function adminReadingPreviewReturnHref(raw = {}) {

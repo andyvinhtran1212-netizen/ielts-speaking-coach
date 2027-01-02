@@ -14,8 +14,8 @@ const TASKS = {
   task2: 'Task 2',
 };
 
-const FAILED_SELF_PRACTICE = 'Lần chấm này bị lỗi, không phải do bài của bạn. Nếu lượt chấm đã bị tính, hệ thống sẽ hoàn lại. Bạn có thể chọn đề khác trong Kho đề.';
-const FAILED_ASSIGNED = 'Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.';
+export const FAILED_SELF_PRACTICE = 'Lần chấm này bị lỗi, không phải do bài của bạn. Nếu lượt chấm đã bị tính, hệ thống sẽ hoàn lại. Bạn có thể chọn đề khác trong Kho đề.';
+export const FAILED_ASSIGNED = 'Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.';
 
 /** A mock-exam essay whose result is not public yet: returned, but nothing to open. */
 function sealed(essay) {

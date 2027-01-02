@@ -14,7 +14,7 @@
 //   to its item.
 // * adminNavMatch(pathname, search) → { groupId, itemId } | null.
 // * INSTRUCTOR_NAV_ITEMS — the teacher frame's five flat entries.
-// * HIDDEN_IMPORT_ROUTES — the four manual import pages (FR-013).
+// * HIDDEN_IMPORT_ROUTES — the six manual import pages (FR-013).
 
 /** @typedef {'nav' | 'tab' | 'context' | 'hidden' | 'redirect'} AdminRouteKind */
 /**
@@ -130,6 +130,8 @@ export const ADMIN_ROUTES = Object.freeze([
   r('/admin/listening/mcq', 'context', 'content', 'listening'),
   r('/admin/listening/import-drills', 'hidden', 'content', 'listening'),
   r('/admin/listening/import-fulltest', 'hidden', 'content', 'listening'),
+  r('/admin/reading/import', 'hidden', 'content', 'reading'),
+  r('/admin/writing/tips/import', 'hidden', 'content', 'writing'),
   r('/admin/listening/audit', 'context', 'reports', 'quality'),
   r('/admin/listening/audit-detail', 'context', 'reports', 'quality'),
   r('/admin/listening/attempts', 'context', 'reports', 'activity'),
@@ -194,7 +196,7 @@ export const ADMIN_ROUTES = Object.freeze([
   r('/admin/settings', 'nav', 'system', 'settings'),
 ]);
 
-/** The four manual import pages: dimmed out of the sidebar, banner on top (FR-013). */
+/** The six manual import pages: dimmed out of the sidebar, banner on top (FR-013). */
 export const HIDDEN_IMPORT_ROUTES = Object.freeze(
   ADMIN_ROUTES.filter((route) => route.kind === 'hidden').map((route) => route.pattern));
 
@@ -243,7 +245,7 @@ export function adminNavMatch(pathname, search = '') {
   return { groupId: route.group, itemId: route.item };
 }
 
-/** True on one of the four manual import pages (FR-013). */
+/** True on one of the six manual import pages (FR-013). */
 export function isHiddenImportRoute(pathname) {
   return adminRouteFor(pathname)?.kind === 'hidden';
 }

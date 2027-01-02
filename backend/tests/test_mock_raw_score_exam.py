@@ -1,6 +1,7 @@
 """An exam with one non-40-question Listening/Reading paper reports raw scores for both."""
 from __future__ import annotations
 
+from copy import deepcopy
 from uuid import uuid4
 
 import pytest
@@ -230,3 +231,48 @@ def test_class_sign_off_keeps_a_saved_writing_band(fake_db, wf):
     _exam_row, sitting, row = _reviewed_with_old_band(fake_db, RAW, admin_id)
     assert wf.bulk_save_final_bands([sitting["id"]], admin_id)["saved"] == [sitting["id"]]
     assert row["final_bands"] == {"writing": 7.0, "overall": None}
+
+
+@pytest.mark.parametrize("release", ["single", "class"])
+@pytest.mark.parametrize("shape", [RAW, FULL], ids=["raw", "full"])
+def test_release_refuses_a_review_signed_off_after_it_was_read(fake_db, wf, monkeypatch, shape, release):
+    """The same admin signs off in another tab between the read and the write:
+    the checks ran on the unsigned review, so nothing may be published yet."""
+    admin_id = str(uuid4())
+    _exam_row, sitting, row = _reviewed_with_old_band(fake_db, shape, admin_id, status="claimed")
+    row["final_bands"] = {}
+    bands = {"writing": 7.0} if shape is RAW else {"listening": 6.0, "reading": 6.0, "writing": 7.0}
+    real_read = wf.get_review
+    after_sign_off = {}
+
+    def read_then_sign_off(review_id):
+        seen = deepcopy(real_read(review_id))
+        if not after_sign_off:
+            after_sign_off["row"] = None
+            wf.save_final_bands(row["id"], admin_id, bands)
+            after_sign_off["row"] = deepcopy(row)
+        return seen
+
+    def publish():
+        if release == "class":
+            return wf.bulk_release_sittings([sitting["id"]], admin_id)["released"]
+        return wf.release_results(row["id"], admin_id)
+
+    attempt = next(a for a in fake_db.rows("listening_test_attempts") if a["id"] == sitting["listening_attempt_id"])
+    stored = next(s for s in fake_db.rows("mock_exam_sittings") if s["id"] == sitting["id"])
+    before = deepcopy((attempt, stored))
+    monkeypatch.setattr(wf, "get_review", read_then_sign_off)
+    if release == "class":
+        assert publish() == []
+    else:
+        with pytest.raises(wf.ConflictError, match="claimed"):
+            publish()
+    assert after_sign_off["row"]["status"] == "reviewed"
+    assert row == after_sign_off["row"]
+    assert (attempt, stored) == before
+
+    publish()  # pressing release again publishes what was signed off
+    assert row["status"] == "released" and row["final_bands"]["writing"] == 7.0
+    assert stored["status"] == "released" and stored["sealed"] is False
+    assert row["final_bands"].get("listening") == bands.get("listening")
+    assert attempt["band_estimate"] == bands.get("listening")

@@ -353,6 +353,8 @@
   window.addEventListener('unhandledrejection', function (event) {
     try {
       var reason = event && event.reason;
+      // 1126 PR 2 (D-1461): session-expired 401 is handled by the sign-in dialog/redirect.
+      if (reason && reason.status === 401) return;
       var msg = (reason && reason.message)
         || (typeof reason === 'string' ? reason : null)
         || (reason != null ? String(reason) : null);

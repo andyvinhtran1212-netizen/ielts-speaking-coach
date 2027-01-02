@@ -234,6 +234,7 @@ describe('LEGACYJS-0075 W5c behavioral parity', () => {
       '/api/listening/tests/dictation/session',
       expect.objectContaining({ attempt_id: 'd-att-1', section_num: 1 }),
       expect.any(Object),
+      { signal: expect.any(AbortSignal) },
     ));
   });
 });

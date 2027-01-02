@@ -202,6 +202,20 @@ it('homework of the open session by lesson_id, with the FR-097 button (FR-123)',
   expect(await screen.findByText('Buổi này chưa có bài tập về nhà.')).toBeTruthy();
 });
 
+// Item 1178: the class page tells the learner that grading failed and what to do.
+it('homework: a failed Writing grading shows its state and the retry note, not the waiting state', async () => {
+  mount(classMe(), assigned([work('i1', 'L2', {
+    submitted_at: '2026-11-22T10:00:00Z', review_state: 'submitted', grading_failed: true,
+    group: 'awaiting_review', action: 'review_submitted', accepting: false,
+    assignment: { id: 'a-i1', cohort_id: 'c1', cohort_name: 'Lớp tối', title: 'Bài i1', skill: 'writing',
+      due_at: '2026-11-25T10:00:00Z', instructions: null, content_config: {} },
+  })]));
+  const homework = (await screen.findByText('Bài i1')).closest('li')!;
+  expect(homework.textContent).toContain('Chưa chấm được');
+  expect(homework.textContent).toContain('Hãy nhắn giáo viên của bạn để được chấm lại.');
+  expect(homework.textContent).not.toContain('Chờ giáo viên duyệt');
+});
+
 it('a stale homework read warns alongside the linked assignment button', async () => {
   mount(classMe(), assigned([work('i1', 'L2')], { homework_stale: true }));
   const block = await screen.findByRole('region', { name: 'Bài tập về nhà của buổi' });

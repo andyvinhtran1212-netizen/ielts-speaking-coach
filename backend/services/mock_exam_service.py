@@ -68,7 +68,9 @@ _SECTION_ATTEMPT = {
 # Default fallback if a listening test's audio duration is unknown (should not
 # happen for a published test, but a mock must never divide by/anchor on None).
 _DEFAULT_LISTENING_MINUTES = 30
-_LISTENING_BUFFER_SECONDS = 120
+# Mục 1270 (D-1665): 10 seconds shorter than fn_mock_section_valid's 120s buffer
+# so the client's final save fired at 0:00 still lands inside the DB window.
+_LISTENING_BUFFER_SECONDS = 110
 # No early manual submit: submit_section rejects unless the section's shared
 # clock has (about) run out. A few seconds of grace absorbs the gap between
 # the client's local tick hitting 0 and the request actually landing.
@@ -142,6 +144,10 @@ class DuplicateExamCodeError(MockExamError):
 class AudienceUnavailableError(MockExamError):
     """The audience list (``mock_exam_audiences``) could not be read. The
     learner routes answer 503: never an open gate, never a 500."""
+
+
+class LiveEditCheckUnavailableError(MockExamError):
+    """Could not count active/worked sittings before a guarded exam edit (HTTP 503)."""
 
 
 class SittingLookupUnavailableError(MockExamError):
@@ -463,6 +469,7 @@ def get_exam_content_for_sitting(sitting: dict) -> dict:
         "active_section": exam.get("active_section") or "not_started",
         "reading_minutes": exam.get("reading_minutes") or 60,
         "writing_minutes": exam.get("writing_minutes") or 60,
+        "review_sla_days": exam.get("review_sla_days"),
     }
     if "reading" in available and exam.get("reading_test_id"):
         r = supabase_admin.table("reading_tests").select("test_id, title").eq(
@@ -708,6 +715,30 @@ _WORK_BEARING_NULLABLE_COLS = tuple(
 )
 
 
+_SUBMITTED_COLS = frozenset(
+    ("listening_submitted_at", "reading_submitted_at", "writing_submitted_at")
+)
+_REAL_WORK_COLS = tuple(c for c in _WORK_BEARING_COLS if c not in _SUBMITTED_COLS)
+_REAL_WORK_NULLABLE_COLS = tuple(c for c in _REAL_WORK_COLS if c != "speaking_session_ids")
+
+
+def _is_late_open_at_done(sitting: dict, exam: dict) -> bool:
+    """Mục 1274 (D-1670): narrow match for a sequential sitting inserted just
+    as the exam transitioned to ``done``, holding earlier submitted stamps but
+    still missing at least one assigned section stamp and carrying zero real
+    work (and not awaiting Speaking)."""
+    if sitting.get("status") != "registered":
+        return False
+    if is_retake(exam) or (exam.get("active_section") or "not_started") != "done":
+        return False
+    if _speaking_required(sitting, exam):
+        return False
+    sections = _sitting_sections(sitting, exam)
+    if not sections or all(sitting.get(_SUBMITTED_COL[s]) for s in sections):
+        return False
+    return not any(sitting.get(c) for c in _REAL_WORK_COLS)
+
+
 def _is_abandoned(sitting: dict, exam: dict) -> bool:
     """A sitting that can never progress and holds NO work.
 
@@ -717,7 +748,8 @@ def _is_abandoned(sitting: dict, exam: dict) -> bool:
       · status still `registered` — never progressed
       · every work-bearing column empty (see _WORK_BEARING_COLS: stamps AND the
         attempt/essay/draft pointers, because for a sequential sitting the
-        pointers are the only signal there is)
+        pointers are the only signal there is) — OR the narrow Mục 1274
+        late-open-at-done case (see _is_late_open_at_done)
       · the exam itself is over: a SEQUENTIAL exam walked to `done`
 
     Deliberately NOT keyed on `is_open`: an invigilator closes the toggle
@@ -733,7 +765,9 @@ def _is_abandoned(sitting: dict, exam: dict) -> bool:
         return False
     if is_retake(exam) or (exam.get("active_section") or "not_started") != "done":
         return False
-    return not any(sitting.get(c) for c in _WORK_BEARING_COLS)
+    if not any(sitting.get(c) for c in _WORK_BEARING_COLS):
+        return True
+    return _is_late_open_at_done(sitting, exam)
 
 
 def _retire_abandoned_sitting(sitting: dict, exam: dict) -> bool:
@@ -758,6 +792,7 @@ def _retire_abandoned_sitting(sitting: dict, exam: dict) -> bool:
     """
     if not _is_abandoned(sitting, exam):
         return False
+    late_open = any(sitting.get(c) for c in _SUBMITTED_COLS)
     now = _now_iso()
     audit = {
         **(sitting.get("integrity") or {}),
@@ -772,13 +807,21 @@ def _retire_abandoned_sitting(sitting: dict, exam: dict) -> bool:
     q = supabase_admin.table("mock_exam_sittings").update({
         "status": "void", "integrity": audit,
     }).eq("id", str(sitting["id"])).eq("status", "registered")
-    for col in _WORK_BEARING_NULLABLE_COLS:
-        # SAME list as the check above (minus the one column that is never
-        # NULL — see the constant). Predicating on a narrower set than
-        # _is_abandoned reads would leave the write able to land on a row the
-        # check would have spared — the guard has to be enforced by the
-        # statement, not only by the branch that leads to it.
-        q = q.is_(col, "null")
+    if late_open:
+        for col in _REAL_WORK_NULLABLE_COLS:
+            q = q.is_(col, "null")
+        for section in _sitting_sections(sitting, exam):
+            sub_col = _SUBMITTED_COL[section]
+            if not sitting.get(sub_col):
+                q = q.is_(sub_col, "null")
+    else:
+        for col in _WORK_BEARING_NULLABLE_COLS:
+            # SAME list as the check above (minus the one column that is never
+            # NULL — see the constant). Predicating on a narrower set than
+            # _is_abandoned reads would leave the write able to land on a row the
+            # check would have spared — the guard has to be enforced by the
+            # statement, not only by the branch that leads to it.
+            q = q.is_(col, "null")
     try:
         won = q.execute()
     except Exception:  # noqa: BLE001 — cleanup must never break the caller
@@ -1302,8 +1345,13 @@ def _read_live_exam_sitting(exam_id, user_id: str) -> Optional[dict]:
 def _resume_existing_sitting(row: dict, exam: dict) -> dict:
     """Return an existing non-terminal sitting with ``created: False``.
 
-    Reconciles speaking-only sittings still in ``registered``/``lrw_in_progress``.
+    Retires abandoned sittings once the room has closed and reconciles
+    speaking-only sittings still in ``registered``/``lrw_in_progress``.
     """
+    if _retire_abandoned_sitting(row, exam):
+        raise WindowClosedError(
+            "Kỳ thi đã kết thúc — không còn phần nào để làm."
+        )
     if row.get("assigned_skills") == ["speaking"] and row["status"] in ("registered", "lrw_in_progress"):
         row = _reconcile_terminal(row["id"], exam)
     return {**row, "created": False}
@@ -1510,6 +1558,17 @@ def create_sitting(user_id: str, code: str) -> dict:
     # freshly-inserted row is made to agree with.
     if not is_retake(exam):
         fresh = get_published_exam_by_id(exam["id"]) or {}
+        if (fresh.get("active_section") or "not_started") == "done":
+            if _retire_abandoned_sitting(row, fresh):
+                raise WindowClosedError(
+                    "Kỳ thi đã kết thúc — không còn phần nào để làm."
+                )
+            refreshed = get_sitting(row["id"]) or row
+            if refreshed.get("status") == "void" or _is_late_open_at_done(refreshed, fresh):
+                raise WindowClosedError(
+                    "Kỳ thi đã kết thúc — không còn phần nào để làm."
+                )
+            row = refreshed
         over_now = _sections_over(fresh)
         for section in _sitting_sections(row, fresh):
             if section not in over_now or row.get(_SUBMITTED_COL[section]):
@@ -2312,6 +2371,8 @@ def exam_reports_raw_scores(exam: Optional[dict], *, strict: bool = False) -> bo
 
     A paper with only self-check questions decides nothing. An unread exam or
     count means "not raw", so bands stay required; ``strict`` raises instead."""
+    if exam and isinstance(exam.get("raw_scores"), bool):
+        return exam["raw_scores"]  # settled once by the bulk sign-off
     kwargs = {"strict": True} if strict else {}
     if strict and not exam:
         raise LookupError("mock exam not found")
@@ -4348,6 +4409,117 @@ def admin_create_exam(payload: dict, created_by: str) -> dict:
     return result
 
 
+_PAPER_EDIT_FIELDS = (
+    "listening_test_id",
+    "reading_test_id",
+    "writing_task1_prompt_id",
+    "writing_task2_prompt_id",
+)
+_GUARDED_MINUTE_FIELDS = ("reading_minutes", "writing_minutes", "total_minutes")
+_ACTIVE_EXAM_SECTIONS = frozenset({"listening", "reading", "writing"})
+
+
+def _minutes_value(field: str, raw: Any) -> int | None:
+    if raw is None:
+        return 60 if field in ("reading_minutes", "writing_minutes") else None
+    return int(raw)
+
+
+def _norm_id(raw: Any) -> str:
+    return "" if raw is None else str(raw)
+
+
+def _is_speaking_only_sitting(row: dict) -> bool:
+    return row.get("assigned_skills") == ["speaking"]
+
+
+def _guard_live_exam_edit(exam_id: str, current: dict, upd: dict) -> None:
+    """Block risky edits while learners are taking or have worked this exam (mục 968 · D-1247).
+
+    Two levels (Phản biện 12:55 VN 25/12):
+    - Level A (paper IDs / skills): blocks when any non-void, non-speaking-only
+      sitting is currently taking or has worked the exam (status != 'registered'
+      or active_section in listening/reading/writing).
+    - Level B (status leaving 'published' or decreasing minutes): blocks when any
+      non-speaking-only sitting is lrw_in_progress (even if active_section='done')
+      or registered while active_section is listening/reading/writing.
+
+    Queries ``mock_exam_sittings`` ONLY when ``upd`` actually changes a guarded
+    field, and filters speaking-only rows in Python because ``assigned_skills``
+    may be NULL (PostgREST ``neq`` would silently drop NULL rows).
+    """
+    paper_changed = any(
+        k in upd and _norm_id(upd[k]) != _norm_id(current.get(k))
+        for k in _PAPER_EDIT_FIELDS
+    ) or (
+        "skills" in upd
+        and set(upd.get("skills") or ()) != set(current.get("skills") or ())
+    )
+
+    leaving_published = (
+        "status" in upd
+        and current.get("status") == "published"
+        and upd["status"] != "published"
+    )
+    minutes_decreased = False
+    for mf in _GUARDED_MINUTE_FIELDS:
+        if mf not in upd:
+            continue
+        cur_m = _minutes_value(mf, current.get(mf))
+        new_m = _minutes_value(mf, upd[mf])
+        if cur_m is not None and new_m is not None and new_m < cur_m:
+            minutes_decreased = True
+            break
+
+    live_risk = leaving_published or minutes_decreased
+    if not paper_changed and not live_risk:
+        return
+
+    try:
+        # Void rows are dropped here, not in the query: a sitting voided between
+        # two pages would shift the next one and could hide a live learner.
+        rows = [
+            r for r in _paged(
+                lambda: supabase_admin.table("mock_exam_sittings")
+                .select("status, assigned_skills")
+                .eq("mock_exam_id", str(exam_id))
+                .order("id")
+            )
+            if r.get("status") != "void"
+        ]
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("[mock-exam] live edit sitting count failed exam=%s", exam_id)
+        raise LiveEditCheckUnavailableError(
+            "Chưa kiểm được kỳ có người đang thi không. Thử lại."
+        ) from exc
+
+    active_section = (current.get("active_section") or "not_started")
+    in_section = active_section in _ACTIVE_EXAM_SECTIONS
+    non_speaking = [r for r in rows if not _is_speaking_only_sitting(r)]
+
+    live_count = sum(
+        1
+        for r in non_speaking
+        if r.get("status") == "lrw_in_progress"
+        or (r.get("status") == "registered" and in_section)
+    )
+    worked_count = sum(
+        1
+        for r in non_speaking
+        if r.get("status") != "registered"
+        or (r.get("status") == "registered" and in_section)
+    )
+
+    if paper_changed and worked_count > 0:
+        raise SittingConflictError(
+            f"Kỳ này đã có {worked_count} em làm bài nên không đổi đề được. Hãy tạo kỳ mới."
+        )
+    if live_risk and live_count > 0:
+        raise SittingConflictError(
+            f"Kỳ này còn {live_count} em đang thi. Thu bài hoặc huỷ lượt của các em trước, rồi mới đổi được."
+        )
+
+
 def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) -> dict:
     _guard_listening_attachment(patch)
     upd = {k: v for k, v in patch.items() if k in _EXAM_WRITABLE}
@@ -4370,7 +4542,7 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
     readiness_fields = {
         "status", "listening_test_id", "reading_test_id",
         "writing_task1_prompt_id", "writing_task2_prompt_id",
-        "reading_minutes", "writing_minutes",
+        "reading_minutes", "writing_minutes", "total_minutes", "skills",
     }
     prep_checked = False
     prep_trigger_fields = {
@@ -4380,6 +4552,8 @@ def admin_update_exam(exam_id: str, patch: dict, actor_id: str | None = None) ->
         current = get_published_exam_by_id(exam_id)
         if not current:
             raise NotFoundError(f"Mock exam {exam_id} không tồn tại.")
+        # Guard BEFORE readiness/fn_set_exam_mode/any write so mixed patches fail atomically.
+        _guard_live_exam_edit(exam_id, current, upd)
         candidate = {**current, **upd}
         if candidate.get("status") == "published":
             # Validate before fn_set_exam_mode: that RPC commits independently.
@@ -6938,9 +7112,10 @@ def _legacy_roster(exam: dict) -> Optional[dict]:
     cohort_id = exam.get("cohort_id")
     if not cohort_id:
         return None                      # unknowable — not "nobody"
-    rows = supabase_admin.table("students").select("id, user_id, full_name").eq(
-        "cohort_id", str(cohort_id),
-    ).execute().data or []
+    from services import class_membership_service
+    rows = class_membership_service.active_students_for_cohort(
+        supabase_admin, str(cohort_id), "id, user_id, full_name",
+    )
     out: dict = {}
     for r in rows:
         uid = r.get("user_id")

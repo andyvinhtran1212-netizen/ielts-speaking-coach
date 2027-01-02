@@ -80,6 +80,11 @@
   var _roomMicLostDone = false;
   var _roomMicLostShown = false;
   var _roomResumeCompletionPending = false;
+  // Per-question self-study, set once when the session opens (item 1364):
+  // graded = question ids the server had already graded; openedAt = the
+  // question it reopened on; everySaved = every question but
+  // the optional follow-up has a saved answer.
+  var _resumed = { graded: {}, count: 0, openedAt: -1, openedFailed: false, everySaved: false };
   var _roomWriteRight = true;   // R149: false while another tab holds the write right
   // FR-006–FR-008: a box the room has open, and what it will do when answered.
   var _roomDialogKind = null;
@@ -1195,6 +1200,9 @@
       cueReflection: '',
       inlineRecordingVisible: false,
       startButtonVisible: true,
+      resumeNote: _resumeNote(),
+      finishGradedVisible: !isFollowupQ && _resumed.everySaved && _resumed.count > 0,
+      minHint: _earlyMinSec() ? 'Mỗi câu cần nói ít nhất ' + _formatP2Seconds(_earlyMinSec()) + '.' : '',
       skipFollowupVisible: isFollowupQ,
       isFirstQuestion: _currentIdx === 0,
       focusEligible: !_testMode && !(_sessionData && _sessionData.sitting_id),
@@ -1255,6 +1263,63 @@
     if (_qMode === 'listening' && _currentQ) {
       _ttsAI(_currentQ.question_text || '', _currentQ.id);
     }
+  }
+
+  /** Self-study with feedback after each question: no class work, mock exam or Full Test. */
+  function _perQuestionSelfStudy() {
+    var session = _sessionData || {};
+    return session.mode === 'practice'
+      && !session.class_assignment_item_id
+      && !(session.class_task && session.class_task.item_id)
+      && !session.sitting_id
+      && !session.full_test_attempt_id;
+  }
+
+  function _questionGraded(question) {
+    return !!(question && _resumed.graded[question.id || question.question_id]);
+  }
+
+  /** Index of the next question still to be graded, or -1 when none is left. */
+  function _nextUngradedIdx(from) {
+    for (var i = from; i < _questions.length; i++) {
+      if (!_questionGraded(_questions[i])) return i;
+    }
+    return -1;
+  }
+
+  function _readResumed(responses) {
+    var byQuestion = {};
+    (responses || []).forEach(function (row) {
+      if (row && row.question_id) byQuestion[row.question_id] = row;
+    });
+    var graded = {};
+    var count = 0;
+    var saved = 0;
+    _questions.forEach(function (question) {
+      var id = question.id || question.question_id;
+      var core = !_isFollowupQuestion(question);
+      if (core && byQuestion[id]) saved++;
+      if (_respGraded(byQuestion[id])) { graded[id] = true; if (core) count++; }
+    });
+    _resumed = { graded: graded, count: count, openedAt: -1, openedFailed: false, everySaved: saved === _regularQuestionCount() };
+    _resumed.openedAt = _nextUngradedIdx(0);
+    var opened = _questions[_resumed.openedAt];
+    _resumed.openedFailed = !!opened && _respFailed(byQuestion[opened.id || opened.question_id]);
+  }
+
+  function _resumeNote() {
+    if (_currentIdx !== _resumed.openedAt) return '';
+    if (_isFollowupQuestion(_currentQ)) {
+      return _resumed.openedFailed
+        ? 'Câu hỏi nối tiếp chưa chấm được, bạn có thể nói lại hoặc bỏ qua.'
+        : 'Bạn đã trả lời đủ ' + _resumed.count + ' câu. Còn câu hỏi nối tiếp, bạn có thể bỏ qua.';
+    }
+    var number = _regularQuestionIndex(_currentIdx);
+    var tally = _resumed.count + ' trên ' + _regularQuestionCount() + ' câu. ';
+    if (_resumed.openedFailed) {
+      return (_resumed.count ? 'Bạn đã xong ' + tally + 'Còn câu ' : 'Câu ') + number + ' chưa chấm được, mời bạn nói lại.';
+    }
+    return _resumed.count ? 'Bạn đã trả lời ' + tally + 'Làm tiếp từ câu ' + number + '.' : '';
   }
 
   // Called by prep button "Bắt đầu ghi âm"
@@ -1602,7 +1667,7 @@
     var m = Math.floor(_elapsedSecs / 60);
     var s = _elapsedSecs % 60;
     var timerText = m + ':' + (s < 10 ? '0' + s : s);
-    if (_updateNativeView('recording', { timer: timerText })) return;
+    if (_updateNativeView('recording', { timer: timerText, minHint: _recordingMinHint() })) return;
     var el = $('rec-timer');
     if (el) el.textContent = timerText;
   }
@@ -2524,14 +2589,17 @@
     return false;
   }
 
+  var FINISH_LABEL = 'Xem kết quả toàn session';
+
   function _showFeedbackNative(data) {
     if (!_getNativeView()) return false;
     var payload = data || {};
     var details = _nativeFeedbackDetails(payload);
     var overallNumber = _nativeFiniteNumber(payload.overall_band);
-    var isLast = _currentIdx >= _questions.length - 1;
+    var isLast = _nextUngradedIdx(_currentIdx + 1) < 0;
     var reviewingSheet = _sheetReviewIdx >= 0;
     var showFollowup = _canOfferFollowup();
+    var finishName = showFollowup ? 'Xong phiên' : FINISH_LABEL;
     var pronunciation = _nativePronunciationView(payload.pronunciation, _currentResponseId);
     var weakWords = pronunciation.status === 'completed' ? pronunciation.weakWords : [];
     window.__pronSessionId = _sessionId;
@@ -2555,10 +2623,15 @@
       backToSheetVisible: reviewingSheet,
       nextVisible: !reviewingSheet && !isLast,
       finishVisible: !reviewingSheet && isLast,
-      finishLabel: showFollowup ? 'Xong phiên' : (isLast ? 'Xem kết quả toàn session →' : 'Hoàn thành phiên luyện'),
+      finishLabel: isLast ? finishName + (showFollowup ? '' : ' →') : 'Hoàn thành phiên luyện',
+      deadlineNote: !reviewingSheet && isLast && payload.response_id
+        ? _classDeadlineNote('“' + finishName + '”', 'bài') : '',
       followupVisible: showFollowup,
       followupLoading: _followupLoading,
       followupError: _followupError,
+      finishNote: !reviewingSheet && isLast && _perQuestionSelfStudy()
+        ? (showFollowup ? 'Bấm “Xong phiên”' : 'Bấm nút này') + ' để lưu bài vào Lịch sử và Tiến độ. Quá 24 giờ kể từ lúc bắt đầu bài thì không lưu được nữa.'
+        : '',
     }));
     if (!updated) return false;
     showState('feedback');
@@ -2734,7 +2807,7 @@
     }
 
     // ── Next / Finish buttons ────────────────────────────────────────────────
-    var isLast    = (_currentIdx >= _questions.length - 1);
+    var isLast    = _nextUngradedIdx(_currentIdx + 1) < 0;
     var showFollowup = _canOfferFollowup();
     var btnNext   = $('btn-next-q');
     var btnFinish = $('btn-finish');
@@ -4404,7 +4477,8 @@
   }
 
   function _renderP2SpeakMinHint() {
-    if (_testMode) {
+    // Practice always counts down; a single-Part test does outside class and mock runs.
+    if (_testMode && !_earlyMinSec()) {
       if (typeof _updateNativeView === 'function') _updateNativeView('part2', { speakMinHint: '' });
       return;
     }
@@ -4417,6 +4491,21 @@
     if (typeof _updateNativeView === 'function') {
       _updateNativeView('part2', { speakMinHint: hint });
     }
+  }
+
+  /** Seconds this take needs, when the page says so ahead of time; 0 when it does not. */
+  function _earlyMinSec() {
+    var session = _sessionData || {};
+    if (_testMode === 'test_full' || session.sitting_id || session.class_assignment_item_id) return 0;
+    return MIN_RECORD_SEC[session.part] || 0;
+  }
+
+  function _recordingMinHint() {
+    var minSec = _earlyMinSec();
+    if (!minSec) return '';
+    return _elapsedSecs < minSec
+      ? 'Nói ít nhất ' + _formatP2Seconds(minSec) + ' để được chấm. Còn ' + (minSec - _elapsedSecs) + ' giây nữa là đủ.'
+      : 'Đã đủ thời gian tối thiểu. Bạn có thể dừng hoặc nói tiếp.';
   }
 
   function _formatP2Seconds(totalSeconds) {
@@ -6592,6 +6681,66 @@
       + 'Đã lưu ' + done + '/' + total + ' câu, và bạn vẫn xem lại được.';
   }
 
+  // ── Bài lớp: hạn phải bấm nộp, và bài cũ chưa được nộp (mục 1290) ─────────
+  //
+  // Phiên nói hết hạn sau 24 giờ và cổng nộp đóng ở hạn của lớp; mốc nào tới
+  // trước thì bài chưa nộp mất ở mốc đó. Hai câu dưới đây dùng chung cho phiếu
+  // nhiều câu (cả hai bộ vẽ) và bài lớp một câu.
+
+  /** "14:20, 29/12" theo giờ Việt Nam; thêm năm khi khác năm nay. */
+  function _vnWhen(ms) {
+    var parts = function (value) {
+      var out = {};
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23', year: 'numeric',
+        month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+      }).formatToParts(value).forEach(function (part) { out[part.type] = part.value; });
+      return out;
+    };
+    var at = parts(ms);
+    return at.hour + ':' + at.minute + ', ' + at.day + '/' + at.month
+      + (at.year === parts(Date.now()).year ? '' : '/' + at.year);
+  }
+
+  /**
+   * Câu nhắc bấm nộp trước mốc, rỗng khi không có gì để hứa.
+   * Thiếu `class_task` là không biết hạn của lớp: im lặng, vì nói một giờ muộn
+   * hơn hạn thật thì em ấy tin và mất bài.
+   */
+  function _classDeadlineNote(buttonLabel, noun) {
+    var t = _sessionData && _sessionData.class_task;
+    if (!t || _sheetLocked()) return '';
+    var ends = [_sessionData.resume_expires_at, t.due_at]
+      .map(function (iso) { return iso ? new Date(iso).getTime() : NaN; })
+      .filter(function (ms) { return !isNaN(ms); });
+    var end = ends.length ? Math.min.apply(null, ends) : NaN;
+    if (!(end > Date.now())) return '';
+    return 'Nhớ bấm ' + buttonLabel + ' trước ' + _vnWhen(end) + '. Sau giờ đó '
+      + noun + ' này không nộp được nữa.';
+  }
+
+  /**
+   * Buổi cũ đã lưu mà quá 24 giờ chưa nộp (`class_task.expired_work`), hoặc null.
+   * `buttonLabel` rỗng: màn này tự nộp sau câu cuối, không có nút để nhắc.
+   */
+  function _classExpiredWork(buttonLabel, noun, where) {
+    var t = _sessionData && _sessionData.class_task;
+    var old = t && t.expired_work;
+    if (!old || !old.session_id || !(old.saved > 0) || _sheetLocked()) return null;
+    var started = old.started_at ? new Date(old.started_at).getTime() : NaN;
+    return {
+      text: 'Bài bạn làm ' + (isNaN(started) ? 'lần trước' : 'lúc ' + _vnWhen(started))
+        + ' đã lưu ' + old.saved + ' câu nhưng '
+        + (buttonLabel
+            ? 'chưa bấm ' + buttonLabel + ' trong 24 giờ, nên chưa được nộp.'
+            : 'chưa nộp xong trong 24 giờ, nên không được tính.')
+        + ' Bạn cần làm lại ' + where + noun + ' này'
+        + (buttonLabel ? ' rồi bấm ' + buttonLabel : '') + '.',
+      href: old.reviewable === false
+        ? '' : '/result?session_id=' + encodeURIComponent(old.session_id),
+    };
+  }
+
   // ── Đọc một dòng `responses` đã lưu ────────────────────────────────────────
   //
   // `responses.feedback` giữ NGUYÊN hình dạng mà `_showFeedback` nhận lúc chấm
@@ -6692,6 +6841,8 @@
                 + 'chấm được. Bạn vẫn nộp được — điểm những câu ấy sẽ để trống.'
               : 'Đã lưu cả ' + nativeTotal + ' câu. Nộp để chốt bài.')
           : 'Đã lưu ' + nativeDone + '/' + nativeTotal + ' câu — lưu nốt rồi mới nộp được.');
+    var deadlineNote = nativeDone > 0 ? _classDeadlineNote('Nộp bài', 'phiếu') : '';
+    var expiredWork = _classExpiredWork('Nộp bài', 'phiếu', 'ở ');
     var nativeSlots = _sheet.slots.map(function (s, i) {
       var recording = s.state === 'recording';
       var busy = _sheet.recIdx !== -1 && _sheet.recIdx !== i;
@@ -6731,6 +6882,8 @@
       ready: nativeReady && !nativeLocked,
       locked: nativeLocked,
       submitNote: nativeSubmitNote,
+      deadlineNote: deadlineNote,
+      expiredWork: expiredWork,
       submitLabel: nativeLocked ? 'Đã chốt' : 'Nộp bài',
     })) {
       _syncMeterTop();
@@ -6739,7 +6892,11 @@
     var wrap = $('sheet-slots');
     if (!wrap) return;
 
-    wrap.innerHTML = _sheet.slots.map(function (s, i) {
+    wrap.innerHTML = (expiredWork
+      ? '<p class="ds-callout practice-warning-callout">' + _esc(expiredWork.text)
+        + (expiredWork.href ? ' <a href="' + _esc(expiredWork.href) + '">Xem lại bài cũ</a>' : '')
+        + '</p>'
+      : '') + _sheet.slots.map(function (s, i) {
       var recording = s.state === 'recording';
       var busy = _sheet.recIdx !== -1 && _sheet.recIdx !== i;
       // Nút ghi âm nói ĐÚNG việc nó làm ở trạng thái hiện tại — "Ghi âm" khi
@@ -6835,7 +6992,8 @@
               ? 'Đã lưu cả ' + total + ' câu, nhưng ' + ungraded + ' câu máy chưa '
                 + 'chấm được. Bạn vẫn nộp được — điểm những câu ấy sẽ để trống.'
               : 'Đã lưu cả ' + total + ' câu. Nộp để chốt bài.')
-          : 'Đã lưu ' + done + '/' + total + ' câu — lưu nốt rồi mới nộp được.');
+          : 'Đã lưu ' + done + '/' + total + ' câu — lưu nốt rồi mới nộp được.')
+        + (deadlineNote ? ' ' + deadlineNote : '');
     $('btn-sheet-submit').disabled = !ready || lockedNow;
     $('btn-sheet-submit').textContent = lockedNow ? 'Đã chốt' : 'Nộp bài';
     _renderSheetMeter(done, total);
@@ -7346,7 +7504,7 @@
     if (_testMode || _sessionData.mode !== 'practice') return false;
     if (_sessionData.sitting_id || _sessionData.class_assignment_item_id) return false;
     if (_sheetReviewIdx >= 0) return false;
-    if (_currentIdx < _questions.length - 1) return false;
+    if (_nextUngradedIdx(_currentIdx + 1) >= 0) return false;
     return !_questions.some(function (q) { return q && q.question_type === 'followup'; });
   }
 
@@ -7419,8 +7577,9 @@
       _showRecError('Hãy nhấn "Dừng ghi âm" trước khi sang câu tiếp theo.');
       return;
     }
-    if (_currentIdx >= _questions.length - 1) return;
-    _currentIdx++;
+    var next = _nextUngradedIdx(_currentIdx + 1);
+    if (next < 0) return;
+    _currentIdx = next;
     _showPrep();
   }
 
@@ -7688,6 +7847,7 @@
     var generation = ++_playerGeneration;
     _playerActive = true;
     _roomResumeCompletionPending = false;
+    _resumed = { graded: {}, count: 0, openedAt: -1, openedFailed: false, everySaved: false };
     _partCompletionWaiting = false;
     _partCompletionLeft = false;
     _sittingId = null;
@@ -7971,25 +8131,21 @@
         }
       }
 
-      // Practice Part 3 follow-up resume: if a learner generated the optional
-      // follow-up, reloaded, and already answered every core question, land
-      // directly on the unanswered follow-up so "Bỏ qua, xem kết quả" is reachable.
-      if (!_testMode && _sessionData.mode === 'practice' && _sessionData.part === 3
-          && _sessionData.responses && _sessionData.responses.length
-          && _questions.some(_isFollowupQuestion)) {
-        var _practiceAnswered = {};
-        _sessionData.responses.forEach(function (r) {
-          if (r && r.question_id) _practiceAnswered[r.question_id] = true;
-        });
-        var _allCoreAnswered = _questions.every(function (q) {
-          return _isFollowupQuestion(q) || !!_practiceAnswered[q.id || q.question_id];
-        });
-        if (_allCoreAnswered) {
-          var _pendingFollowupIdx = _questions.findIndex(function (q) {
-            return _isFollowupQuestion(q) && !_practiceAnswered[q.id || q.question_id];
-          });
-          if (_pendingFollowupIdx >= 0) _currentIdx = _pendingFollowupIdx;
+      // Per-question self-study reopens at the first question without a
+      // finished grade: a graded one is not spoken (or graded) again. With every
+      // core question graded that is the optional Part 3 follow-up, if any.
+      if (_perQuestionSelfStudy()) {
+        if (_sessionData.response_lookup_failed === true) {
+          showError('Chưa tải được các câu đã trả lời. Hãy thử lại.');
+          return;
         }
+        _readResumed(_sessionData.responses);
+        if (_resumed.openedAt < 0) {
+          _roomResumeCompletionPending = true;
+          retryResumeCompletion();
+          return;
+        }
+        _currentIdx = _resumed.openedAt;
       }
 
       // Show a warning banner if Gemini was unavailable and fallback questions are being used
@@ -8010,6 +8166,13 @@
       //
       // Phiếu đứng TRƯỚC mọi nhánh khác: nó là hình dạng của bài tập lớp, và
       // các nhánh dưới đều giả định màn phễu một-câu-một-lúc.
+      // Bài lớp một câu không có phiếu: khung "bài cũ chưa được nộp" đứng ở màn
+      // chuẩn bị. Đặt ở đây, sau nhánh tự chốt bên trên, để không chớp lên rồi
+      // chuyển trang.
+      _updateNativeView('prep', {
+        expiredWork: _classExpiredWork(
+          _testMode ? '' : '“' + FINISH_LABEL + '”', 'bài', ''),
+      });
       if (_initSheet()) {
         // phiếu đã dựng xong
       } else if (_sessionData && _sessionData.part === 2) {

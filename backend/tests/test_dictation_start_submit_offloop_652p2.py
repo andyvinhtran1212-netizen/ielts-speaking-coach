@@ -266,6 +266,9 @@ def test_submit_split_binds_on_event_loop_before_finalize_and_keeps_loop_free():
         def eq(self, *_a):
             return self
 
+        def in_(self, *_a):
+            return self
+
         def limit(self, *_a):
             return self
 
@@ -295,6 +298,8 @@ def test_submit_split_binds_on_event_loop_before_finalize_and_keeps_loop_free():
             dictation.submit_listening_dictation_session(body, authorization="Bearer qa")
         )
         while not entered.is_set():
+            if task.done():
+                task.result()
             await asyncio.sleep(0.005)
         loop_ok = threading.get_ident() == loop_tid[0]
         release.set()

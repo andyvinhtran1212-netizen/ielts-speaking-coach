@@ -34,6 +34,29 @@ describe('Button', () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it('aria-disabled from the page: announced, focusable, and the page still gets the click', () => {
+    const onClick = vi.fn();
+    const { rerender } = render(<Button aria-disabled onClick={onClick}>Nộp bài</Button>);
+    const button = screen.getByRole('button', { name: 'Nộp bài' });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.hasAttribute('disabled')).toBe(false);
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    rerender(<Button aria-disabled loading onClick={onClick}>Nộp bài</Button>);
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('no aria-disabled, or false: the button is not announced as locked', () => {
+    const { rerender } = render(<Button>Nộp bài</Button>);
+    const button = screen.getByRole('button', { name: 'Nộp bài' });
+    expect(button.hasAttribute('aria-disabled')).toBe(false);
+    rerender(<Button aria-disabled={false}>Nộp bài</Button>);
+    expect(button.hasAttribute('aria-disabled')).toBe(false);
+  });
+
   it('keeps the busy label in the sizing grid while idle, hidden from view and from the accessible name', () => {
     const { rerender } = render(<Button loadingLabel="Đang lưu bản nháp…">Lưu</Button>);
     const idle = screen.getByRole('button', { name: 'Lưu' });

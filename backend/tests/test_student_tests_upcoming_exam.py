@@ -84,13 +84,84 @@ def test_only_the_named_learner_hears_about_it(fake_db, svc, flag_on):
     assert rows(fake_db, unselected) == [] and rows(fake_db, uuid4()) == []
 
 
-@pytest.mark.parametrize("status,want", [("lrw_submitted", ["submitted"]), ("void", ["closed_missed"])])
+@pytest.mark.parametrize("status,want", [("lrw_submitted", ["submitted"]), ("void", [])])
 def test_a_sitting_decides_whether_it_was_missed(fake_db, svc, flag_on, status, want):
     user = uuid4()
     e = live(fake_db, user, starts_at=at(hours=-4), active_section="done")
     fake_db.seed("mock_exam_sittings", {"id": str(uuid4()), "mock_exam_id": e["id"], "user_id": str(user),
                                         "status": status, "created_at": at(hours=-4)})
     assert [r["state"] for r in rows(fake_db, user)] == want
+
+
+def test_voided_attempt_is_hidden_while_never_started_peer_still_sees_closed_missed(fake_db, svc, flag_on):
+    """839 Nhánh 5 (kho 175): admin-cancelled sitting is hidden, never labelled missed;
+    another learner who never started still sees closed_missed as in 796."""
+    cancelled_user, never_started_user = uuid4(), uuid4()
+    e = live(fake_db, cancelled_user, starts_at=at(hours=-4), active_section="done")
+    _audience(fake_db, e, never_started_user)
+    fake_db.seed("mock_exam_sittings", {"id": str(uuid4()), "mock_exam_id": e["id"],
+                                        "user_id": str(cancelled_user), "status": "void",
+                                        "created_at": at(hours=-4)})
+    assert rows(fake_db, cancelled_user) == []
+    assert [r["state"] for r in rows(fake_db, never_started_user)] == ["closed_missed"]
+
+
+def _void(db, exam, user, **integrity):
+    db.seed("mock_exam_sittings", {"id": str(uuid4()), "mock_exam_id": exam["id"], "user_id": str(user),
+                                   "status": "void", "integrity": integrity, "created_at": at(hours=-4)})
+
+
+def test_a_seat_the_system_retired_unsat_still_reads_as_missed(fake_db, svc, flag_on):
+    """_retire_abandoned_sitting voids a rostered seat nobody ever used: that learner did miss it."""
+    user = uuid4()
+    e = live(fake_db, user, starts_at=at(hours=-4), active_section="done")
+    _void(fake_db, e, user, voided_by="system")
+    assert [r["state"] for r in rows(fake_db, user)] == ["closed_missed"]
+    _void(fake_db, e, user, voided_by=str(uuid4()))
+    assert rows(fake_db, user) == []
+
+
+@pytest.mark.parametrize("make", [
+    lambda db, user: live(db, user, starts_at=at(days=1)),
+    lambda db, user: self_paced(db, user, open_from=at(days=1), open_until=at(days=2)),
+])
+def test_a_cancelled_attempt_does_not_hide_the_next_opening(fake_db, svc, flag_on, make):
+    """An admin voids a sitting to grant another go: the new date must still be announced."""
+    user = uuid4()
+    _void(fake_db, make(fake_db, user), user, voided_by=str(uuid4()))
+    assert [r["state"] for r in rows(fake_db, user)] == ["upcoming"]
+
+
+def test_voided_attempt_check_propagates_db_error(fake_db, svc, flag_on, monkeypatch):
+    user = uuid4()
+    live(fake_db, user, starts_at=at(hours=-4), active_section="done")
+    orig_table = fake_db.table
+
+    def _boom_on_void(name):
+        q = orig_table(name)
+        if name == "mock_exam_sittings":
+            orig_eq = q.eq
+            state = {"saw_void": False}
+
+            def _eq(col, val):
+                if col == "status" and val == "void":
+                    state["saw_void"] = True
+                return orig_eq(col, val)
+
+            orig_exec = q.execute
+
+            def _exec():
+                if state["saw_void"]:
+                    raise RuntimeError("simulated void lookup error")
+                return orig_exec()
+
+            q.eq = _eq
+            q.execute = _exec
+        return q
+
+    monkeypatch.setattr(fake_db, "table", _boom_on_void)
+    with pytest.raises(RuntimeError, match="simulated void lookup error"):
+        rows(fake_db, user)
 
 
 def test_the_entry_page_is_unchanged(fake_db, svc, flag_on):

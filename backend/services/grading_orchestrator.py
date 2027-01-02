@@ -189,15 +189,18 @@ class GradingOrchestrator:
         sleep: callable = asyncio.sleep,   # injectable for tests
         attempt_timeout_seconds: float = PROVIDER_ATTEMPT_TIMEOUT_SECONDS,
         total_timeout_seconds: float = TOTAL_GRADING_TIMEOUT_SECONDS,
+        max_total_timeout_seconds: float | None = None,
     ) -> tuple[str, list[FallbackEvent]]:
         # The Anthropic-primary slot runs ahead of the existing chain; its one
         # attempt gets its own time so the chain keeps its original budget.
         slot = self._providers.get(ANTHROPIC_PRIMARY_SLOT)
         if slot is not None and ANTHROPIC_PRIMARY_SLOT in order:
             total_timeout_seconds += attempt_timeout_seconds
+        if max_total_timeout_seconds is not None:
+            total_timeout_seconds = min(total_timeout_seconds, max(0.0, float(max_total_timeout_seconds)))
         deadline = time.monotonic() + total_timeout_seconds
 
-        for provider_name in order:
+        for idx, provider_name in enumerate(order):
             provider = self._providers.get(provider_name)
             if provider is None:
                 logger.warning(
@@ -214,6 +217,9 @@ class GradingOrchestrator:
                 ))
                 continue
 
+            has_following_provider = any(
+                self._providers.get(next_name) is not None for next_name in order[idx + 1:]
+            )
             retries = getattr(provider, "retry_attempts", RETRY_ATTEMPTS_PER_PROVIDER)
             for attempt in range(retries + 1):
                 remaining = deadline - time.monotonic()
@@ -227,9 +233,25 @@ class GradingOrchestrator:
                         error_type="TimeoutError",
                     ))
                     raise AllProvidersFailedError(events=events)
+                attempt_limit = min(attempt_timeout_seconds, remaining)
+                reserve_active = (
+                    max_total_timeout_seconds is not None
+                    and has_following_provider
+                    and provider_name == order[0]
+                )
+                if reserve_active:
+                    from services.speaking_submission import GRADING_FALLBACK_RESERVE_SECONDS
+                    reserved_limit = remaining - GRADING_FALLBACK_RESERVE_SECONDS
+                    if reserved_limit <= 0:
+                        logger.info(
+                            "[orchestrator] %s reserve reached (%.1fs left) — escalating",
+                            provider_name, remaining,
+                        )
+                        break
+                    attempt_limit = min(attempt_limit, reserved_limit)
                 start = time.monotonic()
                 try:
-                    async with asyncio.timeout(min(attempt_timeout_seconds, remaining)):
+                    async with asyncio.timeout(attempt_limit):
                         raw = await provider.invoke(
                             system_prompt,
                             user_message,
@@ -248,10 +270,19 @@ class GradingOrchestrator:
                     if attempt < retries:
                         backoff = INITIAL_BACKOFF_SECONDS * (2 ** attempt)
                         jitter = backoff * JITTER_RATIO * (random.random() * 2 - 1)
-                        delay = min(max(0.0, backoff + jitter), max(0.0, deadline - time.monotonic()))
+                        retry_budget = max(0.0, deadline - time.monotonic())
+                        if reserve_active:
+                            retry_budget = max(0.0, retry_budget - GRADING_FALLBACK_RESERVE_SECONDS)
+                            if retry_budget <= 0:
+                                logger.info(
+                                    "[orchestrator] %s reserve reached before retry — escalating",
+                                    provider_name,
+                                )
+                                break
+                        delay = min(max(0.0, backoff + jitter), retry_budget)
                         logger.info(
                             "[orchestrator] %s exceeded %.1fs — backoff %.2fs (attempt %d/%d)",
-                            provider_name, min(attempt_timeout_seconds, remaining), delay,
+                            provider_name, attempt_limit, delay,
                             attempt + 1, RETRY_ATTEMPTS_PER_PROVIDER,
                         )
                         await sleep(delay)

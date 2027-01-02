@@ -19,6 +19,8 @@ export const LISTENING_PRACTICE_SURFACE = 'listening-practice';
 export function createProgrammeAnswerWriteQueue(write) {
   /** @type {Map<number, Promise<void>>} */
   const tails = new Map();
+  /** @type {Map<number, string>} */
+  const sending = new Map();
 
   function enqueue(qNum, value) {
     const previous = tails.get(qNum) || Promise.resolve();
@@ -28,8 +30,11 @@ export function createProgrammeAnswerWriteQueue(write) {
       .then(() => undefined);
     const tail = operation.catch(() => undefined);
     tails.set(qNum, tail);
+    sending.set(qNum, value);
     void tail.finally(() => {
-      if (tails.get(qNum) === tail) tails.delete(qNum);
+      if (tails.get(qNum) !== tail) return;
+      tails.delete(qNum);
+      sending.delete(qNum);
     });
     return operation;
   }
@@ -41,7 +46,10 @@ export function createProgrammeAnswerWriteQueue(write) {
     while (tails.size) await Promise.all([...tails.values()]);
   }
 
-  return { enqueue, flush };
+  /** The newest value queued or on its way for a question; undefined once it settled. @param {number} qNum */
+  function latest(qNum) { return sending.get(qNum); }
+
+  return { enqueue, flush, latest };
 }
 
 /**

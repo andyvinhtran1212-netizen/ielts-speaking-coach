@@ -97,7 +97,8 @@ def _rows_for_ids(
         rows.extend(_paged_rows(
             supabase_admin.table(table)
             .select(projection)
-            .in_(column, ids[start:start + chunk_size]),
+            .in_(column, ids[start:start + chunk_size])
+            .order("id"),
             max_rows=remaining,
         ))
     return rows
@@ -213,6 +214,7 @@ def _load_published_units(
             .select("id,unit_id,version_number,content,published_at")
             .in_("id", version_ids[start:start + 200])
             .eq("status", "published")
+            .order("id")
         ))
     by_id = {str(v.get("id")): v for v in versions}
     return [
@@ -298,6 +300,8 @@ def list_pathways() -> list[dict[str, Any]]:
         .select("pathway_id,unit_id,sequence,rationale_vi")
         .in_("pathway_id", pathway_ids)
         .order("sequence")
+        .order("pathway_id")
+        .order("unit_id")
     )
     unit_ids = list({str(link["unit_id"]) for link in links})
     units = {
@@ -423,6 +427,8 @@ def get_today(user_id: str, *, include_recommendations: bool) -> dict[str, Any]:
         .eq("user_id", user_id)
         .lte("next_review_at", cutoff_iso)
         .order("next_review_at")
+        .order("kp_id")
+        .order("dimension")
     )
     kp_ids = list(dict.fromkeys(
         str(row["kp_id"]) for row in due if row.get("kp_id")
@@ -468,6 +474,8 @@ def get_today(user_id: str, *, include_recommendations: bool) -> dict[str, Any]:
         supabase_admin.table("user_kp_dimension_mastery")
         .select("kp_id,dimension,state")
         .eq("user_id", user_id)
+        .order("kp_id")
+        .order("dimension")
     )
     retained_by_kp: dict[str, set[str]] = {}
     for row in mastery_rows:
@@ -519,7 +527,7 @@ def submit_attempt(
 ) -> dict[str, Any]:
     task = _one(
         supabase_admin.table("vocab_unit_tasks")
-        .select("id,version_id,task_type,dimension,answer_key,explanation_vi")
+        .select("id,version_id,task_type,dimension,options,answer_key,explanation_vi")
         .eq("id", task_id)
         .eq("status", "active")
         .limit(1)
