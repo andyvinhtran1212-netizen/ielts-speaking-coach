@@ -85,21 +85,32 @@ passages:
 
 def _write_synthetic_listening_drill(folder: Path, sentinel: str) -> None:
     drill: dict[str, Any] = {
-        "drill_id": "FAKE-LIS-DRILL-1414",
+        "test_id": "FAKE-LIS-DRILL-1414",
         "title": f"Fake Drill {sentinel}",
-        "section_num": 1,
-        "skill": "sentence",
-        "audio_script": f"The speaker mentions the {sentinel} near the station.",
-        "blocks": [
+        "sections": [
             {
-                "type": "sentence_completion",
-                "render": "sentence",
-                "instruction": "Write ONE WORD ONLY.",
-                "questions": [
+                "section_number": 1,
+                "audio_script": [
+                    {"text": f"The speaker mentions the {sentinel} near the station."}
+                ],
+                "question_blocks": [
                     {
-                        "q_num": 1,
-                        "prompt": "Near the station there is a ___.",
-                        "answer": sentinel,
+                        "block_id": "S1_B1",
+                        "question_range": "1-1",
+                        "render": "sentence",
+                        "rubric": "Write ONE WORD ONLY.",
+                        "items": [
+                            {
+                                "qnum": "1",
+                                "text": "Near the station there is a ___.",
+                            }
+                        ],
+                        "answers": [
+                            {
+                                "qnum": "1",
+                                "answer": sentinel,
+                            }
+                        ],
                     }
                 ],
             }
@@ -399,3 +410,126 @@ def test_a_yaml_date_does_not_lose_the_whole_report(tmp_path: Path) -> None:
     (paper / "w.yaml").write_text(
         "content_type: writing_task\ntask_type: task2\nprompt: abc\nmin_words: 2026-01-01\n", encoding="utf-8")
     assert [row["rule"] for row in _report(paper, tmp_path / "out")["phải sửa"]] == ["W3"]
+
+
+def test_cli_replaces_preexisting_symlinks_into_git_without_writing_through(tmp_path: Path) -> None:
+    repo = tmp_path / "fake_repo"
+    (repo / ".git").mkdir(parents=True)
+    target_json = repo / "existing.json"
+    target_html = repo / "existing.html"
+    target_json.write_text("ORIGINAL_JSON", encoding="utf-8")
+    target_html.write_text("ORIGINAL_HTML", encoding="utf-8")
+    before_names = sorted(p.name for p in repo.iterdir())
+
+    paper = tmp_path / "paper"
+    paper.mkdir()
+    _write_synthetic_reading(paper, "lantern")
+
+    out_dir = tmp_path / "safe_out"
+    out_dir.mkdir()
+    json_link = out_dir / "bao-cao.json"
+    html_link = out_dir / "bao-cao.html"
+    json_link.symlink_to(target_json)
+    html_link.symlink_to(target_html)
+
+    proc = _run_cli(paper, out_dir)
+    assert proc.returncode == 0, proc.stderr
+    assert sorted(p.name for p in repo.iterdir()) == before_names
+    assert target_json.read_text(encoding="utf-8") == "ORIGINAL_JSON"
+    assert target_html.read_text(encoding="utf-8") == "ORIGINAL_HTML"
+    assert json_link.is_file() and not json_link.is_symlink()
+    assert html_link.is_file() and not html_link.is_symlink()
+    assert "reports" in json.loads(json_link.read_text(encoding="utf-8"))
+
+
+def test_cli_recognizes_real_listening_drill_fixture(tmp_path: Path) -> None:
+    fixture = Path(__file__).resolve().parent / "fixtures" / "drills" / "ILR-LIS-DRL-NOTE-L2-T1.json"
+    paper = tmp_path / "drill_bundle"
+    paper.mkdir()
+    (paper / fixture.name).write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+
+    payload = _report(paper, tmp_path / "out")
+    assert payload["unknown_files"] == []
+    assert len(payload["reports"]) == 1
+    assert payload["reports"][0]["skill"] == "listening"
+    assert payload["reports"][0]["stats"]["question_count"] == 10
+
+
+def test_cli_reports_parse_error_for_parser_errors_and_zero_question_passage(tmp_path: Path) -> None:
+    sentinel = "SECRET_PARSE_ERR_TOKEN_771"
+    paper = tmp_path / "bad_bundle"
+    paper.mkdir()
+
+    # 1. Listening drill with unsupported render -> parse_drill().errors non-empty.
+    (paper / "bad_drill.json").write_text(
+        json.dumps({
+            "test_id": "FAKE-BAD-DRILL",
+            "sections": [{
+                "section_number": 1,
+                "question_blocks": [{"block_id": "B1", "render": "no_such_render", "text": sentinel}],
+            }],
+        }),
+        encoding="utf-8",
+    )
+    # 2. Listening full test pair with empty/invalid timings -> parse_fulltest().errors non-empty.
+    (paper / "L_Question_Paper.md").write_text(
+        f"# IELTS Listening Test\n\nListen to the instructions. {sentinel}\n",
+        encoding="utf-8",
+    )
+    (paper / "L_Solution.md").write_text("# Solution\n", encoding="utf-8")
+    (paper / "timings.json").write_text("{}", encoding="utf-8")
+    # 3. Standalone reading_passage_l1 with 0 questions -> PARSE_ERROR.
+    (paper / "empty_passage.md").write_text(
+        f"""---
+content_type: reading_passage_l1
+slug: empty-passage-1414
+title: Empty Passage
+body_markdown: "**A.** Only text {sentinel}."
+questions: []
+---
+""",
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "out"
+    proc = _run_cli(paper, out_dir)
+    assert proc.returncode == 0, proc.stderr
+    assert sentinel not in proc.stdout + proc.stderr
+    payload = json.loads((out_dir / "bao-cao.json").read_text(encoding="utf-8"))
+    parse_err_locs = {u["location"] for u in payload["không kiểm được"] if u["rule"] == "PARSE_ERROR"}
+    assert {"bad_drill.json", "L_Question_Paper.md", "empty_passage.md"} <= parse_err_locs
+
+
+def test_writing_task1_academic_vs_general_and_ambiguous(tmp_path: Path) -> None:
+    # General Task 1 without image -> 0 W2 findings and 0 W2 unchecked.
+    gen_ok, _ = check_writing_paper(
+        {"task_type": "task1_general", "min_words": 150, "prompt": "Write a letter to your landlord."},
+        paper_dir=tmp_path,
+    )
+    assert [f for f in gen_ok.findings if f.rule == "W2"] == []
+    assert [u for u in gen_ok.unchecked if u.rule == "W2"] == []
+
+    # General Task 1 WITH broken declared image -> still flagged W2.
+    bad_img = tmp_path / "broken_gen.png"
+    bad_img.write_text("not a png", encoding="utf-8")
+    gen_bad, _ = check_writing_paper(
+        {"task_type": "task1_general", "min_words": 150, "image": "broken_gen.png", "prompt": "Write a letter."},
+        paper_dir=tmp_path,
+    )
+    assert any(f.rule == "W2" and f.severity == "phải sửa" for f in gen_bad.findings)
+
+    # Ambiguous task1 / task_1 without image -> unchecked W2, never must-fix.
+    for ambiguous in ("task1", "task_1"):
+        amb, _ = check_writing_paper(
+            {"task_type": ambiguous, "min_words": 150, "prompt": "Describe the situation."},
+            paper_dir=tmp_path,
+        )
+        assert [f for f in amb.findings if f.rule == "W2"] == []
+        assert any(u.rule == "W2" for u in amb.unchecked)
+
+    # Academic Task 1 without image -> must-fix W2.
+    acad, _ = check_writing_paper(
+        {"task_type": "task1_academic", "min_words": 150, "prompt": "Summarise the chart."},
+        paper_dir=tmp_path,
+    )
+    assert any(f.rule == "W2" and f.severity == "phải sửa" for f in acad.findings)

@@ -295,3 +295,36 @@ def test_report_names_the_number_rule_that_was_really_used():
     rows = _choose_two({})
     off, on = (check_listening_sections(rows, number_forms=flag).policy_label for flag in (False, True))
     assert "không đổi giữa số và chữ" in off and "có nhận số" in on
+
+
+def test_l5_flags_window_with_no_overlapping_segment_and_unchecked_without_bounds():
+    # Transcript segments have valid start/end (0–5s), window 20–30s overlaps none -> L5 finding.
+    with_bounds = _fake_section(
+        segments=[{"idx": 0, "start": 0.0, "end": 5.0, "text": "The harbour opened early."}],
+        exercises=[_ex(
+            kind="sentence_completion",
+            instruction="Write ONE WORD ONLY.",
+            questions=[{"q_num": 1, "prompt": "The ____ opened early."}],
+            answers=[{"q_num": 1, "answer": "harbour"}],
+            windows={"1": {"start": 20.0, "end": 30.0}},
+        )],
+    )
+    rep_bounds = check_listening_sections(with_bounds)
+    l5 = rep_bounds.by_rule("L5")
+    assert len(l5) == 1 and l5[0].q_num == 1
+    assert l5[0].detail.get("no_overlapping_segment") is True
+
+    # Transcript segments lack start/end -> L5 lands in unchecked, not silent pass or false finding.
+    without_bounds = _fake_section(
+        segments=[{"idx": 0, "text": "The harbour opened early."}],
+        exercises=[_ex(
+            kind="sentence_completion",
+            instruction="Write ONE WORD ONLY.",
+            questions=[{"q_num": 1, "prompt": "The ____ opened early."}],
+            answers=[{"q_num": 1, "answer": "harbour"}],
+            windows={"1": {"start": 20.0, "end": 30.0}},
+        )],
+    )
+    rep_nobounds = check_listening_sections(without_bounds)
+    assert rep_nobounds.by_rule("L5") == []
+    assert any(u.rule == "L5" and u.q_num == 1 for u in rep_nobounds.unchecked)

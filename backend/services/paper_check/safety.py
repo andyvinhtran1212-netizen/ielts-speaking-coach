@@ -7,7 +7,9 @@ not-yet-created subdirectories).
 
 from __future__ import annotations
 
+from contextlib import suppress
 import os
+import tempfile
 from pathlib import Path
 
 
@@ -97,3 +99,45 @@ def assert_outside_git_repo(out_dir: str | Path) -> Path:
             raise OutputPathError("OUTPUT_INSIDE_GIT")
 
     return full_real
+
+
+def atomic_write_text(
+    out_dir: str | Path,
+    filename: str,
+    content: str,
+    *,
+    encoding: str = "utf-8",
+) -> Path:
+    """Atomically write ``filename`` inside validated ``out_dir`` without following symlinks.
+
+    Creates a fresh temp file in ``out_dir`` and uses ``os.replace`` so a
+    pre-existing symlink at ``out_dir / filename`` pointing into a Git repo is
+    replaced rather than written through.
+    """
+    safe_dir = assert_outside_git_repo(out_dir)
+    if not filename or filename in (".", "..") or Path(filename).name != filename:
+        raise OutputPathError("INVALID_OUTPUT_NAME")
+
+    safe_dir.mkdir(parents=True, exist_ok=True)
+    assert_outside_git_repo(safe_dir)
+    target = safe_dir / filename
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding=encoding,
+            dir=safe_dir,
+            prefix=f".{filename}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = tmp.name
+            tmp.write(content)
+            tmp.flush()
+        os.replace(tmp_path, target)
+        tmp_path = None
+        return target
+    finally:
+        if tmp_path is not None:
+            with suppress(OSError):
+                os.unlink(tmp_path)

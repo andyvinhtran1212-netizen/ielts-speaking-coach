@@ -18,7 +18,6 @@ from services.paper_check.limits import count_words, exceeds_word_limit, parse_w
 from services.paper_check.models import CheckReport, Finding, UncheckedItem
 from services.paper_check.reading import (
     _BLANK_RE,
-    _CHOOSE_TWO_RE,
     _option_map,
     _walk_strings,
     conclusion_claims,
@@ -31,6 +30,8 @@ from services.paper_check.variants import (
     norm_contains_word_boundary,
     split_slash_parts,
 )
+
+_CHOOSE_TWO_RE = re.compile(r"choose\s+two|pick\s+two|chọn\s+hai", re.IGNORECASE)
 
 # Single source of truth for L6 speaking-rate thresholds (never "phải sửa").
 WPM_WARN_THRESHOLD: int = 170
@@ -137,6 +138,15 @@ def _flatten_template(template: Any) -> str:
     if isinstance(template, str):
         return template
     return " ".join(text for _p, text in _walk_strings(template))
+
+
+def _segment_has_valid_bounds(seg: dict[str, Any]) -> bool:
+    try:
+        float(seg["start"])
+        float(seg["end"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return True
 
 
 def _segment_overlaps_window(seg: dict[str, Any], win: dict[str, Any]) -> bool:
@@ -506,7 +516,32 @@ def check_listening_sections(
                     elif isinstance(win, dict) and win.get("start") is not None and win.get("end") is not None:
                         win_segs = [s for s in segments if _segment_overlaps_window(s, win)]
                         win_text = " ".join(str(s.get("text") or "") for s in win_segs)
-                        if win_segs and not any(norm_contains_word_boundary(win_text, v) for v in variants):
+                        if not win_segs:
+                            if any(_segment_has_valid_bounds(s) for s in segments):
+                                findings.append(Finding(
+                                    rule="L5",
+                                    severity="tuỳ anh" if is_numeric_like else "nên sửa",
+                                    skill="listening",
+                                    q_num=q_num,
+                                    message=(
+                                        f"Khoảng nghe lại ({win.get('start')}–{win.get('end')}s) của câu {q_num} "
+                                        f"không trùng đoạn lời băng nào ở phần {sec_num}; chỉnh lại audio_window."
+                                    ),
+                                    location=f"{loc}.audio_window",
+                                    detail={"window": dict(win), "expected": expected, "no_overlapping_segment": True},
+                                ))
+                            else:
+                                unchecked.append(UncheckedItem(
+                                    rule="L5",
+                                    skill="listening",
+                                    q_num=q_num,
+                                    reason=(
+                                        f"Phần {sec_num}: lời băng thiếu mốc giờ start/end nên không kiểm được "
+                                        f"khoảng nghe lại ({win.get('start')}–{win.get('end')}s)."
+                                    ),
+                                    location=f"{loc}.audio_window",
+                                ))
+                        elif not any(norm_contains_word_boundary(win_text, v) for v in variants):
                             findings.append(Finding(
                                 rule="L5",
                                 severity="tuỳ anh" if is_numeric_like else "nên sửa",

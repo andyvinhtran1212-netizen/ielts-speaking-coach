@@ -11,6 +11,7 @@ from services.paper_check.listening import (
 )
 from services.paper_check.models import SEVERITIES, CheckReport, Finding, UncheckedItem
 from services.paper_check.reading import DEFAULT_POLICY_LABEL, check_reading_test
+from services.paper_check.safety import OutputPathError, assert_outside_git_repo, atomic_write_text
 
 __all__ = [
     "DEFAULT_POLICY_LABEL",
@@ -20,7 +21,10 @@ __all__ = [
     "WPM_WARN_THRESHOLD",
     "CheckReport",
     "Finding",
+    "OutputPathError",
     "UncheckedItem",
+    "assert_outside_git_repo",
+    "atomic_write_text",
     "canon_limit",
     "check_listening_drill",
     "check_listening_sections",

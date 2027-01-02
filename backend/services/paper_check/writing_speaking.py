@@ -16,7 +16,11 @@ from PIL import Image
 
 from services.paper_check.models import CheckReport, Finding, UncheckedItem
 
-WRITING_POLICY_LABEL = "Đề Viết: Task 1 tối thiểu 150 từ và có hình mở được; Task 2 tối thiểu 250 từ"
+WRITING_POLICY_LABEL = (
+    "Đề Viết: Task 1 Academic tối thiểu 150 từ và có hình mở được; "
+    "Task 1 General tối thiểu 150 từ (nếu khai hình thì hình phải mở được); "
+    "Task 2 tối thiểu 250 từ"
+)
 SPEAKING_POLICY_LABEL = "Chủ đề Nói: có câu hỏi, Part 2 có gợi ý, không câu hỏi trùng"
 
 _EXPECTED_MIN_WORDS: dict[str, int] = {
@@ -28,7 +32,10 @@ _EXPECTED_MIN_WORDS: dict[str, int] = {
     "task_2": 250,
 }
 
-_TASK1_TYPES = frozenset({"task1", "task1_academic", "task1_general", "task_1"})
+_TASK1_ACADEMIC_TYPES = frozenset({"task1_academic"})
+_TASK1_GENERAL_TYPES = frozenset({"task1_general"})
+_TASK1_AMBIGUOUS_TYPES = frozenset({"task1", "task_1"})
+_TASK1_TYPES = _TASK1_ACADEMIC_TYPES | _TASK1_GENERAL_TYPES | _TASK1_AMBIGUOUS_TYPES
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
 _NORM_Q_RE = re.compile(r"[^a-z0-9\s]+", re.IGNORECASE)
 _SPACE_RE = re.compile(r"\s+")
@@ -168,7 +175,8 @@ def check_writing_paper(
                     detail={"actual_min_words": actual_min, "expected_min_words": expected_min},
                 ))
 
-    # W2: Task 1 must reference an image that exists and opens cleanly.
+    # W2: Task 1 Academic requires an image that opens cleanly; ambiguous Task 1
+    # lands in unchecked; Task 1 General needs no image but any declared image is checked.
     if raw_task_type in _TASK1_TYPES:
         raw_image = str(
             data.get("image")
@@ -177,14 +185,23 @@ def check_writing_paper(
             or ""
         ).strip()
         if not raw_image:
-            findings.append(Finding(
-                rule="W2",
-                severity="phải sửa",
-                skill="writing",
-                q_num=None,
-                message="Đề Viết Task 1 thiếu tệp hình minh hoạ; bổ sung trường image và tệp hình đi kèm.",
-                location=location,
-            ))
+            if raw_task_type in _TASK1_ACADEMIC_TYPES:
+                findings.append(Finding(
+                    rule="W2",
+                    severity="phải sửa",
+                    skill="writing",
+                    q_num=None,
+                    message="Đề Viết Task 1 Academic thiếu tệp hình minh hoạ; bổ sung trường image và tệp hình đi kèm.",
+                    location=location,
+                ))
+            elif raw_task_type in _TASK1_AMBIGUOUS_TYPES:
+                unchecked.append(UncheckedItem(
+                    rule="W2",
+                    skill="writing",
+                    q_num=None,
+                    reason="Loại đề Task 1 chưa ghi rõ Academic hay General nên chưa kiểm bắt buộc hình minh hoạ.",
+                    location=location,
+                ))
         elif raw_image.startswith(("http://", "https://")):
             unchecked.append(UncheckedItem(
                 rule="W2",

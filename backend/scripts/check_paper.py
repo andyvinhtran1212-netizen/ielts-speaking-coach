@@ -37,7 +37,7 @@ from services.listening_fulltest_import import build_section_persistence, parse_
 from services.paper_check import check_listening_drill, check_listening_sections, check_reading_test
 from services.paper_check.models import CheckReport, UncheckedItem
 from services.paper_check.report import build_json_payload, render_html_report
-from services.paper_check.safety import OutputPathError, assert_outside_git_repo
+from services.paper_check.safety import OutputPathError, assert_outside_git_repo, atomic_write_text
 from services.paper_check.writing_speaking import (
     check_speaking_topic,
     check_writing_paper,
@@ -146,11 +146,15 @@ def _check_reading(parsed: Any, location: str) -> CheckReport:
 
 
 def _is_listening_drill_dict(data: dict[str, Any]) -> bool:
-    if not isinstance(data.get("blocks"), list):
+    sections = data.get("sections")
+    if not isinstance(sections, list) or not sections:
         return False
-    return bool(data.get("audio_script") or data.get("drill_id") or any(
-        isinstance(b, dict) and b.get("render") for b in data["blocks"]
-    ))
+    return any(
+        isinstance(sec, dict)
+        and isinstance(sec.get("question_blocks"), list)
+        and any(isinstance(b, dict) and b.get("render") for b in sec["question_blocks"])
+        for sec in sections
+    )
 
 
 def _is_writing_dict(data: dict[str, Any]) -> bool:
@@ -249,12 +253,18 @@ def check_folder(paper_dir: Path) -> tuple[list[CheckReport], list[str], int]:
             try:
                 timings = json.loads(timings_file.read_text(encoding="utf-8"))
                 parsed = parse_fulltest(q_text, s_text, timings)
-                sections = build_section_persistence(parsed, q_text)
-                reports.append(check_listening_sections(
-                    sections,
-                    audio_duration_seconds=audio_dur,
-                    number_forms=_NUMBER_FORMS,
-                ))
+                if getattr(parsed, "errors", None):
+                    reports.append(_error_report("listening", f.name))
+                else:
+                    sections = build_section_persistence(parsed, q_text)
+                    rep = check_listening_sections(
+                        sections,
+                        audio_duration_seconds=audio_dur,
+                        number_forms=_NUMBER_FORMS,
+                    )
+                    reports.append(
+                        rep if (rep.stats or {}).get("question_count") else _error_report("listening", f.name)
+                    )
             except Exception:
                 reports.append(_error_report("listening", f.name))
         else:
@@ -293,7 +303,7 @@ def check_folder(paper_dir: Path) -> tuple[list[CheckReport], list[str], int]:
                 consumed.add(f)
                 try:
                     passage = parse_reading_passage(raw)
-                    reports.append(check_reading_test(_wrap_passage_as_test(passage)))
+                    reports.append(_check_reading(_wrap_passage_as_test(passage), f.name))
                 except Exception:
                     reports.append(_error_report("reading", f.name))
             elif _is_writing_dict(meta):
@@ -326,15 +336,21 @@ def check_folder(paper_dir: Path) -> tuple[list[CheckReport], list[str], int]:
                         timings_obj = None
                 try:
                     drill = parse_drill(data, timings_obj)
-                    audio_dur = None
-                    if audio_file is not None and audio_file not in consumed:
-                        consumed.add(audio_file)
-                        audio_dur = _measure_audio_duration(audio_file)
-                    reports.append(check_listening_drill(
-                        drill,
-                        audio_duration_seconds=audio_dur,
-                        number_forms=_NUMBER_FORMS,
-                    ))
+                    if getattr(drill, "errors", None):
+                        reports.append(_error_report("listening", f.name))
+                    else:
+                        audio_dur = None
+                        if audio_file is not None and audio_file not in consumed:
+                            consumed.add(audio_file)
+                            audio_dur = _measure_audio_duration(audio_file)
+                        rep = check_listening_drill(
+                            drill,
+                            audio_duration_seconds=audio_dur,
+                            number_forms=_NUMBER_FORMS,
+                        )
+                        reports.append(
+                            rep if (rep.stats or {}).get("question_count") else _error_report("listening", f.name)
+                        )
                 except Exception:
                     reports.append(_error_report("listening", f.name))
             elif _is_writing_dict(data):
@@ -383,11 +399,12 @@ def main(argv: list[str] | None = None) -> int:
         payload = build_json_payload(reports, unknown_files=unknown_files, total_files=total_files)
         html_out = render_html_report(payload)
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "bao-cao.json").write_text(
+        atomic_write_text(
+            out_dir,
+            "bao-cao.json",
             json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
-            encoding="utf-8",
         )
-        (out_dir / "bao-cao.html").write_text(html_out, encoding="utf-8")
+        atomic_write_text(out_dir, "bao-cao.html", html_out)
     except Exception:
         # Never print exception messages that might contain paper text or keys.
         sys.stderr.write("ERROR: CHECK_FAILED\n")
