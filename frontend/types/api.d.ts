@@ -2631,7 +2631,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/course-lessons/{lesson_id}": {
+    "/admin/courses/{course_id}/sell-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Course Sell Check */
+        get: operations["get_course_sell_check_admin_courses__course_id__sell_check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/courses/{course_id}/lessons/publish": {
         parameters: {
             query?: never;
             header?: never;
@@ -2639,6 +2656,24 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
+        /** Bulk Publish Course Lessons */
+        post: operations["bulk_publish_course_lessons_admin_courses__course_id__lessons_publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/course-lessons/{lesson_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Course Lesson Detail */
+        get: operations["get_course_lesson_detail_admin_course_lessons__lesson_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -16618,6 +16653,92 @@ export interface components {
              */
             count: number;
         };
+        /** AdminLessonDetailResponse */
+        AdminLessonDetailResponse: {
+            /** Id */
+            id: string;
+            /** Course Id */
+            course_id: string;
+            /** Stage No */
+            stage_no: number;
+            /** Stage Title */
+            stage_title: string;
+            /** Lesson No */
+            lesson_no: number;
+            /** Lesson Code */
+            lesson_code: string;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary?: string | null;
+            /** Body Md */
+            body_md?: string | null;
+            video?: components["schemas"]["AdminLessonVideo"] | null;
+            practice?: components["schemas"]["AdminLessonPractice"] | null;
+            /** Is Published */
+            is_published: boolean;
+            /** Is Preview */
+            is_preview: boolean;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** AdminLessonPractice */
+        AdminLessonPractice: {
+            /** Bank Id */
+            bank_id: string;
+            /** Code */
+            code?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Openable */
+            openable: boolean;
+        };
+        /** AdminLessonPublishSummary */
+        AdminLessonPublishSummary: {
+            /** Id */
+            id: string;
+            /** Course Id */
+            course_id: string;
+            /** Stage No */
+            stage_no: number;
+            /** Stage Title */
+            stage_title: string;
+            /** Lesson No */
+            lesson_no: number;
+            /** Lesson Code */
+            lesson_code: string;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary?: string | null;
+            /** Video Source */
+            video_source?: string | null;
+            /** Video Seconds */
+            video_seconds?: number | null;
+            /** Practice Bank Id */
+            practice_bank_id?: string | null;
+            /** Is Published */
+            is_published: boolean;
+            /** Is Preview */
+            is_preview: boolean;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Changed */
+            changed: boolean;
+            /** Audit Logged */
+            audit_logged: boolean;
+        };
+        /** AdminLessonVideo */
+        AdminLessonVideo: {
+            /** Source */
+            source: string;
+            /** Ref */
+            ref?: string | null;
+            /** Seconds */
+            seconds?: number | null;
+            /** Available */
+            available: boolean;
+        };
         /** AdminListeningAttemptDetailResponse */
         AdminListeningAttemptDetailResponse: {
             /** Id */
@@ -19112,6 +19233,31 @@ export interface components {
              * @default google_docs_paste
              */
             method: string;
+        };
+        /** BulkPublishItem */
+        BulkPublishItem: {
+            /** Lesson Id */
+            lesson_id: string;
+            /** Expected Is Published */
+            expected_is_published: boolean;
+            /** Expected Is Preview */
+            expected_is_preview: boolean;
+        };
+        /** BulkPublishRequest */
+        BulkPublishRequest: {
+            /** Is Published */
+            is_published: boolean;
+            /** Items */
+            items: components["schemas"]["BulkPublishItem"][];
+        };
+        /** BulkPublishResponse */
+        BulkPublishResponse: {
+            /** Lessons */
+            lessons: components["schemas"]["AdminLessonPublishSummary"][];
+            /** Changed Count */
+            changed_count: number;
+            /** Unchanged Count */
+            unchanged_count: number;
         };
         /** BulkReleaseBody */
         BulkReleaseBody: {
@@ -27606,6 +27752,26 @@ export interface components {
             /** Drafts */
             drafts?: components["schemas"]["SelfPracticeUnfinishedDraftOut"][];
         };
+        /** SellCheckIssue */
+        SellCheckIssue: {
+            /** Code */
+            code: string;
+            /** Lesson Id */
+            lesson_id?: string | null;
+            /** Lesson Code */
+            lesson_code?: string | null;
+            /** Message */
+            message: string;
+        };
+        /** SellCheckResponse */
+        SellCheckResponse: {
+            /** Can Sell */
+            can_sell: boolean;
+            /** Blockers */
+            blockers: components["schemas"]["SellCheckIssue"][];
+            /** Warnings */
+            warnings: components["schemas"]["SellCheckIssue"][];
+        };
         /** SessionAudioUrl */
         SessionAudioUrl: {
             /** Response Id */
@@ -35958,6 +36124,109 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_course_sell_check_admin_courses__course_id__sell_check_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                course_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SellCheckResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bulk_publish_course_lessons_admin_courses__course_id__lessons_publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                course_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkPublishRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkPublishResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_course_lesson_detail_admin_course_lessons__lesson_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                lesson_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminLessonDetailResponse"];
                 };
             };
             /** @description Validation Error */

@@ -180,6 +180,7 @@ export const ADMIN_ROUTES = Object.freeze([
   r('/admin/instructors/[id]', 'context', 'learners', 'instructors'),
   r('/admin/courses', 'nav', 'courses', 'courses'),
   r('/admin/courses/[id]', 'context', 'courses', 'courses'),
+  r('/admin/courses/[id]/lessons/[lessonId]/preview', 'context', 'courses', 'courses'),
   r('/admin/enrollments', 'nav', 'courses', 'enrollments'),
   r('/admin/enrollments/[orderCode]', 'context', 'courses', 'enrollments'),
   r('/admin/credits', 'nav', 'courses', 'credits'),

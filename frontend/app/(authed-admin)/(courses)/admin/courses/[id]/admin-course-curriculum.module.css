@@ -1,0 +1,293 @@
+/*
+ * Thẻ "Chương trình" trên /admin/courses/[id] (COURSELESSON-0064 FR-048 / mục 1449).
+ * Only var(--av2-*) tokens; responsive table turns into stacked cards at <= 767px.
+ */
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av2-space-7);
+  min-width: 0;
+}
+
+.summaryRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+}
+
+.summaryText {
+  margin: 0;
+  font-size: var(--av2-fs-16);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.sellCheck {
+  display: grid;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-6) var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.sellCheckHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+}
+
+.sellCheckTitle {
+  margin: 0;
+  font: var(--av2-fw-strong) var(--av2-fs-20) / var(--av2-lh-tight) var(--av2-font-serif);
+  color: var(--av2-ink);
+}
+
+.issueGroup {
+  display: grid;
+  gap: var(--av2-space-3);
+}
+
+.issueGroupTitle {
+  margin: 0;
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.issueList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--av2-space-2);
+}
+
+.issueItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+  font-size: var(--av2-fs-14);
+  color: var(--av2-ink);
+}
+
+.issueJump {
+  padding: var(--av2-space-2) var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-paper);
+  color: var(--av2-accent);
+  font: inherit;
+  font-weight: var(--av2-fw-strong);
+  text-align: left;
+  cursor: pointer;
+}
+
+.issueJump:hover {
+  border-color: var(--av2-accent);
+}
+
+.issueJump:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.stageCard {
+  display: grid;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-6) var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  min-width: 0;
+}
+
+.stageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+}
+
+.stageTitle {
+  margin: 0;
+  font: var(--av2-fw-strong) var(--av2-fs-20) / var(--av2-lh-tight) var(--av2-font-serif);
+  color: var(--av2-ink);
+}
+
+.tableWrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--av2-ink);
+}
+
+.table th,
+.table td {
+  padding: var(--av2-space-4) var(--av2-space-3);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  text-align: left;
+  vertical-align: middle;
+  font-size: var(--av2-fs-14);
+}
+
+.table thead th {
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-muted);
+  background: var(--av2-paper);
+  white-space: nowrap;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.highlighted {
+  background: var(--av2-paper);
+  box-shadow: inset 3px 0 0 var(--av2-accent);
+}
+
+.num {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.lessonTitle {
+  font-weight: var(--av2-fw-strong);
+  overflow-wrap: anywhere;
+}
+
+.lessonCode {
+  display: block;
+  margin-top: var(--av2-space-1);
+  color: var(--av2-muted);
+  font-size: var(--av2-fs-13);
+  overflow-wrap: anywhere;
+}
+
+.previewToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av2-space-3);
+  min-height: var(--av2-control-md);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.previewToggle input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--av2-accent);
+}
+
+.previewToggle:has(input:disabled) {
+  color: var(--av2-muted);
+  cursor: default;
+}
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-3);
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--av2-space-1) var(--av2-space-3);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  font-size: var(--av2-fs-13);
+  font-weight: var(--av2-fw-strong);
+  white-space: nowrap;
+}
+
+.statusPublished {
+  color: var(--av2-ok);
+  border-color: var(--av2-ok);
+  background: var(--av2-surface);
+}
+
+.statusDraft {
+  color: var(--av2-muted);
+  border-color: var(--av2-rule);
+  background: var(--av2-paper);
+}
+
+.dialogNote {
+  margin-top: var(--av2-space-4);
+}
+
+@media (max-width: 767px) {
+  .sellCheck,
+  .stageCard {
+    padding: var(--av2-space-5);
+  }
+
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+
+  .table tr {
+    margin-bottom: var(--av2-space-5);
+    padding: var(--av2-space-5);
+    border: var(--av2-rule-w) solid var(--av2-rule);
+    border-radius: var(--av2-radius);
+    background: var(--av2-paper);
+  }
+
+  .table tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .table td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--av2-space-3);
+    padding: var(--av2-space-2) 0;
+    border-bottom: none;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    font-weight: var(--av2-fw-strong);
+    color: var(--av2-muted);
+  }
+
+  .table td[data-label='Tên bài'] {
+    display: block;
+  }
+
+  .table td[data-label='Tên bài']::before {
+    display: block;
+    margin-bottom: var(--av2-space-1);
+  }
+}
