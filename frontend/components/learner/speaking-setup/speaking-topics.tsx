@@ -15,7 +15,15 @@ import { Dialog } from '@/components/ui/dialog';
 import { PageState } from '@/components/ui/page-state';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { foldText, oneOf, pageOf, readPage, searchRows } from '@/lib/practice-list-model.mjs';
-import { effectiveSpeakingPermissions, hasPermission, PERMISSIONS_UNREAD_COPY, permissionsUnread } from '@/lib/speaking-copy.mjs';
+import { routeFor } from '@/lib/route-registry.mjs';
+import {
+  effectiveSpeakingPermissions,
+  expiredCodeLockCopy,
+  expiredScopeDateVi,
+  hasPermission,
+  PERMISSIONS_UNREAD_COPY,
+  permissionsUnread,
+} from '@/lib/speaking-copy.mjs';
 import { dropSpeakingStartReceipt } from '@/lib/speaking-start-intent.mjs';
 import { unfinishedStartedText } from '@/lib/speaking-unfinished.mjs';
 
@@ -209,14 +217,35 @@ function Body({ accountId }: { accountId: string }) {
   const permissions = effectiveSpeakingPermissions(profile.me);
   const allowed = MODES.filter((mode) => !permissions || hasPermission(permissions, mode.scope));
   if (!allowed.length) {
-    return permissionsUnread(profile.me) ? (
-      <PageState
-        kind="error"
-        title="Chưa mở được phần luyện Speaking"
-        body={PERMISSIONS_UNREAD_COPY}
-        action={<Button onClick={() => window.location.reload()}>Tải lại trang</Button>}
-      />
-    ) : (
+    if (permissionsUnread(profile.me)) {
+      return (
+        <PageState
+          kind="error"
+          title="Chưa mở được phần luyện Speaking"
+          body={PERMISSIONS_UNREAD_COPY}
+          action={<Button onClick={() => window.location.reload()}>Tải lại trang</Button>}
+        />
+      );
+    }
+    const expiredDate = expiredScopeDateVi(profile.me, MODES.map((m) => m.scope));
+    if (expiredDate) {
+      const copy = expiredCodeLockCopy(expiredDate);
+      const activateLive = routeFor('/activate')?.status === 'live';
+      return (
+        <PageState
+          kind="locked"
+          title={copy.title}
+          body={copy.body}
+          action={(
+            <>
+              {activateLive ? <Button href="/activate">{copy.primaryLabel}</Button> : null}
+              <Button href="/account" variant="secondary">{copy.secondaryLabel}</Button>
+            </>
+          )}
+        />
+      );
+    }
+    return (
       <PageState
         kind="locked"
         title="Luyện Speaking theo chủ đề chưa mở cho bạn"

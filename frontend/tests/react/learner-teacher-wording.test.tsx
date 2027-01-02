@@ -68,7 +68,7 @@ it('empty class workspace offers Practice and Library links instead of a dead en
   expect(await screen.findByText(/Bạn chưa được xếp vào lớp nào\./)).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Luyện tập' }).getAttribute('href')).toBe('/speaking');
   expect(screen.getByRole('link', { name: 'Thư viện' }).getAttribute('href')).toBe('/library');
-  expect(screen.queryByRole('link', { name: /Nhập mã/ })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Nhập mã kích hoạt' }).getAttribute('href')).toBe('/activate');
 });
 
 it('Writing assignments inbox empty hint says "giáo viên"', () => {

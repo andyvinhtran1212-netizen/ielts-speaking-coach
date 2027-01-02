@@ -236,7 +236,7 @@ describe('ChuongTrinhKyNang v2 (G08-T26 PR 1)', () => {
     const secondaryLink = screen.getByRole('link', { name: 'Đọc thư viện miễn phí' });
     expect(primaryLink.getAttribute('href')).toBe('/account');
     expect(secondaryLink.getAttribute('href')).toBe('/library');
-    expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Nhập mã kích hoạt' }).getAttribute('href')).toBe('/activate');
     expect(primaryLink.className).toBeTruthy();
   });
 

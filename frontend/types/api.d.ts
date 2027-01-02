@@ -76,6 +76,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/activate/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Activate Account
+         * @description ENROLL-0060 T09 (1419): preview what an access code grants before redeeming it.
+         *
+         *     Shares the rate-limit budget and read-only pre-check order with
+         *     ``POST /auth/activate``. Never marks the code used; confirming still re-runs
+         *     every check inside ``POST /auth/activate``.
+         */
+        post: operations["preview_activate_account_auth_activate_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/account/session/status": {
         parameters: {
             query?: never;
@@ -18410,6 +18434,29 @@ export interface components {
             /** Expected Updated At */
             expected_updated_at: string;
         };
+        /** AuthActivatePreviewGrants */
+        AuthActivatePreviewGrants: {
+            /** Kind */
+            kind?: string | null;
+            /** Course Label */
+            course_label?: string | null;
+            /** Cohort Label */
+            cohort_label?: string | null;
+            /** Days */
+            days?: number | null;
+            /** Expires On */
+            expires_on?: string | null;
+            /** Ai Credits */
+            ai_credits?: number | null;
+            /** Code Expires On */
+            code_expires_on?: string | null;
+        };
+        /** AuthActivatePreviewResponse */
+        AuthActivatePreviewResponse: {
+            /** Ok */
+            ok: boolean;
+            grants: components["schemas"]["AuthActivatePreviewGrants"];
+        };
         /** AuthActivateResponse */
         AuthActivateResponse: {
             /** Success */
@@ -18488,6 +18535,10 @@ export interface components {
              * @default false
              */
             speaking_course_access: boolean;
+            /** Expired Scopes */
+            expired_scopes?: {
+                [key: string]: string;
+            } | null;
         };
         /** AuthProfileResponse */
         AuthProfileResponse: {
@@ -29360,6 +29411,28 @@ export interface components {
             /** Degraded */
             degraded?: ("online" | "other_products" | "class" | "assigned_open")[];
         };
+        /** StudentPermissionsResponse */
+        StudentPermissionsResponse: {
+            /** Writing */
+            writing: boolean;
+            /** Speaking Practice Single */
+            speaking_practice_single: boolean;
+            /** Speaking Practice Part */
+            speaking_practice_part: boolean;
+            /** Speaking Practice Full */
+            speaking_practice_full: boolean;
+            /** Is Admin Override */
+            is_admin_override: boolean;
+            /**
+             * Permissions Unavailable
+             * @default false
+             */
+            permissions_unavailable: boolean;
+            /** Expired Scopes */
+            expired_scopes?: {
+                [key: string]: string;
+            } | null;
+        };
         /**
          * StudentQuizQuestion
          * @description One question as the learner's player may see it (SA-BANK-ANSWERS §5.1).
@@ -31318,6 +31391,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthActivateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_activate_account_auth_activate_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthActivatePreviewResponse"];
                 };
             };
             /** @description Validation Error */
@@ -58609,7 +58717,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StudentPermissionsResponse"];
                 };
             };
             /** @description Validation Error */

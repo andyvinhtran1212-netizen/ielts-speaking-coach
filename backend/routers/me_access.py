@@ -216,6 +216,10 @@ def _my_courses_reads(user_id: str):
 
 def _my_courses_bundle(user_id: str):
     items, balance, courses, orders, window = _my_courses_reads(user_id)
+    from services.expired_code_notice import expired_legacy_code_access_item
+    expired_item = expired_legacy_code_access_item(user_id, items, datetime.now(timezone.utc))
+    if expired_item is not None:
+        items = [*items, expired_item]
     features = resolve_product_features(balance, items)
     return items, balance, courses, orders, window, features
 

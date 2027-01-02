@@ -94,6 +94,7 @@ export function WritingShell() {
                 các bài đã nộp trước đây — liên hệ giáo viên để được kích hoạt
                 tính năng nộp bài mới.
               </p>
+              <div className="wd-preview-banner__actions hidden mt-2 flex flex-wrap gap-2"></div>
             </div>
           </div>
 

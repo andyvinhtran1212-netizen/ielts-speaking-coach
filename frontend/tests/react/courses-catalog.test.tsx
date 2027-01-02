@@ -113,9 +113,9 @@ it('signed in: own states from the session read, one primary "Vào học", "Đă
   // khoa-c is not taking enrolments: no "Đăng ký lại" that leads nowhere (CR #2623).
   expect(within(rowC).queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
   expect(within(rowC).getByRole('link', { name: /Xem khoá/ }).getAttribute('href')).toBe('/courses/khoa-c');
-  // D-104: while /activate is not live in the route registry, signed-in visitors must not see a dead /activate link.
-  expect(screen.queryByRole('complementary', { name: 'Mã kích hoạt' })).toBeNull();
-  expect(screen.queryByRole('link', { name: 'Nhập mã' })).toBeNull();
+  // D-104 + 1424: /activate is live in the route registry, so signed-in visitors see the activation aside.
+  expect(screen.getByRole('complementary', { name: 'Mã kích hoạt' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Nhập mã' }).getAttribute('href')).toBe('/activate');
 });
 
 it('a failed session read says so, keeps the general rows, and "Thử lại" reads again', async () => {
@@ -362,20 +362,20 @@ it('D-104: shows "Đăng nhập để nhập mã" -> /login for guests, hides as
   guestView.unmount();
 
   // 2) Signed-in + /activate not live -> aside is hidden
+  const originalLiveHref = learnerSections.liveHref;
+  const hideSpy = vi.spyOn(learnerSections, 'liveHref').mockImplementation((input) => (
+    input.href === '/activate' ? null : originalLiveHref(input)
+  ));
   auth.status = 'signed-in';
   const hiddenView = render(<CourseCatalog initialItems={GUEST} />);
   await list().findAllByRole('listitem');
   expect(screen.queryByRole('complementary', { name: 'Mã kích hoạt' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Nhập mã' })).toBeNull();
   hiddenView.unmount();
+  hideSpy.mockRestore();
 
   // 3) Signed-in + /activate live -> aside renders "Nhập mã" -> /activate
-  const originalLiveHref = learnerSections.liveHref;
-  const spy = vi.spyOn(learnerSections, 'liveHref').mockImplementation((input) => (
-    input.href === '/activate' ? '/activate' : originalLiveHref(input)
-  ));
   render(<CourseCatalog initialItems={GUEST} />);
   const liveAside = await screen.findByRole('complementary', { name: 'Mã kích hoạt' });
   expect(within(liveAside).getByRole('link', { name: 'Nhập mã' }).getAttribute('href')).toBe('/activate');
-  spy.mockRestore();
 });

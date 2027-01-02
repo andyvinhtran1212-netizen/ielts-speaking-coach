@@ -43,6 +43,8 @@ import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { createWritingRoomController, type RoomHost, type WritingRoomController } from './writing-exam-room-controller';
 
+import { routeFor } from '@/lib/route-registry.mjs';
+import { expiredCodeLockCopy, expiredScopeDateVi } from '@/lib/speaking-copy.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
@@ -3456,11 +3458,55 @@ function setTabActive(tab: string, ps: PageState, api: any) {
   // The bounded content controller owns canonical reads on tab/history changes.
 }
 
+const DEFAULT_WRITING_PREVIEW_TITLE = 'Chế độ xem trước';
+const DEFAULT_WRITING_PREVIEW_BODY =
+  'Quyền Writing chưa được kích hoạt cho tài khoản này. Bạn vẫn có thể xem '
+  + 'các bài đã nộp trước đây — liên hệ giáo viên để được kích hoạt tính năng nộp bài mới.';
+
+function renderWritingPreviewBanner(banner: HTMLElement | null, perms: any) {
+  if (!banner) return;
+  const hidden = perms.writing === true || perms.permissions_unavailable === true;
+  banner.classList.toggle('hidden', hidden);
+  if (hidden) return;
+  const titleEl = banner.querySelector<HTMLElement>('.wd-preview-banner__title');
+  const bodyEl = banner.querySelector<HTMLElement>('.wd-preview-banner__body');
+  const actionsEl = banner.querySelector<HTMLElement>('.wd-preview-banner__actions');
+  const expiredDate = expiredScopeDateVi(perms, ['writing']);
+  if (!expiredDate) {
+    if (titleEl) titleEl.textContent = DEFAULT_WRITING_PREVIEW_TITLE;
+    if (bodyEl) bodyEl.textContent = DEFAULT_WRITING_PREVIEW_BODY;
+    if (actionsEl) {
+      actionsEl.innerHTML = '';
+      actionsEl.classList.add('hidden');
+    }
+    return;
+  }
+  const copy = expiredCodeLockCopy(expiredDate);
+  if (titleEl) titleEl.textContent = copy.title;
+  if (bodyEl) bodyEl.textContent = copy.body;
+  if (actionsEl) {
+    actionsEl.innerHTML = '';
+    if (routeFor('/activate')?.status === 'live') {
+      const primary = document.createElement('a');
+      primary.href = '/activate';
+      primary.className = 'btn-primary';
+      primary.textContent = copy.primaryLabel;
+      actionsEl.appendChild(primary);
+    }
+    const secondary = document.createElement('a');
+    secondary.href = '/account';
+    secondary.className = 'btn-secondary';
+    secondary.textContent = copy.secondaryLabel;
+    actionsEl.appendChild(secondary);
+    actionsEl.classList.remove('hidden');
+  }
+}
+
 async function prepareWritingPreview(permissions: Promise<any>, isCurrent: () => boolean) {
   try {
     const perms = await permissions;
     if (perms && isCurrent()) {
-      $('writing-preview-banner')?.classList.toggle('hidden', perms.writing === true || perms.permissions_unavailable === true);
+      renderWritingPreviewBanner($('writing-preview-banner'), perms);
     }
   } catch {
     // Preserve the existing permission-failure behavior; the post-render gate

@@ -70,6 +70,38 @@ export function permissionsUnread(user) {
   return user?.permissions_unavailable === true;
 }
 
+const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * LEARNER-CODE-EXPIRED-NOTICE-1 (1444 · D-1931): latest VN expiry date
+ * (`DD/MM/YYYY`) among `scopes` from `payload.expired_scopes`, or `null`.
+ */
+export function expiredScopeDateVi(payload, scopes) {
+  const map = payload && typeof payload === 'object' ? payload.expired_scopes : null;
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return null;
+  const list = Array.isArray(scopes) ? scopes : [];
+  let latest = null;
+  for (const scope of list) {
+    const raw = map[scope];
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!ISO_DAY_RE.test(trimmed)) continue;
+    if (latest === null || trimmed > latest) latest = trimmed;
+  }
+  if (!latest) return null;
+  const [, y, m, d] = latest.match(ISO_DAY_RE);
+  return `${d}/${m}/${y}`;
+}
+
+export function expiredCodeLockCopy(dateVi) {
+  return {
+    title: 'Mã kích hoạt của bạn đã hết hạn',
+    body: `Mã hết hạn ngày ${dateVi} nên phần này đang khoá. Liên hệ giáo viên để nhận mã mới.`,
+    primaryLabel: 'Nhập mã mới',
+    secondaryLabel: 'Khoá học và lượt AI',
+  };
+}
+
 /** `all` là quyền bao trùm — giữ nguyên ngữ nghĩa của bản legacy. */
 export function hasPermission(perms, scope) {
   const list = Array.isArray(perms) ? perms : [];

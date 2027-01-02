@@ -407,6 +407,7 @@ number	filename	state	owner	spec	note
 388	388_learner_active_sessions.sql	present	-	COURSEACCESS-0055	G04-T09 (spec label 384): one session per learner account (learner_active_sessions). Andy 2026-11-20.
 389	389_learner_login_events.sql	present	-	COURSEACCESS-0055	G04-T16 (spec label 387): recent sign-ins (learner_login_events). Andy 2026-11-20.
 390	390_contact_messages.sql	present	G05-T07	ENROLL-0060	G05 band 390–399 (plan 5.7, FR-043): contact_messages + fn_contact_submit (3/hour per hashed IP, 5/day per address, race-free). Apply to staging before the T07 backend merges; not applied by this PR.
+392	392_activate_attempt_limit_5_per_15m.sql	present	G05-T09	ENROLL-0060	G05 band 390–399 (plan 5.7, FR-032/033/051/058, 1419 / D-1897): fn_activate_attempt_check tightened from 10/10m to 5/15m, keeping 334 signature/lock/grants and 358 pg_catalog, pg_temp search_path pin. File only, not applied anywhere.
 394	394_course_open_alerts.sql	present	G05-T22	ENROLL-0060	G05 band 390–399 (plan 5.7): course_open_alerts + account/hashed-IP counter + subscribe/unsubscribe/enqueue/rekey/send_check RPCs.
 400	400_public_library.sql	present	G06-T02	LIBRARY-0061	Public Library schema + private library-media bucket; G06 band 400-419.
 401	401_writing_sample_review_signoff.sql	present	G06-T02b	LIBRARY-0061	Writing sample reviewer sign-off (review_status/reviewed_by/reviewed_at) + publish-requires-approved CHECKs; G06 band 400-419.

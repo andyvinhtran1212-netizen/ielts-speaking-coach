@@ -71,6 +71,7 @@ ACTIVATION_EXEMPT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/auth/me"): "login bootstrap: upserts the users row and returns is_active so /login can open activation",
     ("GET", "/auth/check-active"): "the activation-status probe itself (AuthProvider, login)",
     ("POST", "/auth/activate"): "redeeming an access code is how an inactive account becomes active",
+    ("POST", "/auth/activate/preview"): "previewing what an access code grants before redeeming it (no state change, shared rate limit)",
     ("GET", "/auth/profile"): "caller's own profile read (no learner content, no paid work); read by the G2 authed probe",
     # LEARNERCORE-0063 FR-094 (G07-T26): an inactive account with learner_v2 on
     # may open Today and finish "Lần đầu vào". Both handlers re-check the caller
