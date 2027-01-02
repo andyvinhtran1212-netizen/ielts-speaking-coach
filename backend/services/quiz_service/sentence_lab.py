@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from database import supabase_admin
 from services import course_writing_grader
 from services import sentence_lab_grader
+from services.course_result_release import RELEASE_ASSIGNMENT_KEY
 from services.class_archive_service import cohort_archived_error
 from services.class_assignment_service import (
     _at,
@@ -722,6 +723,17 @@ def begin_course_full_retry(
         if item.get("class_archived"):
             # A full retry is a new start, also in the timed "finish" lane.
             raise cohort_archived_error(learner=True)
+        # FR-092: check result release gate BEFORE passed_at / next_action so
+        # passing and failing learners receive the exact same 409 error.
+        from services import course_result_release as _release_mod
+        if _release_mod.result_gate(item["id"], user_id=user_id, item=item, db=supabase_admin).sealed_score:
+            raise HTTPException(
+                409,
+                {
+                    "code": "result_not_released",
+                    "message": "Kết quả bài kiểm tra đang chờ giáo viên công bố.",
+                },
+            )
         if item.get("passed_at"):
             raise HTTPException(409, "Bài này đã đạt, không cần mở lượt làm lại.")
         timer = assignment_timer_state(item, {
@@ -875,6 +887,38 @@ def _course_terminal_timeout_payload(item: dict, cfg: dict) -> dict:
     return payload
 
 
+def _release_gated_verdict(
+    payload: dict, *, item: dict, assignment: dict, user_id: str,
+    answered_count: int | None = None, blank_count: int | None = None,
+) -> dict:
+    """The verdict a learner may see: a sealed test answers only "handed in".
+
+    Every return of ``course_verdict`` passes here. The replay returns (F5, a
+    second tab, a verdict already recorded) carry the same score as the first.
+    """
+    from services import course_result_release as _release_mod
+    if course_completion_mode(assignment) != COURSE_COMPLETION_SINGLE_ATTEMPT:
+        return payload
+    if not _release_mod.result_gate(
+        item["id"], user_id=user_id, item=item, assignment=assignment, db=supabase_admin,
+    ).sealed_score:
+        return payload
+    submitted_at = item.get("submitted_at")
+    if not submitted_at:
+        try:
+            fresh = (supabase_admin.table("class_assignment_items")
+                     .select("submitted_at").eq("id", item["id"])
+                     .limit(1).execute().data) or []
+            submitted_at = fresh[0].get("submitted_at") if fresh else None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[quiz] sealed verdict receipt read failed item=%s: %s", item["id"], exc)
+    if answered_count is None:
+        answered_count, blank_count = _release_mod._counts_from_item(item)
+    return _release_mod.awaiting_release_verdict_payload(
+        submitted_at=submitted_at, answered_count=answered_count, blank_count=blank_count,
+    )
+
+
 def course_verdict(
     *, user_id: str, bank_id: str, session_ids: list[str],
     assignment_item_id: str | None = None, timed_out: bool = False,
@@ -948,7 +992,8 @@ def course_verdict(
                 payload["next_action"] = "review"
                 payload["retry_reason"] = None
                 payload["retry_closed"] = True
-            return payload
+            return _release_gated_verdict(
+                payload, item=item, assignment=assignment, user_id=user_id)
         payload = refresh_course_completion(
             user_id=user_id, bank_id=bank_id, item_id=item["id"],
             assignment_id=item.get("assignment_id"),
@@ -960,7 +1005,8 @@ def course_verdict(
             payload["next_action"] = "review"
             payload["retry_reason"] = None
             payload["retry_closed"] = True
-        return payload
+        return _release_gated_verdict(
+            payload, item=item, assignment=assignment, user_id=user_id)
 
     item = (_assignment_item_for(
         bank_id, user_id, assignment_item_id=assignment_item_id,
@@ -1023,6 +1069,14 @@ def course_verdict(
     if not cur:
         raise HTTPException(404, "Không tìm thấy mục bài giao")
     cur = cur[0]
+
+    def gated(row: dict, payload: dict, **counts) -> dict:
+        if _allow_reaper_finalize:
+            return payload
+        return _release_gated_verdict(
+            payload, item={RELEASE_ASSIGNMENT_KEY: item.get(RELEASE_ASSIGNMENT_KEY), **row},
+            assignment=assignment, user_id=user_id, **counts)
+
     timer = assignment_timer_state(cur, assignment)
     if timer.get("invalid"):
         raise HTTPException(409, "Cấu hình thời gian của bài không hợp lệ.")
@@ -1030,7 +1084,7 @@ def course_verdict(
         # A timed pass is immutable for every writer.  Another on-time tab may
         # still post a lower completed session set after the winning pass; it
         # must not append history or replace the admin's latest percentage.
-        return _course_terminal_pass_payload(cur, cfg)
+        return gated(cur, _course_terminal_pass_payload(cur, cfg))
     canonical_attempts = [row for row in ((cur.get("mastery") or {}).get("attempts") or [])
                           if isinstance(row, dict)]
     if (completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
@@ -1046,7 +1100,7 @@ def course_verdict(
             score=payload.get("pct"),
             error_message="Kết quả đã chấm nhưng chưa thu được bài; hãy thử lại",
         )
-        return payload
+        return gated(cur, payload)
     clock_expired = bool(timer.get("is_timed") and timer.get("is_expired"))
     if timed_out and not clock_expired:
         raise HTTPException(422, "Đồng hồ máy chủ chưa hết thời gian.")
@@ -1070,7 +1124,7 @@ def course_verdict(
     # client sends ``timed_out=false``.
     timed_out = bool(clock_expired and not sessions_finished_on_time)
     if timed_out and cur.get("passed_at"):
-        return _course_terminal_pass_payload(cur, cfg)
+        return gated(cur, _course_terminal_pass_payload(cur, cfg))
     for s in rows:
         if (s.get("user_id") != user_id or s.get("bank_id") != bank_id
                 or s.get("class_assignment_item_id") != item["id"]):
@@ -1181,7 +1235,7 @@ def course_verdict(
         # A pass may win the previous CAS after this request's initial read.
         # Repeat the terminal check on every freshly-read canonical row.
         if cur.get("passed_at") and (timed_out or timer.get("is_timed")):
-            return _course_terminal_pass_payload(cur, cfg)
+            return gated(cur, _course_terminal_pass_payload(cur, cfg))
         mastery = cur.get("mastery") or {}
         attempts = list(mastery.get("attempts") or [])
         attempt_no = course_section_attempt_no({"mastery": mastery})
@@ -1196,13 +1250,13 @@ def course_verdict(
         )
         if (completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT
                 and existing_attempt is None and prior_action == "completed"):
-            return _course_terminal_completed_payload(cur, cfg)
+            return gated(cur, _course_terminal_completed_payload(cur, cfg))
         if existing_attempt is None and prior_action == "timed_out":
             # A timeout is terminal. If another browser/reaper wins the CAS
             # with a different expired session set, return that canonical
             # verdict instead of appending a second timeout and replacing the
             # latest score/history.
-            return _course_terminal_timeout_payload(cur, cfg)
+            return gated(cur, _course_terminal_timeout_payload(cur, cfg))
         if (phase == "run" and existing_attempt is None
                 and prior_action == "retake"):
             # A near-pass authorizes only a revision. This check lives inside
@@ -1369,6 +1423,14 @@ def course_verdict(
                           else mastery_next_action(pct, cfg["pass_pct"]))
                 ),
             }
+            if completion_mode == COURSE_COMPLETION_SINGLE_ATTEMPT:
+                # What ``course_test`` reads after release: this shape keeps no
+                # ``sections``, so the counts must live on the attempt itself.
+                candidate.update({
+                    "correct": correct, "total": graded,
+                    "answered_count": len(seen),
+                    "blank_count": max(0, len(key) - len(seen)),
+                })
         if timed_out:
             candidate["timed_out"] = True
 
@@ -1490,8 +1552,8 @@ def course_verdict(
                 ) from None
             if not check or not check[0].get("submitted_at"):
                 raise HTTPException(500, "Đã tính điểm nhưng chưa thu được bài; hãy thử lại")
-    return payload
-
+    return gated({**cur, "id": item["id"]}, payload, answered_count=len(seen),
+                 blank_count=max(0, len(key) - len(seen)))
 
 def _mark_timed_course_retry_closed(item: dict) -> bool:
     """Persist the fact that an expired retry entitlement had no generation.

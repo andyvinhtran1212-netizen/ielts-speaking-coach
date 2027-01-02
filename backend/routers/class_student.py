@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 from typing import Any, Dict, Literal, Optional, Union
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel
 
@@ -277,6 +278,7 @@ def _display_config(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 def _decorate(item: Dict[str, Any], assignment: Dict[str, Any], now: datetime,
               writing_memo: Dict[str, bool | None] | None = None,
+              releases: Optional[list] = None,
               session_memo: Dict[str, list[Dict[str, Any]]] | None = None) -> Dict[str, Any]:
     """Attach the two derived states the UI needs. Both come from timestamps, so
     they stay correct without any job keeping them so."""
@@ -297,14 +299,55 @@ def _decorate(item: Dict[str, Any], assignment: Dict[str, Any], now: datetime,
         session_memo=session_memo,
     ) if assignment.get("skill") == "course" else None)
 
-    return {
+    score = item.get("score")
+    passed_at = item.get("passed_at")
+    item_state = item["state"]
+    course_test = None
+    if assignment.get("skill") == "course":
+        from services import course_result_release as _release_mod
+        # C1: if a caller passed a narrow assignment projection without
+        # result_release_mode, consult result_gate so score/passed_at can never leak.
+        effective_asg = assignment
+        if "result_release_mode" not in assignment and submitted_at:
+            _g = _release_mod.result_gate(
+                item["id"], item=item, assignment=assignment, db=supabase_admin,
+            )
+            if _g.sealed_score:
+                score = None
+                passed_at = None
+                course_action = "review"
+                item_state = "submitted"
+        elif effective_asg.get("result_release_mode") in {"immediate", "teacher_release"}:
+            item_releases = releases
+            if (item_releases is None and effective_asg.get("result_release_mode") == "teacher_release"
+                    and submitted_at):
+                try:
+                    item_releases = _release_mod.load_releases_for_items(
+                        [item["id"]], db=supabase_admin,
+                    ).get(str(item["id"]), [])
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[class] release read failed item=%s; failing closed: %s",
+                                   item["id"], exc)
+                    item_releases = []
+            course_test = _release_mod.course_test_block(
+                item, effective_asg, item_releases or [], now=now,
+            )
+            if (effective_asg.get("result_release_mode") == "teacher_release"
+                    and course_test.get("state") == "awaiting_release"):
+                # FR-088 / FR-091 / FR-102 (M3): hide score, pass/fail, graded state, collapse course_action.
+                score = None
+                passed_at = None
+                course_action = "review"
+                item_state = "submitted"
+
+    decorated = {
         "item_id":      item["id"],
-        "state":        item["state"],
+        "state":        item_state,
         "submitted_at": submitted_at,
-        "score":        item.get("score"),
+        "score":        score,
         # Cổng thuộc bài (chỉ bài course có): trang lớp hiện "85% · đã đạt"
         # thay vì "Band 85.0" — một con số không tồn tại trên thang IELTS.
-        "passed_at":    item.get("passed_at"),
+        "passed_at":    passed_at,
         # Canonical learner action. ``submitted_at`` alone cannot decide this:
         # a failed or incomplete course hand-in becomes writable again when the
         # teacher extends its deadline, while a passed/closed item stays review.
@@ -336,6 +379,9 @@ def _decorate(item: Dict[str, Any], assignment: Dict[str, Any], now: datetime,
             "content_config": _display_config(assignment.get("content_config")),
         },
     }
+    if course_test is not None:
+        decorated["course_test"] = course_test
+    return decorated
 
 
 _NO_DEADLINE = datetime.min.replace(tzinfo=timezone.utc)
@@ -1182,6 +1228,14 @@ async def start_assignment(
         # ấy ra (bank giáo trình không xuất bản và không nằm trong danh sách tự
         # chọn), nên trả id ở đây là đủ và không lộ thêm gì.
         runtime = (cfg.get("runtime") or {})
+        from services import course_result_release as _release_mod
+        if (item.get("submitted_at")
+                and (await run_in_threadpool(
+                    _release_mod.result_gate,
+                    item_id, user_id=auth_user["id"], item=item, assignment=assignment,
+                )).sealed_score):
+            # FR-098: collapse course_action on submitted unreleased teacher_release tests.
+            course_action = "review"
         return {
             "item_id":       item_id,
             "assignment_id": assignment["id"],

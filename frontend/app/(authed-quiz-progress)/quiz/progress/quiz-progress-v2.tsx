@@ -78,16 +78,31 @@ function Overview({ progress, copy }: { progress: QuizProgressPayload; copy: Cop
       <h3 className={page.groupTitle}>Tiến độ theo bộ</h3>
       {banks.length ? (
         <ul className={styles.banks}>
-          {banks.map((bank) => (
-            <li key={bank.bank_id}>
-              <ProgressBar
-                label={quizHistoryBankDisplay(bank.code, bank.title, bank.skill_area).label || 'Bộ câu hỏi'}
-                value={bank.mastered}
-                total={bank.words_count || bank.mastered + bank.in_progress || 0}
-                note={quizProgressMasteredPrefix(bank.skill_area, copy)}
-              />
-            </li>
-          ))}
+          {banks.map((bank) => {
+            const label = quizHistoryBankDisplay(bank.code, bank.title, bank.skill_area).label || 'Bộ câu hỏi';
+            if (bank.withheld_until_released || bank.mastered == null) {
+              return (
+                <li key={bank.bank_id} className={page.row}>
+                  <div className={page.rowText}>
+                    <p className={page.itemTitle}>{label}</p>
+                    <p className={page.meta}>Chờ giáo viên công bố</p>
+                  </div>
+                </li>
+              );
+            }
+            const mastered = bank.mastered ?? 0;
+            const inProgress = bank.in_progress ?? 0;
+            return (
+              <li key={bank.bank_id}>
+                <ProgressBar
+                  label={label}
+                  value={mastered}
+                  total={bank.words_count || mastered + inProgress || 0}
+                  note={quizProgressMasteredPrefix(bank.skill_area, copy)}
+                />
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <PageState
@@ -199,7 +214,9 @@ function Sessions({ progress, skill, copy }: { progress: QuizProgressPayload; sk
               <p className={page.meta}>{facts}</p>
             </div>
             <p className={styles.sessionScore}>
-              {s.accuracy == null ? '' : `Chính xác ${formatPercent(s.accuracy)} · `}{copy.masteredColumn} {s.words_mastered || 0}
+              {s.withheld_until_released
+                ? 'Chờ giáo viên công bố'
+                : `${s.accuracy == null ? '' : `Chính xác ${formatPercent(s.accuracy)} · `}${copy.masteredColumn} ${s.words_mastered || 0}`}
             </p>
           </li>
         );

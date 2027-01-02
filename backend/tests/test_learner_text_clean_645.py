@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from services import course_result_release
 from services.grammar_lesson_content import public_lesson
 from services.learner_text_clean import strip_trap_code
 from services.quiz_service import analytics, sessions
@@ -108,6 +109,8 @@ def test_analytics_report_strips_trailing_code_and_handles_none(monkeypatch):
     monkeypatch.setattr(analytics, "_course_attempt_history", lambda *_a, **_k: [])
     monkeypatch.setattr(analytics, "_recorded_next_action", lambda *_a, **_k: None)
     monkeypatch.setattr(analytics, "course_required_sections", lambda *_a, **_k: [])
+
+    monkeypatch.setattr(course_result_release, "result_gate", lambda *_a, **_k: course_result_release.NO_GATE)
 
     report = analytics.course_answer_report(
         user_id="u1", bank_id="b1", assignment_item_id="item-1",

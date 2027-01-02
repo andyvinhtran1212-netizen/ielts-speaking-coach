@@ -75,7 +75,7 @@ _DELETE_EXPORT = _many(
     writing_essays.student_id writing_drafts.student_id writing_assignments.student_id
     essay_regrade_requests.student_id core_writing_origins.student_id
     course_writing_submissions.user_id course_writing_drafts.user_id
-    course_section_submissions.user_id
+    course_section_submissions.user_id course_result_releases.student_id
     class_assignment_items.student_id grammar_lesson_attempts.user_id exam_attempts.user_id
     reading_test_attempts.user_id listening_attempts.user_id listening_sessions.user_id
     listening_test_attempts.user_id dictation_sessions.user_id dictation_attempts.user_id
@@ -164,7 +164,7 @@ _STAFF_ACTOR = _many(
     """
     access_codes.issued_by class_assignments.assigned_by class_lessons.created_by
     cohorts.archived_by cohorts.created_by cohorts.instructor_id
-    course_products.archived_by course_products.created_by courses.created_by
+    course_result_releases.released_by course_products.archived_by course_products.created_by courses.created_by
     credit_ledger.actor_id enrollment_orders.confirmed_by
     entitlements.granted_by entitlements.revoked_by error_logs.dismissed_by
     essay_regrade_requests.admin_id exam_content_cohorts.created_by

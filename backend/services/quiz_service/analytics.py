@@ -154,6 +154,26 @@ def course_answer_report(*, user_id: str, bank_id: str,
         }
         return out
 
+    release_gate = None
+    _gate_item = None
+    if not assignment_id:
+        from services import course_result_release as _release_mod
+        _gate_item = _assignment_item_for_review(bank_id, user_id, assignment_item_id)
+        if _gate_item:
+            release_gate = _release_mod.result_gate(
+                _gate_item["id"], user_id=user_id, item=_gate_item, db=supabase_admin,
+            )
+            if release_gate.applies and release_gate.level_rank < 2:
+                out["locked"] = True
+                out["sealed"] = True
+                out["state"] = release_gate.state
+                out["expected_release_at"] = release_gate.expected_release_at
+                out["summary"] = {
+                    "completion_mode": COURSE_COMPLETION_SINGLE_ATTEMPT,
+                    "latest_action": None,
+                }
+                return out
+
     # Phiên thuộc đúng bài giao. Không nêu bài giao thì lấy mục còn hiệu lực của
     # chính em ấy — đường của học viên tự xem lại bài mình.
     #
@@ -189,7 +209,9 @@ def course_answer_report(*, user_id: str, bank_id: str,
                 lambda q: q.eq("assignment_id", assignment_id))
             item_ids = {i["id"] for i in item_rows}
         else:
-            it = _assignment_item_for_review(bank_id, user_id, assignment_item_id)
+            # The row the release gate was decided on. A second read could
+            # succeed after the first one failed, and would skip the gate.
+            it = _gate_item
             item_ids = {it["id"]} if it else set()
             if item_ids:
                 item_rows = [{"id": next(iter(item_ids)), "student_id": None}]
@@ -427,6 +449,15 @@ def course_answer_report(*, user_id: str, bank_id: str,
         "baseline_answered": out["totals"]["answered"],
         "baseline_total": baseline_total,
     }
+    if release_gate is not None and release_gate.sealed_answers:
+        for row in out.get("questions") or []:
+            row["answer"] = None
+            row["answer_text"] = None
+            row["why_wrong"] = None
+            row["explain"] = None
+        out["answers_sealed"] = True
+        if release_gate.answers_release_at:
+            out["answers_release_at"] = release_gate.answers_release_at
     return out
 
 
@@ -960,7 +991,7 @@ def admin_student_detail(user_id: str, skill_area: str = "vocab") -> dict:
     the skill's bank_ids BEFORE the 20-row cap (reusing student_progress()'s already
     capped-across-all-skills list would hide vocab practice behind newer grammar
     sessions, and code-matching would leak when two skills' banks share a code)."""
-    prog = student_progress(user_id)
+    prog = student_progress(user_id, for_staff=True)
     banks = [b for b in prog.get("banks", []) if (b.get("skill_area") or "") == skill_area]
 
     # FAIL CLOSED: a scoping-lookup error raises 500 rather than falling through
@@ -1242,11 +1273,23 @@ def student_mistakes(user_id: str, skill_area: str | None = None) -> dict:
     # Mastery state per word, so a word already fixed reads as fixed.
     stats: dict[tuple[str, str], dict] = {}
     try:
+        from services import course_result_release as _release_mod
+        stat_banks = {k[0] for k in by_q}
+        # Word stats are per bank, so they also count a test on the same bank whose
+        # rows were left out above. A failed lookup drops the enrichment.
+        gates = _release_mod.learner_bank_gates(
+            user_id,
+            [b for b in stat_banks if (meta.get(b) or {}).get("skill_area") == COURSE_AREA],
+            db=supabase_admin,
+        )
+        stat_banks -= {
+            b for b in stat_banks if any(g.sealed_correctness for g in gates.get(str(b), []))
+        }
         s = (
             supabase_admin.table("quiz_word_stats")
             .select("bank_id, item_key, status, wrong_count, correct_count, is_difficult")
             .eq("user_id", user_id)
-            .in_("bank_id", list({k[0] for k in by_q})).execute()
+            .in_("bank_id", list(stat_banks)).execute()
         ).data or []
         stats = {(r["bank_id"], r["item_key"]): r for r in s}
     except Exception:  # noqa: BLE001 — enrichment only; the mistakes still render
@@ -1352,6 +1395,8 @@ def _sealed_course_session_ids(session_ids: list) -> set[str]:
         logger.error("[quiz] sealed course sessions failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi kiểm tra trạng thái nộp bài. Vui lòng thử lại.") from None
     sealed: set[str] = set()
+    from services import course_result_release as _release_mod
+    item_gates = _release_mod.batch_result_gates(item_ids, db=supabase_admin)
     for sid in ids:
         session = sessions.get(sid)
         if session is None:
@@ -1365,10 +1410,17 @@ def _sealed_course_session_ids(session_ids: list) -> set[str]:
         if item is None or assignment is None or single_attempt_answers_sealed(
                 item, assignment):
             sealed.add(sid)
+            continue
+        # Every row carries the right answer and the explanation, so it waits for
+        # the level that opens them ("full", past the deadline), not for right/wrong.
+        if item_gates.get(str(item_id), _release_mod.NO_GATE).sealed_answers:
+            sealed.add(sid)
     return sealed
 
 
-def student_progress(user_id: str, skill_area: str | None = None) -> dict:
+def student_progress(
+    user_id: str, skill_area: str | None = None, *, for_staff: bool = False,
+) -> dict:
     """A learner's own progress: per-bank mastered/in-progress (from word_stats)
     enriched with bank meta, plus recent sessions for an accuracy trend.
 
@@ -1430,8 +1482,8 @@ def student_progress(user_id: str, skill_area: str | None = None) -> dict:
     try:
         sq = (
             supabase_admin.table("quiz_sessions")
-            .select("code, accuracy, words_mastered, total_questions, total_correct, "
-                    "duration_sec, ended_at, ended_by")
+            .select("id, bank_id, class_assignment_item_id, code, accuracy, words_mastered, "
+                    "total_questions, total_correct, duration_sec, ended_at, ended_by")
             .eq("user_id", user_id)
         )
         if scoped_bank_ids is not None:
@@ -1452,7 +1504,8 @@ def student_progress(user_id: str, skill_area: str | None = None) -> dict:
     try:
         aq = (
             supabase_admin.table("quiz_sessions")
-            .select("duration_sec, accuracy, ended_at").eq("user_id", user_id)
+            .select("id, bank_id, class_assignment_item_id, duration_sec, accuracy, ended_at")
+            .eq("user_id", user_id)
         )
         if scoped_bank_ids is not None:
             aq = aq.in_("bank_id", scoped_bank_ids)
@@ -1460,6 +1513,64 @@ def student_progress(user_id: str, skill_area: str | None = None) -> dict:
     except Exception as exc:  # noqa: BLE001
         logger.error("[quiz] student progress session totals failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi truy vấn tổng hợp phiên. Vui lòng thử lại.") from None
+    # Hide unreleased teacher_release sessions from recent_sessions scores and avg_accuracy (FR-086).
+    # Staff views (admin_student_detail) pass for_staff=True and see full numbers.
+    if for_staff:
+        sealed_item_ids: set[str] = set()
+    else:
+        progress_item_ids = {
+            str(r["class_assignment_item_id"])
+            for r in (*sessions, *all_sess)
+            if r.get("class_assignment_item_id")
+        }
+        if progress_item_ids:
+            from services import course_result_release as _release_mod
+            progress_gates = _release_mod.batch_result_gates(progress_item_ids, db=supabase_admin)
+            sealed_item_ids = {
+                iid for iid, g in progress_gates.items() if g.sealed_score
+            }
+        else:
+            sealed_item_ids = set()
+    sealed_bank_ids: set[str] = set()
+    if sealed_item_ids:
+        sealed_bank_ids = {
+            str(r.get("bank_id"))
+            for r in (*sessions, *all_sess)
+            if r.get("bank_id") and str(r.get("class_assignment_item_id") or "") in sealed_item_ids
+        }
+    if not for_staff:
+        # The session reads above are capped, the per-bank counts are not: ask for
+        # the gives on every returned Course bank instead of trusting the sessions.
+        from services import course_result_release as _release_mod
+        try:
+            bank_gates = _release_mod.learner_bank_gates(
+                user_id,
+                [b["bank_id"] for b in banks if b.get("skill_area") in (COURSE_AREA, None)],
+                db=supabase_admin,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[quiz] student progress release gates failed: %s", exc, exc_info=True)
+            raise HTTPException(500, "Lỗi truy vấn tiến độ. Vui lòng thử lại.") from None
+        sealed_bank_ids |= {
+            bid for bid, gates in bank_gates.items() if any(g.sealed_score for g in gates)
+        }
+    if sealed_item_ids or sealed_bank_ids:
+        def _withheld(row: dict) -> bool:
+            item_id = str(row.get("class_assignment_item_id") or "")
+            # A session tied to no give cannot prove it is not the sealed test.
+            return (item_id in sealed_item_ids if item_id
+                    else str(row.get("bank_id") or "") in sealed_bank_ids)
+
+        sessions = [
+            {**r, "accuracy": None, "total_correct": None, "words_mastered": None,
+             "withheld_until_released": True}
+            if _withheld(r) else r
+            for r in sessions
+        ]
+        all_sess = [
+            {**r, "accuracy": None} if _withheld(r) else r
+            for r in all_sess
+        ]
     # Count only FINALIZED sessions: start_session inserts a row when the quiz page
     # opens, so a learner who opens quiz.html and leaves before finish() PATCHes
     # leaves an ended_at-less row. Including it would inflate the session count with
@@ -1467,6 +1578,22 @@ def student_progress(user_id: str, skill_area: str | None = None) -> dict:
     # so ended_at present == real, finished practice.
     fin = [r for r in all_sess if r.get("ended_at")]
     accs = [r["accuracy"] for r in fin if r.get("accuracy") is not None]
+    # M5 / N-M4: exclude banks with unreleased teacher_release items from
+    # words_mastered total AND redact per-bank progress counts so pass/fail match.
+    if sealed_bank_ids:
+        banks = [
+            {
+                **b,
+                "mastered": None,
+                "in_progress": None,
+                "withheld_until_released": True,
+                **({"accuracy": None} if "accuracy" in b else {}),
+            }
+            if str(b.get("bank_id")) in sealed_bank_ids
+            else b
+            for b in banks
+        ]
+    unsealed_bank_ids = [b["bank_id"] for b in banks if str(b["bank_id"]) not in sealed_bank_ids]
     # DISTINCT words, not the sum of per-bank counts: a word that lives in two
     # lessons is one word. Summing made this header disagree with the Vocabulary
     # hub tile (141 vs 136 for the same learner) — see mastered_item_keys.
@@ -1474,7 +1601,7 @@ def student_progress(user_id: str, skill_area: str | None = None) -> dict:
         "sessions": len(fin),
         "time_sec": sum(int(r.get("duration_sec") or 0) for r in fin),
         "words_mastered": len(mastered_item_keys(
-            supabase_admin, user_id, [b["bank_id"] for b in banks])),
+            supabase_admin, user_id, unsealed_bank_ids)),
         "avg_accuracy": (sum(accs) / len(accs)) if accs else None,
     }
 

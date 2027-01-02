@@ -23,6 +23,7 @@ from fastapi import HTTPException
 
 from config import settings
 from services.course_option_order import _NAMES_A_CHOICE, course_option_order, course_question_as_shown  # noqa: F401
+from services.course_result_release import RELEASE_ASSIGNMENT_KEY
 from services.maintenance_guard import block_new_work_unless_resuming
 from services.supabase_paging import fetch_all
 from services.class_assignment_service import (
@@ -615,6 +616,9 @@ def _assignment_item_for(
         # Retry decisions must use the assignment snapshot, not a possibly
         # stale/missing threshold copied into the learner ledger.
         item["content_config"] = assignment.get("content_config") or {}
+        # The release columns came with this same read (`select("*")`), so the
+        # result gate needs no second one (FR-074).
+        item[RELEASE_ASSIGNMENT_KEY] = {"result_release_mode": None, **assignment}
         return item
     except HTTPException:
         raise

@@ -198,5 +198,20 @@
     "label": "Không thấy ai gọi",
     "refs": [],
     "note": "đã đọc tay: `admin-class-detail.tsx:209` chỉ gọi GET; `exercise-book/http-api.ts:98` là đường exercise-book-grants"
+  },
+  "POST /admin/cohorts/{cohort_id}/assignments/{assignment_id}/release": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `http-api.ts` không gọi route này; màn hình trả kết quả là bước sau của mục 752"
+  },
+  "PATCH /admin/cohorts/{cohort_id}/assignments/{assignment_id}/release-mode": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `http-api.ts` không gọi route này; màn hình trả kết quả là bước sau của mục 752"
+  },
+  "PATCH /admin/cohorts/{cohort_id}/assignments/{assignment_id}/release-schedule": {
+    "label": "Không thấy ai gọi",
+    "refs": [],
+    "note": "đã đọc tay: `http-api.ts` không gọi route này; màn hình trả kết quả là bước sau của mục 752"
   }
 }

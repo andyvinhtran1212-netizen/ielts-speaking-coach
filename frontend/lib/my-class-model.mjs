@@ -162,6 +162,7 @@ function normalizeAssignment(value) {
     score,
     passedAt,
     courseAction,
+    courseTest: objectOf(row.course_test) || null,
     writingExpected: row.writing_expected,
     isLate: row.is_late,
     isMissing: row.is_missing,

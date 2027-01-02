@@ -223,7 +223,7 @@ def _resume(*, sessions, attempts, questions=None, mastery=None):
     with patch.object(qs, "supabase_admin", db), \
             patch.object(qs, "_bank_meta_or_404",
                          lambda *_a, **_k: {"skill_area": qs.COURSE_AREA}), \
-            patch.object(qs, "_assignment_item_for", lambda *_a, **_k: {"id": ITEM}):
+            patch.object(qs, "_assignment_item_for", lambda *_a, **_k: {"id": ITEM, "content_config": {}}):
         return qs.get_course_resume(user_id=USER, bank_id=BANK)
 
 

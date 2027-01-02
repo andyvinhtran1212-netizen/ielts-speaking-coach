@@ -31,6 +31,10 @@ _SCHEMA = {
         "created_at", "updated_at",
         "kind",                       # mig 183
         "recipient_scope",            # mig 193
+        # mig 473 (COURSETESTRELEASE-0082); must be on prod before this code
+        "result_release_mode", "release_default_level", "release_scheduled_at",
+        "release_schedule_level", "release_expected_at", "release_mode_locked_at",
+        "opens_at", "late_until", "retake_of", "retake_kind",
     },
     "speaking_lesson_sets": {         # mig 183
         "id", "course_id", "lesson_no", "part", "title", "description",

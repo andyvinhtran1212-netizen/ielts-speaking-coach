@@ -3028,6 +3028,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/cohorts/{cohort_id}/assignments/{assignment_id}/release-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set Assignment Release Mode */
+        patch: operations["set_assignment_release_mode_admin_cohorts__cohort_id__assignments__assignment_id__release_mode_patch"];
+        trace?: never;
+    };
+    "/admin/cohorts/{cohort_id}/assignments/{assignment_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release Assignment Results */
+        post: operations["release_assignment_results_admin_cohorts__cohort_id__assignments__assignment_id__release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/cohorts/{cohort_id}/assignments/{assignment_id}/release-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Schedule Assignment Release */
+        patch: operations["schedule_assignment_release_admin_cohorts__cohort_id__assignments__assignment_id__release_schedule_patch"];
+        trace?: never;
+    };
     "/admin/cohorts/{cohort_id}/assignments/{assignment_id}/backfill": {
         parameters: {
             query?: never;
@@ -26948,13 +26999,24 @@ export interface components {
             /** Reasons */
             reasons: components["schemas"]["Blocker"][];
         };
-        /** ReleaseBody */
-        ReleaseBody: {
+        /** ReleaseModeBody */
+        ReleaseModeBody: {
             /**
-             * Channel
-             * @default in_app
+             * Mode
+             * @enum {string}
              */
-            channel: string;
+            mode: "immediate" | "teacher_release";
+            /** Default Level */
+            default_level?: ("score" | "score_correctness" | "full") | null;
+            /** Expected At */
+            expected_at?: string | null;
+        };
+        /** ReleaseScheduleBody */
+        ReleaseScheduleBody: {
+            /** At */
+            at?: string | null;
+            /** Level */
+            level?: ("score" | "score_correctness" | "full") | null;
         };
         /** RepeatErrorItemOut */
         RepeatErrorItemOut: {
@@ -30996,6 +31058,27 @@ export interface components {
             grammar_lesson_id?: string | null;
             /** Give Request Id */
             give_request_id?: string | null;
+            /** Result Release Mode */
+            result_release_mode?: ("immediate" | "teacher_release") | null;
+            /** Release Default Level */
+            release_default_level?: ("score" | "score_correctness" | "full") | null;
+            /** Release Expected At */
+            release_expected_at?: string | null;
+            /** Opens At */
+            opens_at?: string | null;
+            /** Late Until */
+            late_until?: string | null;
+        };
+        /** ReleaseBody */
+        routers__admin_class_assignments__ReleaseBody: {
+            /** Student Ids */
+            student_ids?: string[] | null;
+            /** Level */
+            level: string;
+            /** Note */
+            note?: string | null;
+            /** Request Key */
+            request_key: string;
         };
         /** AssignBody */
         routers__admin_mock_exams__AssignBody: {
@@ -31003,6 +31086,14 @@ export interface components {
             assignments?: components["schemas"]["AssignRow"][];
             /** Source Exam Id */
             source_exam_id?: string | null;
+        };
+        /** ReleaseBody */
+        routers__admin_mock_reviews__ReleaseBody: {
+            /**
+             * Channel
+             * @default in_app
+             */
+            channel: string;
         };
         /**
          * AssignmentCreate
@@ -36503,6 +36594,120 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_assignment_release_mode_admin_cohorts__cohort_id__assignments__assignment_id__release_mode_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseModeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_assignment_results_admin_cohorts__cohort_id__assignments__assignment_id__release_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["routers__admin_class_assignments__ReleaseBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    schedule_assignment_release_admin_cohorts__cohort_id__assignments__assignment_id__release_schedule_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+                assignment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseScheduleBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -57971,7 +58176,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReleaseBody"];
+                "application/json": components["schemas"]["routers__admin_mock_reviews__ReleaseBody"];
             };
         };
         responses: {

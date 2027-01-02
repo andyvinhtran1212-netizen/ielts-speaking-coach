@@ -103,7 +103,8 @@ async def test_direct_quiz_service_5xx_detail_is_clean(
     monkeypatch.setattr(quiz_service, "supabase_admin", client)
     if operation == "begin_course_full_retry":
         monkeypatch.setattr(quiz_service, "_assignment_item_for", lambda *_a, **_k: {
-            **_ITEM, "mastery": {"attempts": [
+            # The real helper always carries the assignment's config.
+            **_ITEM, "content_config": {}, "mastery": {"attempts": [
                 {"attempt_no": 1, "completed": True, "pct": 40, "next_action": "retry_full"},
             ]},
         })

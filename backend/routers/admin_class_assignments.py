@@ -23,7 +23,9 @@ import logging
 import random
 import hashlib
 import json
+import threading
 import weakref
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Literal, Optional
 from uuid import UUID
@@ -249,6 +251,12 @@ class AssignmentCreate(BaseModel):
     grammar_module: Literal["GENERAL", "ACADEMIC"] = "GENERAL"
     grammar_lesson_id: Optional[str] = Field(default=None, pattern=r"^M30-B(?:0[1-9]|[12][0-9]|30)$")
     give_request_id: Optional[UUID] = None
+    # COURSETESTRELEASE-0082 (G11-T23): optional; never auto-filled on omitted requests.
+    result_release_mode: Optional[Literal["immediate", "teacher_release"]] = None
+    release_default_level: Optional[Literal["score", "score_correctness", "full"]] = None
+    release_expected_at: Optional[str] = None
+    opens_at: Optional[str] = None
+    late_until: Optional[str] = None
 
     @model_validator(mode="after")
     def _check_kind(self):
@@ -1845,6 +1853,23 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
         "passed_at, mastery",
         lambda q: q.eq("assignment_id", assignment_id),
     )
+    release_by_item: dict[str, dict] = {}
+    if assignment.get("skill") == "course" and assignment.get("result_release_mode"):
+        from services import course_result_release as _release_mod
+        try:
+            _rels = _release_mod.load_releases_for_items(
+                [str(r["id"]) for r in items if r.get("id")],
+                db=supabase_admin,
+            )
+            for _iid, _rows in _rels.items():
+                if _rows:
+                    release_by_item[_iid] = max(
+                        _rows,
+                        key=lambda x: (int(x.get("level_rank") or 0), str(x.get("created_at") or "")),
+                    )
+        except Exception as exc:  # noqa: BLE001
+            stale = True
+            logger.warning("[class] tally release read failed asg=%s: %s", assignment_id, exc)
     from services.listening_drill_homework import drill_config, report_by_item
 
     skill_drill = drill_config(assignment)
@@ -2090,6 +2115,13 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
             if course_summary is not None
             else flags_by_session.get(it.get("artifact_id"))
         ) or []
+        _rel_row = release_by_item.get(str(it["id"]))
+        _course_test_state = None
+        if assignment.get("skill") == "course" and assignment.get("result_release_mode"):
+            from services import course_result_release as _release_mod
+            _course_test_state = _release_mod.course_test_state(
+                it, assignment, [_rel_row] if _rel_row else [], now=now,
+            )
         out.append({
             "student_id":   it["student_id"],
             "name":         s.get("full_name") or "",
@@ -2098,6 +2130,10 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
             "left_at":      row_left_at if is_left else None,
             "submitted_at": it.get("submitted_at"),
             "score":        it.get("score"),
+            "course_test_state": _course_test_state,
+            "late_minutes": None,
+            "release_level": (_rel_row or {}).get("level"),
+            "released_at": (_rel_row or {}).get("created_at"),
             # Cờ đi KÈM DÒNG, không nằm ở một bảng thứ hai: giáo viên đang đọc
             # danh sách này để biết ai cần mình, nên "bài của em này có vấn đề"
             # phải nằm ngay cạnh tên em ấy.
@@ -2182,6 +2218,9 @@ def _assignment_tally_sync(cohort_id: str, assignment_id: str) -> dict:
             "retry_full": sum(1 for r in out if r.get("course_state") == "retry_full"),
             "in_progress": sum(1 for r in out if r.get("course_state") == "in_progress"),
             "untouched": sum(1 for r in out if r.get("course_state") == "untouched"),
+            "awaiting_release": sum(1 for r in out if r.get("course_test_state") == "awaiting_release"),
+            "released": sum(1 for r in out if r.get("course_test_state") == "released"),
+            "absent": 0,
         },
     }
     if stale:
@@ -3079,6 +3118,63 @@ def _prepare_listening_drill(test: dict, content_id: str, required: bool) -> dic
     }
 
 
+def _release_patch_for(body: AssignmentCreate) -> dict:
+    """Release columns of a course test, checked before anything is written."""
+    if body.opens_at is not None or body.late_until is not None:
+        # COURSETESTRELEASE-0082 wave 1: nothing enforces either time yet.
+        raise HTTPException(400, "Giờ mở bài và hạn nộp trễ chưa được hỗ trợ.")
+    expected_at = _parse_iso_utc(body.release_expected_at)
+    if body.result_release_mode is None:
+        if body.release_default_level is not None or expected_at is not None:
+            raise HTTPException(400, "Hãy chọn chế độ công bố điểm trước.")
+        return {}
+    if body.skill != "course" or body.completion_mode != "single_attempt":
+        raise HTTPException(
+            400,
+            "Chế độ công bố điểm chỉ áp dụng cho bài kiểm tra khoá học làm một lượt (single_attempt).",
+        )
+    return {
+        "result_release_mode": body.result_release_mode,
+        "release_default_level": body.release_default_level,
+        "release_expected_at": expected_at.isoformat() if expected_at else None,
+    }
+
+
+def _finish_release_give_sync(result: dict, release_patch: dict) -> dict:
+    """Set the release mode and publish in one write.
+
+    The give is created as a draft, so a failure here leaves a test no learner
+    can open rather than one that shows results at once. Repeating the request
+    with the same key finds the draft and finishes it.
+    """
+    if not release_patch or result.get("status") != "draft":
+        return result
+    patch = {**release_patch, "status": "published"}
+    try:
+        saved = (
+            supabase_admin.table("class_assignments").update(patch)
+            .eq("id", result["id"]).eq("status", "draft").execute()
+        ).data
+        if not saved:
+            saved = (
+                supabase_admin.table("class_assignments").select("*")
+                .eq("id", result["id"]).neq("status", "draft").limit(1).execute()
+            ).data
+        if not saved:
+            raise RuntimeError("release give is still a draft")
+    except Exception as exc:  # noqa: BLE001
+        class_archive_service.raise_if_cohort_archived(exc)
+        logger.error("[class] persist release mode failed asg=%s: %s", result["id"], exc, exc_info=True)
+        raise HTTPException(
+            500, "Bài đã tạo ở dạng nháp, học viên chưa thấy. Hãy bấm giao lại để hoàn tất.",
+        ) from None
+    return {**result, **saved[0]}
+
+
+async def _finish_release_give(result: dict, release_patch: dict) -> dict:
+    return await asyncio.to_thread(_finish_release_give_sync, result, release_patch)
+
+
 _give_locks: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, weakref.WeakValueDictionary[str, asyncio.Lock]
 ] = weakref.WeakKeyDictionary()
@@ -3109,6 +3205,7 @@ def _cohort_give_lock(cohort_id: str) -> asyncio.Lock:
 
 def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[str, Any]) -> dict[str, Any]:
     cohort = _require_cohort(cohort_id)
+    release_patch = _release_patch_for(body)
 
     course_give = body.skill == "course" and body.kind == "daily"
     # Bài khoá, ngữ pháp lẻ (có chỉ mục duy nhất) và mọi bài Speaking, Reading,
@@ -3127,7 +3224,7 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
             replay = _existing_grammar_give(cohort_id, give_id, fingerprint)
         if replay:
             # A give that completed before the archive replays its receipt (FR-003).
-            return replay
+            return _finish_release_give_sync(replay, release_patch)
     _require_active_cohort(cohort)
     assigned_dictation = (body.kind == "daily" and body.skill == "listening"
                           and body.delivery_mode == "assigned_practice" and not body.listening_skill_drill)
@@ -3306,6 +3403,8 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
             # transaction as the assignment and recipient fan-out. A failed
             # give therefore cannot leave a misleading scope-only association.
             exam_scope_kind=(body.skill if body.skill in _TEST_SKILLS else None),
+            # Invisible to learners until its release mode is on the row.
+            **({"status": "draft"} if release_patch else {}),
         )
     except EmptyRosterError as exc:
         # Raised BEFORE anything is inserted, so no orphan give is left behind.
@@ -3320,19 +3419,269 @@ def _create_assignment_sync(cohort_id: str, body: AssignmentCreate, admin: dict[
         if give_id and "uq_grammar_lesson_give_request" in str(exc):
             replay = _existing_grammar_give(cohort_id, give_id, fingerprint)
             if replay:
-                return replay
+                return _finish_release_give_sync(replay, release_patch)
         if give_id and course_give and "uq_course_give_request" in str(exc):
             # Migration 509: the same course give was still in flight when this
             # one inserted. The winner has committed; answer with its receipt.
             replay = _existing_grammar_give(cohort_id, give_id, fingerprint, "course")
             if replay:
-                return replay
+                return _finish_release_give_sync(replay, release_patch)
         # Migration 337 guard: the class was archived after the check above.
         class_archive_service.raise_if_cohort_archived(exc)
         logger.error("[class] create assignment failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi giao bài. Vui lòng thử lại.") from None
 
+    result = _finish_release_give_sync(result, release_patch)
     return result
+
+
+# ── COURSETESTRELEASE-0082 (G11-T23): release-mode, release, release-schedule ─
+
+
+class ReleaseModeBody(BaseModel):
+    mode: Literal["immediate", "teacher_release"]
+    default_level: Optional[Literal["score", "score_correctness", "full"]] = None
+    expected_at: Optional[str] = None
+
+
+class ReleaseBody(BaseModel):
+    student_ids: Optional[list[str]] = None
+    level: str
+    note: Optional[str] = Field(default=None, max_length=2000)
+    request_key: str = Field(min_length=1, max_length=200)
+
+
+class ReleaseScheduleBody(BaseModel):
+    at: Optional[str] = None
+    level: Optional[Literal["score", "score_correctness", "full"]] = None
+
+
+def _require_staff_release_assignment(cohort_id: str, assignment_id: str) -> dict:
+    rows = (
+        supabase_admin.table("class_assignments")
+        .select(
+            "id, cohort_id, skill, content_config, result_release_mode, "
+            "release_default_level, release_expected_at, "
+            "release_scheduled_at, release_schedule_level"
+        )
+        .eq("id", assignment_id)
+        .eq("cohort_id", cohort_id)
+        .limit(1)
+        .execute().data
+    ) or []
+    if not rows:
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    return rows[0]
+
+
+def _parse_iso_utc(raw: str | None) -> Optional[datetime]:
+    if not raw or not str(raw).strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(422, "Thời gian không hợp lệ.") from exc
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def _assert_scheduler_heartbeat_fresh(now: datetime) -> None:
+    from config import settings
+    max_age = int(getattr(settings, "COURSE_RELEASE_JOB_MAX_AGE_SECONDS", 900) or 900)
+    try:
+        rows = (
+            supabase_admin.table("course_release_job_heartbeat")
+            .select("last_run_at")
+            .eq("job", "course_release_schedule")
+            .limit(1)
+            .execute().data
+        ) or []
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[course-release] heartbeat read failed: %s", exc)
+        raise HTTPException(
+            409, {"code": "scheduler_not_running", "message": "Dịch vụ hẹn giờ công bố chưa hoạt động."},
+        ) from exc
+    last = _parse_iso_utc(rows[0].get("last_run_at")) if rows else None
+    if last is None or (now - last).total_seconds() > max_age:
+        raise HTTPException(
+            409, {"code": "scheduler_not_running", "message": "Dịch vụ hẹn giờ công bố chưa hoạt động."},
+        )
+
+
+_release_mode_locks: dict[str, list] = {}
+_release_mode_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _release_mode_lock(assignment_id: str):
+    """Per-assignment ref-counted threading lock, auto-cleaned when no waiter remains."""
+    with _release_mode_locks_guard:
+        entry = _release_mode_locks.setdefault(assignment_id, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _release_mode_locks_guard:
+            entry[1] -= 1
+            if not entry[1]:
+                del _release_mode_locks[assignment_id]
+
+
+def _set_release_mode_sync(
+    cohort_id: str,
+    assignment_id: str,
+    body: ReleaseModeBody,
+    actor_user_id: str,
+) -> dict:
+    """Serialize read-merge-RPC so concurrent PATCHes cannot clobber omitted fields."""
+    with _release_mode_lock(str(assignment_id)):
+        existing = _require_staff_release_assignment(cohort_id, assignment_id)
+        # M11: preserve omitted optional fields instead of overwriting with NULL.
+        fields_set = getattr(body, "model_fields_set", set())
+        default_level = (
+            body.default_level if "default_level" in fields_set
+            else existing.get("release_default_level")
+        )
+        expected_at = (
+            (_parse_iso_utc(body.expected_at).isoformat() if body.expected_at is not None else None)
+            if "expected_at" in fields_set
+            else existing.get("release_expected_at")
+        )
+        try:
+            resp = supabase_admin.rpc(
+                "fn_course_release_mode_set",
+                {
+                    "p_actor_user_id": actor_user_id,
+                    "p_assignment_id": assignment_id,
+                    "p_mode": body.mode,
+                    "p_default_level": default_level,
+                    "p_expected_at": expected_at,
+                },
+            ).execute()
+            data = resp.data if isinstance(resp.data, dict) else {}
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[course-release] mode set RPC failed asg=%s: %s", assignment_id, exc, exc_info=True)
+            raise HTTPException(500, "Không đổi được chế độ công bố.") from None
+    status = data.get("status")
+    if status == "not_found":
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    if status == "not_eligible":
+        raise HTTPException(400, "Chế độ công bố điểm chỉ áp dụng cho bài kiểm tra single_attempt.")
+    if status == "locked":
+        raise HTTPException(409, {"code": "release_mode_locked", "message": "Đã có học viên nộp bài nên không đổi được chế độ công bố."})
+    return {"assignment": data.get("assignment")}
+
+
+@router.patch("/{cohort_id}/assignments/{assignment_id}/release-mode")
+async def set_assignment_release_mode(
+    cohort_id: str,
+    assignment_id: str,
+    body: ReleaseModeBody,
+    authorization: str | None = Header(default=None),
+):
+    from services.staff_scope import resolve_staff_scope
+    scope = await resolve_staff_scope(authorization)
+    scope.assert_cohort(cohort_id)
+    return await run_in_threadpool(_set_release_mode_sync, cohort_id, assignment_id, body, scope.user_id)
+
+
+@router.post("/{cohort_id}/assignments/{assignment_id}/release")
+async def release_assignment_results(
+    cohort_id: str,
+    assignment_id: str,
+    body: ReleaseBody,
+    authorization: str | None = Header(default=None),
+):
+    from services.staff_scope import resolve_staff_scope
+    scope = await resolve_staff_scope(authorization)
+    scope.assert_cohort(cohort_id)
+    if body.level not in ("score", "score_correctness", "full"):
+        raise HTTPException(422, {"code": "invalid_level", "message": "Mức công bố không hợp lệ."})
+    await run_in_threadpool(_require_staff_release_assignment, cohort_id, assignment_id)
+    source = "manual_learner" if body.student_ids is not None else "manual_class"
+    try:
+        resp = await run_in_threadpool(
+            lambda: supabase_admin.rpc(
+                "fn_course_result_release",
+                {
+                    "p_actor_user_id": scope.user_id,
+                    "p_assignment_id": assignment_id,
+                    "p_student_ids": body.student_ids,
+                    "p_level": body.level,
+                    "p_note": body.note,
+                    "p_request_key": body.request_key,
+                    "p_source": source,
+                    "p_cutoff_at": None,
+                },
+            ).execute(),
+        )
+        data = resp.data if isinstance(resp.data, dict) else {}
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[course-release] release RPC failed asg=%s: %s", assignment_id, exc, exc_info=True)
+        raise HTTPException(500, "Không công bố được kết quả.") from None
+    status = data.get("status")
+    if status == "not_found":
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    if status == "not_release_mode":
+        raise HTTPException(409, {"code": "not_release_mode", "message": "Bài này không dùng chế độ giáo viên công bố."})
+    return {
+        "released": int(data.get("released") or 0),
+        "upgraded": int(data.get("upgraded") or 0),
+        "skipped_not_submitted": int(data.get("skipped_not_submitted") or 0),
+        "skipped_same_or_higher": int(data.get("skipped_same_or_higher") or 0),
+        "skipped_not_in_class": int(data.get("skipped_not_in_class") or 0),
+    }
+
+
+@router.patch("/{cohort_id}/assignments/{assignment_id}/release-schedule")
+async def schedule_assignment_release(
+    cohort_id: str,
+    assignment_id: str,
+    body: ReleaseScheduleBody,
+    authorization: str | None = Header(default=None),
+):
+    from services.staff_scope import resolve_staff_scope
+    scope = await resolve_staff_scope(authorization)
+    scope.assert_cohort(cohort_id)
+    await run_in_threadpool(_require_staff_release_assignment, cohort_id, assignment_id)
+    now = datetime.now(timezone.utc)
+    if body.at is not None:
+        parsed_at = _parse_iso_utc(body.at)
+        if parsed_at is None or parsed_at <= now:
+            raise HTTPException(422, {"code": "scheduled_in_past", "message": "Giờ hẹn công bố phải nằm trong tương lai."})
+        if body.level not in ("score", "score_correctness", "full"):
+            raise HTTPException(422, {"code": "invalid_level", "message": "Mức công bố không hợp lệ."})
+        await run_in_threadpool(_assert_scheduler_heartbeat_fresh, now)
+        at_arg = parsed_at.isoformat()
+    else:
+        at_arg = None
+    try:
+        resp = await run_in_threadpool(
+            lambda: supabase_admin.rpc(
+                "fn_course_result_schedule",
+                {
+                    "p_actor_user_id": scope.user_id,
+                    "p_assignment_id": assignment_id,
+                    "p_at": at_arg,
+                    "p_level": body.level,
+                },
+            ).execute(),
+        )
+        data = resp.data if isinstance(resp.data, dict) else {}
+    except Exception as exc:  # noqa: BLE001
+        logger.error("[course-release] schedule RPC failed asg=%s: %s", assignment_id, exc, exc_info=True)
+        raise HTTPException(500, "Không cập nhật được lịch công bố.") from None
+    status = data.get("status")
+    if status == "not_found":
+        raise HTTPException(404, "Không tìm thấy bài giao trong lớp này")
+    if status == "not_release_mode":
+        raise HTTPException(409, {"code": "not_release_mode", "message": "Bài này không dùng chế độ giáo viên công bố."})
+    if status == "in_past":
+        raise HTTPException(422, {"code": "scheduled_in_past", "message": "Giờ hẹn công bố phải nằm trong tương lai."})
+    return {
+        "release_scheduled_at": data.get("release_scheduled_at") if status == "scheduled" else None,
+        "release_schedule_level": data.get("release_schedule_level") if status == "scheduled" else None,
+    }
 
 
 @router.post("/{cohort_id}/assignments", status_code=status.HTTP_201_CREATED)

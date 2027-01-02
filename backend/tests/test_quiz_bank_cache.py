@@ -170,6 +170,8 @@ def _course_item(user="u", *, passed=False):
         "passed_at": "2026-10-30T01:00:00Z" if passed else None,
         "submitted_at": None, "mastery": {"attempts": []},
         "content_config": {"completion_mode": "single_attempt", "time_limit_minutes": 30},
+        # `_assignment_item_for` hands on the assignment row it read.
+        "_release_assignment": {"id": "asg-1", "result_release_mode": None},
     }
 
 

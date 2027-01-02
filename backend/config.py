@@ -130,6 +130,9 @@ def parse_outbox_retention_days(value, *, log: bool = True) -> Optional[int]:
 class Settings(BaseSettings):
     # Black Eye imports require this opt-in AND the future M-A readiness RPC.
     RESTRICTED_NAMESPACE_READY: bool = False
+    # COURSETESTRELEASE-0082 (G11-T23): UI fallback default only; never auto-fills omitted API requests.
+    COURSE_TEST_DEFAULT_RELEASE_MODE: str = "teacher_release"
+    COURSE_RELEASE_JOB_MAX_AGE_SECONDS: int = 900
 
     # App
     APP_NAME: str = "IELTS Speaking Coach"
