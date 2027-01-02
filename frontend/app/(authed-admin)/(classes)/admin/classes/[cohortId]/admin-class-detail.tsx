@@ -974,6 +974,7 @@ export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: strin
         <AdminClassHomework
           cohortId={cohortId}
           courseId={roster?.cohort.course_id || null}
+          archived={Boolean(roster && !roster.cohort.is_active)}
           members={members}
           refreshKey={homeworkRefreshKey}
           onMutation={invalidateProgress}

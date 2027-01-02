@@ -3219,6 +3219,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/cohorts/{cohort_id}/due-shift/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Class Due Shift */
+        post: operations["preview_class_due_shift_admin_cohorts__cohort_id__due_shift_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/cohorts/{cohort_id}/due-shift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Class Due Shift */
+        post: operations["apply_class_due_shift_admin_cohorts__cohort_id__due_shift_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/grammar/lessons/items/{item_id}": {
         parameters: {
             query?: never;
@@ -20967,6 +21001,40 @@ export interface components {
             /** Confirmed Opened Unsubmitted */
             confirmed_opened_unsubmitted?: number | null;
         };
+        /** DueShiftItemInput */
+        DueShiftItemInput: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "class" | "writing";
+            /** Id */
+            id: string;
+            /** Title */
+            title?: string | null;
+            /** Previous Due At */
+            previous_due_at?: string | null;
+            /** New Due At */
+            new_due_at?: string | null;
+            /** Rows */
+            rows?: components["schemas"]["WritingShiftRowInput"][] | null;
+        };
+        /** DueShiftPreviewRequest */
+        DueShiftPreviewRequest: {
+            /** Shift Days */
+            shift_days: number;
+            /** From Date */
+            from_date: string;
+            /** To Date */
+            to_date: string;
+        };
+        /** DueShiftRequest */
+        DueShiftRequest: {
+            /** Shift Days */
+            shift_days: number;
+            /** Items */
+            items: components["schemas"]["DueShiftItemInput"][];
+        };
         /**
          * DuplicatesPreview
          * @description The target of a give that has not been sent yet: N prompts plus
@@ -30669,6 +30737,15 @@ export interface components {
             /** Blockers */
             blockers: components["schemas"]["Blocker"][];
         };
+        /** WritingShiftRowInput */
+        WritingShiftRowInput: {
+            /** Id */
+            id: string;
+            /** Previous Due At */
+            previous_due_at: string;
+            /** New Due At */
+            new_due_at: string;
+        };
         /** _AnswerPatchItem */
         _AnswerPatchItem: {
             /** Q Num */
@@ -36832,6 +36909,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BlackEyeActivityReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_class_due_shift_admin_cohorts__cohort_id__due_shift_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DueShiftPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_class_due_shift_admin_cohorts__cohort_id__due_shift_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                cohort_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DueShiftRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
