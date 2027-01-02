@@ -383,14 +383,13 @@ async def test_instructor_job_error_lookup_failure_keeps_grading(world, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_admin_regrade_does_not_set_reopen_review(world, monkeypatch):
+async def test_admin_regrade_sets_reopen_review(world, monkeypatch):
     _wire_instructor(world, monkeypatch, _db_from_world(world))
     tasks = BackgroundTasks()
     out = await admin_writing.trigger_regrade(world.id, tasks, admin_writing.RegradeRequest(), "auth")
     assert out["job_id"] == "job-1"
     job = world.fake.store["writing_jobs"][0]
-    assert job["job_payload"] == {"restore_status": "graded"}
-    assert "reopen_review" not in job["job_payload"]
+    assert job["job_payload"] == {"restore_status": "graded", "reopen_review": True}
 
 
 # ── 3. _bg_grade_essay reopen_review behavior ────────────────────────────────

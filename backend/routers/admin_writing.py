@@ -1517,6 +1517,9 @@ async def trigger_regrade(
             # attempts are exhausted (the in-memory restore_status_on_fail below
             # only covers the live BG task, not an out-of-process reaper takeover).
             restore_status = essay.get("status"),
+            # 1332 (D-1774): reopen delivered instructor_reviews row after grading
+            # succeeds; 791 already excludes delivered essays from the queue.
+            reopen_review = True,
         ))
     except Exception:
         # Báo cáo săn lỗi B1-21 / CR #2697: dùng chung helper hoàn nguyên với
